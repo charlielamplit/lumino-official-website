@@ -40,7 +40,7 @@ export function createPortalEvidenceHandler(storeFactory = createCosEvidenceStor
     const session = await platformDb.resolvePortalSession(bearerToken(request));
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
     if (!configured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
-    const store = storeFactory();
+    const store = await storeFactory();
     if (request.method === "POST") {
       const { filename, bytes, mediaType, sha256 } = parseUpload(request.body);
       const reserved = await platformDb.reservePortalEvidence(session, {
