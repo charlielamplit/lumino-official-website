@@ -1,11 +1,8 @@
 /**
  * ESM adapter for Platform API Response Contract v1.
  */
-import { createRequire } from "node:module";
 import crypto from "node:crypto";
-
-const require = createRequire(import.meta.url);
-const contract = require("../../packages/platform/contracts/api-response.js");
+import contract from "../../packages/platform/contracts/api-response.js";
 
 const DOMAIN_TO_API_CODE = Object.freeze({
   AUTH_REQUIRED: "AUTH_REQUIRED",
