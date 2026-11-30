@@ -5,7 +5,7 @@ import { normalizePrecursorCode } from "../api/precursors.js";
 import { computeRealtimeCost } from "../apps/site/calculator/realtime-cost.mjs";
 import { publishedQuarterMean, resolveCertificatePrice } from "../apps/site/calculator/certificate-prices.mjs";
 
-const lookup = getCalculatorLookup();
+const lookup = await getCalculatorLookup();
 const controls = { quantity: 1, exchangeRate: 7.8, carbonPricePaid: 0, freeAllocationEnabled: true };
 
 test("published 2026 quarter prices produce the displayed YTD arithmetic mean", () => {
