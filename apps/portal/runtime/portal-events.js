@@ -492,10 +492,11 @@
     evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择设施与季度", ""),
       ...materialRequests.map((request) => new Option(request.title, request.id)));
     if (materialRequests.some((request) => request.id === priorRequestId)) evidenceForm.elements.materialRequestId.value = priorRequestId;
+    renderCustomerEvidenceReplacementOptions();
     $("#customerEvidenceHint").textContent = !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
       : !materialRequests.length ? "先建立材料计划草稿，再上传对应设施和季度的文件。"
-        : "每次上传都会保留一个新版本。上传后仍需核对用量，文件不会自动成为申报数据。";
+        : "每次上传都会保留为独立文件；更正旧文件时请明确选择被替代项。上传后仍需核对用量，文件不会自动成为申报数据。";
     const evidenceList = $("#customerEvidenceList");
     evidenceList.replaceChildren();
     for (const evidence of (data.evidence || []).filter((item) => item.projectId === project?.id)) {
@@ -503,7 +504,8 @@
       if (!request) continue;
       const item = document.createElement("li");
       const label = document.createElement("span");
-      label.textContent = `${request.title} · ${evidence.filename} · 版本 ${evidence.version}`;
+      const replaced = (data.evidence || []).find((item) => item.id === evidence.supersedesEvidenceId);
+      label.textContent = `${request.title} · ${evidence.filename} · 第 ${evidence.version} 次上传${replaced ? `（更正 ${replaced.filename}）` : ""}`;
       const download = document.createElement("button");
       download.type = "button";
       download.className = "text-button";
@@ -516,6 +518,18 @@
 
     renderTenantGlobalPages(data, project, projectRecords, links);
     renderTenantCbamDetails(data, project, projectRecords, counts, customerProductTab, customerDataTab);
+  }
+
+  function renderCustomerEvidenceReplacementOptions() {
+    const form = $("#customerEvidenceForm");
+    const requestId = form.elements.materialRequestId.value;
+    const current = form.elements.supersedesEvidenceId.value;
+    const evidence = customerPortalData?.evidence || [];
+    const replacedIds = new Set(evidence.map((item) => item.supersedesEvidenceId).filter(Boolean));
+    const available = evidence.filter((item) => item.materialRequestId === requestId && !replacedIds.has(item.id));
+    form.elements.supersedesEvidenceId.replaceChildren(new Option("新增资料，不替代已有文件", ""),
+      ...available.map((item) => new Option(`更正：${item.filename}（第 ${item.version} 次上传）`, item.id)));
+    if (available.some((item) => item.id === current)) form.elements.supersedesEvidenceId.value = current;
   }
 
   function setCustomerWorkspaceStep(step, focus = false) {
@@ -831,6 +845,12 @@
   });
   $("#portal")?.addEventListener("click", (event) => {
     if (!$("#portal").classList.contains("portal--real-customer")) return;
+    const assetDownload = event.target.closest("[data-customer-evidence-download]");
+    if (assetDownload) {
+      const asset = customerPortalData?.assets?.find((item) => item.evidenceId === assetDownload.dataset.customerEvidenceDownload);
+      if (asset) downloadCustomerEvidence({ id: asset.evidenceId, filename: asset.filename }, assetDownload, $("#customerAssetsFeedback"));
+      return;
+    }
     const tab = event.target.closest("[data-customer-tab]");
     if (tab && customerPortalData) {
       const [view, section] = tab.dataset.customerTab.split(":");
@@ -941,8 +961,7 @@
       submit.disabled = false;
     }
   });
-  async function downloadCustomerEvidence(evidence, button) {
-    const feedback = $("#customerEvidenceFeedback");
+  async function downloadCustomerEvidence(evidence, button, feedback = $("#customerEvidenceFeedback")) {
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
     try {
       button.disabled = true;
@@ -964,6 +983,7 @@
     } catch (error) { feedback.textContent = error.message || "文件下载失败。"; }
     finally { button.disabled = false; }
   }
+  $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", renderCustomerEvidenceReplacementOptions);
   $("#customerEvidenceForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -985,11 +1005,14 @@
       });
       await portalCustomerApi("/api/portal-evidence", {
         method: "POST", token: window.sessionStorage.getItem(portalCustomerTokenKey),
-        body: { materialRequestId: form.elements.materialRequestId.value, filename: file.name, base64 },
+        body: { materialRequestId: form.elements.materialRequestId.value, filename: file.name, base64,
+          declaredDocumentType: form.elements.declaredDocumentType.value,
+          supersedesEvidenceId: form.elements.supersedesEvidenceId.value || null },
       });
       form.elements.evidenceFile.value = "";
+      form.elements.supersedesEvidenceId.value = "";
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: window.sessionStorage.getItem(portalCustomerTokenKey) }));
-      feedback.textContent = "文件已保存为新版本，请核对用量。";
+      feedback.textContent = "文件已保存并登记为待核验的证据资产；尚未确认用量。";
     } catch (error) { feedback.textContent = error.message || "上传失败，请重试。"; }
     finally { button.disabled = false; }
   });

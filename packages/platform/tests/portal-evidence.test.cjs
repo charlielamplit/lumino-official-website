@@ -55,7 +55,8 @@ test.after(async () => { await db.closePool(); });
 
 test("private evidence is versioned, integrity checked, and tenant scoped", async () => {
   const bytes = Buffer.from("date,gas_nm3\n2026-01-01,100\n", "utf8");
-  const payload = { materialRequestId: materialId, filename: "gas.csv", base64: bytes.toString("base64"), tenantId: "forged" };
+  const payload = { materialRequestId: materialId, filename: "gas.csv", base64: bytes.toString("base64"),
+    declaredDocumentType: "ENERGY_INVOICE", tenantId: "forged", facilityId: "forged" };
   const unauthorized = await call("POST", null, payload);
   assert.equal(unauthorized.statusCode, 401);
   const crossTenant = await call("POST", otherToken, payload);
@@ -66,24 +67,50 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
   assert.equal(firstRecord.version, 1);
   assert.equal(firstRecord.materialRequestId, materialId);
   assert.equal(firstRecord.sha256, crypto.createHash("sha256").update(bytes).digest("hex"));
+  assert.ok(firstRecord.assetId);
+  assert.ok(firstRecord.assetVersionId);
+  assert.equal(firstRecord.declaredDocumentType, "ENERGY_INVOICE");
+  assert.equal(firstRecord.supersedesEvidenceId, null);
+  const ownerSession = await db.resolvePortalSession(ownerToken);
+  await assert.rejects(() => db.setPortalEvidenceStatus(ownerSession, firstRecord.id, "STORED"), { code: "RESOURCE_NOT_FOUND" });
+  assert.equal((await db.withClient((client) => client.query(
+    "SELECT count(*)::int AS count FROM enterprise_assets WHERE source_evidence_id = $1", [firstRecord.id],
+  ))).rows[0].count, 1);
   assert.equal("objectKey" in firstRecord, false);
   const second = await call("POST", ownerToken, payload);
   assert.equal(JSON.parse(second.body).data.evidence.version, 2);
+  assert.notEqual(JSON.parse(second.body).data.evidence.assetId, firstRecord.assetId);
   assert.equal(objects.size, 2);
+  const correction = await call("POST", ownerToken, { ...payload, filename: "gas-corrected.csv", supersedesEvidenceId: firstRecord.id });
+  assert.equal(correction.statusCode, 201);
+  assert.equal(JSON.parse(correction.body).data.evidence.supersedesEvidenceId, firstRecord.id);
+  assert.equal((await call("POST", ownerToken, { ...payload, supersedesEvidenceId: firstRecord.id })).statusCode, 409);
   const own = await call("GET", ownerToken, null, { evidenceId: firstRecord.id });
   assert.equal(own.statusCode, 200);
   assert.deepEqual(own.body, bytes);
   assert.match(own.headers["content-disposition"], /^attachment;/);
   assert.equal((await call("GET", otherToken, null, { evidenceId: firstRecord.id })).statusCode, 404);
   const workspace = await db.portalWorkspace(await db.resolvePortalSession(ownerToken));
-  assert.equal(workspace.evidence.length, 2);
+  assert.equal(workspace.evidence.length, 3);
+  assert.equal(workspace.assets.length, 3);
+  assert.equal(workspace.assets.filter((item) => item.classificationStatus === "PROPOSED").length, 3);
+  assert.equal(workspace.assets[0].classCode, "energy.natural_gas.usage");
+  assert.equal(workspace.assets[0].facilityName, "一厂");
+  assert.equal(workspace.assets[0].requestedPeriod, "2026-Q1");
+  assert.equal(workspace.assets[0].declaredDocumentType, "ENERGY_INVOICE");
+  assert.equal(workspace.assets.some((item) => "value" in item || "objectKey" in item), false);
+  await assert.rejects(() => db.withClient((client) => client.query(
+    "UPDATE enterprise_asset_versions SET declared_document_type = 'OTHER' WHERE id = $1", [firstRecord.assetVersionId],
+  )), /enterprise asset versions are immutable/);
   assert.equal(workspace.evidence.some((item) => "objectKey" in item), false);
   assert.deepEqual((await db.portalWorkspace(await db.resolvePortalSession(otherToken))).evidence, []);
+  assert.deepEqual((await db.portalWorkspace(await db.resolvePortalSession(otherToken))).assets, []);
   const workspaceHandler = (await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-workspace.js")).href)).default;
   const closedWorkspace = response();
   await workspaceHandler({ method: "GET", headers: { authorization: `Bearer ${ownerToken}` } }, closedWorkspace);
   assert.equal(JSON.parse(closedWorkspace.body).data.capabilities.evidenceUpload, false);
   assert.deepEqual(JSON.parse(closedWorkspace.body).data.evidence, []);
+  assert.equal(JSON.parse(closedWorkspace.body).data.assets.length, 3);
   const objectKey = (await db.withClient((client) => client.query("SELECT object_key FROM portal_evidence WHERE id = $1", [firstRecord.id]))).rows[0].object_key;
   objects.set(objectKey, Buffer.from("tampered"));
   assert.equal((await call("GET", ownerToken, null, { evidenceId: firstRecord.id })).statusCode, 503);
@@ -96,6 +123,7 @@ test("invalid files never reserve evidence and COS failure does not publish it",
     { filename: "bad.csv", base64: Buffer.from([0xff]).toString("base64") },
     { filename: "bad.csv", base64: "%%%" },
   ]) assert.equal((await call("POST", ownerToken, { materialRequestId: materialId, ...bad })).statusCode, 400);
+  assert.equal((await call("POST", ownerToken, { materialRequestId: materialId, filename: "bad.txt", base64: Buffer.from("ok").toString("base64"), declaredDocumentType: "CONFIRMED" })).statusCode, 400);
   assert.equal((await db.withClient((client) => client.query("SELECT count(*)::int AS count FROM portal_evidence WHERE material_request_id = $1", [materialId]))).rows[0].count, initialCount);
   const previousPut = store.put;
   store.put = async () => { throw Object.assign(new Error("storage offline"), { code: "Unavailable" }); };
@@ -105,4 +133,5 @@ test("invalid files never reserve evidence and COS failure does not publish it",
   const failed = (await db.withClient((client) => client.query("SELECT id, status FROM portal_evidence WHERE material_request_id = $1 ORDER BY version DESC LIMIT 1", [materialId]))).rows[0];
   assert.equal(failed.status, "FAILED");
   assert.equal((await call("GET", ownerToken, null, { evidenceId: failed.id })).statusCode, 404);
+  assert.equal((await db.withClient((client) => client.query("SELECT count(*)::int AS count FROM enterprise_assets WHERE source_evidence_id = $1", [failed.id]))).rows[0].count, 0);
 });

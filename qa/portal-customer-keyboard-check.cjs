@@ -144,6 +144,22 @@ async function main() {
     await activate('#customerMaterialPlanForm button[type=submit]');
     await waitFor('document.querySelectorAll("#customerMaterialPlanList li").length===1 && document.querySelector("#customerMaterialPlanFeedback").textContent.includes("尚未发送")', 'material request saves as an unsent draft');
     await waitFor('document.querySelector("#customerEvidenceForm").hidden && document.querySelector("#customerEvidenceHint").textContent.includes("尚未开通")', 'unconfigured private upload stays closed with a clear explanation');
+    const fixtureToken = (await db.authenticatePortal({ email, password })).token;
+    const fixtureSession = await db.resolvePortalSession(fixtureToken);
+    const fixtureWorkspace = await db.portalWorkspace(fixtureSession);
+    const fixtureRequest = fixtureWorkspace.records.find((record) => record.kind === 'material_request');
+    const fixtureBytes = Buffer.from('date,gas_nm3\n2026-01-01,100\n');
+    const fixtureEvidence = await db.reservePortalEvidence(fixtureSession, {
+      materialRequestId: fixtureRequest.id, filename: 'gas-sample.csv',
+      mediaType: 'text/csv; charset=utf-8', byteLength: fixtureBytes.length,
+      sha256: crypto.createHash('sha256').update(fixtureBytes).digest('hex'),
+      declaredDocumentType: 'ENERGY_INVOICE',
+    });
+    await db.setPortalEvidenceStatus(fixtureSession, fixtureEvidence.id, 'STORED');
+    await send('Page.reload', { ignoreCache: true });
+    await waitFor('document.querySelector("#portal").classList.contains("portal--real-customer") && !document.querySelector("[data-customer-view-panel=home]").hidden', 'registered asset survives refresh');
+    await activate('#shellRail [data-customer-view=assets]');
+    await waitFor('document.querySelector("[data-customer-view-panel=assets]")?.textContent.includes("gas-sample.csv") && document.querySelector("[data-customer-view-panel=assets]")?.textContent.includes("待核验") && document.querySelector("[data-customer-evidence-download]")?.disabled', 'stored evidence appears as unverified enterprise asset');
     for (const width of [320, 390, 768, 1440]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 821 });
       await pause(150);
@@ -163,7 +179,7 @@ async function main() {
     await key('Enter');
     await waitFor('!document.querySelector("[data-customer-view-panel=home]").hidden && document.querySelector("[data-customer-view-panel=home]").textContent.includes("隔离验收企业")', 'second tenant opens same workbench');
     await activate('#shellRail [data-customer-view=assets]');
-    await waitFor('document.querySelector("[data-customer-view-panel=assets]")?.textContent.includes("尚无产品或设施") && !document.querySelector("#customerProjectSummary").dataset.projectId', 'second tenant sees no first tenant records');
+    await waitFor('document.querySelector("[data-customer-view-panel=assets]")?.textContent.includes("尚无资料或项目范围") && !document.querySelector("#customerProjectSummary").dataset.projectId', 'second tenant sees no first tenant records');
     await activate('#profileButton');
     await activate('#logoutButton');
     await waitFor('!document.querySelector("#loginScreen").hidden', 'second tenant logs out');

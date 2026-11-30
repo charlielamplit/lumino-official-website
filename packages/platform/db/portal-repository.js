@@ -150,25 +150,85 @@ async function portalWorkspace(session, options = {}) {
     );
     const evidence = options.includeEvidence === false ? { rows: [] } : await client.query(
       `SELECT e.id, e.project_id, e.material_request_id, e.version, e.filename, e.media_type,
+              e.declared_document_type, e.supersedes_evidence_id,
               e.byte_length, e.sha256, e.created_at, e.stored_at
        FROM portal_evidence e JOIN portal_annual_projects p ON p.id = e.project_id
        WHERE e.tenant_id = $1 AND p.tenant_id = $1 AND e.status = 'STORED'
        ORDER BY e.created_at DESC, e.id DESC`,
       [session.tenantId],
     );
-    return { user: { name: session.name, email: session.email, roles: session.roles }, tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo }, projects: projects.rows.map((row) => ({ id: row.id, year: row.service_year, status: row.status, revision: row.revision, createdAt: row.created_at })), records: records.rows.map((row) => ({ id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at })), evidence: evidence.rows.map((row) => ({ id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id, version: row.version, filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256, createdAt: row.created_at, storedAt: row.stored_at })) };
+    const assetCatalogExists = (await client.query("SELECT to_regclass('enterprise_assets') IS NOT NULL AS available")).rows[0].available;
+    // shortcut: facility name is the current project label; pin a master version when enterprise master data lands.
+    const assets = assetCatalogExists ? await client.query(
+      `SELECT a.id, a.source_evidence_id, a.project_id, a.material_request_id,
+              a.facility_record_id, a.requested_period, a.created_at,
+              v.id AS version_id, v.revision, v.class_code, v.classification_status,
+              v.classification_source, v.declared_document_type,
+              taxonomy.label AS class_label, e.filename, e.sha256,
+              e.supersedes_evidence_id, facility.payload->>'name' AS facility_name
+       FROM enterprise_assets a
+       JOIN LATERAL (SELECT id, revision, class_code, classification_status,
+                           classification_source, declared_document_type
+                     FROM enterprise_asset_versions WHERE tenant_id = $1 AND asset_id = a.id
+                     ORDER BY revision DESC LIMIT 1) v ON true
+       JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.class_code = v.class_code
+       JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = $1 AND e.status = 'STORED'
+       JOIN portal_project_records facility ON facility.id = a.facility_record_id
+         AND facility.tenant_id = $1 AND facility.kind = 'facility'
+       WHERE a.tenant_id = $1 AND NOT $2::boolean
+       ORDER BY a.created_at DESC, a.id DESC`,
+      [session.tenantId, Boolean(session.isDemo)],
+    ) : { rows: [] };
+    return {
+      user: { name: session.name, email: session.email, roles: session.roles },
+      tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
+      projects: projects.rows.map((row) => ({
+        id: row.id, year: row.service_year, status: row.status,
+        revision: row.revision, createdAt: row.created_at,
+      })),
+      records: records.rows.map((row) => ({
+        id: row.id, projectId: row.project_id, kind: row.kind,
+        ...row.payload, createdAt: row.created_at,
+      })),
+      evidence: evidence.rows.map((row) => ({
+        id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id,
+        version: row.version, filename: row.filename, mediaType: row.media_type,
+        declaredDocumentType: row.declared_document_type, supersedesEvidenceId: row.supersedes_evidence_id,
+        byteLength: row.byte_length, sha256: row.sha256,
+        createdAt: row.created_at, storedAt: row.stored_at,
+      })),
+      assets: assets.rows.map((row) => ({
+        id: row.id, evidenceId: row.source_evidence_id, projectId: row.project_id,
+        materialRequestId: row.material_request_id, facilityRecordId: row.facility_record_id,
+        facilityName: row.facility_name, requestedPeriod: row.requested_period,
+        versionId: row.version_id, revision: row.revision,
+        classCode: row.class_code, classLabel: row.class_label,
+        classificationStatus: row.classification_status,
+        classificationSource: row.classification_source,
+        declaredDocumentType: row.declared_document_type, filename: row.filename,
+        sha256: row.sha256, supersedesEvidenceId: row.supersedes_evidence_id,
+        createdAt: row.created_at,
+      })),
+    };
   }, options);
 }
 
-async function reservePortalEvidence(session, { materialRequestId, filename, mediaType, byteLength, sha256, requestId = null }, options = {}) {
+async function reservePortalEvidence(session, { materialRequestId, filename, mediaType, byteLength, sha256, declaredDocumentType = "UNCLASSIFIED", supersedesEvidenceId = null, requestId = null }, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(materialRequestId || ""))) throw portalError("VALIDATION_FAILED", 400, "材料计划标识不正确");
   if (typeof filename !== "string" || !filename || filename.length > 180 || /[\\/\x00-\x1f\x7f]/.test(filename)) throw portalError("VALIDATION_FAILED", 400, "文件名不正确");
   if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > 2097152 || !/^[0-9a-f]{64}$/.test(String(sha256 || ""))
     || !["text/plain; charset=utf-8", "text/csv; charset=utf-8"].includes(mediaType)) throw portalError("VALIDATION_FAILED", 400, "文件内容不符合上传要求");
+  if (!["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "OTHER"].includes(declaredDocumentType)) {
+    throw portalError("VALIDATION_FAILED", 400, "请选择有效的资料类型");
+  }
+  if (supersedesEvidenceId !== null && !/^[0-9a-f-]{36}$/i.test(String(supersedesEvidenceId))) {
+    throw portalError("VALIDATION_FAILED", 400, "被替代文件标识不正确");
+  }
   return withTransaction(async (client) => {
     const request = (await client.query(
       `SELECT r.project_id FROM portal_project_records r
+       JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.data_item_code = r.payload->>'dataItemCode'
        JOIN portal_annual_projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id
        JOIN tenants t ON t.id = r.tenant_id
        JOIN tenant_memberships m ON m.tenant_id = r.tenant_id AND m.user_id = $3
@@ -181,6 +241,19 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
       [materialRequestId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"]],
     )).rows[0];
     if (!request) throw portalError("RESOURCE_NOT_FOUND", 404, "材料计划不存在或当前账号无权上传");
+    if (supersedesEvidenceId) {
+      const previous = (await client.query(
+        `SELECT id FROM portal_evidence WHERE id = $1 AND tenant_id = $2 AND material_request_id = $3
+           AND status = 'STORED' FOR UPDATE`,
+        [supersedesEvidenceId, session.tenantId, materialRequestId],
+      )).rows[0];
+      if (!previous) throw portalError("RESOURCE_NOT_FOUND", 404, "被替代文件不属于当前材料计划");
+      const alreadyReplaced = (await client.query(
+        `SELECT 1 FROM portal_evidence WHERE supersedes_evidence_id = $1 AND status IN ('PENDING', 'STORED')`,
+        [supersedesEvidenceId],
+      )).rows[0];
+      if (alreadyReplaced) throw portalError("REVISION_CONFLICT", 409, "该文件已有更正记录，请刷新后重试");
+    }
     const evidenceId = crypto.randomUUID();
     const usage = (await client.query(
       `SELECT coalesce(max(version), 0) + 1 AS next_version,
@@ -195,18 +268,20 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
     const objectKey = `portal-evidence/${session.tenantId}/${request.project_id}/${materialRequestId}/${evidenceId}`;
     const row = (await client.query(
       `INSERT INTO portal_evidence (id, tenant_id, project_id, material_request_id, version, object_key,
-         filename, media_type, byte_length, sha256, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-       RETURNING id, project_id, material_request_id, version, object_key, filename, media_type, byte_length, sha256`,
-      [evidenceId, session.tenantId, request.project_id, materialRequestId, version, objectKey, filename, mediaType, byteLength, sha256, session.userId],
+         filename, media_type, byte_length, sha256, created_by, declared_document_type, supersedes_evidence_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING id, project_id, material_request_id, version, object_key, filename, media_type,
+                 byte_length, sha256, declared_document_type, supersedes_evidence_id`,
+      [evidenceId, session.tenantId, request.project_id, materialRequestId, version, objectKey, filename, mediaType, byteLength, sha256, session.userId, declaredDocumentType, supersedesEvidenceId],
     )).rows[0];
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.evidence.reserve', 'portal_evidence', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, evidenceId, JSON.stringify({ materialRequestId, version, sha256, byteLength, requestId })],
+      [session.tenantId, session.userId, session.email, evidenceId, JSON.stringify({ materialRequestId, uploadOrder: version, sha256, byteLength, declaredDocumentType, supersedesEvidenceId, requestId })],
     );
     return { id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id, version: row.version,
-      objectKey: row.object_key, filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256 };
+      objectKey: row.object_key, filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256,
+      declaredDocumentType: row.declared_document_type, supersedesEvidenceId: row.supersedes_evidence_id };
   }, options);
 }
 
@@ -217,17 +292,59 @@ async function setPortalEvidenceStatus(session, evidenceId, status, requestId = 
     const row = (await client.query(
       `UPDATE portal_evidence SET status = $4, stored_at = CASE WHEN $4 = 'STORED' THEN now() ELSE NULL END
        WHERE id = $1 AND tenant_id = $2 AND created_by = $3 AND status = 'PENDING'
-       RETURNING id, project_id, material_request_id, version, filename, media_type, byte_length, sha256, stored_at`,
+       RETURNING id, project_id, material_request_id, version, filename, media_type,
+                 byte_length, sha256, stored_at, declared_document_type, supersedes_evidence_id`,
       [evidenceId, session.tenantId, session.userId, status],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "待上传文件不存在");
+    let asset = null;
+    if (status === "STORED") {
+      const inserted = (await client.query(
+        `INSERT INTO enterprise_assets (tenant_id, asset_type, source_evidence_id, project_id,
+           material_request_id, facility_record_id, requested_period, created_by, created_at)
+         SELECT e.tenant_id, 'EVIDENCE', e.id, e.project_id, e.material_request_id,
+                (r.payload->>'facilityId')::uuid, r.payload->>'period', e.created_by, e.stored_at
+         FROM portal_evidence e
+         JOIN portal_project_records r ON r.id = e.material_request_id
+           AND r.tenant_id = e.tenant_id AND r.project_id = e.project_id
+         JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.data_item_code = r.payload->>'dataItemCode'
+         WHERE e.id = $1 AND e.tenant_id = $2 AND e.status = 'STORED' AND r.kind = 'material_request'
+         ON CONFLICT (source_evidence_id) DO NOTHING RETURNING id`,
+        [evidenceId, session.tenantId],
+      )).rows[0];
+      asset = inserted || (await client.query(
+        `SELECT id FROM enterprise_assets WHERE tenant_id = $1 AND source_evidence_id = $2`,
+        [session.tenantId, evidenceId],
+      )).rows[0];
+      if (!asset) throw portalError("DEPENDENCY_UNAVAILABLE", 503, "证据分类字典不可用");
+      const version = (await client.query(
+        `INSERT INTO enterprise_asset_versions (tenant_id, asset_id, revision, class_code,
+           classification_status, classification_source, declared_document_type, created_by)
+         SELECT a.tenant_id, a.id, 1, taxonomy.class_code, 'PROPOSED', 'MATERIAL_REQUEST',
+                e.declared_document_type, e.created_by
+         FROM enterprise_assets a
+         JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = a.tenant_id
+         JOIN portal_project_records r ON r.id = a.material_request_id AND r.tenant_id = a.tenant_id
+         JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.data_item_code = r.payload->>'dataItemCode'
+         WHERE a.id = $1 AND a.tenant_id = $2
+         ON CONFLICT (asset_id, revision) DO NOTHING RETURNING id`,
+        [asset.id, session.tenantId],
+      )).rows[0] || (await client.query(
+        `SELECT id FROM enterprise_asset_versions WHERE tenant_id = $1 AND asset_id = $2 AND revision = 1`,
+        [session.tenantId, asset.id],
+      )).rows[0];
+      if (!version) throw portalError("DEPENDENCY_UNAVAILABLE", 503, "证据分类版本不可用");
+      asset.versionId = version.id;
+    }
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, $4, 'portal_evidence', $5, $6::jsonb)`,
       [session.tenantId, session.userId, session.email, `portal.evidence.${status.toLowerCase()}`, evidenceId, JSON.stringify({ requestId })],
     );
     return { id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id, version: row.version,
-      filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256, storedAt: row.stored_at };
+      filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256, storedAt: row.stored_at,
+      declaredDocumentType: row.declared_document_type, supersedesEvidenceId: row.supersedes_evidence_id,
+      ...(asset ? { assetId: asset.id, assetVersionId: asset.versionId } : {}) };
   }, options);
 }
 

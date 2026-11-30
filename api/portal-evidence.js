@@ -45,7 +45,10 @@ export function createPortalEvidenceHandler(storeFactory = createCosEvidenceStor
       const { filename, bytes, mediaType, sha256 } = parseUpload(request.body);
       const reserved = await platformDb.reservePortalEvidence(session, {
         materialRequestId: request.body?.materialRequestId, filename, mediaType,
-        byteLength: bytes.length, sha256, requestId,
+        byteLength: bytes.length, sha256,
+        declaredDocumentType: request.body?.declaredDocumentType ?? "UNCLASSIFIED",
+        supersedesEvidenceId: request.body?.supersedesEvidenceId || null,
+        requestId,
       });
       try { await store.put(reserved.objectKey, bytes, mediaType); }
       catch (error) {

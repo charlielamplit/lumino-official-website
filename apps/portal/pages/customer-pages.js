@@ -374,15 +374,21 @@
       body: `<section class="ds-table shared-list shared-list--tasks" aria-label="已授权任务"><table><thead><tr><th>服务</th><th>任务</th><th>截止</th><th>状态</th><th></th></tr></thead><tbody><tr class="shared-empty-row"><td colspan="5">${taskState}</td></tr></tbody></table></section>${draftNote}`,
     });
 
+    const evidenceAssets = data.assets || [];
+    const documentLabels = { UNCLASSIFIED: "文件种类待确认", ENERGY_INVOICE: "上传者声明：能源账单", METER_RECORD: "上传者声明：仪表读数", USAGE_LEDGER: "上传者声明：用量台账", OTHER: "上传者声明：其他资料" };
+    const evidenceRows = evidenceAssets.map((asset) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">原始证据 · ${safe(asset.classLabel)}</small><strong>${safe(asset.filename)}</strong><small>${safe(documentLabels[asset.declaredDocumentType] || documentLabels.UNCLASSIFIED)}</small></td>
+      <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资季度 ${safe(asset.requestedPeriod)}</strong><small>文件实际覆盖期仍待核验</small></td>
+      <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip("待核验", "warn")}</td>
+      <td data-label="操作"><button class="text-button" type="button" data-customer-evidence-download="${safe(asset.evidenceId)}" ${data.capabilities?.evidenceUpload ? "" : "disabled"}>${data.capabilities?.evidenceUpload ? "下载" : "暂不可下载"}</button></td></tr>`).join("");
     const assetRecords = projectRecords.filter((record) => ["product", "facility"].includes(record.kind));
-    const assetRows = assetRecords.map((record) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">${record.kind === "product" ? "产品主档" : "设施主档"}</small><strong>${safe(record.name)}</strong><small>${safe(record.kind === "product" ? `CN ${record.cnCode}` : record.location)}</small></td>
+    const scopeRows = assetRecords.map((record) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">${record.kind === "product" ? "项目产品范围" : "项目设施范围"}</small><strong>${safe(record.name)}</strong><small>${safe(record.kind === "product" ? `CN ${record.cnCode}` : record.location)}</small></td>
       <td data-label="期间 · 责任"><strong>${safe(project?.year || "待建立")} 年度</strong><small>${safe(data.tenant.name)}</small></td>
       <td data-label="服务使用"><span class="mono">CBAM</span></td><td data-label="状态">${statusChip("范围草稿", "warn")}</td>
       <td data-label="操作"><button class="text-button" type="button" data-customer-view="setup" data-customer-setup-step="${record.kind}">查看 →</button></td></tr>`).join("");
-    const assetEmpty = `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "尚无产品或设施", reason: "进入 CBAM 项目设置后，可连续选择产品 CN 码并登记生产设施。", primary: { label: "前往项目设置", attrs: 'data-customer-view="setup"' } })}</td></tr>`;
+    const assetEmpty = `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "尚无资料或项目范围", reason: "进入 CBAM 项目设置后，可选择产品 CN 码并登记生产设施。上传资料后，原始证据会列在这里。", primary: { label: "前往项目设置", attrs: 'data-customer-view="setup"' } })}</td></tr>`;
     document.querySelector('[data-customer-view-panel="assets"]').innerHTML = listPageShell({
-      meta: `${safe(data.tenant.name)} / 数据资产`, title: "数据资产", aside: statusChip(`${assetRecords.length} 项已登记`),
-      body: `<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${assetRows || assetEmpty}</tbody></table></section>`,
+      meta: `${safe(data.tenant.name)} / 数据资产`, title: "数据资产", aside: statusChip(`${evidenceAssets.length} 份原始证据 · ${assetRecords.length} 项项目范围`),
+      body: `<p id="customerAssetsFeedback" role="status"></p><section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>`,
     });
 
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = listPageShell({
