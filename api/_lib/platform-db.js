@@ -1,8 +1,4 @@
-import { createRequire } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+// A static import lets Vercel trace the CommonJS repository and its dependencies.
+import platformDb from "../../packages/platform/db/index.js";
 
-const require = createRequire(import.meta.url);
-const platformRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../packages/platform");
-
-export const platformDb = require(path.join(platformRoot, "db/index.js"));
+export { platformDb };
