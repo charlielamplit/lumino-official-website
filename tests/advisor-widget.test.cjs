@@ -73,7 +73,7 @@ test("public navigation and advisor use the Compliance tools name consistently",
   assert.match(floatTools, /toolsTitle:\s*"选择合规工具"/);
   assert.match(shell, /zh:\s*"合规工具",\s*en:\s*"Compliance tools"/);
   assert.match(widget, /推荐合规工具/);
-  assert.match(toolsPage, /<title>合规工具 · Lumino<\/title>/);
+  assert.match(toolsPage, /<title[^>]*>合规工具 · Lumino<\/title>/);
   assert.match(toolsPage, /data-i18n-zh="合规工具" data-i18n-en="Compliance tools"/);
 });
 

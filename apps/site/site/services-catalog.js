@@ -111,7 +111,7 @@
         "From framework selection and material topics through metrics, evidence, drafting and internal review—building a credible, traceable disclosure and a reusable ESG data base."
       ),
       who: L("首次或定期编制 ESG / 可持续报告，或需要回应供应链审核、评级问卷的企业", "Companies writing a first or annual ESG report, or answering supply-chain audits and rating surveys"),
-      basis: "GRI · ISSB / IFRS S1–S2 · ESRS · 交易所相关指引（按适用）",
+      basis: L("GRI · ISSB / IFRS S1–S2 · ESRS · 交易所相关指引（按适用）", "GRI · ISSB / IFRS S1–S2 · ESRS · applicable exchange guidance"),
       scenariosTitle: L("ESG 三大维度（披露视角）", "E · S · G (disclosure lens)"),
       scenarios: [
         [L("环境 E", "Environmental"), L("气候、能源资源、污染物与废弃物等绩效及绿色转型实践。", "Climate, energy and resources, pollutants and waste, and green-transition practice.")],
@@ -207,7 +207,7 @@
         "Against your load curve and accepted claim formats, size on-site, direct-purchase and certificate mixes, then organise procurement, retirement and claim boundaries into an evidence pack customers can accept."
       ),
       who: L("需要向客户证明可再生电力使用，或规划厂区绿电路径的出口与制造企业", "Exporters and manufacturers that must prove renewable power use or plan a site renewable pathway"),
-      basis: "I-REC · GEC · 客户声明规则（按适用）",
+      basis: L("I-REC · GEC · 客户声明规则（按适用）", "I-REC · GEC · customer claim rules (as applicable)"),
       scenariosTitle: L("主要应用场景", "Typical use cases"),
       scenarios: [
         [L("客户可再生电力声明", "Customer renewable claims"), L("采购方要求厂区或产品层面的绿电占比证明。", "Buyers ask for site- or product-level renewable share proof.")],

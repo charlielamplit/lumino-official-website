@@ -11,7 +11,10 @@
   const svc = (window.LuminoServiceById || {})[id] || catalog.find((s) => s.id === id);
 
   if (!rootEl || !svc) {
-    if (rootEl) rootEl.innerHTML = '<section class="m-section"><div class="wrap"><h1>服务页不存在</h1></div></section>';
+    if (rootEl) {
+      const missing = lang() === "en" ? "Service page not found" : "服务页不存在";
+      rootEl.innerHTML = `<section class="m-section"><div class="wrap"><h1>${missing}</h1></div></section>`;
+    }
     return;
   }
 

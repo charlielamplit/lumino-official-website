@@ -39,6 +39,16 @@
       const en = el.getAttribute("data-i18n-html-en") || zh;
       el.innerHTML = lang === "en" ? en : zh;
     });
+    rootEl.querySelectorAll("[data-i18n-placeholder-zh]").forEach((el) => {
+      const zh = el.getAttribute("data-i18n-placeholder-zh");
+      const en = el.getAttribute("data-i18n-placeholder-en") || zh;
+      el.setAttribute("placeholder", lang === "en" ? en : zh);
+    });
+    rootEl.querySelectorAll("[data-i18n-aria-zh]").forEach((el) => {
+      const zh = el.getAttribute("data-i18n-aria-zh");
+      const en = el.getAttribute("data-i18n-aria-en") || zh;
+      el.setAttribute("aria-label", lang === "en" ? en : zh);
+    });
     document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
   }
 
