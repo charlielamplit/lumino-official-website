@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Lumino · CBAM 成本试算</title>
+  <title data-i18n-zh="Lumino · CBAM 成本试算" data-i18n-en="Lumino · CBAM Cost Calculator">Lumino · CBAM 成本试算</title>
   <meta name="description" content="输入 CN Code 和年出口量，免费试算 CBAM 证书数量与出口成本。">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/site-v3.css">
@@ -12,120 +12,120 @@
   <script defer src="/apps/site/site/site-shell.js"></script>
 </head>
 <body class="calc-page">
-  <a class="skip" href="#calculator">跳到试算器</a>
+  <a class="skip" href="#calculator" data-i18n-zh="跳到试算器" data-i18n-en="Skip to calculator">跳到试算器</a>
   <lumino-header current="tools"></lumino-header>
 
   <main class="dashboard-shell" id="calculator">
       <aside class="tool-sidebar">
-      <form class="input-panel" id="calculatorForm" aria-label="CBAM 试算参数">
+      <form class="input-panel" id="calculatorForm" aria-label="CBAM 试算参数" data-i18n-aria-zh="CBAM 试算参数" data-i18n-aria-en="CBAM calculator inputs">
         <div class="panel-heading">
           <span class="panel-icon">∴</span>
-          <div><h1>CBAM 成本试算</h1><p>核算参数 · PARAMETERS</p></div>
+          <div><h1 data-i18n-zh="CBAM 成本试算" data-i18n-en="CBAM Cost Calculator">CBAM 成本试算</h1><p data-i18n-zh="核算参数 · PARAMETERS" data-i18n-en="Inputs · PARAMETERS">核算参数 · PARAMETERS</p></div>
         </div>
 
         <div class="field-row">
-          <label><span>核算年份</span>
+          <label><span data-i18n-zh="核算年份" data-i18n-en="Compliance year">核算年份</span>
             <select id="year" name="year">
-              <option value="2026">2026 年</option><option value="2027">2027 年</option>
-              <option value="2028">2028 年</option><option value="2029">2029 年</option>
-              <option value="2030">2030 年</option><option value="2031">2031 年</option>
-              <option value="2032">2032 年</option><option value="2033">2033 年</option>
-              <option value="2034">2034 年</option>
+              <option value="2026" data-i18n-zh="2026 年" data-i18n-en="2026">2026 年</option><option value="2027" data-i18n-zh="2027 年" data-i18n-en="2027">2027 年</option>
+              <option value="2028" data-i18n-zh="2028 年" data-i18n-en="2028">2028 年</option><option value="2029" data-i18n-zh="2029 年" data-i18n-en="2029">2029 年</option>
+              <option value="2030" data-i18n-zh="2030 年" data-i18n-en="2030">2030 年</option><option value="2031" data-i18n-zh="2031 年" data-i18n-en="2031">2031 年</option>
+              <option value="2032" data-i18n-zh="2032 年" data-i18n-en="2032">2032 年</option><option value="2033" data-i18n-zh="2033 年" data-i18n-en="2033">2033 年</option>
+              <option value="2034" data-i18n-zh="2034 年" data-i18n-en="2034">2034 年</option>
             </select>
           </label>
-          <label><span>原产国</span><input value="中国" disabled aria-label="原产国：中国"></label>
+          <label><span data-i18n-zh="原产国" data-i18n-en="Country of origin">原产国</span><input id="originCountry" value="中国" disabled aria-label="原产国：中国" data-i18n-aria-zh="原产国：中国" data-i18n-aria-en="Country of origin: China"></label>
         </div>
 
-        <label><span>行业</span><select id="sector" name="sector" required></select></label>
-        <label><span>产品 / CN Code</span><select id="cnCode" name="cnCode" required></select></label>
-        <label><span>工艺与直接外购投入 <small>供 AI 前体推算使用，选填</small></span><textarea id="productionRoute" name="productionRoute" maxlength="400" rows="3" placeholder="例如：外购不锈钢锭后锻造；或外购铬铁、镍铁冶炼成钢锭"></textarea></label>
+        <label><span data-i18n-zh="行业" data-i18n-en="Sector">行业</span><select id="sector" name="sector" required></select></label>
+        <label><span data-i18n-zh="产品 / CN Code" data-i18n-en="Product / CN code">产品 / CN Code</span><select id="cnCode" name="cnCode" required></select></label>
+        <label><span data-i18n-html-zh="工艺与直接外购投入 <small>供 AI 前体推算使用，选填</small>" data-i18n-html-en="Process and directly purchased inputs <small>Used for the AI precursor estimate · optional</small>">工艺与直接外购投入 <small>供 AI 前体推算使用，选填</small></span><textarea id="productionRoute" name="productionRoute" maxlength="400" rows="3" placeholder="例如：外购不锈钢锭后锻造；或外购铬铁、镍铁冶炼成钢锭" data-i18n-placeholder-zh="例如：外购不锈钢锭后锻造；或外购铬铁、镍铁冶炼成钢锭" data-i18n-placeholder-en="e.g. forging from purchased stainless steel ingots; or smelting ingots from purchased ferrochrome and ferronickel"></textarea></label>
 
         <p class="form-error" id="formError" role="alert" hidden></p>
-        <button class="primary-button calc-button" type="submit" disabled>计算碳成本 <span>→</span></button>
+        <button class="primary-button calc-button" type="submit" disabled><em class="unit" data-i18n-zh="计算碳成本" data-i18n-en="Calculate carbon cost">计算碳成本</em> <span>→</span></button>
 
         <details class="adjustment-block" id="adjustmentBlock">
           <summary class="adjustment-title">
-            <span class="adjustment-label">调整参数</span>
-            <div class="param-chips" id="parameterSummary" aria-label="当前调整参数摘要">
-              <div class="param-chip"><span>出口量</span><strong id="summaryQty">1 吨</strong></div>
-              <div class="param-chip"><span>证书价</span><strong id="summaryPrice">€77.65</strong></div>
-              <div class="param-chip"><span>已付碳价</span><strong id="summaryCarbon">¥0</strong></div>
+            <span class="adjustment-label" data-i18n-zh="调整参数" data-i18n-en="Adjust parameters">调整参数</span>
+            <div class="param-chips" id="parameterSummary" aria-label="当前调整参数摘要" data-i18n-aria-zh="当前调整参数摘要" data-i18n-aria-en="Current parameter summary">
+              <div class="param-chip"><span data-i18n-zh="出口量" data-i18n-en="Volume">出口量</span><strong id="summaryQty">1 吨</strong></div>
+              <div class="param-chip"><span data-i18n-zh="证书价" data-i18n-en="Cert. price">证书价</span><strong id="summaryPrice">€77.65</strong></div>
+              <div class="param-chip"><span data-i18n-zh="已付碳价" data-i18n-en="Carbon paid">已付碳价</span><strong id="summaryCarbon">¥0</strong></div>
             </div>
           </summary>
           <div class="adjustment-fields">
-          <label><span>年出口欧盟量 <small>吨</small></span><input id="quantity" name="quantity" type="number" value="1" min="0.01" step="0.01" inputmode="decimal" required></label>
-          <label><span>证书价格口径 <small>€/张</small></span><select id="priceQuarter" name="priceQuarter"></select></label>
-          <div class="certificate-prices" id="certificatePrices" aria-label="欧盟公布的 2026 年 CBAM 证书季度价格"></div>
-          <label><span>境外有效已付碳价 <small>¥/tCO₂e</small></span><input id="carbonPrice" name="carbonPrice" type="number" value="0" min="0" step="1" inputmode="decimal"></label>
-          <p class="price-help">已付碳价按覆盖全部嵌入排放、扣除退税后的有效价格估算；正式抵扣需要相应证明。欧盟 2027 年起改为每周公布价格。</p>
+          <label><span data-i18n-html-zh="年出口欧盟量 <small>吨</small>" data-i18n-html-en="Annual export to EU <small>t</small>">年出口欧盟量 <small>吨</small></span><input id="quantity" name="quantity" type="number" value="1" min="0.01" step="0.01" inputmode="decimal" required></label>
+          <label><span data-i18n-html-zh="证书价格口径 <small>€/张</small>" data-i18n-html-en="Certificate price basis <small>€/certificate</small>">证书价格口径 <small>€/张</small></span><select id="priceQuarter" name="priceQuarter"></select></label>
+          <div class="certificate-prices" id="certificatePrices" aria-label="欧盟公布的 2026 年 CBAM 证书季度价格" data-i18n-aria-zh="欧盟公布的 2026 年 CBAM 证书季度价格" data-i18n-aria-en="Quarterly CBAM certificate prices published by the EU for 2026"></div>
+          <label><span data-i18n-html-zh="境外有效已付碳价 <small>¥/tCO₂e</small>" data-i18n-html-en="Effective carbon price paid abroad <small>¥/tCO₂e</small>">境外有效已付碳价 <small>¥/tCO₂e</small></span><input id="carbonPrice" name="carbonPrice" type="number" value="0" min="0" step="1" inputmode="decimal"></label>
+          <p class="price-help" data-i18n-zh="已付碳价按覆盖全部嵌入排放、扣除退税后的有效价格估算；正式抵扣需要相应证明。欧盟 2027 年起改为每周公布价格。" data-i18n-en="The carbon price paid is estimated as an effective price covering all embedded emissions, net of rebates; a formal deduction requires supporting evidence. From 2027 the EU will publish prices weekly.">已付碳价按覆盖全部嵌入排放、扣除退税后的有效价格估算；正式抵扣需要相应证明。欧盟 2027 年起改为每周公布价格。</p>
           <label class="switch-row" for="freeAllocation">
-            <span><strong>扣减欧盟免费配额</strong><small>关闭后可对比未扣减成本</small></span>
+            <span><strong data-i18n-zh="扣减欧盟免费配额" data-i18n-en="Deduct EU free allocation">扣减欧盟免费配额</strong><small data-i18n-zh="关闭后可对比未扣减成本" data-i18n-en="Turn off to compare the cost without deduction">关闭后可对比未扣减成本</small></span>
             <input id="freeAllocation" type="checkbox" checked><i aria-hidden="true"></i>
           </label>
           </div>
         </details>
         <div class="form-footnotes">
-          <p class="privacy-line">基础试算在浏览器内完成。AI 推算须先提交咨询信息；确认保存后，所选 CN 码和你填写的工艺说明会发送至模型服务。请勿填写敏感生产底稿。</p>
+          <p class="privacy-line" data-i18n-zh="基础试算在浏览器内完成。AI 推算须先提交咨询信息；确认保存后，所选 CN 码和你填写的工艺说明会发送至模型服务。请勿填写敏感生产底稿。" data-i18n-en="The basic estimate runs in your browser. The AI estimate requires you to submit enquiry details first; once saved, the selected CN code and the process description you enter are sent to the model service. Please do not enter sensitive production records.">基础试算在浏览器内完成。AI 推算须先提交咨询信息；确认保存后，所选 CN 码和你填写的工艺说明会发送至模型服务。请勿填写敏感生产底稿。</p>
           <p class="data-version" id="dataVersion">默认值依据：（EU）2025/2621，经（EU）2026/1740 校正 · Excel 2026-08-10</p>
         </div>
       </form>
       </aside>
 
       <section class="dashboard-main" aria-live="polite">
-        <div id="loadingState" class="summary-card empty-summary"><span class="loader"></span><h2>正在加载规则数据</h2></div>
+        <div id="loadingState" class="summary-card empty-summary"><span class="loader"></span><h2 data-i18n-zh="正在加载规则数据" data-i18n-en="Loading rules data">正在加载规则数据</h2></div>
         <div id="emptyState" class="summary-card empty-summary">
-          <div><p class="mono">READY TO CALCULATE</p><h2>选择产品，查看你的 CBAM 成本全景。</h2></div>
-          <p>免费查看基础成本、证书数量、免费配额及 2026–2034 年度趋势。</p>
+          <div><p class="mono">READY TO CALCULATE</p><h2 data-i18n-zh="选择产品，查看你的 CBAM 成本全景。" data-i18n-en="Select a product to see your full CBAM cost picture.">选择产品，查看你的 CBAM 成本全景。</h2></div>
+          <p data-i18n-zh="免费查看基础成本、证书数量、免费配额及 2026–2034 年度趋势。" data-i18n-en="See the base cost, certificate count, free allocation and the 2026–2034 trend, free of charge.">免费查看基础成本、证书数量、免费配额及 2026–2034 年度趋势。</p>
         </div>
         <div id="resultState" hidden>
           <section class="summary-card result-summary">
-            <div class="summary-total"><p>预计 CBAM 成本 <span>· 默认值（含加价）</span></p><strong id="totalCost">—</strong><small id="assumption"></small></div>
-            <div class="summary-metric"><span>需清缴证书</span><strong><b id="certificates">—</b> 张</strong></div>
-            <div class="summary-metric"><span>免费配额扣减</span><strong><b id="freeQuota">—</b> 张</strong></div>
-            <div class="summary-metric accent"><span>单位成本</span><strong id="unitCost">—</strong></div>
+            <div class="summary-total"><p data-i18n-html-zh="预计 CBAM 成本 <span>· 默认值（含加价）</span>" data-i18n-html-en="Estimated CBAM cost <span>· Default values (incl. mark-up)</span>">预计 CBAM 成本 <span>· 默认值（含加价）</span></p><strong id="totalCost">—</strong><small id="assumption"></small></div>
+            <div class="summary-metric"><span data-i18n-zh="需清缴证书" data-i18n-en="Certificates to surrender">需清缴证书</span><strong><b id="certificates">—</b> <em class="unit" data-i18n-zh="张" data-i18n-en="certificates">张</em></strong></div>
+            <div class="summary-metric"><span data-i18n-zh="免费配额扣减" data-i18n-en="Free allocation deducted">免费配额扣减</span><strong><b id="freeQuota">—</b> <em class="unit" data-i18n-zh="张" data-i18n-en="certificates">张</em></strong></div>
+            <div class="summary-metric accent"><span data-i18n-zh="单位成本" data-i18n-en="Unit cost">单位成本</span><strong id="unitCost">—</strong></div>
           </section>
 
-          <button class="ai-cta" id="openLead" type="button"><span>✦</span> AI 推算参考情景 <small id="savingPreview">对比供应链参考成本</small></button>
+          <button class="ai-cta" id="openLead" type="button"><span>✦</span> <em class="unit" data-i18n-zh="AI 推算参考情景" data-i18n-en="AI reference scenarios">AI 推算参考情景</em> <small id="savingPreview" data-i18n-zh="对比供应链参考成本" data-i18n-en="Compare the supply-chain reference cost">对比供应链参考成本</small></button>
 
-          <nav class="result-tabs" id="resultTabs" hidden role="tablist" aria-label="结果口径">
-            <button type="button" role="tab" data-tab="default" class="is-on" aria-selected="true">官方默认值</button>
-            <button type="button" role="tab" data-tab="scenarios" aria-selected="false">AI 参考情景</button>
+          <nav class="result-tabs" id="resultTabs" hidden role="tablist" aria-label="结果口径" data-i18n-aria-zh="结果口径" data-i18n-aria-en="Result basis">
+            <button type="button" role="tab" data-tab="default" class="is-on" aria-selected="true" data-i18n-zh="官方默认值" data-i18n-en="Official default values">官方默认值</button>
+            <button type="button" role="tab" data-tab="scenarios" aria-selected="false" data-i18n-zh="AI 参考情景" data-i18n-en="AI reference scenarios">AI 参考情景</button>
           </nav>
 
           <section class="scenario-board" id="scenarioBoard" hidden>
             <header>
               <div>
-                <h3>三种核算情景</h3>
-                <p>AI 推测的是行业参考工艺和前体，企业实际投入量、原产地、工艺与核查数据需要确认。点选情景后图表同步切换。</p>
+                <h3 data-i18n-zh="三种核算情景" data-i18n-en="Three calculation scenarios">三种核算情景</h3>
+                <p data-i18n-zh="AI 推测的是行业参考工艺和前体，企业实际投入量、原产地、工艺与核查数据需要确认。点选情景后图表同步切换。" data-i18n-en="The AI proposes industry-reference processes and precursors; the company’s actual input quantities, origin, process and verification data must be confirmed. Select a scenario and the charts switch with it.">AI 推测的是行业参考工艺和前体，企业实际投入量、原产地、工艺与核查数据需要确认。点选情景后图表同步切换。</p>
               </div>
             </header>
-            <div class="scenario-grid" id="scenarioGrid" role="listbox" aria-label="核算情景"></div>
+            <div class="scenario-grid" id="scenarioGrid" role="listbox" aria-label="核算情景" data-i18n-aria-zh="核算情景" data-i18n-aria-en="Calculation scenarios"></div>
             <p class="scenario-note" id="scenarioNote"></p>
             <div class="precursor-review" id="precursorReview"></div>
           </section>
 
           <div class="chart-grid">
-            <section class="chart-card cost-chart"><header><h3>成本扣减过程</h3><span>CNY</span></header><div class="vertical-bars">
-              <div><span id="costGrossLabel">—</span><i id="costGrossBar"></i><small>总碳成本</small></div>
-              <div><span id="costDeductLabel">—</span><i class="yellow" id="costDeductBar"></i><small>配额及碳价扣减</small></div>
-              <div><span id="costNetLabel">—</span><i class="green" id="costNetBar"></i><small>净成本</small></div>
+            <section class="chart-card cost-chart"><header><h3 data-i18n-zh="成本扣减过程" data-i18n-en="Cost deduction process">成本扣减过程</h3><span>CNY</span></header><div class="vertical-bars">
+              <div><span id="costGrossLabel">—</span><i id="costGrossBar"></i><small data-i18n-zh="总碳成本" data-i18n-en="Gross carbon cost">总碳成本</small></div>
+              <div><span id="costDeductLabel">—</span><i class="yellow" id="costDeductBar"></i><small data-i18n-zh="配额及碳价扣减" data-i18n-en="Allocation & carbon price deductions">配额及碳价扣减</small></div>
+              <div><span id="costNetLabel">—</span><i class="green" id="costNetBar"></i><small data-i18n-zh="净成本" data-i18n-en="Net cost">净成本</small></div>
             </div></section>
-            <section class="chart-card"><header><h3>排放构成</h3><span>tCO₂e</span></header><div class="donut-wrap"><div class="donut" id="emissionDonut"><div><strong id="donutTotal">—</strong><span>tCO₂e</span></div></div><div class="legend"><span><b></b>净排放</span><span><b></b>免费配额</span></div></div></section>
-            <section class="chart-card"><header><h3>嵌入排放拆解</h3><span>tCO₂e / t</span></header><div class="emission-column"><strong id="see">—</strong><div><i id="emissionStack"></i></div><small>每吨排放</small><p>净排放 <b id="netEmission">—</b> tCO₂e/t</p></div></section>
-            <section class="chart-card"><header><h3>免费配额成本趋势</h3><span>随退坡下降</span></header><div class="timeline-bars" id="allocationBars"></div></section>
-            <section class="chart-card"><header><h3>碳价敏感性</h3><span>已付碳价 → 单位成本</span></header><div class="line-chart" id="sensitivityChart"></div></section>
-            <section class="chart-card"><header><h3>单位成本年度趋势</h3><span>固定所选证书价格 · ¥/吨</span></header><div class="line-chart" id="yearTrendChart"></div></section>
+            <section class="chart-card"><header><h3 data-i18n-zh="排放构成" data-i18n-en="Emission composition">排放构成</h3><span>tCO₂e</span></header><div class="donut-wrap"><div class="donut" id="emissionDonut"><div><strong id="donutTotal">—</strong><span>tCO₂e</span></div></div><div class="legend"><span data-i18n-html-zh="<b></b>净排放" data-i18n-html-en="<b></b>Net emissions"><b></b>净排放</span><span data-i18n-html-zh="<b></b>免费配额" data-i18n-html-en="<b></b>Free allocation"><b></b>免费配额</span></div></div></section>
+            <section class="chart-card"><header><h3 data-i18n-zh="嵌入排放拆解" data-i18n-en="Embedded emissions breakdown">嵌入排放拆解</h3><span>tCO₂e / t</span></header><div class="emission-column"><strong id="see">—</strong><div><i id="emissionStack"></i></div><small data-i18n-zh="每吨排放" data-i18n-en="Per tonne">每吨排放</small><p><em class="unit" data-i18n-zh="净排放" data-i18n-en="Net emissions">净排放</em> <b id="netEmission">—</b> tCO₂e/t</p></div></section>
+            <section class="chart-card"><header><h3 data-i18n-zh="免费配额成本趋势" data-i18n-en="Free allocation cost trend">免费配额成本趋势</h3><span data-i18n-zh="随退坡下降" data-i18n-en="Falls with phase-out">随退坡下降</span></header><div class="timeline-bars" id="allocationBars"></div></section>
+            <section class="chart-card"><header><h3 data-i18n-zh="碳价敏感性" data-i18n-en="Carbon price sensitivity">碳价敏感性</h3><span data-i18n-zh="已付碳价 → 单位成本" data-i18n-en="Carbon price paid → unit cost">已付碳价 → 单位成本</span></header><div class="line-chart" id="sensitivityChart"></div></section>
+            <section class="chart-card"><header><h3 data-i18n-zh="单位成本年度趋势" data-i18n-en="Annual unit cost trend">单位成本年度趋势</h3><span data-i18n-zh="固定所选证书价格 · ¥/吨" data-i18n-en="Certificate price fixed as selected · ¥/t">固定所选证书价格 · ¥/吨</span></header><div class="line-chart" id="yearTrendChart"></div></section>
           </div>
 
           <div class="result-notes">
-            <button class="calculator-contact" id="contactAdvisor" type="button">需要人工复核？留下咨询信息 →</button>
+            <button class="calculator-contact" id="contactAdvisor" type="button" data-i18n-zh="需要人工复核？留下咨询信息 →" data-i18n-en="Need a human review? Leave your details →">需要人工复核？留下咨询信息 →</button>
             <p class="form-status" id="consultationStatus" role="status"></p>
             <p class="scope-notice" id="dataCite">默认值数据包 v2 · 欧委会实施条例（EU）2025/2621，经（EU）2026/1740 校正；信息用 Excel 发布日 2026-08-10。具有法律约束力的数值以实施条例为准。</p>
             <p class="scope-notice" id="scopeNotice" hidden></p>
-            <p class="scope-notice warning" id="exemptNotice" hidden>当前数量低于模型的最小起征参考阈值；实际豁免资格需按进口方全年累计情况判定。</p>
+            <p class="scope-notice warning" id="exemptNotice" hidden data-i18n-zh="当前数量低于模型的最小起征参考阈值；实际豁免资格需按进口方全年累计情况判定。" data-i18n-en="The current volume is below the model’s minimum de minimis reference threshold; actual exemption eligibility depends on the importer’s cumulative annual imports.">当前数量低于模型的最小起征参考阈值；实际豁免资格需按进口方全年累计情况判定。</p>
           </div>
           <a class="project-cta" id="projectCta" href="/apps/portal?source=calculator">
-            <span><small>需要形成正式申报材料？</small><strong>进入客户门户建立年度 CBAM 项目</strong></span><b aria-hidden="true">→</b>
+            <span><small data-i18n-zh="需要形成正式申报材料？" data-i18n-en="Need formal declaration materials?">需要形成正式申报材料？</small><strong data-i18n-zh="进入客户门户建立年度 CBAM 项目" data-i18n-en="Open the customer portal and create an annual CBAM project">进入客户门户建立年度 CBAM 项目</strong></span><b aria-hidden="true">→</b>
           </a>
         </div>
       </section>
@@ -137,33 +137,33 @@
         <i></i><i></i><i></i>
         <span class="ai-core"></span>
       </div>
-      <strong>AI 正在推算前体排放</strong>
-      <p>分析上游工艺路线与消耗量，请稍候…</p>
+      <strong data-i18n-zh="AI 正在推算前体排放" data-i18n-en="AI is estimating precursor emissions">AI 正在推算前体排放</strong>
+      <p data-i18n-zh="分析上游工艺路线与消耗量，请稍候…" data-i18n-en="Analysing upstream process routes and consumption — please wait…">分析上游工艺路线与消耗量，请稍候…</p>
       <p class="ai-loading-note" id="aiLoadingNote" hidden></p>
     </div>
   </div>
 
   <div class="dialog-backdrop" id="leadDialog" hidden>
     <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="leadTitle">
-      <button class="dialog-close" id="closeLead" type="button" aria-label="关闭">×</button>
+      <button class="dialog-close" id="closeLead" type="button" aria-label="关闭" data-i18n-aria-zh="关闭" data-i18n-aria-en="Close">×</button>
       <p class="mono" id="leadEyebrow">REQUEST HUMAN REVIEW</p>
-      <h2 id="leadTitle">申请人工复核</h2>
-      <p class="dialog-intro" id="leadIntro">留下联系方式，供我们就当前 CBAM 试算与前体假设联系您。</p>
+      <h2 id="leadTitle" data-i18n-zh="申请人工复核" data-i18n-en="Request a human review">申请人工复核</h2>
+      <p class="dialog-intro" id="leadIntro" data-i18n-zh="留下联系方式，供我们就当前 CBAM 试算与前体假设联系您。" data-i18n-en="Leave your contact details so we can follow up on the current CBAM estimate and precursor assumptions.">留下联系方式，供我们就当前 CBAM 试算与前体假设联系您。</p>
       <form id="leadForm">
-        <label><span>公司名称 *</span><input id="leadCompany" name="company" required maxlength="80" placeholder="公司全称"></label>
+        <label><span data-i18n-zh="公司名称 *" data-i18n-en="Company name *">公司名称 *</span><input id="leadCompany" name="company" required maxlength="80" placeholder="公司全称" data-i18n-placeholder-zh="公司全称" data-i18n-placeholder-en="Full company name"></label>
         <div class="field-row">
-          <label><span>姓名 *</span><input name="name" required maxlength="30" placeholder="您的姓名"></label>
-          <label><span>手机号 *</span><input name="phone" required pattern="1[3-9][0-9]{9}" maxlength="11" inputmode="numeric" placeholder="11 位手机号"></label>
+          <label><span data-i18n-zh="姓名 *" data-i18n-en="Name *">姓名 *</span><input name="name" required maxlength="30" placeholder="您的姓名" data-i18n-placeholder-zh="您的姓名" data-i18n-placeholder-en="Your name"></label>
+          <label><span data-i18n-zh="手机号 *" data-i18n-en="Mobile number *">手机号 *</span><input name="phone" required pattern="1[3-9][0-9]{9}" maxlength="11" inputmode="numeric" placeholder="11 位手机号" data-i18n-placeholder-zh="11 位手机号" data-i18n-placeholder-en="11-digit mainland China mobile"></label>
         </div>
-        <label><span>企业邮箱 <small>选填</small></span><input name="email" type="email" maxlength="100" placeholder="name@company.com"></label>
-        <label class="consent"><input name="consent" type="checkbox" required><span>我同意 Lumino 为本次试算或人工复核联系我并保存上述信息。</span></label>
+        <label><span data-i18n-html-zh="企业邮箱 <small>选填</small>" data-i18n-html-en="Business email <small>optional</small>">企业邮箱 <small>选填</small></span><input name="email" type="email" maxlength="100" placeholder="name@company.com"></label>
+        <label class="consent"><input name="consent" type="checkbox" required><span data-i18n-zh="我同意 Lumino 为本次试算或人工复核联系我并保存上述信息。" data-i18n-en="I agree that Lumino may contact me and store the above information for this estimate or review.">我同意 Lumino 为本次试算或人工复核联系我并保存上述信息。</span></label>
         <button class="primary-button" id="leadSubmit" type="submit">提交咨询</button>
         <p class="form-status" id="leadStatus" role="status"></p>
       </form>
     </section>
   </div>
 
-  <button id="retry" type="button" hidden>重试</button>
+  <button id="retry" type="button" hidden data-i18n-zh="重试" data-i18n-en="Retry">重试</button>
   <lumino-footer></lumino-footer>
   <script type="module" src="/calculator/app.js"></script>
 </body>

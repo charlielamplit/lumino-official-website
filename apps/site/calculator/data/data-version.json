@@ -4,5 +4,11 @@
   "excelPublished": "2026-08-10",
   "excelVersion": "2026-08-06",
   "scope": "正式期默认值（含加价）",
-  "note": "信息用 Excel；具有法律约束力的数值以实施条例为准。"
+  "note": "信息用 Excel；具有法律约束力的数值以实施条例为准。",
+  "en": {
+    "label": "Default values pack v2",
+    "regulation": "Regulation (EU) 2025/2621, as corrected by (EU) 2026/1740",
+    "scope": "Definitive-period default values (incl. mark-up)",
+    "note": "Legally binding values are those in the implementing regulation."
+  }
 }

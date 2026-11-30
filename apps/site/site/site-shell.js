@@ -1,12 +1,5 @@
 (function () {
   "use strict";
-  if (!document.getElementById("lumino-brand-fonts")) {
-    const link = document.createElement("link");
-    link.id = "lumino-brand-fonts";
-    link.rel = "stylesheet";
-    link.href = "https://fonts.googleapis.com/css2?family=Poppins:wght@700;800&display=swap";
-    document.head.appendChild(link);
-  }
   const i18n = window.LuminoI18n || {
     detectLang: () => "zh",
     setLang: () => {},
@@ -131,7 +124,7 @@
           <a class="footer-brand__link" href="${withLang("/apps/site/home.html")}" aria-label="Lumino">
             <picture>
               <source type="image/webp" srcset="/apps/site/site/assets/brand/lockup-1200.webp">
-              <img class="brand-lockup-img" src="/apps/site/site/assets/brand/lockup-1200.png" width="280" height="70" alt="上海铄垣环保科技 · Lumino Environmental Technology" loading="lazy" decoding="async">
+              <img class="brand-lockup-img" src="/apps/site/site/assets/brand/lockup-1200.png" width="360" height="90" alt="上海铄垣环保科技有限公司 · LUMINO Environmental Technology" decoding="async">
             </picture>
           </a>
           <p data-i18n-zh="出口与制造企业的碳与 ESG 合规服务" data-i18n-en="Carbon and ESG compliance for exporters and manufacturers"></p>

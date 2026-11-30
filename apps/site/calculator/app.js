@@ -9,35 +9,66 @@ import {
 } from "./realtime-cost.mjs";
 
 const DATA_ROOT = "/calculator/data";
+
+// UI language comes from the shared site i18n (?lang= / localStorage / <html lang>).
+// Switching language reloads the page, so a module-level constant is enough.
+const LANG = window.LuminoI18n?.detectLang?.() === "en" ? "en" : "zh";
+const EN = LANG === "en";
+const LOCALE = EN ? "en-US" : "zh-CN";
+const tr = (zh, en) => (EN ? en : zh);
+const CJK = /[\u3400-\u9fff\uff00-\uffef]/;
+// Error whose message is already in the active UI language.
+const localError = (zh, en) => new Error(tr(zh, en));
+// Text for an error: honour `.en` (engine errors), and never leak Chinese into the English UI.
+function errText(error, fallbackZh, fallbackEn) {
+  const message = typeof error === "string" ? error : error?.message;
+  if (!EN) return message || fallbackZh;
+  if (error?.en) return error.en;
+  return message && !CJK.test(message) ? message : fallbackEn;
+}
+// API failure text: v1 contract errors carry a code; legacy endpoints return a string.
+function apiErrorText(payload, fallbackZh, fallbackEn) {
+  const code = payload?.error?.code;
+  const byCode = {
+    VALIDATION_FAILED: tr("提交信息有误，请检查姓名、手机号与邮箱后重试。", "Some details are invalid. Please check your name, phone and email and try again."),
+    RATE_LIMITED: tr("提交过于频繁，请稍后再试。", "Too many requests. Please try again later."),
+    DEPENDENCY_UNAVAILABLE: tr("服务暂不可用，本次咨询尚未保存，请稍后重试。", "The service is temporarily unavailable. Your enquiry has not been saved; please try again later."),
+    INTERNAL_ERROR: tr("请求未能完成，请稍后重试。", "The request could not be completed. Please try again later."),
+  };
+  if (code && byCode[code]) return byCode[code];
+  const raw = typeof payload?.error === "string" ? payload.error : payload?.error?.message || payload?.message;
+  return errText(raw, fallbackZh, fallbackEn);
+}
+
 const sectorLabels = {
-  "Iron and Steel": "钢铁",
-  Aluminium: "铝",
-  Cement: "水泥",
-  Fertiliser: "化肥",
-  Hydrogen: "氢",
+  "Iron and Steel": tr("钢铁", "Iron and steel"),
+  Aluminium: tr("铝", "Aluminium"),
+  Cement: tr("水泥", "Cement"),
+  Fertiliser: tr("化肥", "Fertilisers"),
+  Hydrogen: tr("氢", "Hydrogen"),
 };
 
 const SCENARIOS = [
   {
     id: "pure_actual",
-    label: "行业参考",
-    desc: "成品工序与前体均为行业参考估算",
+    label: tr("行业参考", "Industry reference"),
+    desc: tr("成品工序与前体均为行业参考估算", "Final-product process and precursors both use industry-reference estimates"),
   },
   {
     id: "mixed",
-    label: "混合",
-    desc: "成品工序行业估算 + 前体官方默认",
+    label: tr("混合", "Hybrid"),
+    desc: tr("成品工序行业估算 + 前体官方默认", "Product process: industry estimate; precursors: official defaults"),
   },
   {
     id: "pure_default",
-    label: "纯默认",
-    desc: "成品官方默认（不含前体附加）",
+    label: tr("纯默认", "Pure default"),
+    desc: tr("成品官方默认（不含前体附加）", "Final product at official default (no precursor add-on)"),
   },
 ];
 
 const $ = (selector, root = document) => root.querySelector(selector);
-const money = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
-const decimal = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+const money = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+const decimal = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2 });
 
 let calculator;
 let data;
@@ -62,7 +93,7 @@ async function loadData() {
   const values = await Promise.all(
     names.map(async (name) => {
       const response = await fetch(`${DATA_ROOT}/${name}.json`);
-      if (!response.ok) throw new Error(`无法加载 ${name}`);
+      if (!response.ok) throw localError(`无法加载 ${name}`, `Unable to load ${name}`);
       return response.json();
     })
   );
@@ -84,14 +115,16 @@ async function loadData() {
   const zhByEnglish = new Map(
     data.cndescriptionzh.map((item) => [item.en.replace(/\s+/g, " ").trim(), item.zh])
   );
-  data.cnCodesLocalized = data.cncodes.map((item) => ({
-    ...item,
-    zh:
+  data.cnCodesLocalized = data.cncodes.map((item) => {
+    const english = item.description.replace(/\s+/g, " ");
+    const zh =
       item.zh ||
       zhByCode.get(item.cnCode) ||
-      zhByEnglish.get(item.description.replace(/\s+/g, " ").trim()) ||
-      item.description.replace(/\s+/g, " "),
-  }));
+      zhByEnglish.get(english.trim()) ||
+      english;
+    // English UI shows the official English goods description.
+    return { ...item, zh, label: EN ? english : zh };
+  });
   renderDataVersion();
   renderCertificatePrices();
   initializeForm();
@@ -101,25 +134,50 @@ function renderCertificatePrices() {
   const prices = data.parameters.certificatePrices2026;
   const mean = publishedQuarterMean(data.parameters);
   const select = $("#priceQuarter");
-  select.replaceChildren(new Option(`已公布季度算术均价 €${mean.toFixed(2)}`, "average"));
+  const priceOption = (text, value, price) => {
+    const option = new Option(text, value);
+    option.dataset.price = price.toFixed(2);
+    return option;
+  };
+  select.replaceChildren(priceOption(
+    tr(`已公布季度算术均价 €${mean.toFixed(2)}`, `Mean of published quarters €${mean.toFixed(2)}`),
+    "average",
+    mean,
+  ));
   for (const entry of prices) {
-    if (entry.price != null) select.add(new Option(`2026 ${entry.quarter} €${entry.price.toFixed(2)}`, entry.quarter));
+    if (entry.price != null) select.add(priceOption(`2026 ${entry.quarter} €${entry.price.toFixed(2)}`, entry.quarter, entry.price));
   }
-  $("#certificatePrices").innerHTML = `<strong>2026 欧盟证书价格</strong><div>${prices.map((entry) =>
-    `<span>${entry.quarter} <b>${entry.price == null ? "待公布" : `€${entry.price.toFixed(2)}`}</b></span>`
-  ).join("")}</div><small>已公布季度算术均价 €${mean.toFixed(2)}；仅为本站年度估算口径，不是欧盟公布的独立价格。<a href="${CERTIFICATE_PRICE_SOURCE}" target="_blank" rel="noopener noreferrer">欧委会来源 ↗</a></small>`;
+  const tba = tr("待公布", "TBA");
+  $("#certificatePrices").innerHTML = `<strong>${tr("2026 欧盟证书价格", "2026 EU certificate prices")}</strong><div>${prices.map((entry) =>
+    `<span>${entry.quarter} <b>${entry.price == null ? tba : `€${entry.price.toFixed(2)}`}</b></span>`
+  ).join("")}</div><small>${tr(
+    `已公布季度算术均价 €${mean.toFixed(2)}；仅为本站年度估算口径，不是欧盟公布的独立价格。`,
+    `Mean of published quarters €${mean.toFixed(2)} — our own annual estimate basis, not a separate price published by the EU. `,
+  )}<a href="${CERTIFICATE_PRICE_SOURCE}" target="_blank" rel="noopener noreferrer">${tr("欧委会来源 ↗", "European Commission source ↗")}</a></small>`;
+}
+
+// Data-version metadata in the active language (English overrides live under `en`).
+function versionMeta() {
+  const meta = data.dataversion;
+  return meta && EN ? { ...meta, ...meta.en } : meta;
 }
 
 function renderDataVersion() {
-  const meta = data.dataversion;
+  const meta = versionMeta();
   if (!meta) return;
   const sidebar = $("#dataVersion");
   if (sidebar) {
-    sidebar.textContent = `${meta.label} · ${meta.regulation} · Excel ${meta.excelPublished}`;
+    sidebar.textContent = tr(
+      `${meta.label} · ${meta.regulation} · Excel ${meta.excelPublished}`,
+      `Defaults basis: ${meta.regulation} · Excel ${meta.excelPublished}`,
+    );
   }
   const cite = $("#dataCite");
   if (cite) {
-    cite.textContent = `${meta.label} · 欧委会实施条例${meta.regulation}；信息用 Excel 发布日 ${meta.excelPublished}（文件版本 ${meta.excelVersion}）。${meta.note}`;
+    cite.textContent = tr(
+      `${meta.label} · 欧委会实施条例${meta.regulation}；信息用 Excel 发布日 ${meta.excelPublished}（文件版本 ${meta.excelVersion}）。${meta.note}`,
+      `${meta.label} · ${meta.regulation}; information-only Excel published ${meta.excelPublished} (file version ${meta.excelVersion}). ${meta.note}`,
+    );
   }
 }
 
@@ -127,7 +185,7 @@ function initializeForm() {
   const sector = $("#sector");
   [...new Set(data.cnCodesLocalized.map((item) => item.sector))]
     .filter(Boolean)
-    .sort((a, b) => sectorLabels[a].localeCompare(sectorLabels[b], "zh-CN"))
+    .sort((a, b) => sectorLabels[a].localeCompare(sectorLabels[b], LOCALE))
     .forEach((value) => sector.add(new Option(sectorLabels[value], value)));
 
   sector.value = "Iron and Steel";
@@ -178,7 +236,7 @@ function initializeForm() {
     const consumption = Number(event.target.value);
     if (!(consumption > 0 && consumption <= 10)) {
       event.target.value = String(precursors[index].consumption);
-      showError("前体消耗量须大于 0 且不超过 10 吨/吨。");
+      showError(tr("前体消耗量须大于 0 且不超过 10 吨/吨。", "Precursor consumption must be greater than 0 and not more than 10 t/t."));
       return;
     }
     clearError();
@@ -199,11 +257,11 @@ function initializeForm() {
 function populateProducts() {
   const select = $("#cnCode");
   const sector = $("#sector").value;
-  select.replaceChildren(new Option("请选择或输入 CN Code", ""));
+  select.replaceChildren(new Option(tr("请选择或输入 CN Code", "Select a CN code"), ""));
   data.cnCodesLocalized
     .filter((item) => item.sector === sector)
     .sort((a, b) => a.cnCode.localeCompare(b.cnCode))
-    .forEach((item) => select.add(new Option(`${item.cnCode}  ${item.zh}`, item.cnCode)));
+    .forEach((item) => select.add(new Option(`${item.cnCode}  ${item.label}`, item.cnCode)));
 }
 
 function readInput() {
@@ -233,12 +291,12 @@ function readControls() {
 
 function updateParameterSummary() {
   const qty = $("#quantity").value || "1";
-  const priceText = $("#priceQuarter").selectedOptions[0]?.textContent || "已公布季度均价";
-  const euro = priceText.match(/€[\d.]+/)?.[0];
-  const priceLabel = euro
-    ? (priceText.includes("均价") ? `${euro} 均价` : euro)
-    : priceText.replace(/^已公布季度算术?均价\s*/, "均价 ");
-  $("#summaryQty").textContent = `${qty} 吨`;
+  const option = $("#priceQuarter").selectedOptions[0];
+  const euro = option?.dataset.price ? `€${option.dataset.price}` : "";
+  const priceLabel = !euro
+    ? tr("已公布季度均价", "Published quarterly mean")
+    : option.value === "average" ? tr(`${euro} 均价`, `${euro} mean`) : euro;
+  $("#summaryQty").textContent = tr(`${qty} 吨`, `${qty} t`);
   $("#summaryPrice").textContent = priceLabel;
   $("#summaryCarbon").textContent = `¥${$("#carbonPrice").value || "0"}`;
 }
@@ -290,8 +348,8 @@ function calculateAndRender() {
   clearError();
   try {
     const input = readInput();
-    if (!input.cnCode) throw new Error("请先选择 CN Code。");
-    if (!(input.quantity > 0)) throw new Error("请输入大于 0 的年出口量。");
+    if (!input.cnCode) throw localError("请先选择 CN Code。", "Please select a CN code.");
+    if (!(input.quantity > 0)) throw localError("请输入大于 0 的年出口量。", "Please enter an annual export volume greater than 0.");
     latest = calculator.compare(input);
     defaultBasis = calculator.buildCostBasis({ ...input, source: "default" });
     resetAiState();
@@ -306,7 +364,7 @@ function calculateAndRender() {
     }
     refreshDisplay();
   } catch (error) {
-    showError(error.message || "计算失败，请检查输入。");
+    showError(errText(error, "计算失败，请检查输入。", "Calculation failed. Please check your inputs."));
   }
 }
 
@@ -405,9 +463,9 @@ function refreshDisplay() {
   summary.classList.toggle("is-actual", isScenario && scenarioId !== "pure_default");
   const label = summary.querySelector("p");
   if (isScenario) {
-    label.innerHTML = `预计 CBAM 成本 <span>· ${scenarioLabel(scenarioId)}</span>`;
+    label.innerHTML = `${tr("预计 CBAM 成本", "Estimated CBAM cost")} <span>· ${scenarioLabel(scenarioId)}</span>`;
   } else {
-    label.innerHTML = `预计 CBAM 成本 <span>· 默认值（含加价）</span>`;
+    label.innerHTML = `${tr("预计 CBAM 成本", "Estimated CBAM cost")} <span>· ${tr("默认值（含加价）", "Default values (incl. mark-up)")}</span>`;
   }
 
   $("#totalCost").textContent = `¥${money.format(cost.totalCostLocal)}`;
@@ -417,7 +475,7 @@ function refreshDisplay() {
     const rate = compare.totalCostLocal > 0
       ? Math.round(Math.max(0, 1 - cost.totalCostLocal / compare.totalCostLocal) * 100)
       : 0;
-    compareHtml = `<span class="compare-note">相对纯默认 ¥${money.format(compare.totalCostLocal)}${saving > 0 ? ` · 约低 ${rate}%` : ""}</span>`;
+    compareHtml = `<span class="compare-note">${tr("相对纯默认", "vs. pure default")} ¥${money.format(compare.totalCostLocal)}${saving > 0 ? tr(` · 约低 ${rate}%`, ` · about ${rate}% lower`) : ""}</span>`;
   }
   let assumption = $("#assumption");
   if (!assumption) {
@@ -425,26 +483,36 @@ function refreshDisplay() {
     assumption.id = "assumption";
     summary.appendChild(assumption);
   }
-  const ver = data.dataversion;
-  const cite = ver ? `默认值依据 ${ver.regulation}。` : "";
+  const ver = versionMeta();
+  const cite = ver ? tr(`默认值依据 ${ver.regulation}。`, `Default values per ${ver.regulation}.`) : "";
   const resultMeta = isScenario && scenarioId !== "pure_default" && actualBasis
     ? actualBasis
     : latest.defaultResult;
   const price = resolveCertificatePrice(data.parameters, readInput().year, readInput().priceQuarter);
-  assumption.innerHTML = `按 €${price.toFixed(2)}/张（${readInput().year === 2026 && readInput().priceQuarter !== "average" ? `2026 ${readInput().priceQuarter}` : "2026 已公布季度均价参考"}）、汇率 ${data.parameters.exchangeRate}、${readInput().year} 年免费配额退坡因子试算。${cite}${compareHtml}`;
+  const quarterly = readInput().year === 2026 && readInput().priceQuarter !== "average";
+  const priceBasis = quarterly
+    ? `2026 ${readInput().priceQuarter}`
+    : tr("2026 已公布季度均价参考", "mean of published 2026 quarters");
+  assumption.innerHTML = tr(
+    `按 €${price.toFixed(2)}/张（${priceBasis}）、汇率 ${data.parameters.exchangeRate}、${readInput().year} 年免费配额退坡因子试算。${cite}${compareHtml}`,
+    `Based on €${price.toFixed(2)} per certificate (${priceBasis}), an exchange rate of ${data.parameters.exchangeRate} and the ${readInput().year} free-allocation phase-out factor. ${cite}${compareHtml}`,
+  );
 
-  $("#unitCost").textContent = `¥${decimal.format(cost.unitCostLocal)} / 吨`;
+  $("#unitCost").textContent = `¥${decimal.format(cost.unitCostLocal)} / ${tr("吨", "t")}`;
   $("#certificates").textContent = decimal.format(cost.payableCertificates);
   $("#freeQuota").textContent = decimal.format(cost.sefaApplied * readControls().quantity);
   $("#see").textContent = decimal.format(cost.effectiveSee);
   $("#netEmission").textContent = decimal.format(cost.netEmissionPerTon);
 
-  $("#savingPreview").textContent = "查看三种行业参考情景";
+  $("#savingPreview").textContent = tr("查看三种行业参考情景", "View the three industry-reference scenarios");
 
   const indirect = resultMeta.indirectForReport || 0;
   $("#scopeNotice").hidden = !indirect;
   if (indirect) {
-    $("#scopeNotice").textContent = `该品类约 ${decimal.format(indirect)} tCO₂e/t 间接排放未计入本次成本，但申报口径仍需关注。`;
+    $("#scopeNotice").textContent = tr(
+      `该品类约 ${decimal.format(indirect)} tCO₂e/t 间接排放未计入本次成本，但申报口径仍需关注。`,
+      `About ${decimal.format(indirect)} tCO₂e/t of indirect emissions for this category are not included in this cost, but still matter for the declaration basis.`,
+    );
   }
 
   const input = readInput();
@@ -462,6 +530,19 @@ function refreshDisplay() {
   $("#exemptNotice").hidden = !(input.quantity <= data.parameters.deMinimisThreshold);
 }
 
+// Display name of a precursor: the model's Chinese name, or the official English goods description.
+function precursorName(item) {
+  if (!EN) return item.name || item.cnCode;
+  const info = calculator.getCnCodeInfo(item.cnCode);
+  if (!info?.description) return item.cnCode;
+  // Full CN descriptions run to several clauses; keep the heading plus the CBAM category.
+  const head = info.description.split(" — ")[0].replace(/\s+/g, " ").trim();
+  const category = info.aggregatedCategory;
+  const generic = ["Iron or steel products", "Aluminium products", "Mixed Fertilisers", "Fertiliser"];
+  return category && !generic.includes(category) && !head.toLowerCase().includes(category.toLowerCase())
+    ? `${head} (${category})` : head;
+}
+
 function renderScenarioBoard() {
   const grid = $("#scenarioGrid");
   const note = $("#scenarioNote");
@@ -475,9 +556,11 @@ function renderScenarioBoard() {
     const on = scenarioId === item.id;
     return `<button type="button" class="scenario-card ${on ? "is-on" : ""}" data-scenario="${item.id}" role="option" aria-selected="${on}" ${unavailable ? "disabled" : ""}>
       <span class="sc-label">${item.label}</span>
-      <span class="sc-desc">${unavailable ? (noPrecursorReason === "upstream" ? "已是当前 CBAM 链的最上游产品，无法使用混合方式测算" : "未识别到可用的 CBAM 前体，无法使用混合方式测算") : item.desc}</span>
+      <span class="sc-desc">${unavailable ? (noPrecursorReason === "upstream"
+        ? tr("已是当前 CBAM 链的最上游产品，无法使用混合方式测算", "Already the most upstream product in the CBAM chain; the hybrid method is unavailable")
+        : tr("未识别到可用的 CBAM 前体，无法使用混合方式测算", "No usable CBAM precursor identified; the hybrid method is unavailable")) : item.desc}</span>
       <span class="sc-cost">${cost ? `¥${money.format(cost.totalCostLocal)}` : "—"}</span>
-      <span class="sc-see">${cost ? `净排放 ${decimal.format(cost.netEmissionPerTon)} tCO₂e/t · SEE ${decimal.format(cost.effectiveSee)}` : ""}</span>
+      <span class="sc-see">${cost ? tr(`净排放 ${decimal.format(cost.netEmissionPerTon)} tCO₂e/t · SEE ${decimal.format(cost.effectiveSee)}`, `Net emissions ${decimal.format(cost.netEmissionPerTon)} tCO₂e/t · SEE ${decimal.format(cost.effectiveSee)}`) : ""}</span>
     </button>`;
   }).join("");
 
@@ -486,21 +569,27 @@ function renderScenarioBoard() {
       note.textContent = precursorError;
     } else if (precursors.length) {
       const names = precursors
-        .map((item) => `${item.name || item.cnCode}（${item.cnCode}，${decimal.format(item.consumption)} 吨/吨；默认 ${decimal.format(item.defaultValue)}、行业估算 ${decimal.format(item.estimateValue)} tCO₂e/吨）`)
-        .join("、");
+        .map((item) => tr(
+          `${precursorName(item)}（${item.cnCode}，${decimal.format(item.consumption)} 吨/吨；默认 ${decimal.format(item.defaultValue)}、行业估算 ${decimal.format(item.estimateValue)} tCO₂e/吨）`,
+          `${precursorName(item)} (${item.cnCode}; ${decimal.format(item.consumption)} t/t; default ${decimal.format(item.defaultValue)}, industry estimate ${decimal.format(item.estimateValue)} tCO₂e/t)`,
+        ))
+        .join(tr("、", "; "));
       const mappings = precursors.filter((item) => item.mappedFrom)
-        .map((item) => `${item.mappedFrom} → ${item.cnCode}`).join("、");
-      note.textContent = `已自动计入前体：${names}。${mappings ? `模型细码未收录，使用同类等值参数映射：${mappings}；具体商品归类仍需核实。` : ""}行业参考估算，非企业法定实测值。`;
+        .map((item) => `${item.mappedFrom} → ${item.cnCode}`).join(tr("、", ", "));
+      note.textContent = tr(
+        `已自动计入前体：${names}。${mappings ? `模型细码未收录，使用同类等值参数映射：${mappings}；具体商品归类仍需核实。` : ""}行业参考估算，非企业法定实测值。`,
+        `Precursors included automatically: ${names}. ${mappings ? `The model’s detailed code is not in the table; an equivalent-parameter mapping within the same category was used: ${mappings}. The exact goods classification still needs to be verified. ` : ""}Industry-reference estimate, not a legally verified company measurement.`,
+      );
     } else {
       note.textContent = noPrecursorReason === "upstream"
-        ? "欧委会钢铁行业指南将烧结矿列为无相关 CBAM 前体；行业参考仅估算本品生产排放。"
-        : "模型未识别到受 CBAM 管控的直接前体；请核实实际生产路线。";
+        ? tr("欧委会钢铁行业指南将烧结矿列为无相关 CBAM 前体；行业参考仅估算本品生产排放。", "The Commission’s steel guidance lists sintered ore as having no relevant CBAM precursor; the industry reference only estimates this product’s own production emissions.")
+        : tr("模型未识别到受 CBAM 管控的直接前体；请核实实际生产路线。", "The model identified no directly CBAM-regulated precursor; please verify the actual production route.");
     }
   }
   const review = $("#precursorReview");
   if (review) review.innerHTML = precursors.length
-    ? `<strong>前体消耗量假设（吨前体 / 吨成品，可按实际工艺调整）</strong>${precursors.map((item, index) =>
-      `<label><span>${escapeHtml(item.name || item.cnCode)} · ${item.cnCode}</span><input type="number" min="0.001" max="10" step="0.001" value="${item.consumption}" data-precursor-index="${index}" aria-label="${escapeHtml(item.name || item.cnCode)}的前体消耗量"></label>`
+    ? `<strong>${tr("前体消耗量假设（吨前体 / 吨成品，可按实际工艺调整）", "Precursor consumption assumption (t precursor / t product — adjust to your actual process)")}</strong>${precursors.map((item, index) =>
+      `<label><span>${escapeHtml(precursorName(item))} · ${item.cnCode}</span><input type="number" min="0.001" max="10" step="0.001" value="${item.consumption}" data-precursor-index="${index}" aria-label="${escapeHtml(tr(`${precursorName(item)}的前体消耗量`, `Precursor consumption of ${precursorName(item)}`))}"></label>`
     ).join("")}` : "";
 }
 
@@ -613,16 +702,42 @@ function openLeadModal(purpose = "review") {
   if (!latest) return;
   leadPurpose = purpose;
   $("#leadEyebrow").textContent = purpose === "ai" ? "AI PRECURSOR ESTIMATE" : "REQUEST HUMAN REVIEW";
-  $("#leadTitle").textContent = purpose === "ai" ? "留下线索，获取 AI 推算" : "申请人工复核";
+  $("#leadTitle").textContent = purpose === "ai"
+    ? tr("留下线索，获取 AI 推算", "Leave your details to get the AI estimate")
+    : tr("申请人工复核", "Request a human review");
   $("#leadIntro").textContent = purpose === "ai"
-    ? "提交并确认保存联系方式后，将为当前 CN Code 推算前体和行业参考情景。"
-    : "留下联系方式，供我们就当前 CBAM 试算与前体假设联系您。";
-  $("#leadSubmit").textContent = purpose === "ai" ? "提交并开始推算" : "提交咨询";
+    ? tr("提交并确认保存联系方式后，将为当前 CN Code 推算前体和行业参考情景。", "Once your details are submitted and confirmed saved, we will estimate the precursors and industry-reference scenarios for the current CN code.")
+    : tr("留下联系方式，供我们就当前 CBAM 试算与前体假设联系您。", "Leave your contact details so we can follow up on the current CBAM estimate and precursor assumptions.");
+  $("#leadSubmit").textContent = submitLabel(purpose);
+  setPhoneField(purpose);
   $("#leadStatus").textContent = "";
   $("#leadStatus").className = "form-status";
   $("#leadDialog").hidden = false;
   document.body.classList.add("modal-open");
   $("#leadCompany").focus();
+}
+
+const submitLabel = (purpose, retry = false) => (purpose === "ai"
+  ? (retry ? tr("重新提交并推算", "Resubmit and estimate") : tr("提交并开始推算", "Submit and start estimate"))
+  : (retry ? tr("重新提交咨询", "Resubmit enquiry") : tr("提交咨询", "Submit enquiry")));
+
+// The AI estimate gate accepts mainland China mobiles only (server rule). A plain
+// consultation accepts any number, so English visitors may enter an international one.
+function setPhoneField(purpose) {
+  const phone = $("#leadForm [name=phone]");
+  if (!phone) return;
+  const international = EN && purpose !== "ai";
+  if (international) {
+    phone.removeAttribute("pattern");
+    phone.maxLength = 24;
+    phone.inputMode = "tel";
+    phone.placeholder = "Phone, incl. country code";
+  } else {
+    phone.setAttribute("pattern", "1[3-9][0-9]{9}");
+    phone.maxLength = 11;
+    phone.inputMode = "numeric";
+    phone.placeholder = tr("11 位手机号", "11-digit mainland China mobile");
+  }
 }
 
 function closeLeadModal() {
@@ -643,7 +758,7 @@ async function submitLead(event) {
   const submittedCn = readInput().cnCode;
   const submittedKey = productKey();
   button.disabled = true;
-  button.textContent = "正在提交…";
+  button.textContent = tr("正在提交…", "Submitting…");
   status.textContent = "";
   status.className = "form-status";
   const cost = activeBundle()?.cost;
@@ -654,22 +769,23 @@ async function submitLead(event) {
     cnCode: input.cnCode,
     sector: latest.defaultResult.info.sector,
     quantity: input.quantity,
+    uiLang: LANG,
     estimatedCostCny: defaultCost?.totalCostLocal,
     estimatedUnitCostCny: defaultCost?.unitCostLocal,
     actualEstimateCny: cost?.totalCostLocal,
   } : null;
   const noteText = context
-    ? `CBAM 试算${purpose === "ai" ? "AI 推算申请" : "人工复核咨询"}：${context.sector || ""} CN ${context.cnCode || ""} · ${context.quantity || ""} t · 估算 ¥${context.estimatedCostCny ?? "—"}`
-    : `CBAM 试算人工复核咨询 · CN ${input.cnCode || "—"}`;
+    ? `CBAM 试算${purpose === "ai" ? "AI 推算申请" : "人工复核咨询"}${EN ? "（英文界面）" : ""}：${context.sector || ""} CN ${context.cnCode || ""} · ${context.quantity || ""} t · 估算 ¥${context.estimatedCostCny ?? "—"}`
+    : `CBAM 试算人工复核咨询${EN ? "（英文界面）" : ""} · CN ${input.cnCode || "—"}`;
 
   const finishLead = async ({ detail = "" } = {}) => {
     button.disabled = false;
-    button.textContent = purpose === "ai" ? "提交并开始推算" : "提交咨询";
+    button.textContent = submitLabel(purpose);
     try {
       formEl?.reset?.();
     } catch { /* ignore */ }
     closeLeadModal();
-    $("#consultationStatus").textContent = detail || "咨询已记录。";
+    $("#consultationStatus").textContent = detail || tr("咨询已记录。", "Enquiry recorded.");
   };
 
   try {
@@ -690,26 +806,26 @@ async function submitLead(event) {
     });
     const payload = await response.json().catch(() => ({}));
     if (response.ok && payload.data?.persisted === true && payload.data?.leadId) {
-      if (purpose === "ai" && !payload.data.aiAccessToken) throw new Error("线索已保存，但 AI 授权未返回，请联系人工处理。");
+      if (purpose === "ai" && !payload.data.aiAccessToken) throw localError("线索已保存，但 AI 授权未返回，请联系人工处理。", "Your details were saved, but the AI authorisation was not returned. Please contact us.");
       if (payload.data.aiAccessToken) aiAccessByCn.set(submittedCn, payload.data.aiAccessToken);
       const leadHint = payload.data?.leadId
-        ? `编号 ${payload.data.leadId}。`
+        ? tr(`编号 ${payload.data.leadId}。`, `Reference ${payload.data.leadId}.`)
         : "";
-      const notifyHint = payload.data?.notified ? "已通知对接人。" : "";
+      const notifyHint = payload.data?.notified ? tr("已通知对接人。", "Our contact has been notified.") : "";
       await finishLead({
-        detail: `咨询已记录。${leadHint}${notifyHint}`.trim(),
+        detail: [tr("咨询已记录。", "Enquiry recorded."), leadHint, notifyHint].filter(Boolean).join(EN ? " " : ""),
       });
       if (purpose === "ai") {
         if (latest && productKey() === submittedKey) await runAiEstimate();
       }
       return;
     }
-    throw new Error(payload.error?.message || payload.error || payload.message || "线索未确认写入，请稍后重试");
+    throw new Error(apiErrorText(payload, "线索未确认写入，请稍后重试", "Your enquiry could not be confirmed as saved. Please try again later."));
   } catch (error) {
-    status.innerHTML = `${escapeHtml(error.message || "提交失败")} <a href="../contact.html">改用预约诊断 →</a>`;
+    status.innerHTML = `${escapeHtml(errText(error, "提交失败", "Submission failed."))} <a href="../contact.html${EN ? "?lang=en" : ""}">${tr("改用预约诊断 →", "Book a diagnostic instead →")}</a>`;
     status.classList.add("error");
     button.disabled = false;
-    button.textContent = purpose === "ai" ? "重新提交并推算" : "重新提交咨询";
+    button.textContent = submitLabel(purpose, true);
   }
 }
 
@@ -725,7 +841,7 @@ async function runAiEstimate() {
   try {
     actualBasis = calculator.buildCostBasis({ ...input, source: "actualEstimate" });
   } catch (error) {
-    showError(error.message || "无法构建成品工序参考估算");
+    showError(errText(error, "无法构建成品工序参考估算", "Unable to build the product-process reference estimate."));
     hideAiOverlay();
     $("#openLead").disabled = false;
     aiRunning = false;
@@ -774,6 +890,7 @@ async function fetchPrecursors(input) {
         country: input.country,
         year: input.year,
         productionRoute: input.productionRoute,
+        lang: LANG,
         productDesc: latest?.defaultResult?.info?.zh || latest?.defaultResult?.info?.description,
       }),
     });
@@ -782,10 +899,10 @@ async function fetchPrecursors(input) {
     if (!response.ok) {
       precursors = [];
       if (response.status === 403) aiAccessByCn.delete(input.cnCode);
-      precursorError = payload.error || "前体推测失败，请重试。";
+      precursorError = errText(payload.error, "前体推测失败，请重试。", "The precursor estimate failed. Please try again.");
       return false;
     }
-    if (!Array.isArray(payload.precursors)) throw new Error("前体服务返回格式无效");
+    if (!Array.isArray(payload.precursors)) throw localError("前体服务返回格式无效", "The precursor service returned an invalid response.");
     precursors = payload.precursors;
     noPrecursorReason = payload.meta?.noPrecursorReason || "";
     precursorCache.set(key, { precursors, noPrecursorReason });
@@ -796,7 +913,7 @@ async function fetchPrecursors(input) {
   } catch {
     if (reqId !== precursorReqId) return false;
     precursors = [];
-    precursorError = "无法连接前体推测服务，请重试。";
+    precursorError = tr("无法连接前体推测服务，请重试。", "Unable to reach the precursor service. Please try again.");
     return false;
   }
 }
@@ -816,7 +933,19 @@ function escapeHtml(value) {
   return div.innerHTML;
 }
 
+// Static bits that data-i18n attributes cannot express (input values, meta tags, default labels).
+function localizeStatic() {
+  $("#leadSubmit").textContent = submitLabel("review");
+  setPhoneField("review");
+  if (!EN) return;
+  const origin = $("#originCountry");
+  if (origin) origin.defaultValue = "China";
+  const meta = document.querySelector('meta[name="description"]');
+  if (meta) meta.content = "Enter a CN code and your annual EU export volume to estimate CBAM certificates and export cost, free of charge.";
+}
+
+localizeStatic();
 loadData().catch((error) => {
-  $("#loadingState").innerHTML = `<h2>规则数据加载失败</h2><p>${escapeHtml(error.message || "请刷新重试")}</p>`;
+  $("#loadingState").innerHTML = `<h2>${tr("规则数据加载失败", "Failed to load the rules data")}</h2><p>${escapeHtml(errText(error, "请刷新重试", "Please refresh and try again."))}</p>`;
   $("#retry").hidden = false;
 });

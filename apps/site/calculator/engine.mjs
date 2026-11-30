@@ -1,6 +1,9 @@
 import { resolveCertificatePrice } from "./certificate-prices.mjs";
 import { computeRealtimeCost } from "./realtime-cost.mjs";
 
+// Error whose message stays Chinese (stable for callers/tests); `.en` carries the English text.
+const biError = (zh, en) => Object.assign(new Error(zh), { en });
+
 const round = (value, decimals = 2) =>
   Math.round(value * 10 ** decimals) / 10 ** decimals;
 
@@ -119,7 +122,7 @@ export function createCalculator(data) {
 
   const calculateBasis = ({ year, cnCode, country = "China", source = "default" }) => {
     const info = cnByCode.get(cnCode);
-    if (!info) throw new Error("请选择有效的 CN Code");
+    if (!info) throw biError("请选择有效的 CN Code", "Please select a valid CN code.");
     const noIndirectCost = !info.hasIndirectEmissions;
     let see;
     let indirectForReport = 0;
@@ -129,7 +132,7 @@ export function createCalculator(data) {
 
     if (source === "default") {
       const emission = getDefaultEmission(cnCode, country, year);
-      if (!emission) throw new Error("该产品暂无可用缺省值，请联系顾问处理。");
+      if (!emission) throw biError("该产品暂无可用缺省值，请联系顾问处理。", "No default value is available for this product; please contact an advisor.");
       usingGlobalWorst = emission.usingGlobalWorst;
       const costed = costedSeeFromDefault(emission, noIndirectCost);
       see = costed.see;
@@ -137,7 +140,7 @@ export function createCalculator(data) {
       maxSee = see;
     } else if (source === "actualEstimate") {
       const actual = getActual(cnCode, actualValues);
-      if (!actual) throw new Error("该产品暂无实测参考值。");
+      if (!actual) throw biError("该产品暂无实测参考值。", "No industry reference value is available for this product.");
       see = actual.direct + (noIndirectCost ? 0 : actual.indirect || 0);
       if (noIndirectCost) indirectForReport = actual.indirect || 0;
 
@@ -145,7 +148,7 @@ export function createCalculator(data) {
       // clip it or force a whole-chain value into a process-only estimate.
     } else {
       const actual = getActual(cnCode, actualFull);
-      if (!actual) throw new Error("该产品暂无实测参考值。");
+      if (!actual) throw biError("该产品暂无实测参考值。", "No industry reference value is available for this product.");
       see = actual.direct + (noIndirectCost ? 0 : actual.indirect || 0);
       if (noIndirectCost) indirectForReport = actual.indirect || 0;
     }

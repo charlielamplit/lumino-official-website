@@ -175,7 +175,7 @@ lumino-header {
 .footer-brand__link { display: inline-block; text-decoration: none; }
 .footer-brand .brand-lockup-img {
   display: block;
-  width: min(320px, 100%);
+  width: min(420px, 100%);
   height: auto;
 }
 .brand-discipline { display: none; }
@@ -333,7 +333,7 @@ lumino-header {
   padding: 64px 0 32px;
 }
 .footer-brand { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
-.footer-brand p { font-size: var(--type-ui); line-height: var(--type-ui-lh); color: var(--muted); max-width: 28ch; }
+.footer-brand p { font-size: var(--type-ui); line-height: var(--type-ui-lh); color: var(--muted); max-width: none; white-space: nowrap; }
 .footer-links {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1011,6 +1011,8 @@ lumino-header {
   flex-wrap: wrap;
   align-items: center;
   flex: none;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Subpage hero — shared editorial template */
@@ -1327,6 +1329,7 @@ lumino-header {
   .m-section { padding-block: 40px; }
   .m-panel__channels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .site-footer__inner { grid-template-columns: 1fr; gap: 32px; padding-top: 48px; }
+  .footer-brand p { white-space: normal; }
   .footer-links { grid-template-columns: 1fr 1fr; }
   .m-form__grid { grid-template-columns: 1fr; }
   .m-hero h1 { font-size: 32px; line-height: 40px; }
