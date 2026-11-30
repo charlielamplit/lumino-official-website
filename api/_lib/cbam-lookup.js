@@ -4,11 +4,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { createCalculator } from "../../apps/site/calculator/engine.mjs";
 
-// Vercel compiles API modules to CJS. import.meta.url is empty there, and
-// fileURLToPath throws while this module is still loading, so every request
-// dies as FUNCTION_INVOCATION_FAILED before the handler runs.
+// Vercel compiles API modules to CJS. A static import of the calculator's
+// ESM (.mjs) engine becomes require() and throws ERR_REQUIRE_ESM while this
+// module is still loading, so every request dies as FUNCTION_INVOCATION_FAILED
+// before the handler runs. A dynamic import() is legal from that CJS output.
 // process.cwd() is /var/task on Vercel and the repo root locally.
 const dataDir = path.join(process.cwd(), "apps/site/calculator/data");
 
@@ -18,8 +18,9 @@ function readJson(name) {
 
 let cached = null;
 
-export function getCalculatorLookup() {
+export async function getCalculatorLookup() {
   if (cached) return cached;
+  const { createCalculator } = await import("../../apps/site/calculator/engine.mjs");
   const parameters = readJson("parameters.json");
   const cnCodes = readJson("cn-codes.json");
   const benchmarks = readJson("benchmarks.json");

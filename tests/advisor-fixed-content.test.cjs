@@ -85,6 +85,9 @@ test("api helpers avoid import.meta.url for Vercel CJS compatibility", () => {
   ]) {
     const src = fs.readFileSync(path.join(root, rel), "utf8");
     assert.doesNotMatch(src, /fileURLToPath\s*\(\s*import\.meta\.url\s*\)/);
+    if (rel === "api/_lib/cbam-lookup.js") {
+      assert.doesNotMatch(src, /^\s*import\s+[^;]*from\s+["'][^"']+\.mjs["']/m);
+    }
   }
 });
 
