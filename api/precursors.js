@@ -54,6 +54,9 @@ export function normalizePrecursorCode(code, lookup, country, year) {
 
 export default async function handler(request, response) {
   response.setHeader("Content-Type", "application/json; charset=utf-8");
+  // UI language of the caller; only affects the wording of error messages.
+  let en = false;
+  const msg = (zh, enText) => (en ? enText : zh);
   if (String(request.method || "").toUpperCase() !== "POST") {
     response.statusCode = 405;
     response.end(JSON.stringify({ error: "Method not allowed" }));
@@ -64,6 +67,7 @@ export default async function handler(request, response) {
     const body = typeof request.body === "object" && request.body
       ? request.body
       : JSON.parse(String(request.body || "{}"));
+    en = body.lang === "en";
     const cnCode = digitsOnly(body.cnCode);
     const productDesc = String(body.productDesc || "");
     const productionRoute = String(body.productionRoute || "").slice(0, 400).trim();
@@ -72,7 +76,7 @@ export default async function handler(request, response) {
 
     if (!cnCode) {
       response.statusCode = 400;
-      response.end(JSON.stringify({ error: "缺少 cnCode" }));
+      response.end(JSON.stringify({ error: msg("缺少 cnCode", "Missing cnCode.") }));
       return;
     }
 
@@ -80,12 +84,12 @@ export default async function handler(request, response) {
     const { getCnCodeInfo, actualFull } = lookup;
     if (!getCnCodeInfo(cnCode)) {
       response.statusCode = 400;
-      response.end(JSON.stringify({ error: "成品 CN Code 不在当前计算器清单中" }));
+      response.end(JSON.stringify({ error: msg("成品 CN Code 不在当前计算器清单中", "This CN code is not in the current calculator list.") }));
       return;
     }
     if (!verifyCalculatorAiAccess(request.headers?.["x-calculator-ai-token"], cnCode)) {
       response.statusCode = 403;
-      response.end(JSON.stringify({ error: "请先提交并确认保存咨询信息，再使用 AI 推算。" }));
+      response.end(JSON.stringify({ error: msg("请先提交并确认保存咨询信息，再使用 AI 推算。", "Please submit your enquiry details and wait for confirmation before using the AI estimate.") }));
       return;
     }
     // Commission steel guidance lists no relevant CBAM precursor for sintered ore.
@@ -96,7 +100,7 @@ export default async function handler(request, response) {
     }
     if (!precursorModelConfigured()) {
       response.statusCode = 500;
-      response.end(JSON.stringify({ error: "未配置模型接口(检查 OPENAI_API_KEY / ADVISOR_OPENAI_API_KEY)" }));
+      response.end(JSON.stringify({ error: msg("未配置模型接口(检查 OPENAI_API_KEY / ADVISOR_OPENAI_API_KEY)", "The model service is not configured.") }));
       return;
     }
     const rawDesc = productDesc || getCnCodeInfo(cnCode)?.zh || getCnCodeInfo(cnCode)?.description || "";
@@ -120,7 +124,9 @@ export default async function handler(request, response) {
       );
       response.statusCode = isTimeout ? 504 : 502;
       response.end(JSON.stringify({
-        error: isTimeout ? "前体推测超时(>120s)" : `前体推测失败: ${message.slice(0, 200)}`,
+        error: isTimeout
+          ? msg("前体推测超时(>120s)", "The precursor estimate timed out (>120 s). Please try again.")
+          : en ? "The precursor estimate failed. Please try again." : `前体推测失败: ${message.slice(0, 200)}`,
       }));
       return;
     }
@@ -130,7 +136,7 @@ export default async function handler(request, response) {
     const rejected = [];
     if (precursorsRaw.length === 0 && /外购|购入|采购/.test(productionRoute)) {
       response.statusCode = 422;
-      response.end(JSON.stringify({ error: "工艺说明包含外购投入，但模型未识别可核算前体；请补充具体品类后重试。" }));
+      response.end(JSON.stringify({ error: msg("工艺说明包含外购投入，但模型未识别可核算前体；请补充具体品类后重试。", "The process description mentions purchased inputs, but no calculable precursor was identified. Please specify the product category and try again.") }));
       return;
     }
     for (const item of precursorsRaw) {
@@ -169,7 +175,7 @@ export default async function handler(request, response) {
 
     if (rejected.length) {
       response.statusCode = 422;
-      response.end(JSON.stringify({ error: `前体 CN 码、排放因子或消耗量无法校验：${rejected.join(", ")}` }));
+      response.end(JSON.stringify({ error: msg(`前体 CN 码、排放因子或消耗量无法校验：${rejected.join(", ")}`, `The precursor CN code, emission factor or consumption could not be validated: ${rejected.join(", ")}`) }));
       return;
     }
 
@@ -180,7 +186,9 @@ export default async function handler(request, response) {
         noPrecursorReason: precursors.length ? null : "model_empty" },
     }));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "前体推测出错";
+    const message = en
+      ? "The precursor estimate failed. Please try again."
+      : error instanceof Error ? error.message : "前体推测出错";
     response.statusCode = 500;
     response.end(JSON.stringify({ error: message }));
   }

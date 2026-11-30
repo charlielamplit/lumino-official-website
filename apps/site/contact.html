@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>联系我们 · Lumino</title>
+  <title data-i18n-zh="联系我们 · Lumino" data-i18n-en="Contact · Lumino">联系我们 · Lumino</title>
   <meta name="description" content="说明行业、产品与时间要求，提交咨询需求。">
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/apps/site/site/site-v3.css">
@@ -32,54 +32,54 @@
         <div style="padding-top:14px;border-top:1px solid var(--line);font-size:var(--type-ui);color:var(--ink-secondary);display:grid;gap:4px">
           <a href="mailto:contact@lumino.tech">contact@lumino.tech</a>
           <span data-i18n-zh="或通过本页表单提交；提交结果会明确说明是否已保存及通知状态" data-i18n-en="Or use this form — the result will state whether it was saved and whether the team was notified"></span>
-          <span data-i18n-zh="上海铄垣环保科技有限公司" data-i18n-en="Shanghai Shuoyuan Environmental Technology"></span>
+          <span data-i18n-zh="上海铄垣环保科技有限公司" data-i18n-en="Shanghai Shuoyuan Environmental Technology Co., Ltd. (上海铄垣环保科技有限公司)"></span>
           <a href="legal/privacy.html" data-i18n-zh="隐私与数据处理说明 →" data-i18n-en="Privacy &amp; data →"></a>
         </div>
       </aside>
       <form class="contact-card m-form" id="contactForm" novalidate>
         <div class="m-form__grid">
-          <label class="m-field"><span class="m-field__label">姓名 <span class="m-field__req">必填</span></span><input name="name" autocomplete="name" required></label>
-          <label class="m-field"><span class="m-field__label">公司 <span class="m-field__req">必填</span></span><input name="company" autocomplete="organization" required></label>
-          <label class="m-field"><span class="m-field__label">工作邮箱</span><input name="email" type="email" autocomplete="email" placeholder="name@company.com"></label>
-          <label class="m-field"><span class="m-field__label">电话 / 微信</span><input name="phone" autocomplete="tel" placeholder="手机或微信号"></label>
-          <label class="m-field"><span class="m-field__label">行业</span>
+          <label class="m-field"><span class="m-field__label" data-i18n-html-zh="姓名 <span class=&quot;m-field__req&quot;>必填</span>" data-i18n-html-en="Name <span class=&quot;m-field__req&quot;>Required</span>">姓名 <span class="m-field__req">必填</span></span><input name="name" autocomplete="name" required></label>
+          <label class="m-field"><span class="m-field__label" data-i18n-html-zh="公司 <span class=&quot;m-field__req&quot;>必填</span>" data-i18n-html-en="Company <span class=&quot;m-field__req&quot;>Required</span>">公司 <span class="m-field__req">必填</span></span><input name="company" autocomplete="organization" required></label>
+          <label class="m-field"><span class="m-field__label" data-i18n-zh="工作邮箱" data-i18n-en="Work email">工作邮箱</span><input name="email" type="email" autocomplete="email" placeholder="name@company.com"></label>
+          <label class="m-field"><span class="m-field__label" data-i18n-zh="电话 / 微信" data-i18n-en="Phone / WeChat">电话 / 微信</span><input name="phone" autocomplete="tel" placeholder="手机或微信号" data-i18n-placeholder-zh="手机或微信号" data-i18n-placeholder-en="Mobile or WeChat"></label>
+          <label class="m-field"><span class="m-field__label" data-i18n-zh="行业" data-i18n-en="Industry">行业</span>
             <select name="industry" id="industrySelect">
-              <option value="">请选择</option>
-              <option value="steel">钢铁</option>
-              <option value="aluminium">铝及铝制品</option>
-              <option value="textile">纺织服装</option>
-              <option value="packaging">包装</option>
-              <option value="chem">化工</option>
-              <option value="elec">电子电器</option>
-              <option value="other">其他</option>
+              <option value="" data-i18n-zh="请选择" data-i18n-en="Select">请选择</option>
+              <option value="steel" data-i18n-zh="钢铁" data-i18n-en="Steel">钢铁</option>
+              <option value="aluminium" data-i18n-zh="铝及铝制品" data-i18n-en="Aluminium">铝及铝制品</option>
+              <option value="textile" data-i18n-zh="纺织服装" data-i18n-en="Textiles &amp; apparel">纺织服装</option>
+              <option value="packaging" data-i18n-zh="包装" data-i18n-en="Packaging">包装</option>
+              <option value="chem" data-i18n-zh="化工" data-i18n-en="Chemicals">化工</option>
+              <option value="elec" data-i18n-zh="电子电器" data-i18n-en="Electronics">电子电器</option>
+              <option value="other" data-i18n-zh="其他" data-i18n-en="Other">其他</option>
             </select>
           </label>
         </div>
         <div class="m-field">
-          <span class="m-field__label m-field__label--muted">关注的服务（可多选）</span>
+          <span class="m-field__label m-field__label--muted" data-i18n-zh="关注的服务（可多选）" data-i18n-en="Services of interest (select any)">关注的服务（可多选）</span>
           <div class="svc-chip-pick" id="svcChips">
-            <button type="button" data-svc="cbam">欧盟碳边境调节</button>
-            <button type="button" data-svc="pcf">产品碳足迹</button>
-            <button type="button" data-svc="esg">ESG 报告</button>
-            <button type="button" data-svc="inventory">碳盘查</button>
-            <button type="button" data-svc="assets">碳资产与绿证</button>
-            <button type="button" data-svc="export">出口合规</button>
+            <button type="button" data-svc="cbam" data-i18n-zh="欧盟碳边境调节" data-i18n-en="CBAM">欧盟碳边境调节</button>
+            <button type="button" data-svc="pcf" data-i18n-zh="产品碳足迹" data-i18n-en="Product carbon footprint">产品碳足迹</button>
+            <button type="button" data-svc="esg" data-i18n-zh="ESG 报告" data-i18n-en="ESG reporting">ESG 报告</button>
+            <button type="button" data-svc="inventory" data-i18n-zh="碳盘查" data-i18n-en="GHG inventory">碳盘查</button>
+            <button type="button" data-svc="assets" data-i18n-zh="碳资产与绿证" data-i18n-en="Carbon assets &amp; certificates">碳资产与绿证</button>
+            <button type="button" data-svc="export" data-i18n-zh="出口合规" data-i18n-en="Export compliance">出口合规</button>
           </div>
           <input type="hidden" name="serviceId" id="serviceSelect" value="">
         </div>
-        <label class="m-field"><span class="m-field__label">时间要求</span><input name="timeline" id="timelineField" placeholder="例如：本季度 / 客户要求 12 月前"></label>
-        <label class="m-field"><span class="m-field__label">需求说明 <span class="m-field__req">必填</span></span>
-          <textarea name="note" required placeholder="例如：欧盟客户要求 12 月前提供热轧钢卷的排放数据"></textarea>
+        <label class="m-field"><span class="m-field__label" data-i18n-zh="时间要求" data-i18n-en="Timing">时间要求</span><input name="timeline" id="timelineField" placeholder="例如：本季度 / 客户要求 12 月前" data-i18n-placeholder-zh="例如：本季度 / 客户要求 12 月前" data-i18n-placeholder-en="e.g. This quarter / needed before December"></label>
+        <label class="m-field"><span class="m-field__label" data-i18n-html-zh="需求说明 <span class=&quot;m-field__req&quot;>必填</span>" data-i18n-html-en="What you need <span class=&quot;m-field__req&quot;>Required</span>">需求说明 <span class="m-field__req">必填</span></span>
+          <textarea name="note" required placeholder="例如：欧盟客户要求 12 月前提供热轧钢卷的排放数据" data-i18n-placeholder-zh="例如：欧盟客户要求 12 月前提供热轧钢卷的排放数据" data-i18n-placeholder-en="e.g. An EU customer needs hot-rolled coil emissions data before December"></textarea>
         </label>
         <label class="m-field m-field--check">
           <input type="checkbox" name="consent" value="on" required>
-          <span class="m-field__check-copy">我同意 Lumino 就本次咨询联系我，并已阅读 <a href="legal/privacy.html">隐私与数据处理说明</a>。<span class="m-field__req">必填</span></span>
+          <span class="m-field__check-copy" data-i18n-html-zh="我同意 Lumino 就本次咨询联系我，并已阅读 <a href=&quot;legal/privacy.html&quot;>隐私与数据处理说明</a>。<span class=&quot;m-field__req&quot;>必填</span>" data-i18n-html-en="I agree that Lumino may contact me about this enquiry, and I have read the <a href=&quot;legal/privacy.html&quot;>privacy and data notice</a>. <span class=&quot;m-field__req&quot;>Required</span>">我同意 Lumino 就本次咨询联系我，并已阅读 <a href="legal/privacy.html">隐私与数据处理说明</a>。<span class="m-field__req">必填</span></span>
         </label>
         <input type="hidden" name="requestType" value="service-consultation">
         <input type="hidden" name="source" id="sourceField" value="public-contact">
         <div class="m-form__actions">
-          <button class="button button--primary" type="submit">提交</button>
-          <p class="m-form__hint">请勿在此提交敏感原始资料。正式资料将在签约后通过客户门户提交。</p>
+          <button class="button button--primary" type="submit" data-i18n-zh="提交" data-i18n-en="Submit">提交</button>
+          <p class="m-form__hint" data-i18n-zh="请勿在此提交敏感原始资料。正式资料将在签约后通过客户门户提交。" data-i18n-en="Please don’t send sensitive source files here. Formal evidence is submitted in the client portal after engagement.">请勿在此提交敏感原始资料。正式资料将在签约后通过客户门户提交。</p>
         </div>
         <div class="m-form__message" id="formMessage" role="status" aria-live="polite" hidden></div>
       </form>
