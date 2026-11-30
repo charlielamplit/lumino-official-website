@@ -80,7 +80,7 @@ export default async function handler(request, response) {
       return;
     }
 
-    const lookup = getCalculatorLookup();
+    const lookup = await getCalculatorLookup();
     const { getCnCodeInfo, actualFull } = lookup;
     if (!getCnCodeInfo(cnCode)) {
       response.statusCode = 400;
