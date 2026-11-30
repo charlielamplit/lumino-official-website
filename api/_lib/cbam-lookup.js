@@ -4,11 +4,13 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { createCalculator } from "../../apps/site/calculator/engine.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const dataDir = path.join(root, "apps/site/calculator/data");
+// Vercel compiles API modules to CJS. import.meta.url is empty there, and
+// fileURLToPath throws while this module is still loading, so every request
+// dies as FUNCTION_INVOCATION_FAILED before the handler runs.
+// process.cwd() is /var/task on Vercel and the repo root locally.
+const dataDir = path.join(process.cwd(), "apps/site/calculator/data");
 
 function readJson(name) {
   return JSON.parse(fs.readFileSync(path.join(dataDir, name), "utf8"));
