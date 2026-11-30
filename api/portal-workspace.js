@@ -1,6 +1,6 @@
 import { platformDb } from "./_lib/platform-db.js";
 import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib/platform-api-response.js";
-import { evidenceConfigured } from "./_lib/portal-evidence-cos.js";
+import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
 
 function bearerToken(request) {
   const header = String(request.headers?.authorization || "");
