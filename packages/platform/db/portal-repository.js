@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { DATA_ITEMS, dataItem } = require("../data-items.js");
+const { normalizePrecursors, assertDistinctVariant, clean } = require("../product-variants.js");
 const { linkMaster, registerMaster, reviseMaster, latestMasterVersions } = require("./enterprise-master-repository");
 const { hashPassword, verifyPassword, hashToken } = require("./identity-repository");
 const cnCatalog = require("../../../apps/site/calculator/data/cn-codes.json");
@@ -237,7 +238,7 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
   if (typeof filename !== "string" || !filename || filename.length > 180 || /[\\/\x00-\x1f\x7f]/.test(filename)) throw portalError("VALIDATION_FAILED", 400, "文件名不正确");
   if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > 2097152 || !/^[0-9a-f]{64}$/.test(String(sha256 || ""))
     || !["text/plain; charset=utf-8", "text/csv; charset=utf-8"].includes(mediaType)) throw portalError("VALIDATION_FAILED", 400, "文件内容不符合上传要求");
-  if (!["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "OTHER"].includes(declaredDocumentType)) {
+  if (!["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT", "OTHER"].includes(declaredDocumentType)) {
     throw portalError("VALIDATION_FAILED", 400, "请选择有效的资料类型");
   }
   if (supersedesEvidenceId !== null && !/^[0-9a-f-]{36}$/i.test(String(supersedesEvidenceId))) {
@@ -534,7 +535,9 @@ function validatedRecord(kind, raw) {
   if (kind === "product") {
     const cnCode = value("cnCode", 10);
     if (!/^\d{8}(?:\d{2})?$/.test(cnCode) || !cnCatalogByCode.has(cnCode)) throw portalError("VALIDATION_FAILED", 400, "请从 CN 目录选择有效编码");
-    return { name: value("name"), cnCode };
+    const variant = clean(raw?.variant, 60);
+    const precursors = normalizePrecursors(raw?.precursors, { cnCode, isKnownCn: (code) => cnCatalogByCode.has(code) });
+    return { name: value("name"), cnCode, ...(variant ? { variant } : {}), ...(precursors.length ? { precursors } : {}) };
   }
   if (kind === "facility") return { name: value("name"), location: value("location") };
   if (kind === "production_link") {
@@ -547,6 +550,15 @@ function validatedRecord(kind, raw) {
   }
   if (kind === "material_request") throw portalError("VALIDATION_FAILED", 400, "请通过设施与季度建立材料计划");
   throw portalError("VALIDATION_FAILED", 400, "记录类型不正确");
+}
+
+async function checkProductVariant(client, session, projectId, payload, recordId = null) {
+  const siblings = (await client.query(
+    `SELECT payload FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'product'
+       AND payload->>'cnCode' = $3 AND ($4::uuid IS NULL OR id <> $4)`,
+    [session.tenantId, projectId, payload.cnCode, recordId],
+  )).rows.map((row) => row.payload);
+  assertDistinctVariant(payload, siblings);
 }
 
 async function validateProductionLinkReferences(client, session, projectId, payload) {
@@ -579,6 +591,7 @@ async function createPortalProjectRecord(session, { projectId, kind, record, req
     )).rows[0];
     if (!allowed) throw portalError("FORBIDDEN_ROLE", 403, "当前账号不能编辑此项目");
     if (kind === "production_link") await validateProductionLinkReferences(client, session, projectId, payload);
+    if (kind === "product") await checkProductVariant(client, session, projectId, payload);
     const row = (await client.query(
       `INSERT INTO portal_project_records (tenant_id, project_id, kind, payload, created_by)
        VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT DO NOTHING
@@ -728,8 +741,20 @@ async function renamePortalTenant(session, { tenantName, requestId = null } = {}
 async function updatePortalProjectRecord(session, { recordId, kind, record, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(recordId || ""))) throw portalError("VALIDATION_FAILED", 400, "记录标识不正确");
-  const payload = validatedRecord(kind, record);
+  let payload = validatedRecord(kind, record);
   return withTransaction(async (client) => {
+    if (kind === "product") {
+      const found = (await client.query(
+        "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = 'product'", [recordId, session.tenantId],
+      )).rows[0];
+      if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+      // Serialises sibling checks with product creation, which locks the same row.
+      await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id]);
+      const current = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0].payload;
+      // Forms that do not show variants must not erase them.
+      payload = validatedRecord(kind, { ...record, variant: record?.variant ?? current.variant, precursors: record?.precursors ?? current.precursors });
+      await checkProductVariant(client, session, found.project_id, payload, recordId);
+    }
     if (kind === "production_link") {
       const existing = (await client.query(
         `SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = $3`,
@@ -797,8 +822,14 @@ async function reusePortalMasters(session, { projectId, masterIds, requestId = n
       "SELECT master_id FROM project_master_links WHERE tenant_id = $1 AND project_id = $2", [session.tenantId, projectId],
     )).rows.map((row) => row.master_id));
     const created = [];
+    const conflicts = [];
     for (const master of masters.filter((item) => !linked.has(item.id))) {
       const payload = validatedRecord(master.kind, master.payload);
+      if (master.kind === "product") {
+        // One indistinct same-CN product must not stop the others.
+        try { await checkProductVariant(client, session, projectId, payload); }
+        catch (error) { if (error.code !== "VALIDATION_FAILED") throw error; conflicts.push(master.id); continue; }
+      }
       const row = (await client.query(
         `INSERT INTO portal_project_records (tenant_id, project_id, kind, payload, created_by)
          VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING id`,
@@ -812,7 +843,7 @@ async function reusePortalMasters(session, { projectId, masterIds, requestId = n
        VALUES ($1, $2, $3, 'portal.project.masters.reuse', 'portal_annual_project', $4, $5::jsonb)`,
       [session.tenantId, session.userId, session.email, projectId, JSON.stringify({ created, requestId })],
     );
-    return { created, skipped: ids.filter((id) => linked.has(id)) };
+    return { created, skipped: ids.filter((id) => linked.has(id)), conflicts };
   }, options);
 }
 
@@ -832,6 +863,7 @@ async function adoptPortalMasterVersion(session, { recordId, versionId, requestI
     // The version the user looked at must still be the latest one.
     if (latest.version_id !== String(versionId).toLowerCase()) throw portalError("REVISION_CONFLICT", 409, "主档已有更新版本");
     const payload = validatedRecord(latest.kind, latest.payload);
+    if (latest.kind === "product") await checkProductVariant(client, session, link.project_id, payload, recordId);
     await client.query("UPDATE portal_project_records SET payload = $3::jsonb WHERE id = $1 AND tenant_id = $2", [recordId, session.tenantId, JSON.stringify(payload)]);
     await client.query("UPDATE project_master_links SET version_id = $2, linked_at = now() WHERE record_id = $1", [recordId, latest.version_id]);
     await client.query(

@@ -75,7 +75,7 @@ async function portalMasters(session, options = {}) {
       [session.tenantId],
     )).rows;
     return rows.map((row) => ({ id: row.id, kind: row.kind, versionId: row.version_id, revision: row.revision,
-      name: row.payload.name, cnCode: row.payload.cnCode, location: row.payload.location, uses: row.uses }));
+      name: row.payload.name, cnCode: row.payload.cnCode, variant: row.payload.variant, location: row.payload.location, uses: row.uses }));
   }, options);
 }
 
