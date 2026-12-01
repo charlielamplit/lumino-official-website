@@ -23,16 +23,17 @@ let cached = null;
 export async function getCalculatorLookup() {
   if (cached) return cached;
   const { createCalculator } = await import("../../apps/site/calculator/engine.mjs");
+  const { publishedQuarterPrices } = await import("../../apps/site/calculator/certificate-prices.mjs");
+  const benchmarksByRoute = readJson("benchmarks-by-route.json");
   const parameters = readJson("parameters.json");
   const cnCodes = readJson("cn-codes.json");
-  const benchmarks = readJson("benchmarks.json");
   const defaultValues = readJson("default-values.json");
   const actualValues = readJson("actual-values.json");
   const actualFull = readJson("actual-full.json");
   const calculator = createCalculator({
     parameters,
     cnCodes,
-    benchmarks,
+    benchmarks: benchmarksByRoute.values,
     defaultValues,
     actualValues,
     actualFull,
@@ -42,7 +43,11 @@ export async function getCalculatorLookup() {
     cnCodes,
     actualFull,
     countries: Object.keys(defaultValues),
-    dataPack: dataPackLabel(readJson("data-version.json")),
+    dataPack: `${dataPackLabel(readJson("data-version.json"))} · CBAM 基准（EU）2025/2620`,
+    getBenchmarks: (cnCode) => (Object.hasOwn(benchmarksByRoute.values, cnCode) ? benchmarksByRoute.values[cnCode] : null),
+    cbamFactor: (year) => parameters.cbamFactors[String(year)] ?? null,
+    cscf: parameters.cscf,
+    certificatePrices: publishedQuarterPrices(parameters),
     getDefaultEmission: calculator.getDefaultEmission,
     getPrecursorBenchmark: calculator.getPrecursorBenchmark,
     getCnCodeInfo: calculator.getCnCodeInfo,

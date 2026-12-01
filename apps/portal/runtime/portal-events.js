@@ -730,6 +730,7 @@
     if (usageForm) syncCustomerUsageForm(usageForm);
     const precursorForm = $("#customerPrecursorForm");
     if (precursorForm) syncCustomerPrecursorForm(precursorForm);
+    if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
     setCustomerWorkspaceStep(customerWorkspaceStep);
     setCustomerPortalView(customerPortalView);
     window.sessionStorage.setItem("lumino-portal-session-mode", "customer");
@@ -966,6 +967,7 @@
       const counts = Object.fromEntries(["product", "facility", "material_request", "production_link"].map((kind) => [kind, records.filter((record) => record.kind === kind).length]));
       renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
       if ($("#customerPrecursorForm")) syncCustomerPrecursorForm($("#customerPrecursorForm"));
+      if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
       document.querySelector(`[data-customer-tab="${view}:${section}"]`)?.focus();
       return;
     }
@@ -1107,26 +1109,73 @@
     const records = (customerPortalData?.records || []).filter((record) => record.projectId === project);
     const made = new Set(records.filter((record) => record.kind === "production_link" && record.facilityId === facility).map((record) => record.productId));
     const select = form.elements.productRecordId;
-    form.querySelectorAll("[data-usage-product]").forEach((label) => { label.hidden = !config.perProduct; });
+    form.querySelectorAll("[data-usage-product]").forEach((label) => { label.hidden = !config.perProduct || config.perStep; });
     const bases = config.evidence?.[documentType] || [];
     form.querySelectorAll("[data-usage-precursor]").forEach((label) => { label.hidden = !config.perPrecursor; });
     for (const name of ["precursorChoice", "documentRef"]) { form.elements[name].disabled = !config.perPrecursor; form.elements[name].required = Boolean(config.perPrecursor); }
     const choices = config.perPrecursor && bases.length ? customerPrecursorOptions(records, project, facility, bases[0]) : [];
     form.elements.precursorChoice.replaceChildren(new Option(bases.length && config.perPrecursor && !choices.length ? "请先在产品中列出前体" : "请选择前体", ""), ...choices.map((choice) => new Option(choice.label, choice.value)));
+    const stepVisible = Boolean(config.perStep);
+    const shared = stepVisible && bases[0] === "SHARE_ALLOCATED";
+    form.querySelectorAll("[data-usage-step]").forEach((label) => { label.hidden = !stepVisible; });
+    form.querySelectorAll("[data-usage-share]").forEach((label) => { label.hidden = !shared; });
+    form.elements.stepChoice.disabled = !stepVisible;
+    form.elements.stepChoice.required = stepVisible;
+    for (const name of ["totalBase", "ownBase", "baseUnit", "supportEvidence"]) { form.elements[name].disabled = !shared; form.elements[name].required = shared; }
+    if (stepVisible) {
+      const steps = records.filter((record) => record.kind === "production_link" && record.facilityId === facility).flatMap((link) => (link.outsourced || []).filter((row) => row.energy === "NATURAL_GAS" && ["COATING", "HEAT_TREATMENT", "BLASTING"].includes(row.step))
+        .map((row) => ({ value: JSON.stringify({ productRecordId: link.productId, outsourcedStep: { step: row.step, contractor: row.contractor } }), label: `${customerProductLabel(records.find((record) => record.id === link.productId) || { name: "产品待核对", cnCode: "" })} ← ${customerStepLabel(row)}` })));
+      form.elements.stepChoice.replaceChildren(new Option(steps.length ? "请选择" : "请先在 CBAM 数据页声明天然气外协工序", ""), ...steps.map((step) => new Option(step.label, step.value)));
+      const assets = customerPortalData.assets || [];
+      const replaced = new Set(assets.map((asset) => asset.supersedesEvidenceId).filter(Boolean));
+      const request = assets.find((asset) => asset.evidenceId === form.elements.evidenceId.value)?.materialRequestId;
+      form.elements.supportEvidence.replaceChildren(new Option("请选择", ""), ...assets.filter((asset) => asset.materialRequestId === request && asset.declaredDocumentType === "ENERGY_INVOICE" && asset.scanStatus === "CLEAN" && !replaced.has(asset.evidenceId)).map((asset) => new Option(asset.filename, asset.evidenceId)));
+    }
     const basis = form.elements.outputBasis;
-    basis.disabled = !config.perProduct;
-    basis.required = Boolean(config.perProduct);
+    const productVisible = Boolean(config.perProduct) && !stepVisible;
+    const basisVisible = productVisible || (Boolean(config.verified) && bases.length > 1);
+    form.querySelectorAll("[data-usage-basis]").forEach((label) => { label.hidden = !basisVisible; });
+    basis.disabled = !basisVisible;
+    basis.required = basisVisible;
     basis.replaceChildren(new Option("请选择口径", ""), ...bases.map((value) => new Option(customerBasisLabels[value], value)));
     const unsupported = Boolean(config.evidence) && !bases.length;
     const hint = $("#customerUsageEvidenceHint");
     hint.hidden = !unsupported;
     hint.textContent = unsupported ? `${config.evidenceHint || "产量须以排产或生产记录、海关出口单据为依据"}。请上传并选择对应的资料种类。` : "";
     form.querySelector('[type="submit"]').disabled = unsupported;
-    select.disabled = !config.perProduct;
-    select.required = Boolean(config.perProduct);
+    select.disabled = !productVisible;
+    select.required = productVisible;
     select.replaceChildren(new Option("请选择产品", ""), ...records.filter((record) => record.kind === "product" && made.has(record.id))
       .map((record) => new Option(customerProductLabel(record), record.id)));
   }
+
+  function syncCustomerOutsourcedForm(form) {
+    const link = (customerPortalData?.records || []).find((record) => record.id === form.elements.link.value);
+    form.querySelector("[data-step-rows]").innerHTML = (link?.outsourced || []).map(customerStepRow).join("");
+  }
+  $("#portal")?.addEventListener("change", (event) => {
+    const form = event.target.closest("#customerOutsourcedForm");
+    if (form && event.target.name === "link") syncCustomerOutsourcedForm(form);
+  });
+  $("#portal")?.addEventListener("click", (event) => {
+    const form = event.target.closest("#customerOutsourcedForm");
+    if (!form) return;
+    const list = form.querySelector("[data-step-rows]");
+    if (event.target.closest("[data-step-add]") && list.children.length < 10) {
+      list.insertAdjacentHTML("beforeend", customerStepRow());
+      list.lastElementChild.querySelector("select").focus();
+    }
+    event.target.closest("[data-step-remove]")?.closest("[data-step-row]").remove();
+  });
+  $("#portal")?.addEventListener("submit", (event) => {
+    const form = event.target.closest("#customerOutsourcedForm");
+    if (!form) return;
+    event.preventDefault();
+    const link = customerPortalData.records.find((record) => record.id === form.elements.link.value);
+    const outsourced = [...form.querySelectorAll("[data-step-row]")].map((row) => Object.fromEntries(["step", "contractor", "energy"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
+    if (!window.confirm(outsourced.length ? "以你的名义保存外协工序声明？" : "以你的名义声明该产品本年度没有任何外协工序？")) return;
+    void runCustomerMasterAction({ method: "PATCH", body: { operation: "update_record", recordId: link.id, kind: "production_link", record: { productId: link.productId, facilityId: link.facilityId, processSummary: link.processSummary || "", outsourced } } }, "已保存外协声明，请重新锁定快照。", null, "#customerCbamFeedback");
+  });
 
   async function suggestCustomerPrecursors(form, button) {
     const target = form.elements.target.value;
@@ -1229,7 +1278,7 @@
     if (form && (event.target.name === "evidenceId" || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
     const period = form?.elements.evidenceId.selectedOptions[0]?.dataset.period || "";
     if (/^\d{4}$/.test(period)) {
-      for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: `${Number(period) - 1}-01-01`, max: `${period}-12-31` });
+      for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: `${Number(period) - (customerDataItems[form.elements.evidenceId.selectedOptions[0].dataset.item]?.yearsBack || 0)}-01-01`, max: `${period}-12-31` });
       return;
     }
     const match = form && /^(\d{4})-Q([1-4])$/.exec(period);
@@ -1251,10 +1300,15 @@
     event.preventDefault();
     const button = form.querySelector('[type="submit"]');
     const feedback = $("#customerUsageFeedback");
-    const { precursorChoice, ...values } = Object.fromEntries(new FormData(form));
+    const { precursorChoice, stepChoice, totalBase, ownBase, baseUnit, supportEvidence, ...values } = Object.fromEntries(new FormData(form));
+    if (stepChoice) {
+      const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const [stepBasis] = customerDataItems[item].evidence[documentType];
+      Object.assign(values, JSON.parse(stepChoice), { outputBasis: stepBasis }, stepBasis === "SHARE_ALLOCATED" ? { allocation: { totalBase, ownBase, baseUnit, evidenceId: supportEvidence } } : {});
+    }
     if (precursorChoice) {
       const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
-      Object.assign(values, JSON.parse(precursorChoice), { outputBasis: customerDataItems[item].evidence[documentType][0] });
+      Object.assign(values, JSON.parse(precursorChoice), { outputBasis: values.outputBasis || customerDataItems[item].evidence[documentType][0] });
     }
     if (values.periodStart > values.periodEnd) { feedback.textContent = "截止日期不能早于起始日期。"; return; }
     button.disabled = true;
@@ -1263,7 +1317,7 @@
       await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "enter_usage", ...values } });
     } catch (error) {
       feedback.textContent = error.code === "REVISION_CONFLICT" ? "相同的数据已在等待确认。"
-        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品或前体、单据号、日期和原文位置；日期须在该资料的收资期间内。" : error.message || "提交失败，请稍后再试。";
+        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品或前体、外协工序与分摊、单据号、日期和原文位置；日期须在该资料的收资期间内。" : error.message || "提交失败，请稍后再试。";
       button.disabled = false;
       return;
     }
@@ -1281,6 +1335,8 @@
       choice.verification = { evidenceId: report.value, verifier: button.closest("tr").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr").querySelector("[data-verification-no]").value.trim() };
       if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { $("#customerAssetsFeedback").textContent = "请填写核查机构和核查报告编号。"; return; }
     }
+    const volume = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-volume-reference]") : null;
+    if (volume?.value) choice.volumeReference = volume.value;
     const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
       : replacesFact ? `将以新版本更正已确认的数据，旧版本会保留。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`
         : `确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;

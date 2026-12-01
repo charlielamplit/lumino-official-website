@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { estimate, originCountry } = require("../cbam-estimate.js");
+const { allocationProblems } = require("../outsourced-steps.js");
 
 let lookup;
 test.before(async () => { lookup = await (await import("../../../api/_lib/cbam-lookup.js")).getCalculatorLookup(); });
@@ -11,11 +12,11 @@ const product = (id, cnCode, precursors, extra = {}) => ({ recordId: id, name: i
 const output = (id, value, extra = {}) => ({ dataItemCode: "PRODUCTION_T", facilityRecordId: "f", productRecordId: id, outputBasis: "QUALIFIED_OUTPUT", value, periodStart: "2026-01-01", periodEnd: "2026-12-31", ...extra });
 const doc = (precursor, basis, value, productRecordId = null, date = "2026-03-01") => ({ dataItemCode: "PRECURSOR_T", facilityRecordId: "f", productRecordId, outputBasis: basis, precursor, value, periodStart: date, periodEnd: date });
 // Mirrors how a snapshot summarises quantities.
-function content({ products, inputs, declared = [], facility = { noFuelYear: 2026 }, year = 2026 }) {
+function content({ products, inputs, declared = [], facility = { noFuelYear: 2026 }, year = 2026, outsourced }) {
   const all = [...new Map(products.flatMap((item) => item.precursors).map((item) => [JSON.stringify([item.cnCode, item.supplier, item.producer]), item])).values()];
   const same = (a, b) => a.cnCode === b.cnCode && a.supplier === b.supplier && a.producer === b.producer;
-  return { schemaVersion: 7, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", ...item })),
-    scope: { products, facilities: [{ recordId: "f", noFuelYear: null, fuelRecorded: false, ...facility }], productionLinks: products.map((item) => ({ productId: item.recordId, facilityId: "f" })) },
+  return { schemaVersion: 10, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", allocations: [], ...item })),
+    scope: { products, facilities: [{ recordId: "f", noFuelYear: null, fuelRecorded: false, ...facility }], productionLinks: products.map((item) => ({ productId: item.recordId, facilityId: "f", outsourced: outsourced === undefined ? [] : outsourced })) },
     precursorQuantity: all.map((precursor) => {
       const totals = ["ISSUED_QUANTITY", "RECEIVED_QUANTITY", "PURCHASED_QUANTITY"].map((basis) => {
         const rows = inputs.filter((item) => item.dataItemCode === "PRECURSOR_T" && item.outputBasis === basis && same(item.precursor, precursor));
@@ -34,7 +35,7 @@ test("a cold-formed good is its precursor at the published default, with the yea
   const result = run(input);
   assert.equal(result.products[0].see, 3.87805, "1.1 t/t × 3.5255");
   assert.deepEqual([result.products[0].precursors[0].source, result.products[0].precursors[0].sourceCountry, result.products[0].ownDirect, result.products[0].fullYear], ["EU_DEFAULT", "China", 0, true]);
-  assert.deepEqual(result.notes, ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_NOT_INCLUDED"]);
+  assert.deepEqual(result.notes, ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_AS_DECLARED", "COST_PER_TONNE", "LISTED_PRECURSORS_ONLY"]);
   assert.equal(estimate(content({ ...input, inputs: input.inputs.map((item) => ({ ...item, periodStart: item.periodStart.replace("2026", "2027"), periodEnd: item.periodEnd.replace("2026", "2027") })), facility: { noFuelYear: 2027 }, year: 2027 }), lookup).products[0].see, 4.2306, "1.1 × 3.846");
 });
 
@@ -68,7 +69,24 @@ test("missing inputs give a reason and no number", () => {
   }
   const own = { ...ZINC, sourcing: "OWN", supplier: "", country: "" };
   check({ products: [product("p1", "73089098", [own])] }, "OWN_PRECURSOR_NOT_SUPPORTED");
-  assert.throws(() => estimate({ ...content(base), schemaVersion: 6 }, lookup), { code: "VALIDATION_FAILED" });
+  assert.throws(() => estimate({ ...content(base), schemaVersion: 9 }, lookup), { code: "VALIDATION_FAILED" });
+});
+
+test("outsourced steps are settled by declaration, or stop the number", () => {
+  const base = { products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")] };
+  const step = (name, energy) => ({ step: name, contractor: "丁厂", energy });
+  const check = (outsourced, expected, inputs = []) => { const [row] = run({ ...base, inputs: [...base.inputs, ...inputs], outsourced }).products; assert.deepEqual(codes(row), expected); assert.equal(row.see, expected.length ? null : 3.87805); };
+  const gas = (outputBasis) => ({ dataItemCode: "OUTSOURCED_GAS_NM3", facilityRecordId: "f", productRecordId: "p1", stepKey: JSON.stringify(["COATING", "丁厂"]), outputBasis, value: "500", periodStart: "2026-01-01", periodEnd: "2026-12-31" });
+  check(null, ["OUTSOURCED_STATUS_UNKNOWN"]);
+  check([], []);
+  check([step("PLATING", "NATURAL_GAS"), step("HEAT_TREATMENT", "ELECTRIC"), step("BLASTING", "ELECTRIC")], []);
+  check([step("COATING", "NATURAL_GAS")], ["OUTSOURCED_GAP"]);
+  check([step("COATING", "UNKNOWN")], ["OUTSOURCED_ENERGY_UNKNOWN"]);
+  check([step("COATING", "OTHER_FUEL")], ["OUTSOURCED_FUEL_NOT_SUPPORTED"]);
+  check([step("OTHER", "ELECTRIC")], ["OUTSOURCED_REVIEW"]);
+  check([step("COATING", "NATURAL_GAS")], ["OUTSOURCED_FACTOR_NOT_APPROVED"], [gas("BATCH_METERED")]);
+  check([step("COATING", "NATURAL_GAS")], ["OUTSOURCED_MIXED_BASIS"], [gas("BATCH_METERED"), gas("SHARE_ALLOCATED")]);
+  check([{ ...step("COATING", "NATURAL_GAS"), contractor: "戊厂" }], ["OUTSOURCED_GAP"], [gas("BATCH_METERED")]);
 });
 
 test("a missing table entry is never replaced by the worst country", () => {
@@ -111,4 +129,94 @@ test("the mill separates precursors of one trader", () => {
 test("origin names are matched exactly or through known names", () => {
   assert.deepEqual(["韩国", "中国", "China", " china ", "越南", "土耳其", "俄罗斯"].map((name) => originCountry(name, lookup.countries)), ["Korea, Republic of (South Korea", "China", "China", "China", "Viet Nam", "Türkiye", "Russian Federation"]);
   for (const name of ["Chi", "中", "", "constructor"]) assert.equal(originCountry(name, lookup.countries), null);
+});
+
+const STEP = JSON.stringify(["COATING", "丁厂"]);
+const shared = (productRecordId, ownBase, extra = {}, allocation = {}) => ({ dataItemCode: "OUTSOURCED_GAS_NM3", facilityRecordId: "f", productRecordId, stepKey: STEP, outputBasis: "SHARE_ALLOCATED", rawValue: "900", rawUnit: "Nm3",
+  periodStart: "2026-01-01", periodEnd: "2026-12-31", allocation: { totalBase: "3", ownBase, baseUnit: "PIECES", sha256: "a", ...allocation }, ...extra });
+
+test("shares of one contractor bill may not exceed it or disagree about it", () => {
+  const found = (...rows) => allocationProblems(rows).map((item) => item.code);
+  assert.deepEqual(found(shared("p1", "1"), shared("p2", "2")), []);
+  assert.deepEqual(found(shared("p1", "0.1", {}, { totalBase: "0.3" }), shared("p2", "0.2", {}, { totalBase: "0.30" })), [], "decimal shares add up exactly");
+  assert.deepEqual(found(shared("p1", "1.000001"), shared("p2", "2")), ["OUTSOURCED_OVER_ALLOCATED"]);
+  assert.deepEqual(found(shared("p1", "2"), shared("p2", "2", { facilityRecordId: "g" })), ["OUTSOURCED_OVER_ALLOCATED"], "across facilities");
+  for (const other of [shared("p2", "1", { rawValue: "901" }), shared("p2", "1", {}, { totalBase: "4" }), shared("p2", "1", {}, { baseUnit: "KG" }), shared("p2", "1", { periodEnd: "2026-06-30" })]) assert.deepEqual(found(shared("p1", "1"), other), ["OUTSOURCED_TOTALS_DIFFER"]);
+  assert.deepEqual(found(shared("p1", "1", { rawValue: "10,000" }), shared("p2", "2", { rawValue: "1", rawUnit: "万Nm3" })), [], "the same total in another unit");
+  assert.deepEqual(found(shared("p1", "2"), shared("p2", "2", {}, { sha256: "b" })), [], "another bill");
+  assert.deepEqual(found(shared("p1", "2", { periodEnd: "2026-06-30" }), shared("p1", "2", { periodStart: "2026-07-01" })), [], "the next period");
+  assert.deepEqual(found({ dataItemCode: "OUTSOURCED_GAS_NM3", allocation: null }, { dataItemCode: "PRODUCTION_T" }), []);
+});
+
+test("contractor gas has to belong to the produced period", () => {
+  const row = (outputPeriod, gas) => codes(run({ products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000", outputPeriod), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1"), ...gas], outsourced: [{ step: "COATING", contractor: "丁厂", energy: "NATURAL_GAS" }] }).products[0]);
+  const half = { periodEnd: "2026-06-30" };
+  assert.deepEqual(row({}, [shared("p1", "1")]), ["OUTSOURCED_FACTOR_NOT_APPROVED"]);
+  assert.deepEqual(row(half, [shared("p1", "1")]), ["OUTSOURCED_OUTSIDE_OUTPUT_PERIOD", "OUTSOURCED_FACTOR_NOT_APPROVED"]);
+  assert.deepEqual(row({}, [shared("p1", "1", half)]), ["OUTSOURCED_PERIOD_GAP", "OUTSOURCED_FACTOR_NOT_APPROVED"]);
+  assert.deepEqual(row({}, [shared("p1", "1", half), shared("p1", "1", { periodStart: "2026-07-01" }, { sha256: "b" })]), ["OUTSOURCED_FACTOR_NOT_APPROVED"]);
+  assert.deepEqual(row({}, [shared("p1", "1", { outputBasis: "BATCH_METERED", allocation: null, periodStart: "2026-03-01", periodEnd: "2026-03-02" })]), ["OUTSOURCED_FACTOR_NOT_APPROVED"]);
+  assert.deepEqual(row({}, [shared("p1", "4")]), ["OUTSOURCED_OVER_ALLOCATED", "OUTSOURCED_FACTOR_NOT_APPROVED"]);
+});
+
+test("benchmarks by route follow Regulation (EU) 2025/2620", () => {
+  const b = (code) => lookup.getBenchmarks(code);
+  // Rows printed in the Commission's guidance document 4, table 2-3.
+  assert.deepEqual(b("72071111"), { a: [[0.188, "C", null], [0.065, "D", null], [0.065, "E", null]], b: [[1.364, "C", null], [0.475, "D", null], [0.066, "E", null]] });
+  assert.deepEqual(b("73181535"), { a: [[0.038, null, null]], b: [[1.154, null, 1], [1.116, null, 2]] });
+  assert.deepEqual(b("72021120"), { a: [[1.361, null, 1], [1.277, null, 2]], b: [[1.361, null, 1], [1.277, null, 2]] });
+  assert.equal(b("constructor"), null);
+  assert.deepEqual([lookup.cbamFactor(2026), lookup.cscf, lookup.cbamFactor(1999)], [0.975, 1, null]);
+});
+
+test("free allocation is the process plus each precursor at its origin's default route", () => {
+  const base = { products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")] };
+  const [row] = run(base).products;
+  const [[process]] = lookup.getBenchmarks("73089098").a;
+  assert.deepEqual([process, row.allocation.processBenchmark, row.allocation.precursors[0].benchmark, row.allocation.precursors[0].routes], [0.112, 0.112, 1.491, ["C"]]);
+  assert.equal(row.allocation.sefa, 1.708298, "0.975 × (0.112 + 1.1 × 1.491)");
+  assert.equal(row.certificates, 2.169752);
+  assert.deepEqual(row.costs.map((item) => [item.quarter, item.perTonne]), [["Q1", 163.51], ["Q2", 163.34], ["Q3", 178.61]]);
+  const alloy = { ...ZINC, cnCode: "72254090" };
+  assert.deepEqual(run({ products: [product("p1", "73089098", [alloy])], inputs: [output("p1", "1000"), doc(alloy, "ISSUED_QUANTITY", "1100", "p1")] }).products[0].allocation.precursors[0].routes, ["F"]);
+  for (const [country, routes, benchmark] of [["中国", ["K"], 1.485], ["越南", ["L"], lookup.getBenchmarks("76061191").b[1][0]]]) {
+    const foil = { ...ZINC, cnCode: "76061191", country };
+    const [line] = run({ products: [product("p1", "76169990", [foil])], inputs: [output("p1", "1000"), doc(foil, "ISSUED_QUANTITY", "1100", "p1")] }).products[0].allocation.precursors;
+    assert.deepEqual([line.routes, line.benchmark], [routes, benchmark]);
+  }
+});
+
+test("no free allocation is better than one of another route or year", () => {
+  const base = { products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")] };
+  const check = (row, code, see) => { assert.deepEqual([row.allocation.sefa, row.certificates, row.costs, row.allocation.issues.map((issue) => issue.code)], [null, null, [], [code]]); assert.equal(row.see === null, see === null); };
+  check(run({ ...base, declared: [{ precursor: ZINC, values: [{ value: "0.4", periodStart: "2026-01-01", periodEnd: "2026-12-31" }] }] }).products[0], "SUPPLIER_ALLOCATION_MISSING");
+  check(run({ ...base, inputs: base.inputs.map((item) => ({ ...item, periodStart: item.periodStart.replace("2026", "2027"), periodEnd: item.periodEnd.replace("2026", "2027") })), facility: { noFuelYear: 2027 }, year: 2027 }).products[0], "COST_YEAR_NOT_SUPPORTED");
+  check(run({ ...base, products: [product("p1", "72071111", [ZINC])] }).products[0], "PRODUCTION_ROUTE_NEEDED");
+  check(estimate(content(base), { ...lookup, getBenchmarks: (code) => (code === "72104900" ? null : lookup.getBenchmarks(code)) }).products[0], "BENCHMARK_MISSING");
+  check(estimate(content(base), { ...lookup, getDefaultEmission: (...args) => ({ ...lookup.getDefaultEmission(...args), route: null }) }).products[0], "PRECURSOR_ROUTE_UNKNOWN");
+});
+
+test("certificates of a CN code use its weighted values and never fall below zero", () => {
+  const input = { products: [product("p4", "73083000", [ZINC]), product("p5", "73083000", [INOX])], inputs: [output("p4", "300"), output("p5", "100"), doc(ZINC, "ISSUED_QUANTITY", "330", "p4"), doc(INOX, "ISSUED_QUANTITY", "120", "p5")] };
+  const { byCn: [row], products } = run(input);
+  assert.equal(row.sefa, Number(((products[0].allocation.sefa * 300 + products[1].allocation.sefa * 100) / 400).toFixed(6)));
+  assert.equal(row.certificates, Number((row.see - row.sefa).toFixed(6)));
+  const partly = run({ ...input, declared: [{ precursor: INOX, values: [{ value: "2", periodStart: "2026-01-01", periodEnd: "2026-12-31" }] }] }).byCn[0];
+  assert.deepEqual([partly.sefa, partly.certificates, partly.see !== null], [null, null, true]);
+  const low = estimate(content(input), { ...lookup, getDefaultEmission: (...args) => ({ ...lookup.getDefaultEmission(...args), seeWithMarkup: 0.1, direct: 1, total: 1 }) });
+  assert.deepEqual([low.products[0].certificates, low.byCn[0].certificates], [0, 0]);
+});
+
+test("a verified allocation counts only beside the emissions of the same declaration", () => {
+  const same = { periodStart: "2026-01-01", periodEnd: "2026-12-31", documentRef: "SD-1", reportSha256: "r" };
+  const at = (allocations) => run({ products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")], declared: [{ precursor: ZINC, values: [{ value: "0.4", factVersionId: "v", ...same }], allocations }] }).products[0];
+  const ok = at([{ value: "0.06", factVersionId: "w", ...same }]);
+  assert.equal(ok.allocation.sefa, 0.1752, "0.975 × 0.112 + 1.1 × 0.06; the declared value already carries its factors");
+  assert.equal(ok.certificates, Number((ok.see - 0.1752).toFixed(6)));
+  assert.deepEqual([ok.allocation.precursors[0].source, ok.allocation.precursors[0].factVersionId], ["VERIFIED_SUPPLIER", "w"]);
+  for (const change of [{ documentRef: "SD-2" }, { reportSha256: "x" }, { reportSha256: null }, { periodEnd: "2026-06-30" }]) assert.deepEqual(at([{ value: "0.06", ...same, ...change }]).allocation.issues.map((issue) => issue.code), ["SUPPLIER_ALLOCATION_MISMATCH"]);
+  assert.equal(at([{ value: "0.06", ...same }, { value: "0.07", ...same }]).certificates, null);
+  assert.deepEqual(at([]).allocation.issues.map((issue) => issue.code), ["SUPPLIER_ALLOCATION_MISSING"]);
+  const alone = run({ products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")], declared: [{ precursor: ZINC, values: [], allocations: [{ value: "9", ...same }] }] }).products[0];
+  assert.equal(alone.allocation.sefa, 1.708298, "an allocation without verified emissions is not mixed with default emissions");
 });

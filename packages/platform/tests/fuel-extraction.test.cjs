@@ -30,10 +30,14 @@ test("one fuel is never taken for another, nor litres for tonnes", () => {
   refused("UNIT_SCALED", "DIESEL_L", "柴油", "用量(万升)", "10", [], "升");
   refused("UNIT_ROW_MISMATCH", "DIESEL_L", "柴油", "用量(L)", "10", ["5 kL"]);
   refused("UNIT_SCALED", "COAL_T", "煤", "用量(千吨)", "10");
+  assert.equal(run("ANTHRACITE_T", "无烟煤", "用量(吨)", "10").value, "10");
+  assert.equal(run("BITUMINOUS_T", "烟煤", "用量(吨)", "10").value, "10");
+  for (const name of ["烟煤", "煤", "焦炭"]) refused("METRIC_NOT_PROVEN", "ANTHRACITE_T", name, "用量(吨)", "10");
+  for (const name of ["无烟煤", "煤", "sub-bituminous coal"]) refused("METRIC_NOT_PROVEN", "BITUMINOUS_T", name, "用量(吨)", "10");
 });
 
 test("every extracted fuel has a plan and gas keeps its own", () => {
-  for (const code of ["COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]) assert.ok(fuelPlan(code).prompt([]).includes(DATA_ITEMS[code].title.replace("用量资料", "")), code);
+  for (const code of ["ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]) assert.ok(fuelPlan(code).prompt([]).includes(DATA_ITEMS[code].title.replace(/用量资料.*/, "")), code);
   assert.equal(fuelPlan("PRODUCTION_T"), null);
   assert.equal(fuelPlan("toString"), null);
 });

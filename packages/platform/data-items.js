@@ -4,8 +4,11 @@
 const MASS = Object.freeze({ t: "1", kg: "0.001", "万t": "10000" });
 const fuel = (title, unit, units) => Object.freeze({ title, unit, units: Object.freeze(units), purpose: () => "FUEL_CONSUMPTION", perProduct: () => false, extract: true });
 const DATA_ITEMS = Object.freeze({
-  NATURAL_GAS_NM3: fuel("天然气用量资料", "Nm3", { Nm3: "1", "万Nm3": "10000" }),
-  COAL_T: fuel("煤用量资料", "t", MASS),
+  NATURAL_GAS_NM3: Object.freeze({ ...fuel("天然气用量资料", "Nm3", { Nm3: "1", "万Nm3": "10000" }), gasVolume: true }),
+  ANTHRACITE_T: fuel("无烟煤用量资料", "t", MASS),
+  BITUMINOUS_T: fuel("烟煤用量资料", "t", MASS),
+  // Coal whose kind is not known; it has no factor of its own.
+  COAL_T: fuel("煤用量资料（煤种不明或其他）", "t", MASS),
   COKE_T: fuel("焦炭用量资料", "t", MASS),
   DIESEL_L: fuel("柴油用量资料", "L", { L: "1", kL: "1000" }),
   LPG_T: fuel("液化石油气用量资料", "t", MASS),
@@ -20,12 +23,16 @@ const DATA_ITEMS = Object.freeze({
     evidenceError: "前体数量须以采购发票、入库单或生产领料单为依据",
     evidence: Object.freeze({ PURCHASE_INVOICE: Object.freeze(["PURCHASED_QUANTITY"]), GOODS_RECEIPT: Object.freeze(["RECEIVED_QUANTITY"]), MATERIAL_ISSUE: Object.freeze(["ISSUED_QUANTITY"]) }) }),
   // Collected once a year. Usable only with a verification report on file.
-  PRECURSOR_SEE: Object.freeze({ title: "供应商排放声明", unit: "tCO2e/t", units: Object.freeze({ "tCO2e/t": "1", "kgCO2e/t": "0.001", "kgCO2e/kg": "1" }), perPrecursor: true, extract: true, annual: true, verified: true, max: 100,
+  PRECURSOR_SEE: Object.freeze({ title: "供应商排放声明", unit: "tCO2e/t", units: Object.freeze({ "tCO2e/t": "1", "kgCO2e/t": "0.001", "kgCO2e/kg": "1" }), perPrecursor: true, extract: true, annual: true, yearsBack: 1, verified: true, max: 100,
     perProduct: () => false, purpose: () => "PRECURSOR_EMISSIONS", evidenceError: "须以供应商排放声明为依据",
-    evidence: Object.freeze({ SUPPLIER_DECLARATION: Object.freeze(["DIRECT_SEE"]) }) }),
+    evidence: Object.freeze({ SUPPLIER_DECLARATION: Object.freeze(["DIRECT_SEE", "EMBEDDED_ALLOCATION"]) }) }),
+  // Read by a person: what share of a contractor's gas is ours is a judgement, not a quote.
+  OUTSOURCED_GAS_NM3: Object.freeze({ title: "外协工序用能资料", unit: "Nm3", units: Object.freeze({ Nm3: "1", "万Nm3": "10000" }), perStep: true, annual: true, gasVolume: true,
+    perProduct: () => true, purpose: () => "OUTSOURCED_FUEL", evidenceError: "须以外协厂批次计量记录或年度数据确认函为依据",
+    evidence: Object.freeze({ CONTRACTOR_BATCH_RECORD: Object.freeze(["BATCH_METERED"]), CONTRACTOR_CONFIRMATION: Object.freeze(["SHARE_ALLOCATED"]) }) }),
 });
 const DOCUMENT_TYPES = Object.freeze(["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT",
-  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "OTHER"]);
+  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "CONTRACTOR_BATCH_RECORD", "CONTRACTOR_CONFIRMATION", "OTHER"]);
 
 const FUEL_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => DATA_ITEMS[code].purpose() === "FUEL_CONSUMPTION"));
 

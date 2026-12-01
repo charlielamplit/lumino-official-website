@@ -31,6 +31,12 @@ test("AI precursor endpoint requires a saved-lead grant scoped to the CN code", 
     const result = JSON.parse(allowed.body);
     assert.deepEqual(result.precursors, []);
     assert.equal(result.meta.noPrecursorReason, "upstream");
+
+    for (const code of ["72051000", "72052100", "72052900"]) {
+      const held = response();
+      await handler({ method: "POST", headers: { "x-calculator-ai-token": issueCalculatorAiAccess("LM-20261124-0001", code) }, body: { cnCode: code } }, held);
+      assert.equal(held.statusCode, 422, "reference values under review are not offered");
+    }
   } finally {
     if (before === undefined) delete process.env.CALCULATOR_AI_ACCESS_SECRET;
     else process.env.CALCULATOR_AI_ACCESS_SECRET = before;

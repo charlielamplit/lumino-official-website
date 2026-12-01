@@ -92,6 +92,8 @@ export default async function handler(request, response) {
           outputBasis: request.body?.outputBasis || null,
           precursor: request.body?.precursor ?? null,
           documentRef: request.body?.documentRef || null,
+          outsourcedStep: request.body?.outsourcedStep ?? null,
+          allocation: request.body?.allocation ?? null,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
@@ -148,6 +150,7 @@ export default async function handler(request, response) {
           precursor: request.body?.precursor ?? null,
           productRecordId: request.body?.productRecordId || null,
           verification: request.body?.verification ?? null,
+          volumeReference: request.body?.volumeReference ?? null,
           requestId,
         });
         return sendSuccess(response, result, { requestId });

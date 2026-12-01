@@ -10,14 +10,6 @@ const round = (value, decimals = 2) =>
 export function createCalculator(data) {
   const { parameters, cnCodes, benchmarks, defaultValues, actualValues, actualFull } = data;
   const cnByCode = new Map(cnCodes.map((item) => [item.cnCode, item]));
-  const benchmarkByCode = new Map();
-
-  for (const item of benchmarks) {
-    const baseCode = String(item.cnCode || "").slice(0, 8);
-    if (!benchmarkByCode.has(baseCode)) benchmarkByCode.set(baseCode, []);
-    benchmarkByCode.get(baseCode).push(item);
-  }
-
   const yearValue = (entry, year) => {
     if (year <= 2026 && entry.val2026 != null) return entry.val2026;
     if (year === 2027 && entry.val2027 != null) return entry.val2027;
@@ -69,32 +61,29 @@ export function createCalculator(data) {
       total: entry.total ?? entry.direct ?? seeWithMarkup,
       usingGlobalWorst,
       isGlobalWorst: usingGlobalWorst,
+      route: entry.bmRoute ?? null,
     };
   };
 
-  const getBenchmark = (cnCode, useColumnA = false) => {
-    const entries = benchmarkByCode.get(cnCode) || benchmarkByCode.get(String(cnCode).slice(0, 8)) || [];
-    const preferred = useColumnA ? "columnA" : "columnB";
-    const fallback = useColumnA ? "columnB" : "columnA";
-    for (const item of entries) if (item[preferred] > 0) return item[preferred];
-    for (const item of entries) if (item[fallback] > 0) return item[fallback];
-    return 0;
+  // Regulation (EU) 2025/2620, point 5: the benchmark follows the default production
+  // route of the country of origin and the production year. "a" is the process alone,
+  // "b" includes precursors. An "a" of zero is a value, not a gap.
+  const getBenchmark = (cnCode, country, year, column = "b") => {
+    const code = String(cnCode).slice(0, 8);
+    const entries = Object.hasOwn(benchmarks, code) ? benchmarks[code][column] : [];
+    const period = Number(year) >= 2028 ? 2 : 1;
+    const current = entries.filter(([, , when]) => when === null || when === period);
+    const routes = [...String(getDefaultEmission(cnCode, country, year)?.route || "").matchAll(/\(([A-L])\)/g)].map((match) => match[1]);
+    const matching = current.filter(([, route]) => route === null || routes.includes(route));
+    // Without a known route the lowest value applies, so cost is not understated.
+    const usable = (matching.length ? matching : current).map(([value]) => value);
+    return usable.length ? Math.min(...usable) : null;
   };
 
-  const getPrecursorBenchmark = (cnCode) => {
-    const entries = benchmarks.filter((item) => item.cnCode === cnCode);
-    const firstNonNull = (pick) => {
-      for (const entry of entries) {
-        const value = pick(entry);
-        if (value != null && value > 0) return value;
-      }
-      return null;
-    };
-    return {
-      columnA: firstNonNull((entry) => entry.columnA),
-      columnB: firstNonNull((entry) => entry.columnB),
-    };
-  };
+  const getPrecursorBenchmark = (cnCode, country, year) => ({
+    columnA: getBenchmark(cnCode, country, year, "a"),
+    columnB: getBenchmark(cnCode, country, year, "b"),
+  });
 
   const getCbamFactor = (year) => {
     if (String(year) in parameters.cbamFactors) return parameters.cbamFactors[String(year)];
@@ -153,8 +142,8 @@ export function createCalculator(data) {
       if (noIndirectCost) indirectForReport = actual.indirect || 0;
     }
 
-    const bm = getBenchmark(cnCode, false);
-    const bmA = source === "actualEstimate" ? (getBenchmark(cnCode, true) || bm) : null;
+    const bm = getBenchmark(cnCode, country, year) ?? 0;
+    const bmA = source === "actualEstimate" ? getBenchmark(cnCode, country, year, "a") ?? bm : null;
 
     return {
       info,

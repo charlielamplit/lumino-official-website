@@ -1,11 +1,12 @@
 "use strict";
 
 const { FUEL_ITEMS } = require("./data-items.js");
+const { allocationProblems, stepKey, stepStatus } = require("./outsourced-steps.js");
 const { precursorKey } = require("./product-variants.js");
 
 // Specific embedded emissions of steel and aluminium goods, from one locked snapshot.
 // A missing input is a stated reason and no number; it is never read as zero.
-const ENGINE_VERSION = "see-direct-1";
+const ENGINE_VERSION = "see-direct-5";
 const SECTORS = new Set(["Iron and Steel", "Aluminium"]);
 const FUELS = new Set(FUEL_ITEMS);
 const COUNTRY_ALIASES = new Map(Object.entries({ 中国: "China", 中华人民共和国: "China", 中国大陆: "China", prc: "China", cn: "China", 日本: "Japan", 印度: "India", 越南: "Viet Nam", 印度尼西亚: "Indonesia", 印尼: "Indonesia",
@@ -44,6 +45,58 @@ function defaultValue(precursor, year, lookup) {
   return { value: round(found.seeWithMarkup * found.direct / found.total), source: "EU_DEFAULT", country };
 }
 
+const ROUTES = /\(([A-L])\)/g;
+// Values in force from 2027 are to be revised from the final ETS benchmarks, so only
+// 2026 is offered.
+const COST_YEAR = 2026;
+
+// The value of one route, or of every route when they agree. Nothing is picked for the
+// reader: the routes differ by more than ten times.
+function pick(entries, routes) {
+  const usable = entries.filter(([, route, period]) => period !== 2 && (route === null || !routes || routes.includes(route)));
+  return new Set(usable.map(([value]) => value)).size === 1 ? usable[0][0] : null;
+}
+
+// Embedded free allocation, Regulation (EU) 2025/2620: the process benchmark (column A)
+// plus each precursor at its default benchmark (column B, default route of its origin).
+function freeAllocation(product, lines, output, year, lookup) {
+  const factor = lookup.cbamFactor(year);
+  if (year !== COST_YEAR || factor === null) return { sefa: null, issues: [{ code: "COST_YEAR_NOT_SUPPORTED" }] };
+  const issues = [];
+  const own = lookup.getBenchmarks(product.cnCode.slice(0, 8));
+  const process = own && pick(own.a, null);
+  if (!own) issues.push({ code: "BENCHMARK_MISSING" });
+  else if (process === null) issues.push({ code: "PRODUCTION_ROUTE_NEEDED" });
+  const parts = lines.map((line) => {
+    const label = { cnCode: line.cnCode, supplier: line.supplier, producer: line.producer, country: line.country, sourcing: line.sourcing };
+    // A verified value for emissions needs the verified allocation that goes with it: the
+    // default one belongs to another route and could cancel out real emissions.
+    if (line.source !== "EU_DEFAULT") {
+      const [found, ...more] = line.allocations;
+      const pair = found && !more.length && ["documentRef", "reportSha256", "periodStart", "periodEnd"].every((name) => found[name] && found[name] === line.declared[name]);
+      if (!pair) { issues.push({ code: found ? "SUPPLIER_ALLOCATION_MISMATCH" : "SUPPLIER_ALLOCATION_MISSING", detail: label }); return null; }
+      // The declared value already carries the factors of the precursor's own year.
+      return { ...label, sefa: Number(found.value), source: "VERIFIED_SUPPLIER", factVersionId: found.factVersionId };
+    }
+    const table = lookup.getBenchmarks(line.cnCode.slice(0, 8));
+    const routes = [...String(lookup.getDefaultEmission(line.cnCode, line.sourceCountry, year)?.route || "").matchAll(ROUTES)].map((match) => match[1]);
+    const benchmark = table && pick(table.b, routes);
+    if (benchmark === null) { issues.push({ code: table ? "PRECURSOR_ROUTE_UNKNOWN" : "BENCHMARK_MISSING", detail: label }); return null; }
+    return { ...label, sefa: round(factor * lookup.cscf * benchmark), source: "EU_DEFAULT", benchmark, routes };
+  });
+  if (issues.length) return { sefa: null, issues };
+  const embedded = sum(lines.map((line, i) => ({ share: line.quantity / output, ...parts[i] })), (item) => item.share * (item.benchmark === undefined ? item.sefa : factor * lookup.cscf * item.benchmark));
+  return { sefa: round(factor * lookup.cscf * process + embedded), processBenchmark: process, precursors: parts, issues };
+}
+
+// Certificates per tonne of goods, and their price in each published quarter. Which
+// quarter applies follows the import, which the producer does not decide.
+function certificates(see, sefa, lookup) {
+  if (see === null || sefa === null) return { certificates: null, costs: [] };
+  const perTonne = round(Math.max(0, see - sefa));
+  return { certificates: perTonne, costs: lookup.certificatePrices.map(({ quarter, price }) => ({ quarter, price, perTonne: Number((perTonne * price).toFixed(2)) })) };
+}
+
 function precursorQuantity(content, precursor, product, facilityId, outputs) {
   const key = precursorKey(precursor);
   const choice = content.precursorQuantity.find((item) => item.facilityRecordId === facilityId && precursorKey(item.precursor) === key);
@@ -65,7 +118,7 @@ function precursorQuantity(content, precursor, product, facilityId, outputs) {
 }
 
 function estimate(content, lookup) {
-  if (content.schemaVersion !== 7) throw Object.assign(new Error("快照格式过旧，请重新锁定"), { code: "VALIDATION_FAILED", httpStatus: 400 });
+  if (content.schemaVersion !== 10) throw Object.assign(new Error("快照格式过旧，请重新锁定"), { code: "VALIDATION_FAILED", httpStatus: 400 });
   const year = content.serviceYear;
   const facilities = new Map(content.scope.facilities.map((item) => [item.recordId, item]));
   const outputs = new Map();
@@ -74,6 +127,7 @@ function estimate(content, lookup) {
     const qualified = rows.every((item) => item.outputBasis === "QUALIFIED_OUTPUT");
     outputs.set(`${link.facilityId}|${link.productId}`, { rows, qualified, quantity: rows.length && qualified ? sum(rows, (item) => Number(item.value)) : null, spans: spans(rows) });
   }
+  const problems = allocationProblems(content.inputs);
   const results = content.scope.productionLinks.map((link) => {
     const product = content.scope.products.find((item) => item.recordId === link.productId);
     const info = lookup.getCnCodeInfo(product.cnCode);
@@ -91,6 +145,25 @@ function estimate(content, lookup) {
     if ((fuels.length || facility?.fuelRecorded) && declaredNone) add("FUEL_CONTRADICTION");
     else if (fuels.length || facility?.fuelRecorded) add("FUEL_FACTOR_NOT_APPROVED");
     else if (!declaredNone) add("FUEL_STATUS_UNKNOWN");
+    if (!link.outsourced) add("OUTSOURCED_STATUS_UNKNOWN");
+    for (const row of link.outsourced || []) {
+      const status = stepStatus(row);
+      if (status === "EXCLUDED" || status === "INDIRECT_ONLY") continue;
+      if (status !== "COUNTED") { add(`OUTSOURCED_${status}`, row); continue; }
+      const used = content.inputs.filter((item) => item.dataItemCode === "OUTSOURCED_GAS_NM3" && item.facilityRecordId === link.facilityId && item.productRecordId === product.recordId && item.stepKey === stepKey(row));
+      // A gap is named. It is not zero, and no stand-in value has been approved.
+      if (!used.length) add("OUTSOURCED_GAP", row);
+      else if (new Set(used.map((item) => item.outputBasis)).size > 1) add("OUTSOURCED_MIXED_BASIS", row);
+      else {
+        for (const item of problems) if (stepKey(item) === stepKey(row)) add(item.code, row);
+        // Gas of months without output, or output of months without gas, is not this output's gas.
+        if (output.rows.length && used.some((item) => !inside(item.periodStart, item.periodEnd, output.spans))) add("OUTSOURCED_OUTSIDE_OUTPUT_PERIOD", row);
+        const covered = spans(used);
+        // Batches are dated by delivery and need not touch every day.
+        if (used[0].outputBasis === "SHARE_ALLOCATED" && output.spans.some(([from, to]) => !covered.some(([start, end]) => start <= from && end >= to))) add("OUTSOURCED_PERIOD_GAP", row);
+        add("OUTSOURCED_FACTOR_NOT_APPROVED", row);
+      }
+    }
     if (!product.precursors.length) add("PRECURSORS_NOT_LISTED");
     const lines = product.precursors.map((precursor) => {
       const label = { cnCode: precursor.cnCode, supplier: precursor.supplier, producer: precursor.producer || "", country: precursor.country, sourcing: precursor.sourcing };
@@ -102,19 +175,21 @@ function estimate(content, lookup) {
       const documents = content.inputs.filter((item) => item.dataItemCode === "PRECURSOR_T" && item.facilityRecordId === link.facilityId && item.outputBasis === amount.basis
         && precursorKey({ ...item.precursor }) === key && (item.productRecordId === null || item.productRecordId === product.recordId));
       if (output.rows.length && documents.some((item) => !inside(item.periodStart, item.periodEnd, output.spans))) add("PRECURSOR_OUTSIDE_OUTPUT_PERIOD", label);
-      const declared = content.supplierEmissions.find((item) => item.facilityRecordId === link.facilityId && precursorKey(item.precursor) === key)?.values || [];
+      const supplier = content.supplierEmissions.find((item) => item.facilityRecordId === link.facilityId && precursorKey(item.precursor) === key);
+      const declared = supplier?.values || [];
       let value;
       if (declared.length > 1) value = { issue: "SEVERAL_DECLARATIONS" };
       else if (declared.length && output.spans.some(([from, to]) => from < day(declared[0].periodStart) || to > day(declared[0].periodEnd))) value = { issue: "DECLARATION_PERIOD" };
       else value = declared.length ? { value: Number(declared[0].value), source: "VERIFIED_SUPPLIER", factVersionId: declared[0].factVersionId } : defaultValue(precursor, year, lookup);
       if (value.issue) add(value.issue, label);
       return { ...label, quantity: amount.quantity === undefined ? null : round(amount.quantity), basis: amount.basis || null, allocated: amount.allocated || false, share: amount.share ?? null,
-        value: value.value ?? null, source: value.source || null, sourceCountry: value.country || null, factVersionId: value.factVersionId || null };
+        value: value.value ?? null, source: value.source || null, sourceCountry: value.country || null, ...(value.source === "VERIFIED_SUPPLIER" ? { declared: declared[0], allocations: supplier.allocations } : {}), factVersionId: value.factVersionId || null };
     });
     const see = issues.length ? null : round(sum(lines, (line) => line.quantity * line.value) / output.quantity);
-    return { facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
+    const allocation = see === null ? { sefa: null, issues: [] } : freeAllocation(product, lines, output.quantity, year, lookup);
+    return { allocation, ...certificates(see, allocation.sefa, lookup), facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
       fullYear: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) && output.spans[0][1] === day(`${year}-12-31`),
-      ownDirect: declaredNone && !fuels.length ? 0 : null, precursors: lines, see, issues };
+      ownDirect: declaredNone && !fuels.length ? 0 : null, outsourced: (link.outsourced || []).map((row) => ({ ...row, status: stepStatus(row) })), precursors: lines, see, issues };
   });
   // One CN code of one facility is reported as the output-weighted average of its products.
   const groups = new Map();
@@ -123,11 +198,12 @@ function estimate(content, lookup) {
     const complete = rows.every((row) => row.see !== null);
     const output = complete ? sum(rows, (row) => row.output) : null;
     return { facilityRecordId: rows[0].facilityRecordId, cnCode: rows[0].cnCode, products: rows.length, output: output === null ? null : round(output),
-      see: complete ? round(sum(rows, (row) => row.see * row.output) / output) : null };
-  });
+      see: complete ? round(sum(rows, (row) => row.see * row.output) / output) : null,
+      sefa: complete && rows.every((row) => row.allocation.sefa !== null) ? round(sum(rows, (row) => row.allocation.sefa * row.output) / output) : null };
+  }).map((row) => ({ ...row, ...certificates(row.see, row.sefa, lookup) }));
   const bought = results.some((row) => row.precursors.some((line) => line.basis && line.basis !== "ISSUED_QUANTITY"));
-  return { engineVersion: ENGINE_VERSION, serviceYear: year, unit: "tCO2e/t", products: results, byCn,
-    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_NOT_INCLUDED", ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : [])] };
+  return { engineVersion: ENGINE_VERSION, serviceYear: year, unit: "tCO2e/t", costBasis: { cbamFactor: lookup.cbamFactor(year), cscf: lookup.cscf, currency: "EUR" }, products: results, byCn,
+    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_AS_DECLARED", ...(results.some((row) => row.certificates !== null) ? ["COST_PER_TONNE", "LISTED_PRECURSORS_ONLY"] : []), ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : [])] };
 }
 
 module.exports = { ENGINE_VERSION, estimate, originCountry };
