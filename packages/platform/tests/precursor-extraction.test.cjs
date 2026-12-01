@@ -41,6 +41,11 @@ test("units are read from the whole row and converted exactly", () => {
   assert.equal(run([second()], swap(3, ["RK-002", "2026-01-05", "乙钢厂", "方坯 150×100", "300"]))[0].value, "300", "dimensions are not units");
 });
 
+test("a quantity that looks like a year and month is still a quantity", () => {
+  assert.equal(run([second({ quantity: "1850.5", quantityQuote: "1850.5", periodRef: "L1", periodQuote: "2026-01" })], [["一厂 2026-01"], ROWS[1], ROWS[2], ["RK-002", "乙钢厂", "方坯", "1850.5"]])[0].value, "1850.5");
+  code("PERIOD_ROW_MISMATCH", [second({ periodRef: "L1", periodQuote: "2026-01" })], [["一厂 2026-01"], ROWS[1], ROWS[2], ["RK-002", "2026-02", "乙钢厂", "方坯", "300"]]);
+});
+
 test("anything the document does not prove is refused", () => {
   code("SOURCE_MISMATCH", [first({ quantity: "200.5" })]);
   code("SOURCE_MISMATCH", [first({ supplierQuote: "丙钢厂" })]);

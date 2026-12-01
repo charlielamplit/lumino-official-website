@@ -1,6 +1,6 @@
 "use strict";
 
-const { review, squash, parseNumber, containsNumber, citer, resolvePeriod, mentionsPeriod, requestedRange, isoDate } = require("./energy-extraction.js");
+const { review, squash, parseNumber, containsNumber, citer, resolvePeriod, mentionsPeriod, withoutValue, requestedRange, isoDate } = require("./energy-extraction.js");
 
 const MAX_ITEMS = 60;
 // Longest first: "万吨" must not be read as "吨".
@@ -101,7 +101,7 @@ function validatePrecursorItems(payload, { segments, requestedPeriod, facilityNa
     if (!readUnits(unit.quote).length || new Set(units.map((found) => found.name)).size !== 1) throw review("UNIT_UNSUPPORTED");
     // A row that states its own unit or date cannot borrow another row's.
     if (unit.segment.ref !== quantity.segment.ref && readUnits(quantity.segment.text).length) throw review("UNIT_ROW_MISMATCH");
-    if (mentionsPeriod(quantity.segment.text) && period.segment.ref !== quantity.segment.ref) throw review("PERIOD_ROW_MISMATCH");
+    if (mentionsPeriod(withoutValue(quantity.segment.text, raw)) && period.segment.ref !== quantity.segment.ref) throw review("PERIOD_ROW_MISMATCH");
     const resolved = resolveDate(period.quote);
     if (!resolved) throw review("PERIOD_UNCLEAR");
     if (resolved.start < range.start || resolved.end > range.end) throw review("PERIOD_OUTSIDE_REQUEST");
@@ -128,4 +128,4 @@ function validatePrecursorItems(payload, { segments, requestedPeriod, facilityNa
   }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
 }
 
-module.exports = { buildPrecursorPrompt, validatePrecursorItems, normalizeDocumentRef };
+module.exports = { buildPrecursorPrompt, validatePrecursorItems, normalizeDocumentRef, matchPrecursor, containsToken };

@@ -86,7 +86,15 @@ function mentionsPeriod(text) {
   return /(?<!\d)\d{4}\s*(?:[-/.年]\s*\d{1,2}(?!\d)|[年-]?\s*(?:第?[一二三四1-4]季度|Q[1-4]))/i.test(text);
 }
 
-function requestedRange(period) {
+// "1850.5" is a quantity here, not May 1850. A value that occurs twice is left alone.
+function withoutValue(text, raw) {
+  const parts = text.split(raw);
+  return parts.length === 2 ? parts.join(" ") : text;
+}
+
+// yearsBack: a supplier may report the year before the one being collected.
+function requestedRange(period, yearsBack = 0) {
+  if (/^\d{4}$/.test(period)) return { start: `${Number(period) - yearsBack}-01-01`, end: `${period}-12-31` };
   const match = /^(\d{4})-Q([1-4])$/.exec(period);
   if (!match) throw review("REQUEST_PERIOD_INVALID");
   return { start: `${match[1]}-${pad(match[2] * 3 - 2)}-01`, end: monthEnd(match[1], match[2] * 3) };
@@ -134,7 +142,7 @@ function validateItems(payload, { segments, requestedPeriod, facilityName, other
     if (!rawUnit) throw review("UNIT_UNSUPPORTED");
     if (!GAS.test(metric.quote)) throw review("METRIC_NOT_PROVEN");
     // A row that states its own period cannot borrow another row's period.
-    if (mentionsPeriod(quantity.segment.text) && period.segment.ref !== quantity.segment.ref) throw review("PERIOD_ROW_MISMATCH");
+    if (mentionsPeriod(withoutValue(quantity.segment.text, raw)) && period.segment.ref !== quantity.segment.ref) throw review("PERIOD_ROW_MISMATCH");
     const resolved = resolvePeriod(period.quote);
     if (!resolved) throw review("PERIOD_UNCLEAR");
     if (resolved.start < range.start || resolved.end > range.end) throw review("PERIOD_OUTSIDE_REQUEST");
@@ -188,4 +196,4 @@ function createModelExtractor(config, fetchImpl = fetch) {
   };
 }
 
-module.exports = { EXTRACTOR_VERSION, review, squash, containsNumber, mentionsPeriod, citer, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };
+module.exports = { EXTRACTOR_VERSION, review, squash, containsNumber, mentionsPeriod, withoutValue, citer, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };

@@ -3,14 +3,16 @@
 const crypto = require("node:crypto");
 const { toSegments, validateItems, review, buildPrompt } = require("./energy-extraction.js");
 const { buildPrecursorPrompt, validatePrecursorItems } = require("./precursor-extraction.js");
+const { buildSupplierPrompt, validateSupplierItems } = require("./supplier-emissions.js");
 const { allowedBases } = require("./data-items.js");
 
 // What to ask and how to check it. Documents that cannot prove the item are not sent.
 function plan(job) {
-  if (job.dataItemCode !== "PRECURSOR_T") return { prompt: buildPrompt, validate: validateItems };
+  if (job.dataItemCode === "NATURAL_GAS_NM3") return { prompt: buildPrompt, validate: validateItems };
   const [basis] = allowedBases(job.dataItemCode, job.documentType);
   if (!basis) throw review("DOCUMENT_TYPE_UNSUPPORTED");
-  return { prompt: buildPrecursorPrompt, validate: (payload, context) => validatePrecursorItems(payload, { ...context, basis }) };
+  const [prompt, validate] = job.dataItemCode === "PRECURSOR_SEE" ? [buildSupplierPrompt, validateSupplierItems] : [buildPrecursorPrompt, validatePrecursorItems];
+  return { prompt, validate: (payload, context) => validate(payload, { ...context, basis }) };
 }
 
 async function processExtractionJob(db, store, extractor) {

@@ -489,7 +489,7 @@
     const canUploadEvidence = ["SETUP_DRAFT", "ACTIVE"].includes(project?.status)
       && data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     evidenceForm.hidden = !uploadEnabled || !materialRequests.length || !canUploadEvidence;
-    evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择设施与季度", ""),
+    evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择材料计划", ""),
       ...materialRequests.map((request) => new Option(request.title, request.id)));
     if (materialRequests.some((request) => request.id === priorRequestId)) evidenceForm.elements.materialRequestId.value = priorRequestId;
     renderCustomerEvidenceReplacementOptions();
@@ -1031,6 +1031,16 @@
       submit.disabled = false;
     }
   });
+  $("#customerMaterialPlanForm")?.elements.dataItemCode.addEventListener("change", (event) => {
+    const { quarter } = event.currentTarget.form.elements;
+    const annual = Boolean(customerDataItems[event.currentTarget.value]?.annual);
+    quarter.disabled = annual;
+    quarter.closest("label").hidden = annual;
+  });
+  $("#portal")?.addEventListener("change", (event) => {
+    if (!event.target.matches("[data-verification-report]")) return;
+    event.target.closest("td").querySelectorAll("[data-verification-field]").forEach((label) => { label.hidden = !event.target.value; });
+  });
   $("#customerMaterialPlanForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -1100,7 +1110,7 @@
     const unsupported = Boolean(config.evidence) && !bases.length;
     const hint = $("#customerUsageEvidenceHint");
     hint.hidden = !unsupported;
-    hint.textContent = unsupported ? `${config.perPrecursor ? "前体数量须以采购发票、入库单或生产领料单为依据" : "产量须以排产或生产记录、海关出口单据为依据"}。请上传并选择对应的资料种类。` : "";
+    hint.textContent = unsupported ? `${config.evidenceHint || "产量须以排产或生产记录、海关出口单据为依据"}。请上传并选择对应的资料种类。` : "";
     form.querySelector('[type="submit"]').disabled = unsupported;
     select.disabled = !config.perProduct;
     select.required = Boolean(config.perProduct);
@@ -1197,7 +1207,12 @@
   function limitCustomerUsageDates(event) {
     const form = event.target.closest("#customerUsageForm");
     if (form && (event.target.name === "evidenceId" || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
-    const match = form && /^(\d{4})-Q([1-4])$/.exec(form.elements.evidenceId.selectedOptions[0]?.dataset.period || "");
+    const period = form?.elements.evidenceId.selectedOptions[0]?.dataset.period || "";
+    if (/^\d{4}$/.test(period)) {
+      for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: `${Number(period) - 1}-01-01`, max: `${period}-12-31` });
+      return;
+    }
+    const match = form && /^(\d{4})-Q([1-4])$/.exec(period);
     if (!match) return;
     const first = `${match[1]}-${String(match[2] * 3 - 2).padStart(2, "0")}-01`;
     const last = new Date(Date.UTC(Number(match[1]), match[2] * 3, 0)).toISOString().slice(0, 10);
@@ -1228,7 +1243,7 @@
       await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "enter_usage", ...values } });
     } catch (error) {
       feedback.textContent = error.code === "REVISION_CONFLICT" ? "相同的数据已在等待确认。"
-        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品或前体、单据号、日期和原文位置；日期须在该资料的收资季度内。" : error.message || "提交失败，请稍后再试。";
+        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品或前体、单据号、日期和原文位置；日期须在该资料的收资期间内。" : error.message || "提交失败，请稍后再试。";
       button.disabled = false;
       return;
     }
@@ -1241,18 +1256,23 @@
     const select = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-candidate-choice]") : null;
     if (select && !select.value) { $("#customerAssetsFeedback").textContent = "请先选择对应的前体。"; select.focus(); return; }
     const choice = select ? JSON.parse(select.value) : {};
+    const report = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-verification-report]") : null;
+    if (report?.value) {
+      choice.verification = { evidenceId: report.value, verifier: button.closest("tr").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr").querySelector("[data-verification-no]").value.trim() };
+      if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { $("#customerAssetsFeedback").textContent = "请填写核查机构和核查报告编号。"; return; }
+    }
     const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
       : replacesFact ? `将以新版本更正已确认的数据，旧版本会保留。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`
         : `确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;
     const quoted = select?.dataset.supplier || "";
     let note = null;
-    if (quoted && !(choice.precursor.supplier && quoted.toLowerCase().includes(choice.precursor.supplier.toLowerCase()))) {
+    if (quoted && !(choice.precursor?.supplier && quoted.toLowerCase().includes(choice.precursor.supplier.toLowerCase()))) {
       note = window.prompt(`原文供应商为「${quoted}」，与所选前体不一致。请说明原因，例如：单据上是贸易商，实际由所选供应商生产。`);
       if (note === null) return;
       note = note.trim();
       if (note.length < 2) { $("#customerAssetsFeedback").textContent = "供应商与原文不一致时须说明原因。"; return; }
     }
-    if (!window.confirm(question)) return;
+    if (!window.confirm(report && !report.value ? `没有第三方核查报告，只存档，不能用于核算。${question}` : question)) return;
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
     let message = candidateDecision === "reject" ? "已退回。" : "已确认。";

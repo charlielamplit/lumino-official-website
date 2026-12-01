@@ -13,9 +13,13 @@ const DATA_ITEMS = Object.freeze({
     purpose: (basis) => (basis === "ISSUED_QUANTITY" ? "PRECURSOR_CONSUMPTION" : "PRECURSOR_SUPPLY"),
     evidenceError: "前体数量须以采购发票、入库单或生产领料单为依据",
     evidence: Object.freeze({ PURCHASE_INVOICE: Object.freeze(["PURCHASED_QUANTITY"]), GOODS_RECEIPT: Object.freeze(["RECEIVED_QUANTITY"]), MATERIAL_ISSUE: Object.freeze(["ISSUED_QUANTITY"]) }) }),
+  // Collected once a year. Usable only with a verification report on file.
+  PRECURSOR_SEE: Object.freeze({ title: "供应商排放声明", unit: "tCO2e/t", units: Object.freeze({ "tCO2e/t": "1", "kgCO2e/t": "0.001", "kgCO2e/kg": "1" }), perPrecursor: true, extract: true, annual: true, verified: true, max: 100,
+    perProduct: () => false, purpose: () => "PRECURSOR_EMISSIONS", evidenceError: "须以供应商排放声明为依据",
+    evidence: Object.freeze({ SUPPLIER_DECLARATION: Object.freeze(["DIRECT_SEE"]) }) }),
 });
 const DOCUMENT_TYPES = Object.freeze(["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT",
-  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "OTHER"]);
+  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "OTHER"]);
 
 function dataItem(code) {
   return Object.hasOwn(DATA_ITEMS, String(code)) ? DATA_ITEMS[code] : null;
