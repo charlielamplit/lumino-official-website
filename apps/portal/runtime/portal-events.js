@@ -1335,6 +1335,8 @@
       choice.verification = { evidenceId: report.value, verifier: button.closest("tr").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr").querySelector("[data-verification-no]").value.trim() };
       if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { $("#customerAssetsFeedback").textContent = "请填写核查机构和核查报告编号。"; return; }
     }
+    const volume = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-volume-reference]") : null;
+    if (volume?.value) choice.volumeReference = volume.value;
     const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
       : replacesFact ? `将以新版本更正已确认的数据，旧版本会保留。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`
         : `确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;

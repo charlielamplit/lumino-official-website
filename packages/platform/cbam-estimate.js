@@ -6,7 +6,7 @@ const { precursorKey } = require("./product-variants.js");
 
 // Specific embedded emissions of steel and aluminium goods, from one locked snapshot.
 // A missing input is a stated reason and no number; it is never read as zero.
-const ENGINE_VERSION = "see-direct-4";
+const ENGINE_VERSION = "see-direct-5";
 const SECTORS = new Set(["Iron and Steel", "Aluminium"]);
 const FUELS = new Set(FUEL_ITEMS);
 const COUNTRY_ALIASES = new Map(Object.entries({ 中国: "China", 中华人民共和国: "China", 中国大陆: "China", prc: "China", cn: "China", 日本: "Japan", 印度: "India", 越南: "Viet Nam", 印度尼西亚: "Indonesia", 印尼: "Indonesia",
@@ -118,7 +118,7 @@ function precursorQuantity(content, precursor, product, facilityId, outputs) {
 }
 
 function estimate(content, lookup) {
-  if (content.schemaVersion !== 9) throw Object.assign(new Error("快照格式过旧，请重新锁定"), { code: "VALIDATION_FAILED", httpStatus: 400 });
+  if (content.schemaVersion !== 10) throw Object.assign(new Error("快照格式过旧，请重新锁定"), { code: "VALIDATION_FAILED", httpStatus: 400 });
   const year = content.serviceYear;
   const facilities = new Map(content.scope.facilities.map((item) => [item.recordId, item]));
   const outputs = new Map();

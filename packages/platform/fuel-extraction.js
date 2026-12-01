@@ -20,6 +20,8 @@ function thousandfold(value) {
 }
 
 const SPECS = {
+  ANTHRACITE_T: { label: "无烟煤", base: "t", metric: /无烟煤|anthracite/i, unit: massUnit },
+  BITUMINOUS_T: { label: "烟煤", base: "t", metric: /(?<!无)烟煤|(?<!sub[- ]?)bituminous/i, unit: massUnit },
   COAL_T: { label: "煤", base: "t", metric: /煤(?!气|油|焦油|层气)|\bcoal\b/i, unit: massUnit },
   COKE_T: { label: "焦炭", base: "t", metric: /焦炭|焦丁|\bcoke\b/i, unit: massUnit },
   DIESEL_L: { label: "柴油", base: "L", metric: /柴油|diesel/i, unit: litres },

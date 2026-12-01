@@ -120,7 +120,7 @@ const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.p
 async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const inputs = (await client.query(
     `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, f.precursor, f.precursor_key, f.document_ref, f.step_key, v.source_locators->'allocation' AS allocation,
-            EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id::text = v.source_locators->'allocation'->>'evidenceId' AND newer.status = 'STORED') AS allocation_outdated, v.verifier, v.verification_ref, v.verification_evidence_id, v.verification_evidence_sha256,
+            EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id::text = v.source_locators->'allocation'->>'evidenceId' AND newer.status = 'STORED') AS allocation_outdated, v.volume_reference, v.verifier, v.verification_ref, v.verification_evidence_id, v.verification_evidence_sha256,
             EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = v.verification_evidence_id AND newer.status = 'STORED') AS verification_outdated, v.facility_master_version_id, v.product_master_version_id,
             f.data_item_code, b.usage_purpose, trim_scale(v.value)::text AS value, v.unit, v.raw_value, v.raw_unit,
             v.period_start::text AS period_start, v.period_end::text AS period_end, v.evidence_id, v.evidence_sha256,
@@ -197,7 +197,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 9, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 10, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
         variant: row.payload.variant || null, origin: row.payload.origin || "OWN", precursors: row.payload.precursors || [] })),
@@ -208,7 +208,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
       facilityRecordId: row.facility_record_id, facilityMasterVersionId: row.facility_master_version_id,
       productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null,
       verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, evidenceSha256: row.verification_evidence_sha256 } : null,
-      stepKey: row.step_key || null, allocation: row.allocation || null,
+      stepKey: row.step_key || null, allocation: row.allocation || null, volumeReference: row.volume_reference || null,
       dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
       periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
     precursorUse,

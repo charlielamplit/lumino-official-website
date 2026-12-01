@@ -15,7 +15,7 @@ const doc = (precursor, basis, value, productRecordId = null, date = "2026-03-01
 function content({ products, inputs, declared = [], facility = { noFuelYear: 2026 }, year = 2026, outsourced }) {
   const all = [...new Map(products.flatMap((item) => item.precursors).map((item) => [JSON.stringify([item.cnCode, item.supplier, item.producer]), item])).values()];
   const same = (a, b) => a.cnCode === b.cnCode && a.supplier === b.supplier && a.producer === b.producer;
-  return { schemaVersion: 9, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", allocations: [], ...item })),
+  return { schemaVersion: 10, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", allocations: [], ...item })),
     scope: { products, facilities: [{ recordId: "f", noFuelYear: null, fuelRecorded: false, ...facility }], productionLinks: products.map((item) => ({ productId: item.recordId, facilityId: "f", outsourced: outsourced === undefined ? [] : outsourced })) },
     precursorQuantity: all.map((precursor) => {
       const totals = ["ISSUED_QUANTITY", "RECEIVED_QUANTITY", "PURCHASED_QUANTITY"].map((basis) => {
@@ -69,7 +69,7 @@ test("missing inputs give a reason and no number", () => {
   }
   const own = { ...ZINC, sourcing: "OWN", supplier: "", country: "" };
   check({ products: [product("p1", "73089098", [own])] }, "OWN_PRECURSOR_NOT_SUPPORTED");
-  assert.throws(() => estimate({ ...content(base), schemaVersion: 8 }, lookup), { code: "VALIDATION_FAILED" });
+  assert.throws(() => estimate({ ...content(base), schemaVersion: 9 }, lookup), { code: "VALIDATION_FAILED" });
 });
 
 test("outsourced steps are settled by declaration, or stop the number", () => {

@@ -279,8 +279,10 @@
   }
 
   const customerDataItems = {
-    NATURAL_GAS_NM3: { fuel: true, label: "天然气", units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]] },
-    COAL_T: { fuel: true, label: "煤", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
+    NATURAL_GAS_NM3: { fuel: true, gasVolume: true, label: "天然气", units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]] },
+    ANTHRACITE_T: { fuel: true, label: "无烟煤", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
+    BITUMINOUS_T: { fuel: true, label: "烟煤", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
+    COAL_T: { fuel: true, label: "煤（煤种不明或其他）", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
     COKE_T: { fuel: true, label: "焦炭", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
     DIESEL_L: { fuel: true, label: "柴油", units: [["L", "升"], ["kL", "千升"]] },
     LPG_T: { fuel: true, label: "液化石油气", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
@@ -289,10 +291,11 @@
       evidenceHint: "前体数量须以采购发票、入库单或生产领料单为依据" },
     PRECURSOR_SEE: { label: "供应商排放声明", perPrecursor: true, annual: true, verified: true, evidence: { SUPPLIER_DECLARATION: ["DIRECT_SEE", "EMBEDDED_ALLOCATION"] }, units: [["tCO2e/t", "吨 CO₂e／吨"], ["kgCO2e/t", "千克 CO₂e／吨"], ["kgCO2e/kg", "千克 CO₂e／千克"]],
       yearsBack: 1, evidenceHint: "数值须以供应商排放声明为依据；核查报告只作核查依据，在确认时选择" },
-    OUTSOURCED_GAS_NM3: { label: "外协工序用气", perStep: true, perProduct: true, annual: true, evidence: { CONTRACTOR_BATCH_RECORD: ["BATCH_METERED"], CONTRACTOR_CONFIRMATION: ["SHARE_ALLOCATED"] }, units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]],
+    OUTSOURCED_GAS_NM3: { label: "外协工序用气", gasVolume: true, perStep: true, perProduct: true, annual: true, evidence: { CONTRACTOR_BATCH_RECORD: ["BATCH_METERED"], CONTRACTOR_CONFIRMATION: ["SHARE_ALLOCATED"] }, units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]],
       evidenceHint: "外协用气须以外协厂批次计量记录或年度数据确认函为依据" },
   };
   const customerBasisLabels = { QUALIFIED_OUTPUT: "合格品产量", TOTAL_OUTPUT: "总产出", EXPORTED_QUANTITY: "海关出口量", PURCHASED_QUANTITY: "采购量", RECEIVED_QUANTITY: "入库量", ISSUED_QUANTITY: "领用量", DIRECT_SEE: "单位直接排放", EMBEDDED_ALLOCATION: "单位免费配额（SEFA，已含当年系数）", BATCH_METERED: "按批次计量", SHARE_ALLOCATED: "按比例分摊" };
+  const customerVolumeReferences = { C0: "0 ℃", C20: "20 ℃" };
   const customerStepLabels = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", PLATING: "电镀", OTHER: "其他" };
   const customerEnergyLabels = { ELECTRIC: "用电", NATURAL_GAS: "天然气", OTHER_FUEL: "其他燃料", UNKNOWN: "不清楚" };
   const customerBaseUnits = { PIECES: "件", KG: "千克", M2: "平方米" };
@@ -606,13 +609,14 @@
         choose += `<label class="customer-usage__choice">第三方核查报告<select data-verification-report><option value="">没有，仅存档</option>${reports.map((asset) => `<option value="${safe(asset.evidenceId)}">${safe(asset.filename)}</option>`).join("")}</select></label>
           <label class="customer-usage__choice" data-verification-field hidden>核查机构<input data-verification-verifier maxlength="120"></label><label class="customer-usage__choice" data-verification-field hidden>核查报告编号<input data-verification-no maxlength="60"></label>`;
       }
+      if (customerDataItems[item.dataItemCode]?.gasVolume && canConfirm && !item.outdated) choose += `<label class="customer-usage__choice">气体计量温度（以表具或账单为准）<select data-volume-reference><option value="">不清楚</option>${Object.entries(customerVolumeReferences).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select></label>`;
       const reject = canReject ? `<button class="text-button" type="button" data-candidate-decision="reject" ${attrs}>退回</button>` : "";
       return `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 待确认 · ${origin(item)}</small>${amount(item)}</td>
         <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(customerProductLabel({ name: item.productName, variant: item.productVariant, cnCode: item.productCn }))}${item.outputBasis && !item.documentRef ? ` · ${safe(customerBasisLabels[item.outputBasis])}` : ""}</small>` : ""}${customerPrecursorLines(item)}<small>${safe(item.filename)}</small></td>
         <td data-label="原文"><small>${source(item)}</small></td>
         <td data-label="状态">${statusChip(notes.join("；") || "待具名确认", "warn")}</td><td data-label="操作"><div class="customer-usage__actions">${choose}${confirm}${reject}</div></td></tr>`;
     }).join("");
-    const factRows = usage.facts.map((item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}</td>
+    const factRows = usage.facts.map((item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}${customerDataItems[item.dataItemCode]?.gasVolume ? `<small>计量温度：${safe(customerVolumeReferences[item.volumeReference] || "未说明")}</small>` : ""}</td>
       <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(customerProductLabel({ name: item.productName, variant: item.productVariant, cnCode: item.productCn }))}${item.outputBasis && !item.documentRef ? ` · ${safe(customerBasisLabels[item.outputBasis])}` : ""}</small>` : ""}${customerPrecursorLines(item)}<small>${safe(item.filename)}</small></td>
       <td data-label="原文"><small>${source(item)}</small></td>
       <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip("已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small></td></tr>`).join("");

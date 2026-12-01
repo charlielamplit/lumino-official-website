@@ -399,6 +399,31 @@ async function confirmed(who, value = "100", month = "01", replacesFactId = null
 const bind = async (who, fact, extra = {}) => db.bindCbamUsage(who.session, { projectId: (await cbam(who)).project.id, factId: fact.id, factVersionId: fact.versionId, ...extra });
 const snapshot = async (who) => db.createCbamSnapshot(who.session, { projectId: (await cbam(who)).project.id });
 
+test("the confirmer may state the temperature a gas volume refers to", async () => {
+  const who = await tenant("gastemp");
+  const file = await upload(who, TEXT);
+  await db.enterManualUsage(who.session, entry(file));
+  const first = (await usage(who)).candidates[0];
+  for (const bad of ["C15", "", "toString"]) await assert.rejects(decide(who, first, "confirm", { volumeReference: bad }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(decide(who, first, "reject", { volumeReference: "C0" }), { code: "VALIDATION_FAILED" });
+  const { fact } = await decide(who, first, "confirm");
+  assert.equal((await usage(who)).facts[0].volumeReference, null, "not stated is kept as not stated");
+  await db.enterManualUsage(who.session, entry(file));
+  await decide(who, (await usage(who)).candidates[0], "confirm", { replacesFactId: fact.id, volumeReference: "C20" });
+  const [stated] = (await usage(who)).facts;
+  assert.deepEqual([stated.volumeReference, stated.value, stated.revision], ["C20", "1234.5", 2], "stated, not converted");
+});
+
+test("a kind of coal is collected on its own and has no gas temperature", async () => {
+  const who = await producer("coalkind");
+  const anthracite = await uploadTo(who, await who.request("ANTHRACITE_T"));
+  await db.enterManualUsage(who.session, entry(anthracite, { unit: "t", value: "5" }));
+  const kind = (await usage(who)).candidates[0];
+  assert.deepEqual([kind.dataItemCode, kind.unit], ["ANTHRACITE_T", "t"]);
+  await assert.rejects(decide(who, kind, "confirm", { volumeReference: "C0" }), { code: "VALIDATION_FAILED" });
+  await decide(who, kind, "reject");
+});
+
 test("a binding keeps its fact version and a correction must be adopted explicitly", async () => {
   const who = await tenant("bind");
   const fact = await confirmed(who);
