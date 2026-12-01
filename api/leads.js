@@ -23,6 +23,14 @@ const PHONE_CN = /^1[3-9]\d{9}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_BODY_CHARS = 32_000;
 
+// Whether a lead is test data is a property of the deployment, never of the
+// public request body. Unset means real data, so a missing variable in
+// production cannot hide customer leads from the inbox.
+function leadsDemoMode(env = process.env) {
+  if (env.LEADS_DEMO_MODE === "1") return true;
+  return Boolean(env.VERCEL_ENV) && env.VERCEL_ENV !== "production";
+}
+
 function extractBearerOrStaffToken(request) {
   const headerKey = String(request.headers["x-lumino-staff-key"] || "").trim();
   if (headerKey) return headerKey;
@@ -201,7 +209,8 @@ export default async function handler(request, response) {
         if (!lead) return sendError(response, "RESOURCE_NOT_FOUND", { requestId });
         return sendSuccess(response, { lead }, { requestId, revision: lead.revision });
       }
-      const leads = await listLeads(actor);
+      const includeDemo = leadsDemoMode() || request.query?.includeDemo === "1";
+      const leads = await listLeads(actor, { includeDemo });
       return sendSuccess(response, { leads }, { requestId });
     } catch (error) {
       return sendDomainError(response, error, { requestId });
@@ -310,7 +319,7 @@ export default async function handler(request, response) {
     noticeVersion: String(body.noticeVersion || "v1").slice(0, 40),
     context: body.context || null,
     userAgent: request.headers["user-agent"] || "",
-    isDemo: body.isDemo === true,
+    isDemo: leadsDemoMode(),
   };
 
   let created;

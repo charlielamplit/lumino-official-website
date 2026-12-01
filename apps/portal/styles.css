@@ -7379,3 +7379,35 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
   .product-diff__row { grid-template-columns: 1fr; gap: 6px; }
   .product-diff footer { align-items: stretch; flex-direction: column; }
 }
+
+/* Usage confirmation: the reviewer must see the whole quoted source. */
+.customer-usage .shared-row td,
+.customer-usage .shared-row td :is(strong, small, .status-chip) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.customer-usage__actions { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: flex-end; }
+@media (max-width: 760px) {
+  .customer-usage table { display: block; min-width: 0; width: 100%; }
+  .customer-usage thead { display: none; }
+  .customer-usage tbody { display: block; }
+  .customer-usage tbody .shared-row { display: block; min-width: 0; padding: 14px 16px; }
+  .customer-usage tbody .shared-row td { display: block; width: auto; min-width: 0; padding: 4px 0; border: 0; text-align: left; }
+  .customer-usage__actions { justify-content: flex-start; padding-top: 6px; }
+  .customer-usage__actions .text-button { min-height: 44px; }
+}
+
+.customer-usage-entry > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--green-2); font-weight: 600; }
+.customer-usage-entry > summary::before { content: "＋"; margin-right: 8px; }
+.customer-usage-entry[open] > summary::before { content: "－"; }
+.customer-usage-entry form { margin-top: 16px; }
+.customer-usage-entry form input { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }
+@media (max-width: 760px) { .customer-usage-entry form { grid-template-columns: minmax(0, 1fr); } }
+
+.customer-master__head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.customer-master__head h2 { margin-right: auto; }
+.customer-master__head label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.customer-master__head select { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }
+@media (max-width: 760px) { .customer-master__head h2 { flex-basis: 100%; } }

@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
+const { linkMaster, registerMaster, reviseMaster, latestMasterVersions } = require("./enterprise-master-repository");
 const { hashPassword, verifyPassword, hashToken } = require("./identity-repository");
 const cnCatalog = require("../../../apps/site/calculator/data/cn-codes.json");
 const cnCatalogByCode = new Map(cnCatalog.map((item) => [item.cnCode, item]));
@@ -151,8 +152,14 @@ async function portalWorkspace(session, options = {}) {
     const evidence = options.includeEvidence === false ? { rows: [] } : await client.query(
       `SELECT e.id, e.project_id, e.material_request_id, e.version, e.filename, e.media_type,
               e.declared_document_type, e.supersedes_evidence_id,
-              e.byte_length, e.sha256, e.created_at, e.stored_at
+              e.byte_length, e.sha256, e.created_at, e.stored_at,
+              scan.status AS scan_status, scan.error_code AS scan_error_code,
+              parse.status AS parse_status, parse.error_code AS parse_error_code
        FROM portal_evidence e JOIN portal_annual_projects p ON p.id = e.project_id
+       LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
+       LEFT JOIN LATERAL (SELECT status, error_code FROM evidence_parse_jobs
+                          WHERE tenant_id = $1 AND evidence_id = e.id
+                          ORDER BY created_at DESC, id DESC LIMIT 1) parse ON true
        WHERE e.tenant_id = $1 AND p.tenant_id = $1 AND e.status = 'STORED'
        ORDER BY e.created_at DESC, e.id DESC`,
       [session.tenantId],
@@ -165,7 +172,9 @@ async function portalWorkspace(session, options = {}) {
               v.id AS version_id, v.revision, v.class_code, v.classification_status,
               v.classification_source, v.declared_document_type,
               taxonomy.label AS class_label, e.filename, e.sha256,
-              e.supersedes_evidence_id, facility.payload->>'name' AS facility_name
+              e.supersedes_evidence_id, facility.payload->>'name' AS facility_name,
+              scan.status AS scan_status, scan.error_code AS scan_error_code,
+              parse.status AS parse_status, parse.error_code AS parse_error_code
        FROM enterprise_assets a
        JOIN LATERAL (SELECT id, revision, class_code, classification_status,
                            classification_source, declared_document_type
@@ -173,6 +182,10 @@ async function portalWorkspace(session, options = {}) {
                      ORDER BY revision DESC LIMIT 1) v ON true
        JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.class_code = v.class_code
        JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = $1 AND e.status = 'STORED'
+       LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
+       LEFT JOIN LATERAL (SELECT status, error_code FROM evidence_parse_jobs
+                          WHERE tenant_id = $1 AND evidence_id = e.id
+                          ORDER BY created_at DESC, id DESC LIMIT 1) parse ON true
        JOIN portal_project_records facility ON facility.id = a.facility_record_id
          AND facility.tenant_id = $1 AND facility.kind = 'facility'
        WHERE a.tenant_id = $1 AND NOT $2::boolean
@@ -196,6 +209,8 @@ async function portalWorkspace(session, options = {}) {
         declaredDocumentType: row.declared_document_type, supersedesEvidenceId: row.supersedes_evidence_id,
         byteLength: row.byte_length, sha256: row.sha256,
         createdAt: row.created_at, storedAt: row.stored_at,
+        scanStatus: row.scan_status || "QUEUED", scanErrorCode: row.scan_error_code,
+        parseStatus: row.parse_status, parseErrorCode: row.parse_error_code,
       })),
       assets: assets.rows.map((row) => ({
         id: row.id, evidenceId: row.source_evidence_id, projectId: row.project_id,
@@ -208,6 +223,8 @@ async function portalWorkspace(session, options = {}) {
         declaredDocumentType: row.declared_document_type, filename: row.filename,
         sha256: row.sha256, supersedesEvidenceId: row.supersedes_evidence_id,
         createdAt: row.created_at,
+        scanStatus: row.scan_status || "QUEUED", scanErrorCode: row.scan_error_code,
+        parseStatus: row.parse_status, parseErrorCode: row.parse_error_code,
       })),
     };
   }, options);
@@ -335,6 +352,11 @@ async function setPortalEvidenceStatus(session, evidenceId, status, requestId = 
       )).rows[0];
       if (!version) throw portalError("DEPENDENCY_UNAVAILABLE", 503, "证据分类版本不可用");
       asset.versionId = version.id;
+      await client.query(
+        `INSERT INTO evidence_processing_jobs (tenant_id, evidence_id, stage, source_sha256)
+         VALUES ($1, $2, 'SCAN', $3) ON CONFLICT (evidence_id, stage) DO NOTHING`,
+        [session.tenantId, evidenceId, row.sha256],
+      );
     }
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
@@ -344,7 +366,7 @@ async function setPortalEvidenceStatus(session, evidenceId, status, requestId = 
     return { id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id, version: row.version,
       filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256, storedAt: row.stored_at,
       declaredDocumentType: row.declared_document_type, supersedesEvidenceId: row.supersedes_evidence_id,
-      ...(asset ? { assetId: asset.id, assetVersionId: asset.versionId } : {}) };
+      ...(asset ? { assetId: asset.id, assetVersionId: asset.versionId, scanStatus: "QUEUED" } : {}) };
   }, options);
 }
 
@@ -355,6 +377,8 @@ async function getPortalEvidence(session, evidenceId, requestId = null, options 
     const row = (await client.query(
       `SELECT e.id, e.object_key, e.filename, e.media_type, e.byte_length, e.sha256
        FROM portal_evidence e
+       JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
+         AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
        JOIN portal_annual_projects p ON p.id = e.project_id AND p.tenant_id = e.tenant_id
        JOIN tenants t ON t.id = e.tenant_id
        JOIN tenant_memberships m ON m.tenant_id = e.tenant_id AND m.user_id = $3
@@ -373,6 +397,83 @@ async function getPortalEvidence(session, evidenceId, requestId = null, options 
     );
     return { id: row.id, objectKey: row.object_key, filename: row.filename, mediaType: row.media_type,
       byteLength: row.byte_length, sha256: row.sha256 };
+  }, options);
+}
+
+async function claimEvidenceScanJob(options = {}) {
+  return withTransaction(async (client) => {
+    const job = (await client.query(
+      `SELECT j.id, j.tenant_id, j.evidence_id, j.attempts, j.source_sha256,
+              e.object_key, e.byte_length
+       FROM evidence_processing_jobs j
+       JOIN portal_evidence e ON e.id = j.evidence_id AND e.tenant_id = j.tenant_id
+       WHERE j.stage = 'SCAN' AND e.status = 'STORED' AND j.source_sha256 = e.sha256
+         AND (j.status = 'QUEUED' OR (j.status = 'RUNNING' AND j.lease_until < now()))
+       ORDER BY j.created_at, j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
+    )).rows[0];
+    if (!job) return null;
+    const claimed = (await client.query(
+      `UPDATE evidence_processing_jobs
+       SET status = 'RUNNING', attempts = attempts + 1,
+           lease_until = now() + interval '10 minutes', updated_at = now(), error_code = NULL
+       WHERE id = $1 RETURNING attempts`,
+      [job.id],
+    )).rows[0];
+    return { id: job.id, tenantId: job.tenant_id, evidenceId: job.evidence_id,
+      objectKey: job.object_key, byteLength: job.byte_length, sha256: job.source_sha256,
+      attempt: claimed.attempts };
+  }, options);
+}
+
+async function finishEvidenceScanJob({ jobId, attempt, status, errorCode = null }, options = {}) {
+  if (!["CLEAN", "REJECTED", "FAILED"].includes(status) || !Number.isInteger(attempt) || attempt < 1
+    || (errorCode !== null && (!/^[A-Z0-9_]{1,64}$/.test(errorCode)))) {
+    throw portalError("VALIDATION_FAILED", 400, "扫描结果不正确");
+  }
+  return withTransaction(async (client) => {
+    const row = (await client.query(
+      `UPDATE evidence_processing_jobs
+       SET status = $3, error_code = $4, lease_until = NULL,
+           finished_at = now(), updated_at = now()
+       WHERE id = $1 AND attempts = $2 AND status = 'RUNNING' AND lease_until >= now()
+       RETURNING tenant_id, evidence_id`,
+      [jobId, attempt, status, errorCode],
+    )).rows[0];
+    if (!row) return false;
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, action, entity_type, entity_id, payload)
+       VALUES ($1, 'portal.evidence.scan', 'portal_evidence', $2, $3::jsonb)`,
+      [row.tenant_id, row.evidence_id, JSON.stringify({ status, errorCode, attempt })],
+    );
+    return true;
+  }, options);
+}
+
+async function requeueEvidenceScanJob(session, evidenceId, requestId = null, options = {}) {
+  if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
+  if (!/^[0-9a-f-]{36}$/i.test(String(evidenceId || ""))) throw portalError("VALIDATION_FAILED", 400, "文件标识不正确");
+  return withTransaction(async (client) => {
+    const row = (await client.query(
+      `UPDATE evidence_processing_jobs j
+       SET status = 'QUEUED', error_code = NULL, lease_until = NULL,
+           finished_at = NULL, updated_at = now()
+       FROM portal_evidence e, tenants t, tenant_memberships m, users u
+       WHERE j.evidence_id = $1 AND j.tenant_id = $2 AND j.stage = 'SCAN'
+         AND j.status = 'FAILED' AND j.error_code IS DISTINCT FROM 'OBJECT_INTEGRITY_MISMATCH'
+         AND e.id = j.evidence_id AND e.tenant_id = $2
+         AND e.status = 'STORED' AND t.id = $2 AND NOT t.is_demo AND t.archived_at IS NULL
+         AND m.tenant_id = $2 AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
+         AND u.id = $3 AND u.is_active AND u.archived_at IS NULL
+         AND m.roles && $4::text[] RETURNING j.id`,
+      [evidenceId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"]],
+    )).rows[0];
+    if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "无法重试该文件的安全检查");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.evidence.scan.retry', 'portal_evidence', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, evidenceId, JSON.stringify({ requestId })],
+    );
+    return { evidenceId, scanStatus: "QUEUED" };
   }, options);
 }
 
@@ -484,6 +585,7 @@ async function createPortalProjectRecord(session, { projectId, kind, record, req
       [session.tenantId, projectId, kind, JSON.stringify(payload), session.userId],
     )).rows[0];
     if (!row) throw portalError("VALIDATION_FAILED", 400, "该产品与设施的关系已存在");
+    await registerMaster(client, { id: row.id, tenantId: session.tenantId, projectId, kind, payload, userId: session.userId });
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.project.record.create', 'portal_project_record', $4, $5::jsonb)`,
@@ -584,6 +686,7 @@ async function createPortalProductBatch(session, { projectId, cnCodes, requestId
          VALUES ($1, $2, 'product', $3::jsonb, $4) RETURNING id, project_id, kind, payload, created_at`,
         [session.tenantId, projectId, JSON.stringify(payload), session.userId],
       )).rows[0];
+      await registerMaster(client, { id: row.id, tenantId: session.tenantId, projectId, kind: "product", payload, userId: session.userId });
       created.push({ id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at });
     }
     if (created.length) await client.query(
@@ -654,6 +757,7 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
       [recordId, session.tenantId, kind, JSON.stringify(payload), session.userId, ["customer_admin", "customer_owner"]],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+    await reviseMaster(client, { id: row.id, tenantId: session.tenantId, projectId: row.project_id, kind, payload, userId: session.userId });
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.project.record.update', 'portal_project_record', $4, $5::jsonb)`,
@@ -663,4 +767,80 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
   }, options);
 }
 
-module.exports = { CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence };
+async function assertProjectEditor(client, session, projectId) {
+  const allowed = (await client.query(
+    `SELECT 1 FROM portal_annual_projects p
+     JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
+     JOIN tenants t ON t.id = p.tenant_id JOIN users u ON u.id = m.user_id
+     WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT'
+       AND NOT t.is_demo AND t.archived_at IS NULL
+       AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
+       AND m.roles && $4::text[] FOR UPDATE OF p`,
+    [projectId, session.tenantId, session.userId, ["customer_admin", "customer_owner"]],
+  )).rows[0];
+  if (!allowed) throw portalError("FORBIDDEN_ROLE", 403, "当前账号不能编辑此项目");
+}
+
+// Brings existing products and facilities into another annual project. Only the
+// master data is reused: no materials, evidence, usage or production links.
+async function reusePortalMasters(session, { projectId, masterIds, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
+  const ids = Array.isArray(masterIds) ? [...new Set(masterIds.map((id) => String(id).toLowerCase()))] : [];
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(projectId || "")) || !ids.length || ids.length > 50
+    || ids.some((id) => !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id))) throw portalError("VALIDATION_FAILED", 400, "请选择要加入的主档");
+  return withTransaction(async (client) => {
+    await assertProjectEditor(client, session, projectId);
+    const masters = await latestMasterVersions(client, session.tenantId, ids);
+    if (masters.length !== ids.length) throw portalError("RESOURCE_NOT_FOUND", 404, "主档不存在");
+    const linked = new Set((await client.query(
+      "SELECT master_id FROM project_master_links WHERE tenant_id = $1 AND project_id = $2", [session.tenantId, projectId],
+    )).rows.map((row) => row.master_id));
+    const created = [];
+    for (const master of masters.filter((item) => !linked.has(item.id))) {
+      const payload = validatedRecord(master.kind, master.payload);
+      const row = (await client.query(
+        `INSERT INTO portal_project_records (tenant_id, project_id, kind, payload, created_by)
+         VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING id`,
+        [session.tenantId, projectId, master.kind, JSON.stringify(payload), session.userId],
+      )).rows[0];
+      await linkMaster(client, { id: row.id, tenantId: session.tenantId, projectId }, master.id, master.version_id);
+      created.push({ recordId: row.id, masterId: master.id, versionId: master.version_id });
+    }
+    if (created.length) await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.project.masters.reuse', 'portal_annual_project', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, projectId, JSON.stringify({ created, requestId })],
+    );
+    return { created, skipped: ids.filter((id) => linked.has(id)) };
+  }, options);
+}
+
+async function adoptPortalMasterVersion(session, { recordId, versionId, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
+  if (![recordId, versionId].every((id) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(id || "")))) throw portalError("VALIDATION_FAILED", 400, "主档版本不正确");
+  return withTransaction(async (client) => {
+    const link = (await client.query(
+      "SELECT project_id, master_id, version_id FROM project_master_links WHERE record_id = $1 AND tenant_id = $2",
+      [recordId, session.tenantId],
+    )).rows[0];
+    if (!link) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在");
+    await assertProjectEditor(client, session, link.project_id);
+    // Same lock order as updatePortalProjectRecord: record, then master.
+    await client.query("SELECT 1 FROM portal_project_records WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [recordId, session.tenantId]);
+    const [latest] = await latestMasterVersions(client, session.tenantId, [link.master_id]);
+    // The version the user looked at must still be the latest one.
+    if (latest.version_id !== String(versionId).toLowerCase()) throw portalError("REVISION_CONFLICT", 409, "主档已有更新版本");
+    const payload = validatedRecord(latest.kind, latest.payload);
+    await client.query("UPDATE portal_project_records SET payload = $3::jsonb WHERE id = $1 AND tenant_id = $2", [recordId, session.tenantId, JSON.stringify(payload)]);
+    await client.query("UPDATE project_master_links SET version_id = $2, linked_at = now() WHERE record_id = $1", [recordId, latest.version_id]);
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.project.master.adopt', 'portal_project_record', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, recordId,
+        JSON.stringify({ masterId: link.master_id, from: link.version_id, to: latest.version_id, requestId })],
+    );
+    return { recordId, versionId: latest.version_id, revision: latest.revision };
+  }, options);
+}
+
+module.exports = { reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };
