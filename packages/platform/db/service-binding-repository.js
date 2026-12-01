@@ -159,6 +159,19 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
       .flatMap((entry) => ["PURCHASED_QUANTITY", "RECEIVED_QUANTITY"].map((basis) => line(entry, total(entry.key, basis), basis, null)));
     return [...supplied, ...declared.map((entry) => line(entry, total(entry.key, "ISSUED_QUANTITY", entry.productRecordId), "ISSUED_QUANTITY", entry.productRecordId))];
   });
+  // Issued is the best measure of use, then received, then bought. The choice is
+  // shown beside the others; different measures are never blended.
+  const precursorQuantity = [...new Set(precursorUse.map((line) => `${line.facilityRecordId}|${precursorKey(line.precursor)}`))].map((id) => {
+    const lines = precursorUse.filter((line) => `${line.facilityRecordId}|${precursorKey(line.precursor)}` === id);
+    const rank = ["ISSUED_QUANTITY", "RECEIVED_QUANTITY", "PURCHASED_QUANTITY"];
+    const basis = rank.find((name) => lines.some((line) => line.basis === name && line.total)) || null;
+    const { facilityRecordId, precursor } = lines[0];
+    const makers = lines.filter((line) => line.basis === "ISSUED_QUANTITY");
+    // Facility totals say nothing about which product used how much.
+    return { facilityRecordId, precursor, basis, unit: "t", needsAllocation: Boolean(basis) && basis !== "ISSUED_QUANTITY" && makers.length > 1,
+      missingProducts: basis === "ISSUED_QUANTITY" ? makers.filter((line) => !line.total).map((line) => line.productRecordId) : [],
+      totals: rank.map((name) => ({ basis: name, values: lines.filter((line) => line.basis === name && line.total).map((line) => ({ productRecordId: line.productRecordId, total: line.total })) })).filter((item) => item.values.length) };
+  });
   // Every bought precursor needs a verified supplier value; absence is stated, never filled in.
   const supplierEmissions = precursorUse.filter((line) => line.basis === "PURCHASED_QUANTITY").map(({ facilityRecordId, precursor }) => {
     const found = inputs.filter((row) => row.data_item_code === "PRECURSOR_SEE" && row.facility_record_id === facilityRecordId && row.precursor_key === precursorKey(precursor));
@@ -174,7 +187,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 5, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 6, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
         variant: row.payload.variant || null, precursors: row.payload.precursors || [] })),
@@ -188,6 +201,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
       dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
       periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
     precursorUse,
+    precursorQuantity,
     supplierEmissions,
     coverage: series.map((line) => ({ ...line, daysInYear,
       coveredDays: inputs.filter((item) => item.facility_record_id === line.facilityRecordId && item.data_item_code === line.dataItemCode
@@ -266,6 +280,7 @@ async function portalCbam(session, options = {}) {
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
         blockers: built.blockers,
         precursorUse: built.content.precursorUse,
+        precursorQuantity: built.content.precursorQuantity,
         supplierEmissions: built.content.supplierEmissions,
         coverage: built.content.coverage,
         bindings: built.inputs.map((row) => ({ id: row.binding_id, factId: row.fact_id, factVersionId: row.version_id, revision: row.revision,

@@ -35,6 +35,33 @@ function toTonnes(value, { multiply, shift }) {
   return scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}`.replace(/\.?0+$/, "") : digits;
 }
 
+// Read the whole row: quoting "吨" out of "万吨" must not change the scale.
+function massUnit(unit, quantity) {
+  if (REFUSED_UNIT.test(unit.segment.text)) throw review("UNIT_SCALED");
+  const units = readUnits(unit.segment.text);
+  if (!readUnits(unit.quote).length || new Set(units.map((found) => found.name)).size !== 1) throw review("UNIT_UNSUPPORTED");
+  // A row that states its own unit cannot borrow another row's.
+  if (unit.segment.ref !== quantity.segment.ref && readUnits(quantity.segment.text).length) throw review("UNIT_ROW_MISMATCH");
+  return { raw: units[0].raw, convert: (value) => toTonnes(value, units[0]) };
+}
+
+// What a sheet or document must say before its rows can mean this basis. A ledger
+// workbook holds receipts, issues and finished goods side by side.
+const BASIS_PROOF = { PURCHASED_QUANTITY: /采购|购货|购买|发票|purchase|invoice/i, RECEIVED_QUANTITY: /入库|收货|到货|验收|送货|磅单|称重|receipt|delivery/i, ISSUED_QUANTITY: /领料|领用|下料|出库|耗用|投料|issue/i };
+const OTHER_LEDGER = /成品|产成品|出货|边角|废料|外发|外协|转售|贸易品|贸易商品|对账|说明|责任|归档|校准|计量器具/;
+function segmentsForBasis(segments, basis) {
+  const scopes = new Map();
+  for (const item of segments) scopes.set(item.scope || 0, [...(scopes.get(item.scope || 0) || []), item]);
+  const kept = [...scopes.entries()].filter(([scope, items]) => {
+    if (!scope) return BASIS_PROOF[basis].test(items.map((item) => item.text).join("\n"));
+    const title = `${items[0].locator.sheet} ${items[0].text}`;
+    // Headings only: a remark further down proves nothing about the column.
+    return !OTHER_LEDGER.test(title) && BASIS_PROOF[basis].test([title, ...items.slice(0, 4).map((item) => item.text)].join("\n"));
+  }).flatMap(([, items]) => items);
+  if (!kept.length) throw review("BASIS_NOT_STATED");
+  return kept;
+}
+
 // A document line usually carries one date; a period is accepted as well.
 function resolveDate(text) {
   const dates = [...text.matchAll(/(?<!\d)(\d{4})[-/.年]\s*(\d{1,2})[-/.月]\s*(\d{1,2})日?(?!\d)/g)];
@@ -95,12 +122,7 @@ function validatePrecursorItems(payload, { segments, requestedPeriod, facilityNa
     const value = parseNumber(raw);
     if (!containsNumber(quantity.segment.text, raw) || !containsNumber(quantity.quote, raw)) throw review("SOURCE_MISMATCH");
     if (/合计|小计|总计|total/i.test(quantity.segment.text)) throw review("TOTAL_ROW");
-    if (REFUSED_UNIT.test(unit.segment.text)) throw review("UNIT_SCALED");
-    // Read the whole row: quoting "吨" out of "万吨" must not change the scale.
-    const units = readUnits(unit.segment.text);
-    if (!readUnits(unit.quote).length || new Set(units.map((found) => found.name)).size !== 1) throw review("UNIT_UNSUPPORTED");
-    // A row that states its own unit or date cannot borrow another row's.
-    if (unit.segment.ref !== quantity.segment.ref && readUnits(quantity.segment.text).length) throw review("UNIT_ROW_MISMATCH");
+    const { raw: rawUnit, convert } = massUnit(unit, quantity);
     if (mentionsPeriod(withoutValue(quantity.segment.text, raw)) && period.segment.ref !== quantity.segment.ref) throw review("PERIOD_ROW_MISMATCH");
     const resolved = resolveDate(period.quote);
     if (!resolved) throw review("PERIOD_UNCLEAR");
@@ -118,14 +140,14 @@ function validatePrecursorItems(payload, { segments, requestedPeriod, facilityNa
       if (named.length === 1) productRecordId = named[0].id;
       else flags.push("PRODUCT_UNRESOLVED");
     }
-    const matched = matchPrecursor(declared, { material: material.quote, supplier: supplier?.quote, productRecordId });
+    const matched = matchPrecursor(declared, { material: `${material.quote} ${quantity.segment.text}`, supplier: supplier?.quote, productRecordId });
     flags.push(matched ? "PRECURSOR_MATCHED" : "PRECURSOR_UNRESOLVED");
     const stored = { quantity: quantity.stored, unit: unit.stored, period: period.stored, metric: material.stored, document: doc.stored };
     if (supplier) stored.supplier = supplier.stored;
     if (product) stored.product = product.stored;
-    return { rawValue: raw, rawUnit: units[0].raw, value: toTonnes(value, units[0]), unit: "t", periodStart: resolved.start, periodEnd: resolved.end, flags,
+    return { rawValue: raw, rawUnit, value: convert(value), unit: "t", periodStart: resolved.start, periodEnd: resolved.end, flags,
       sourceLocators: stored, outputBasis: basis, documentRef, productRecordId, precursor: matched?.precursor || null, precursorKey: matched?.key || null };
   }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
 }
 
-module.exports = { buildPrecursorPrompt, validatePrecursorItems, normalizeDocumentRef, matchPrecursor, containsToken };
+module.exports = { buildPrecursorPrompt, validatePrecursorItems, normalizeDocumentRef, matchPrecursor, containsToken, massUnit, segmentsForBasis };

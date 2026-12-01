@@ -7,7 +7,7 @@ const { XLSX } = require("./evidence-formats.js");
 // Deterministic reader. It keeps every value as the original string with
 // a line/column locator and never infers numbers, units, periods or headers.
 const PARSER_NAME = "text-table";
-const PARSER_VERSION = "2";
+const PARSER_VERSION = "3";
 const THREAD = { timeoutMs: 60000, memoryMb: 512 };
 const LIMITS = { bytes: 3 * 1024 * 1024, lines: 50000, columns: 200, cells: 500000 };
 const DELIMITERS = [",", ";", "\t"];

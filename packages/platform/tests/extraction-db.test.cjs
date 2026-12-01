@@ -956,3 +956,38 @@ test("declarations are requested once a year and located by the model only when 
   const [candidate] = (await usage(who)).candidates;
   assert.deepEqual([candidate.precursor.supplier, candidate.value, candidate.periodEnd], ["甲钢厂", "1.85", "2026-12-31"]);
 });
+
+test("other fuels run the same chain and stay apart from gas", async () => {
+  const who = await producer("fuel");
+  const request = await who.request("COAL_T");
+  await upload({ ...who, materialRequestId: request }, "一厂 烟煤 用量 单位 吨\n2026-01 100\n2026-02 200\n");
+  const payload = { items: [{ quantity: "100", quantityRef: "L2", quantityQuote: "2026-01 100", unitRef: "L1", unitQuote: "单位 吨", periodRef: "L2", periodQuote: "2026-01", metricRef: "L1", metricQuote: "烟煤" }] };
+  assert.equal((await processExtractionJob(db, store, extractor(() => payload, { tenants: [who.slug] }))).status, "SUCCEEDED");
+  const [coal] = (await usage(who)).candidates;
+  assert.deepEqual([coal.dataItemCode, coal.value, coal.unit], ["COAL_T", "100", "t"]);
+  await bind(who, (await decide(who, coal, "confirm")).fact);
+  const diesel = await upload({ ...who, materialRequestId: await who.request("DIESEL_L") }, "柴油\n");
+  await assert.rejects(db.enterManualUsage(who.session, entry(diesel, { unit: "t" })), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(who.session, entry(diesel, { unit: "kL", value: "1.5" }));
+  assert.equal(Number((await usage(who)).candidates[0].value), 1500);
+  assert.equal((await snapshot(who)).created, true);
+  assert.ok((await cbam(who)).coverage.some((line) => line.dataItemCode === "COAL_T" && line.coveredDays === 31));
+});
+
+test("issued quantity outranks received, received outranks bought", async () => {
+  const who = await roller("rank");
+  await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: who.wire.id, facilityId: who.site.id } });
+  await db.updatePortalProjectRecord(who.session, { recordId: who.wire.id, kind: "product", record: { name: "线材", cnCode: "72139110", precursors: [BILLET] } });
+  const add = async (declared, fields) => {
+    await db.enterManualUsage(who.session, issued(await precursorFile(who, declared), who, fields));
+    await bind(who, (await decide(who, (await usage(who)).candidates[0], "confirm")).fact);
+    return (await cbam(who)).precursorQuantity[0];
+  };
+  assert.equal((await cbam(who)).precursorQuantity[0].basis, null);
+  const bought = await add("PURCHASE_INVOICE", { outputBasis: "PURCHASED_QUANTITY", productRecordId: null, value: "100", documentRef: "FP-1" });
+  assert.deepEqual([bought.basis, bought.needsAllocation], ["PURCHASED_QUANTITY", true]);
+  assert.equal((await add("GOODS_RECEIPT", { outputBasis: "RECEIVED_QUANTITY", productRecordId: null, value: "90", documentRef: "RK-1" })).basis, "RECEIVED_QUANTITY");
+  const used = await add("MATERIAL_ISSUE", { value: "80", documentRef: "LL-1" });
+  assert.deepEqual([used.basis, used.needsAllocation, used.missingProducts], ["ISSUED_QUANTITY", false, [who.wire.id]]);
+  assert.deepEqual(used.totals.map((item) => [item.basis, item.values[0].total]), [["ISSUED_QUANTITY", "80"], ["RECEIVED_QUANTITY", "90"], ["PURCHASED_QUANTITY", "100"]]);
+});

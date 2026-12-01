@@ -177,7 +177,8 @@ async function portalWorkspace(session, options = {}) {
               taxonomy.label AS class_label, taxonomy.data_item_code, e.filename, e.sha256,
               e.supersedes_evidence_id, facility.payload->>'name' AS facility_name,
               scan.status AS scan_status, scan.error_code AS scan_error_code,
-              parse.status AS parse_status, parse.error_code AS parse_error_code
+              parse.status AS parse_status, parse.error_code AS parse_error_code,
+              (SELECT d.stats->'skippedSheets' FROM evidence_derivatives d WHERE d.tenant_id = $1 AND d.evidence_id = e.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS skipped_sheets
        FROM enterprise_assets a
        JOIN LATERAL (SELECT id, revision, class_code, classification_status,
                            classification_source, declared_document_type
@@ -223,7 +224,7 @@ async function portalWorkspace(session, options = {}) {
         classCode: row.class_code, classLabel: row.class_label, dataItemCode: row.data_item_code,
         classificationStatus: row.classification_status,
         classificationSource: row.classification_source,
-        declaredDocumentType: row.declared_document_type, filename: row.filename,
+        skippedSheets: row.skipped_sheets || [], declaredDocumentType: row.declared_document_type, filename: row.filename,
         sha256: row.sha256, supersedesEvidenceId: row.supersedes_evidence_id,
         createdAt: row.created_at,
         scanStatus: row.scan_status || "QUEUED", scanErrorCode: row.scan_error_code,
