@@ -1,6 +1,7 @@
 import { platformDb } from "./_lib/platform-db.js";
 import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib/platform-api-response.js";
 import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
+import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 
 function bearerToken(request) {
@@ -65,6 +66,10 @@ export default async function handler(request, response) {
       }
       if (request.body?.operation === "create_cbam_snapshot") {
         const result = await platformDb.createCbamSnapshot(session, { projectId: request.body?.projectId, requestId });
+        return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
+      }
+      if (request.body?.operation === "create_cbam_estimate") {
+        const result = await platformDb.createCbamEstimate(session, { snapshotId: request.body?.snapshotId, lookup: await getCalculatorLookup(), requestId });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
       }
       if (request.body?.operation === "reuse_masters") {

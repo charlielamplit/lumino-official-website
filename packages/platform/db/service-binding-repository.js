@@ -1,8 +1,9 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const { dataItem } = require("../data-items.js");
+const { FUEL_ITEMS, dataItem } = require("../data-items.js");
 const { declaredPrecursors, precursorKey } = require("../product-variants.js");
+const { ENGINE_VERSION, estimate } = require("../cbam-estimate.js");
 const { withClient, withTransaction } = require("./pool");
 
 const SERVICE = "CBAM";
@@ -138,6 +139,10 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
      WHERE r.tenant_id = $1 AND r.project_id = $2 ORDER BY r.id`,
     [tenantId, project.id],
   )).rows;
+  const fuelled = new Set((await client.query(
+    "SELECT DISTINCT f.facility_record_id AS id FROM activity_facts f JOIN portal_project_records r ON r.id = f.facility_record_id WHERE f.tenant_id = $1 AND r.project_id = $2 AND f.data_item_code = ANY($3::text[])",
+    [tenantId, project.id, FUEL_ITEMS],
+  )).rows.map((row) => row.id));
   const of = (kind) => records.filter((row) => row.kind === kind);
   const productsAt = (facilityId, productId) => of("product").filter((product) => of("production_link").some((link) => link.payload.facilityId === facilityId && link.payload.productId === product.id))
     .filter((product) => !productId || product.id === productId).map((row) => ({ id: row.id, precursors: row.payload.precursors || [] }));
@@ -187,11 +192,11 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 6, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 7, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
-        variant: row.payload.variant || null, precursors: row.payload.precursors || [] })),
-      facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location })),
+        variant: row.payload.variant || null, origin: row.payload.origin || "OWN", precursors: row.payload.precursors || [] })),
+      facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location, noFuelYear: row.payload.noFuelYear || null, fuelRecorded: fuelled.has(row.id) })),
       productionLinks: of("production_link").map((row) => ({ recordId: row.id, productId: row.payload.productId, facilityId: row.payload.facilityId, processSummary: row.payload.processSummary || "" })),
     },
     inputs: inputs.map((row) => ({ factId: row.fact_id, factVersionId: row.version_id, factRevision: row.revision,
@@ -260,6 +265,30 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
   }, options);
 }
 
+// lookup carries the published tables; it is passed in so that this layer stays data-only.
+async function createCbamEstimate(session, { snapshotId, lookup, requestId = null } = {}, options = {}) {
+  requireInput(session, [snapshotId]);
+  return withTransaction(async (client) => {
+    const found = (await client.query("SELECT project_id FROM service_input_snapshots WHERE id = $1 AND tenant_id = $2", [snapshotId, session.tenantId])).rows[0];
+    if (!found) throw fail("RESOURCE_NOT_FOUND", 404, "快照不存在");
+    const project = await lockProject(client, session, found.project_id);
+    const snapshot = (await client.query(
+      "SELECT id, content, content_sha256, revision FROM service_input_snapshots WHERE service_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1", [SERVICE, project.id],
+    )).rows[0];
+    if (snapshot.id !== String(snapshotId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "已有更新的快照");
+    if (crypto.createHash("sha256").update(snapshot.content).digest("hex") !== snapshot.content_sha256) throw fail("DEPENDENCY_UNAVAILABLE", 503, "快照校验失败");
+    const text = JSON.stringify({ snapshotSha256: snapshot.content_sha256, dataPack: lookup.dataPack, ...estimate(JSON.parse(snapshot.content), lookup) });
+    const sha256 = crypto.createHash("sha256").update(text).digest("hex");
+    const row = (await client.query(
+      `INSERT INTO cbam_estimates (tenant_id, snapshot_id, engine_version, data_pack, content, content_sha256, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (snapshot_id, engine_version, content_sha256) DO NOTHING RETURNING id`,
+      [session.tenantId, snapshot.id, ENGINE_VERSION, lookup.dataPack, text, sha256, session.userId],
+    )).rows[0];
+    if (row) await audit(client, session, "portal.cbam.estimate.create", "cbam_estimate", row.id, { projectId: project.id, snapshotId: snapshot.id, sha256, dataPack: lookup.dataPack, requestId });
+    return { created: Boolean(row), sha256 };
+  }, options);
+}
+
 async function portalCbam(session, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (session.isDemo) return [];
@@ -275,7 +304,12 @@ async function portalCbam(session, options = {}) {
          WHERE s.tenant_id = $1 AND s.project_id = $2 AND s.service_id = $3 ORDER BY s.revision DESC LIMIT 10`,
         [session.tenantId, project.id, SERVICE],
       )).rows;
+      const estimates = snapshots.length && (await client.query("SELECT to_regclass('cbam_estimates') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        `SELECT e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
+         WHERE e.tenant_id = $1 AND e.snapshot_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, [session.tenantId, snapshots[0].id],
+      )).rows : [];
       result.push({
+        estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
         blockers: built.blockers,
@@ -297,4 +331,4 @@ async function portalCbam(session, options = {}) {
   }, options);
 }
 
-module.exports = { bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam };
+module.exports = { createCbamEstimate, bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam };

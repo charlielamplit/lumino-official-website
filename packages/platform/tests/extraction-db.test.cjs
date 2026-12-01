@@ -991,3 +991,103 @@ test("issued quantity outranks received, received outranks bought", async () => 
   assert.deepEqual([used.basis, used.needsAllocation, used.missingProducts], ["ISSUED_QUANTITY", false, [who.wire.id]]);
   assert.deepEqual(used.totals.map((item) => [item.basis, item.values[0].total]), [["ISSUED_QUANTITY", "80"], ["RECEIVED_QUANTITY", "90"], ["PURCHASED_QUANTITY", "100"]]);
 });
+
+// Internal estimate from a locked snapshot.
+const loadLookup = async () => (await import("../../../api/_lib/cbam-lookup.js")).getCalculatorLookup();
+async function estimable(slug) {
+  const who = await roller(slug);
+  const confirm = async (file, fields) => { await db.enterManualUsage(who.session, { ...fields, evidenceId: file.id }); return bind(who, (await decide(who, (await usage(who)).candidates[0], "confirm")).fact); };
+  await confirm(await uploadTo(who, who.outputRequest), output({ id: null }, who.steel, { value: "100" }));
+  const slip = await precursorFile(who, "MATERIAL_ISSUE");
+  await confirm(slip, issued(slip, who, { value: "110" }));
+  const state = (noFuel) => db.updatePortalProjectRecord(who.session, { recordId: who.site.id, kind: "facility", record: { name: "一厂", location: "上海", noFuel } });
+  return { ...who, state, confirm };
+}
+const calculate = async (who, extra = {}) => db.createCbamEstimate(who.session, { snapshotId: extra.snapshotId || (await cbam(who)).snapshots[0].id, lookup: await loadLookup() });
+
+test("an estimate belongs to the latest snapshot, is repeatable and cannot be changed", async () => {
+  const who = await estimable("est");
+  await who.state(true);
+  await snapshot(who);
+  assert.equal((await cbam(who)).estimate, null);
+  assert.equal((await calculate(who)).created, true);
+  assert.equal((await calculate(who)).created, false, "same inputs, same row");
+  const result = (await cbam(who)).estimate;
+  const [row] = result.products;
+  assert.deepEqual([row.issues, row.output, row.precursors[0].quantity, row.precursors[0].source], [[], 100, 110, "EU_DEFAULT"]);
+  assert.equal(row.see, Number((1.1 * row.precursors[0].value).toFixed(6)));
+  assert.ok(result.dataPack.includes("2025/2621"));
+  await assert.rejects(query("UPDATE cbam_estimates SET content = '{}' WHERE tenant_id = $1", [who.session.tenantId]), /immutable/);
+  const old = (await cbam(who)).snapshots[0].id;
+  await assert.rejects(calculate(await member(who, "customer_contrib"), { snapshotId: old }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(calculate(other, { snapshotId: old }), { code: "RESOURCE_NOT_FOUND" });
+  await who.state(false);
+  assert.equal((await cbam(who)).snapshots[0].current, false);
+  await snapshot(who);
+  await assert.rejects(calculate(who, { snapshotId: old }), { code: "REVISION_CONFLICT" });
+  await calculate(who);
+  const blocked = (await cbam(who)).estimate.products[0];
+  assert.deepEqual([blocked.see, blocked.issues.map((issue) => issue.code)], [null, ["FUEL_STATUS_UNKNOWN"]]);
+});
+
+test("a no-fuel statement is for one year and never beside fuel data", async () => {
+  const who = await estimable("nofuel");
+  await who.state(true);
+  const facility = async () => (await db.portalWorkspace(who.session)).records.find((item) => item.id === who.site.id);
+  assert.equal((await facility()).noFuelYear, 2026);
+  await db.updatePortalProjectRecord(who.session, { recordId: who.site.id, kind: "facility", record: { name: "一厂", location: "北京" } });
+  assert.equal((await facility()).noFuelYear, 2026, "an ordinary edit keeps it");
+  await assert.rejects(db.updatePortalProjectRecord(who.session, { recordId: who.site.id, kind: "facility", record: { name: "一厂", location: "上海", noFuel: "yes" } }), { code: "VALIDATION_FAILED" });
+  const gas = await uploadTo(who, who.gasRequest);
+  await db.enterManualUsage(who.session, entry(gas));
+  await decide(who, (await usage(who)).candidates[0], "confirm");
+  await snapshot(who);
+  await calculate(who);
+  assert.deepEqual((await cbam(who)).estimate.products[0].issues.map((issue) => issue.code), ["FUEL_CONTRADICTION"], "unbound fuel data counts too");
+  await who.state(false);
+  await assert.rejects(who.state(true), { code: "VALIDATION_FAILED" });
+});
+
+test("resale goods have no precursors and are not made here", async () => {
+  const who = await roller("resale");
+  const base = { name: "外购钢板", cnCode: "72085120", variant: "转售", origin: "RESALE" };
+  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product", record: { ...base, precursors: [BILLET] } }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product", record: { ...base, origin: "OTHER" } }), { code: "VALIDATION_FAILED" });
+  const resale = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product", record: base });
+  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: resale.id, facilityId: who.site.id } }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120", origin: "RESALE", precursors: [] } }), { code: "VALIDATION_FAILED" });
+  await db.updatePortalProjectRecord(who.session, { recordId: resale.id, kind: "product", record: { name: "外购钢板二", cnCode: "72085120" } });
+  assert.equal((await db.portalWorkspace(who.session)).records.find((item) => item.id === resale.id).origin, "RESALE");
+});
+
+test("the mill distinguishes precursors and may be the company a document names", async () => {
+  const who = await roller("mill");
+  const milled = { ...BILLET, producer: "丙贸易" };
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120", precursors: [milled, BILLET] } });
+  await precursorFile(who, "GOODS_RECEIPT");
+  await processExtractionJob(db, store, extractor(receipts, { tenants: [who.slug] }));
+  const list = (await usage(who)).candidates.sort((a, b) => a.documentRef.localeCompare(b.documentRef));
+  assert.equal(list[0].precursor, null, "the trader alone does not tell the mill");
+  assert.equal(list[1].precursor.producer, "丙贸易");
+  await decide(who, list[1], "confirm");
+  await assert.rejects(decide(who, list[0], "confirm", { precursor: { ...BILLET, producer: "丁" } }), { code: "VALIDATION_FAILED" });
+  await decide(who, list[0], "confirm", { precursor: milled });
+});
+
+test("the workspace API runs an estimate with the published tables", async () => {
+  const who = await estimable("estapi");
+  await who.state(true);
+  await snapshot(who);
+  process.env.PORTAL_AUTH_ENABLED = "1";
+  const { default: handler } = await import("../../../api/portal-workspace.js");
+  const account = (await query("SELECT email FROM users WHERE id = $1", [who.session.userId]))[0];
+  const { token } = await db.authenticatePortal({ email: account.email, password });
+  const call = async (method, body) => {
+    const result = { statusCode: 200, setHeader() {}, end(value) { this.body = value; }, status(value) { this.statusCode = value; return this; }, json(value) { this.body = JSON.stringify(value); return this; } };
+    await handler({ method, headers: { authorization: `Bearer ${token}` }, body }, result);
+    return { status: result.statusCode, data: JSON.parse(result.body).data };
+  };
+  const body = { operation: "create_cbam_estimate", snapshotId: (await cbam(who)).snapshots[0].id };
+  assert.deepEqual([(await call("PUT", body)).status, (await call("PUT", body)).status, (await call("PUT", { ...body, snapshotId: "x" })).status], [201, 200, 400]);
+  assert.ok((await call("GET")).data.cbam[0].estimate.products[0].see > 0);
+});

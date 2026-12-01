@@ -2,7 +2,7 @@
 
 const { withClient, withTransaction } = require("./pool");
 const { DATA_ITEMS, dataItem, allowedBases } = require("../data-items.js");
-const { normalizePrecursorChoice, declaredPrecursors } = require("../product-variants.js");
+const { namesCompany, normalizePrecursorChoice, declaredPrecursors } = require("../product-variants.js");
 const { normalizeDocumentRef } = require("../precursor-extraction.js");
 const { parseNumber, requestedRange, isoDate } = require("../energy-extraction.js");
 
@@ -217,7 +217,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
         candidate.precursor = match.precursor;
         // The document outranks the choice: a different supplier (a trader, say) needs a stated reason.
         const quoted = candidate.source_locators?.supplier?.quote;
-        if (quoted && !(match.precursor.supplier && quoted.toLowerCase().includes(match.precursor.supplier.toLowerCase())) && (text || "").length < 2) {
+        if (quoted && !namesCompany(match.precursor, quoted) && (text || "").length < 2) {
           throw fail("VALIDATION_FAILED", 400, "原文供应商与所选前体不一致，请说明原因");
         }
         const link = needsProduct ? (await client.query("SELECT master_id, version_id FROM project_master_links WHERE record_id = $1 AND tenant_id = $2", [candidate.product_record_id, session.tenantId])).rows[0] : null;
