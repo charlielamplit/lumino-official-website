@@ -278,34 +278,44 @@
     });
   }
 
+  const customerDataItems = {
+    NATURAL_GAS_NM3: { label: "天然气", units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]] },
+    PRODUCTION_T: { label: "产量", perProduct: true, units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
+  };
+  const customerItemLabel = (code) => customerDataItems[code]?.label || "数据";
+  const customerAmount = (item) => `<strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong>${item.rawUnit.replace("³", "3") !== item.unit && Number(item.value) !== Number(String(item.rawValue).replace(/,/g, "")) ? `<small>= ${safe(Number(item.value).toLocaleString("en-US", { maximumFractionDigits: 6 }))} ${safe(item.unit)}</small>` : ""}<small>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</small>`;
+
   function customerCbamInputs(data, project, records) {
     const state = (data.cbam || []).find((item) => item.projectId === project?.id);
     if (!state) return "";
     const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
     const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
-    const linked = new Set(records.filter((record) => record.kind === "production_link").map((record) => record.facilityId));
+    const products = new Map(records.filter((record) => record.kind === "product").map((record) => [record.id, `${record.name} · CN ${record.cnCode}`]));
+    const links = records.filter((record) => record.kind === "production_link");
+    const isLinked = (item) => links.some((link) => link.facilityId === item.facilityRecordId && (!item.productRecordId || link.productId === item.productRecordId));
+    const productLine = (item) => item.productRecordId ? `<small>${safe(products.get(item.productRecordId) || "产品待核对")}</small>` : "";
     const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
     const bound = new Set(state.bindings.map((item) => item.factId));
-    const amount = (item) => `<small class="shared-type">天然气 · 第 ${safe(item.revision)} 版</small><strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong><small>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</small>`;
-    const row = (item, chip, actions) => `<tr class="shared-row"><td data-label="用量">${amount(item)}</td><td data-label="设施"><strong>${safe(facilities.get(item.facilityRecordId) || "设施待核对")}</strong></td>
+    const amount = (item) => `<small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 第 ${safe(item.revision)} 版</small>${customerAmount(item)}`;
+    const row = (item, chip, actions) => `<tr class="shared-row"><td data-label="用量">${amount(item)}</td><td data-label="设施"><strong>${safe(facilities.get(item.facilityRecordId) || "设施待核对")}</strong>${productLine(item)}</td>
       <td data-label="CBAM 使用">${chip}</td><td data-label="操作"><div class="customer-usage__actions">${canEdit ? actions : ""}</div></td></tr>`;
     const boundRows = state.bindings.map((item) => {
       const latest = facts.find((fact) => fact.id === item.factId);
       const outdated = item.revision !== item.latestRevision;
-      return row(item, statusChip(outdated ? `用量已更正为第 ${safe(item.latestRevision)} 版` : !item.linked ? "设施未关联出口产品" : "已用于本年度", outdated || !item.linked ? "warn" : ""),
+      return row(item, statusChip(outdated ? `已更正为第 ${safe(item.latestRevision)} 版` : !item.linked ? "设施未关联出口产品" : "已用于本年度", outdated || !item.linked ? "warn" : ""),
         `${outdated && latest ? `<button class="text-button" type="button" data-cbam-bind="${safe(item.factId)}" data-cbam-version="${safe(latest.versionId)}" data-cbam-replaces="${safe(item.id)}">改用第 ${safe(item.latestRevision)} 版</button>` : ""}<button class="text-button" type="button" data-cbam-withdraw="${safe(item.id)}">移除</button>`);
     }).join("");
-    const freeRows = facts.filter((fact) => !bound.has(fact.id)).map((fact) => row(fact, statusChip(linked.has(fact.facilityRecordId) ? "已确认，未使用" : "设施未关联出口产品", "warn"),
-      linked.has(fact.facilityRecordId) ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId)}">用于 ${safe(project.year)} CBAM</button>` : "")).join("");
-    const coverage = state.coverage.map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · 天然气：已覆盖 ${safe(item.coveredDays)} / ${safe(item.daysInYear)} 天</li>`).join("");
+    const freeRows = facts.filter((fact) => !bound.has(fact.id)).map((fact) => row(fact, statusChip(isLinked(fact) ? "已确认，未使用" : "设施未关联出口产品", "warn"),
+      isLinked(fact) ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId)}">用于 ${safe(project.year)} CBAM</button>` : "")).join("");
+    const coverage = state.coverage.map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · ${safe(customerItemLabel(item.dataItemCode))}${item.productRecordId ? ` · ${safe(products.get(item.productRecordId) || "产品待核对")}` : ""}：已覆盖 ${safe(item.coveredDays)} / ${safe(item.daysInYear)} 天</li>`).join("");
     const lock = canEdit ? `<button class="button button--primary" type="button" data-cbam-snapshot ${state.ready && !state.snapshots[0]?.current ? "" : "disabled"}>锁定输入快照</button>` : "";
-    const hint = !state.bindings.length ? "先选择要用于本年度 CBAM 的用量。" : !state.ready ? "有用量已更正或设施未关联出口产品，处理后才能锁定。"
+    const hint = !state.bindings.length ? "先选择要用于本年度 CBAM 的数据。" : !state.ready ? "有数据已更正，或设施与产品的关系已变化，处理后才能锁定。"
       : state.snapshots[0]?.current ? "当前输入与最新快照一致。" : "输入已变化，可锁定新的快照。";
-    const snapshots = state.snapshots.map((item) => `<li><strong>快照 ${safe(item.revision)}</strong> · ${safe(item.inputs.length)} 条用量 · ${safe(item.createdBy)} · ${safe(String(item.createdAt).slice(0, 10))} · ${item.current ? "与当前输入一致" : "旧输入，内容保持不变"}<br><small>校验码 ${safe(item.sha256.slice(0, 16))}…</small></li>`).join("");
-    const table = boundRows || freeRows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 用量输入"><table><thead><tr><th>用量</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${boundRows}${freeRows}</tbody></table></section>` : "";
+    const snapshots = state.snapshots.map((item) => `<li><strong>快照 ${safe(item.revision)}</strong> · ${safe(item.inputs.length)} 条数据 · ${safe(item.createdBy)} · ${safe(String(item.createdAt).slice(0, 10))} · ${item.current ? "与当前输入一致" : "旧输入，内容保持不变"}<br><small>校验码 ${safe(item.sha256.slice(0, 16))}…</small></li>`).join("");
+    const table = boundRows || freeRows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${boundRows}${freeRows}</tbody></table></section>` : "";
     if (!table && !snapshots) return "";
     return `${table}<section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerCbamSnapshotTitle"><div class="customer-master__head"><h2 id="customerCbamSnapshotTitle">输入快照</h2>${lock}</div>
-      <p>${hint}快照固定用量版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${coverage ? `<ul>${coverage}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>`;
+      <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${coverage ? `<ul>${coverage}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>`;
   }
 
   function renderTenantCbamDetails(data, project, records, counts, productTab, dataTab) {
@@ -430,7 +440,7 @@
       const action = !editable ? "" : !use ? `<button class="text-button" type="button" data-master-reuse="${safe(item.id)}">加入 ${safe(project.year)} 年度</button>`
         : behind ? `<button class="text-button" type="button" data-master-adopt="${safe(use.recordId)}" data-master-version="${safe(item.versionId)}">采用第 ${safe(item.revision)} 版</button>` : "";
       return `<tr class="shared-row"><td data-label="主档"><small class="shared-type">${item.kind === "product" ? "产品" : "生产设施"} · 第 ${safe(item.revision)} 版</small><strong>${safe(item.name)}</strong><small>${safe(item.kind === "product" ? `CN ${item.cnCode}` : item.location)}</small></td>
-        <td data-label="使用年度"><strong>${item.uses.map((entry) => `${safe(entry.year)}（第 ${safe(entry.revision)} 版）`).join("、") || "未使用"}</strong>${usage ? `<small>已确认用量 ${usage} 条</small>` : ""}</td>
+        <td data-label="使用年度"><strong>${item.uses.map((entry) => `${safe(entry.year)}（第 ${safe(entry.revision)} 版）`).join("、") || "未使用"}</strong>${usage ? `<small>已确认数据 ${usage} 条</small>` : ""}</td>
         <td data-label="当前年度">${statusChip(!use ? "未加入" : behind ? "有新版" : "已加入", use && !behind ? "" : "warn")}</td>
         <td data-label="操作"><div class="customer-usage__actions">${action}</div></td></tr>`;
     }).join("");
@@ -448,25 +458,25 @@
     const source = (item) => item.sourceLocators?.manual ? `录入说明：${safe(item.sourceLocators.manual.note)}` : ["quantity", "unit", "period", "metric"].map((key) => item.sourceLocators?.[key]).filter(Boolean)
       .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index)
       .map((place) => `第 ${safe(place.line)} 行「${safe(place.quote)}」`).join("<br>");
-    const amount = (item) => `<strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong>${item.rawUnit.startsWith("万") ? `<small>= ${safe(Number(item.value).toLocaleString("en-US", { maximumFractionDigits: 6 }))} ${safe(item.unit)}</small>` : ""}<small>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</small>`;
+    const amount = customerAmount;
     const candidateRows = usage.candidates.map((item) => {
       const conflicts = item.conflictingFactIds || [];
       const notes = [item.outdated ? "原文件已有更正版，不能确认" : "", item.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称，请核对" : "",
-        conflicts.length === 1 ? "该期间已有确认的用量" : conflicts.length > 1 ? "与多条已确认用量重叠，请退回" : ""].filter(Boolean);
+        conflicts.length === 1 ? "该期间已有确认的数据" : conflicts.length > 1 ? "与多条已确认数据重叠，请退回" : ""].filter(Boolean);
       const attrs = `data-candidate-id="${safe(item.id)}" data-candidate-revision="${safe(item.revision)}"`;
       const confirm = canConfirm && !item.outdated && conflicts.length < 2
-        ? `<button class="text-button" type="button" data-candidate-decision="confirm" ${attrs} ${conflicts.length ? `data-replaces-fact="${safe(conflicts[0])}"` : ""}>${conflicts.length ? "作为更正确认" : "确认用量"}</button>` : "";
+        ? `<button class="text-button" type="button" data-candidate-decision="confirm" ${attrs} ${conflicts.length ? `data-replaces-fact="${safe(conflicts[0])}"` : ""}>${conflicts.length ? "作为更正确认" : "确认数据"}</button>` : "";
       const reject = canReject ? `<button class="text-button" type="button" data-candidate-decision="reject" ${attrs}>退回</button>` : "";
-      return `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 待确认 · ${origin(item)}</small>${amount(item)}</td>
-        <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong><small>${safe(item.filename)}</small></td>
+      return `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 待确认 · ${origin(item)}</small>${amount(item)}</td>
+        <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(item.productName)} · CN ${safe(item.productCn)}</small>` : ""}<small>${safe(item.filename)}</small></td>
         <td data-label="原文"><small>${source(item)}</small></td>
         <td data-label="状态">${statusChip(notes.join("；") || "待具名确认", "warn")}</td><td data-label="操作"><div class="customer-usage__actions">${confirm}${reject}</div></td></tr>`;
     }).join("");
-    const factRows = usage.facts.map((item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}</td>
-      <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong><small>${safe(item.filename)}</small></td>
+    const factRows = usage.facts.map((item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}</td>
+      <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(item.productName)} · CN ${safe(item.productCn)}</small>` : ""}<small>${safe(item.filename)}</small></td>
       <td data-label="原文"><small>${source(item)}</small></td>
       <td data-label="状态">${statusChip("已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small></td></tr>`).join("");
-    const list = !candidateRows && !factRows ? "" : `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="天然气用量"><table><thead><tr><th>用量</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}${factRows}</tbody></table></section>`;
+    const list = !candidateRows && !factRows ? "" : `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="已收集数据"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}${factRows}</tbody></table></section>`;
     return list + (canReject ? customerUsageForm(data) : "");
   }
 
@@ -475,16 +485,17 @@
     const replaced = new Set(assets.map((asset) => asset.supersedesEvidenceId).filter(Boolean));
     const choices = assets.filter((asset) => asset.scanStatus === "CLEAN" && !replaced.has(asset.evidenceId));
     if (!choices.length) return "";
-    const options = choices.map((asset) => `<option value="${safe(asset.evidenceId)}" data-period="${safe(asset.requestedPeriod)}">${safe(asset.facilityName)} · ${safe(asset.requestedPeriod)} · ${safe(asset.filename)}</option>`).join("");
-    return `<details class="customer-portal__panel customer-portal__next customer-usage-entry"><summary>人工录入天然气用量</summary>
-      <p>对照原文件填写。录入后仍需企业管理员或负责人确认，才会成为正式用量。</p>
+    const options = choices.map((asset) => `<option value="${safe(asset.evidenceId)}" data-period="${safe(asset.requestedPeriod)}" data-item="${safe(asset.dataItemCode)}" data-facility="${safe(asset.facilityRecordId)}" data-project="${safe(asset.projectId)}">${safe(customerItemLabel(asset.dataItemCode))} · ${safe(asset.facilityName)} · ${safe(asset.requestedPeriod)} · ${safe(asset.filename)}</option>`).join("");
+    return `<details class="customer-portal__panel customer-portal__next customer-usage-entry"><summary>人工录入数据</summary>
+      <p>对照原文件填写。录入后仍需企业管理员或负责人确认，才会成为正式数据。</p>
       <form id="customerUsageForm">
         <label class="customer-portal__wide-field">依据的资料<select name="evidenceId" required>${options}</select></label>
-        <label>用量<input name="value" inputmode="decimal" autocomplete="off" required placeholder="例如 1,234.50"></label>
-        <label>单位<select name="unit"><option value="Nm3">Nm³（标准立方米）</option><option value="万Nm3">万 Nm³</option></select></label>
+        <label class="customer-portal__wide-field" data-usage-product hidden>产品<select name="productRecordId"></select></label>
+        <label>数值<input name="value" inputmode="decimal" autocomplete="off" required placeholder="例如 1,234.50"></label>
+        <label>单位<select name="unit" required></select></label>
         <label>起始日期<input name="periodStart" type="date" required></label>
         <label>截止日期<input name="periodEnd" type="date" required></label>
-        <label class="customer-portal__wide-field">在原文件中的位置<textarea name="sourceNote" rows="2" minlength="2" maxlength="300" required placeholder="例如：第 2 页「本期用气量」合计行"></textarea></label>
+        <label class="customer-portal__wide-field">在原文件中的位置<textarea name="sourceNote" rows="2" minlength="2" maxlength="300" required placeholder="例如：第 2 页合计行"></textarea></label>
         <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">提交待确认</button></div>
       </form><p id="customerUsageFeedback" role="status"></p></details>`;
   }
