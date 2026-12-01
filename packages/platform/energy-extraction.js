@@ -2,7 +2,7 @@
 
 // The model only points at places in the source. Every number, unit and period
 // stored on a candidate is derived here from the quoted source text.
-const EXTRACTOR_VERSION = "gas-llm-1";
+const EXTRACTOR_VERSION = "usage-llm-2";
 const MAX_CHARS = 80000;
 const MAX_ITEMS = 31;
 const UNIT = /Nm\s*[³3]|标准立方米|标方/i;
@@ -18,10 +18,13 @@ const pad = (value) => String(value).padStart(2, "0");
 
 // Parser-neutral input: an OCR derivative only has to produce the same shape.
 function toSegments(derivative) {
-  const items = derivative?.format === "CSV" ? derivative.rows.map((row) => ({ line: row.line, text: row.cells.join(" | ") }))
+  const items = derivative?.format === "XLSX" ? derivative.sheets.flatMap((sheet) => sheet.rows.map((row) => ({ ref: `S${sheet.index}R${row.row}`, scope: sheet.index,
+      locator: { sheet: sheet.name, line: row.row }, text: row.cells.map((cell) => cell.text).join(" | ") })))
+    : derivative?.format === "PDF" ? derivative.pages.flatMap((page) => page.lines.map((item) => ({ ref: `P${page.page}L${item.line}`, locator: { page: page.page, line: item.line }, text: item.text })))
+    : derivative?.format === "CSV" ? derivative.rows.map((row) => ({ line: row.line, text: row.cells.join(" | ") }))
     : derivative?.format === "TXT" ? derivative.lines : null;
   if (!items) throw review("UNSUPPORTED_DERIVATIVE");
-  const segments = items.map((item) => ({ ref: `L${item.line}`, locator: { line: item.line }, text: squash(item.text) })).filter((item) => item.text);
+  const segments = items.map((item) => ({ ref: item.ref || `L${item.line}`, locator: item.locator || { line: item.line }, text: squash(item.text), ...(item.scope ? { scope: item.scope } : {}) })).filter((item) => item.text);
   if (!segments.length) throw review("EMPTY_CONTENT");
   if (segments.reduce((sum, item) => sum + item.text.length, 0) > MAX_CHARS) throw review("TOO_LARGE");
   return segments;
@@ -89,11 +92,26 @@ function requestedRange(period) {
   return { start: `${match[1]}-${pad(match[2] * 3 - 2)}-01`, end: monthEnd(match[1], match[2] * 3) };
 }
 
+function citer(segments) {
+  const byRef = new Map(segments.map((item) => [item.ref, item]));
+  const scopes = new WeakMap();
+  return (item, key) => {
+    const segment = byRef.get(String(item?.[`${key}Ref`] ?? "").replace(/^\[|\]$/g, ""));
+    const quote = squash(item?.[`${key}Quote`]);
+    if (!segment || !quote || !segment.text.includes(quote)) throw review("SOURCE_MISMATCH");
+    // A unit or date on another worksheet says nothing about this one.
+    if (item && segment.scope) {
+      if (scopes.has(item) && scopes.get(item) !== segment.scope) throw review("SHEET_MISMATCH");
+      scopes.set(item, segment.scope);
+    }
+    return { segment, quote, stored: { ref: segment.ref, ...segment.locator, quote } };
+  };
+}
+
 function validateItems(payload, { segments, requestedPeriod, facilityName, otherFacilityNames = [] }) {
   const items = payload?.items;
   if (!Array.isArray(items) || items.length > MAX_ITEMS) throw review("MODEL_OUTPUT_INVALID");
   if (!items.length) throw review("NO_USAGE_FOUND");
-  const byRef = new Map(segments.map((item) => [item.ref, item]));
   const document = segments.map((item) => item.text).join("\n");
   if (SCALED_UNIT.test(document)) throw review("UNIT_SCALED");
   const own = document.includes(facilityName);
@@ -102,12 +120,7 @@ function validateItems(payload, { segments, requestedPeriod, facilityName, other
   const flags = own ? [] : ["FACILITY_NOT_STATED"];
   const range = requestedRange(requestedPeriod);
 
-  const cite = (item, key) => {
-    const segment = byRef.get(String(item?.[`${key}Ref`] ?? "").replace(/^\[|\]$/g, ""));
-    const quote = squash(item?.[`${key}Quote`]);
-    if (!segment || !quote || !segment.text.includes(quote)) throw review("SOURCE_MISMATCH");
-    return { segment, quote, stored: { ref: segment.ref, ...segment.locator, quote } };
-  };
+  const cite = citer(segments);
 
   const results = items.map((item) => {
     const quantity = cite(item, "quantity");
@@ -151,13 +164,13 @@ function modelConfig(env = process.env) {
 function createModelExtractor(config, fetchImpl = fetch) {
   return {
     version: EXTRACTOR_VERSION, provider: config.provider, model: config.model, tenants: config.tenants,
-    async locate(segments) {
+    async locate(segments, prompt = buildPrompt) {
       let upstream;
       try {
         upstream = await fetchImpl(`${config.base}/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: buildPrompt(segments) }] }),
+          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }] }),
           redirect: "error",
           signal: AbortSignal.timeout(60_000),
         });
@@ -175,4 +188,4 @@ function createModelExtractor(config, fetchImpl = fetch) {
   };
 }
 
-module.exports = { EXTRACTOR_VERSION, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };
+module.exports = { EXTRACTOR_VERSION, review, squash, containsNumber, mentionsPeriod, citer, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };

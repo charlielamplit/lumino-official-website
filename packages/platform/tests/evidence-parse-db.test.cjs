@@ -160,9 +160,9 @@ test("a worker that dies on its last attempt does not leave the job running", as
 test("a new parser version adds a derivative and keeps the old one", async () => {
   const file = await upload(owner, "a,b\n1,2\n");
   await processParseJob(db, store);
-  const next = { name: PARSER_NAME, version: "2", parse: (input) => ({ ...parseEvidence(input), parser: { name: PARSER_NAME, version: "2" } }) };
+  const next = { name: PARSER_NAME, version: "99", parse: (input) => ({ ...parseEvidence(input), parser: { name: PARSER_NAME, version: "99" } }) };
   for (;;) { if (!await processParseJob(db, store, next)) break; }
-  assert.deepEqual((await derivatives(file.id)).map((row) => row.parser_version), ["1", "2"]);
+  assert.deepEqual((await derivatives(file.id)).map((row) => row.parser_version), [PARSER_VERSION, "99"]);
 });
 
 test("workers running in parallel parse a file once", async () => {

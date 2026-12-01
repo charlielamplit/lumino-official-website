@@ -1,6 +1,7 @@
 import { platformDb } from "./_lib/platform-db.js";
 import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib/platform-api-response.js";
 import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
+import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 
 function bearerToken(request) {
   const header = String(request.headers?.authorization || "");
@@ -34,9 +35,23 @@ export default async function handler(request, response) {
           projectId: request.body?.projectId,
           facilityId: request.body?.facilityId,
           quarter: request.body?.quarter,
+          dataItemCode: request.body?.dataItemCode ?? "NATURAL_GAS_NM3",
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
+      }
+      if (request.body?.operation === "suggest_precursors") {
+        const config = precursorSuggestConfig();
+        if (!config.enabled) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+        const productionRoute = String(request.body?.productionRoute ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+        const product = await platformDb.reservePrecursorSuggestion(session, { recordId: request.body?.recordId, allowedTenants: config.tenants, requestId });
+        let result;
+        try { result = await suggestForProduct({ ...product, productionRoute }); }
+        catch (error) {
+          console.error("[portal-precursors] suggestion failed", { requestId, name: error?.name || "Error" });
+          return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+        }
+        return sendSuccess(response, { ...result, proposalOnly: true }, { requestId });
       }
       if (request.body?.operation === "bind_cbam_usage") {
         const result = await platformDb.bindCbamUsage(session, {
@@ -68,6 +83,10 @@ export default async function handler(request, response) {
           periodStart: request.body?.periodStart,
           periodEnd: request.body?.periodEnd,
           sourceNote: request.body?.sourceNote,
+          productRecordId: request.body?.productRecordId || null,
+          outputBasis: request.body?.outputBasis || null,
+          precursor: request.body?.precursor ?? null,
+          documentRef: request.body?.documentRef || null,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
@@ -121,6 +140,8 @@ export default async function handler(request, response) {
           decision: request.body?.decision,
           note: request.body?.note ?? null,
           replacesFactId: request.body?.replacesFactId ?? null,
+          precursor: request.body?.precursor ?? null,
+          productRecordId: request.body?.productRecordId || null,
           requestId,
         });
         return sendSuccess(response, result, { requestId });
@@ -128,12 +149,13 @@ export default async function handler(request, response) {
       return sendError(response, "VALIDATION_FAILED", { requestId });
     }
     const evidenceUpload = evidenceConfigured();
+    const suggest = precursorSuggestConfig();
     return sendSuccess(response, {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
       cbam: await platformDb.portalCbam(session),
-      capabilities: { evidenceUpload },
+      capabilities: { evidenceUpload, precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {
     return sendDomainError(response, error, { requestId });

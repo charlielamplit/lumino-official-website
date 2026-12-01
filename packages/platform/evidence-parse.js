@@ -1,10 +1,15 @@
 "use strict";
 
-// Deterministic TXT/CSV reader. It keeps every value as the original string with
+const path = require("node:path");
+const { Worker } = require("node:worker_threads");
+const { XLSX } = require("./evidence-formats.js");
+
+// Deterministic reader. It keeps every value as the original string with
 // a line/column locator and never infers numbers, units, periods or headers.
 const PARSER_NAME = "text-table";
-const PARSER_VERSION = "1";
-const LIMITS = { bytes: 2097152, lines: 50000, columns: 200, cells: 500000 };
+const PARSER_VERSION = "2";
+const THREAD = { timeoutMs: 60000, memoryMb: 512 };
+const LIMITS = { bytes: 3 * 1024 * 1024, lines: 50000, columns: 200, cells: 500000 };
 const DELIMITERS = [",", ";", "\t"];
 
 function review(code) {
@@ -117,4 +122,33 @@ function parseEvidence({ bytes, mediaType, sha256 }) {
     stats: { format: "CSV", rows: rows.length, columns, raggedRows: ragged, warnings } };
 }
 
-module.exports = { PARSER_NAME, PARSER_VERSION, parseEvidence };
+async function parseDocument({ bytes, mediaType, sha256 }) {
+  if (mediaType.startsWith("text/")) return parseEvidence({ bytes, mediaType, sha256 });
+  if (mediaType.startsWith("image/")) throw review("IMAGE_NO_TEXT");
+  const base = { schemaVersion: 1, parser: { name: PARSER_NAME, version: PARSER_VERSION }, sourceSha256: sha256 };
+  if (mediaType === XLSX) return { ...base, ...require("./evidence-xlsx.js").parseXlsx(bytes) };
+  if (mediaType === "application/pdf") return { ...base, ...await require("./evidence-pdf.js").parsePdf(bytes) };
+  throw review("UNSUPPORTED_FORMAT");
+}
+
+// Binary formats are read in a thread that can be stopped: a crafted file may
+// otherwise hold the worker or exhaust its memory.
+function parseIsolated(input, { timeoutMs, memoryMb } = THREAD, script = path.join(__dirname, "evidence-parse-thread.js")) {
+  if (!["application/pdf", XLSX].includes(input.mediaType)) return parseDocument(input);
+  return new Promise((resolve, reject) => {
+    const thread = new Worker(script, { workerData: { ...input, bytes: new Uint8Array(input.bytes) }, env: {}, stdout: true, stderr: true,
+      resourceLimits: { maxOldGenerationSizeMb: memoryMb, maxYoungGenerationSizeMb: 64 } });
+    const timer = setTimeout(() => finish(reject, review("PARSE_TIMEOUT")), timeoutMs);
+    function finish(settle, value) {
+      clearTimeout(timer);
+      settle(value);
+      void thread.terminate();
+    }
+    thread.once("message", (message) => (message.parsed ? finish(resolve, message.parsed)
+      : finish(reject, message.code ? review(message.code) : Object.assign(new Error("parser failed"), { code: message.failure }))));
+    thread.once("error", (error) => finish(reject, error.code === "ERR_WORKER_OUT_OF_MEMORY" ? review("TOO_LARGE") : error));
+    thread.once("exit", () => finish(reject, new Error("parser exited")));
+  });
+}
+
+module.exports = { PARSER_NAME, PARSER_VERSION, parseEvidence, parseDocument, parseIsolated };

@@ -52,10 +52,10 @@ const extractor = (respond, extra = {}) => ({ version: "test-1", provider: "stub
   locate: async (segments) => { calls.push(segments); return { payload: await respond(segments), usage: { inputTokens: 1, outputTokens: 1 } }; }, ...extra });
 const decide = (who, candidate, decision, extra = {}) => db.decideExtractionCandidate(who.session, { candidateId: candidate.id, expectedRevision: candidate.revision, decision, ...extra });
 
-async function upload(who, content, { supersedes = null, parse = true } = {}) {
+async function upload(who, content, { supersedes = null, parse = true, declared = "UNCLASSIFIED" } = {}) {
   const bytes = Buffer.from(content);
   const reserved = await db.reservePortalEvidence(who.session, { materialRequestId: who.materialRequestId, filename: "gas.txt",
-    mediaType: "text/plain; charset=utf-8", byteLength: bytes.length, sha256: sha(bytes), supersedesEvidenceId: supersedes });
+    mediaType: "text/plain; charset=utf-8", byteLength: bytes.length, sha256: sha(bytes), supersedesEvidenceId: supersedes, declaredDocumentType: declared });
   objects.set(reserved.objectKey, bytes);
   await db.setPortalEvidenceStatus(who.session, reserved.id, "STORED");
   const job = await db.claimEvidenceScanJob();
@@ -518,4 +518,344 @@ test("the workspace API binds, snapshots and withdraws", async () => {
   assert.equal((await call("GET")).data.cbam[0].snapshots[0].current, true);
   assert.equal((await call("PATCH", { operation: "withdraw_cbam_binding", bindingId: bound.data.bindingId })).status, 200);
   assert.equal((await call("PUT", lock)).status, 400);
+});
+
+async function producer(slug) {
+  const who = await tenant(slug);
+  const { project } = await cbam(who);
+  const records = (await db.portalWorkspace(who.session)).records;
+  const pick = (kind) => records.find((item) => item.kind === kind);
+  const site = pick("facility");
+  const steel = pick("product");
+  const wire = await db.createPortalProjectRecord(who.session, { projectId: project.id, kind: "product", record: { name: "线材", cnCode: "72139110" } });
+  const request = async (dataItemCode, facilityId = site.id) => (await db.createPortalMaterialRequest(who.session, { projectId: project.id, facilityId, quarter: 1, dataItemCode })).record.id;
+  return { ...who, project, site, steel, wire, gasRequest: who.materialRequestId, outputRequest: await request("PRODUCTION_T"), request };
+}
+const output = (file, product, extra = {}) => entry(file, { value: "1,000", unit: "t", productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT", ...extra });
+const uploadTo = (who, requestId, declared = requestId === who.outputRequest ? "PRODUCTION_RECORD" : "UNCLASSIFIED") => upload({ ...who, materialRequestId: requestId }, TEXT, { declared });
+
+test("production is recorded per product and keeps the product version", async () => {
+  const who = await producer("prod");
+  const link = (product) => db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: product.id, facilityId: who.site.id } });
+  await link(who.wire);
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel));
+  await db.enterManualUsage(who.session, output(file, who.wire, { value: "250000", unit: "kg" }));
+  const { candidates } = await usage(who);
+  assert.deepEqual(candidates.map((item) => [item.productName, Number(item.value), item.unit]).sort(), [["热轧钢板", 1000, "t"], ["线材", 250, "t"]].sort());
+  for (const candidate of candidates) await decide(who, candidate, "confirm");
+  const { facts } = await usage(who);
+  assert.equal(facts.length, 2, "two products may share a period");
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "改名", cnCode: "72085120" } });
+  assert.ok((await usage(who)).facts.some((item) => item.productName === "热轧钢板"));
+  await db.enterManualUsage(who.session, output(file, who.steel, { value: "900" }));
+  const [again] = (await usage(who)).candidates;
+  assert.equal(again.conflictingFactIds.length, 1);
+  await assert.rejects(decide(who, again, "confirm"), { code: "REVISION_CONFLICT" });
+});
+
+test("production input is checked against item, unit, product and production link", async () => {
+  const who = await producer("prodbad");
+  const file = await uploadTo(who, who.outputRequest);
+  const gas = await uploadTo(who, who.gasRequest);
+  for (const bad of [output(file, who.steel, { productRecordId: null }), output(file, who.steel, { unit: "Nm3" }), output(file, who.wire), output(file, who.site),
+    output(file, { id: crypto.randomUUID() }), output(file, who.steel, { productRecordId: "x" }), output(gas, who.steel), entry(gas, { unit: "t" }), output(gas, who.steel, { unit: "Nm3" })]) {
+    await assert.rejects(db.enterManualUsage(who.session, bad), { code: "VALIDATION_FAILED" });
+  }
+  await assert.rejects(who.request("OTHER"), { code: "VALIDATION_FAILED" });
+  await assert.rejects(who.request("toString"), { code: "VALIDATION_FAILED" });
+  await assert.rejects(query("UPDATE extraction_candidates SET product_record_id = NULL WHERE product_record_id IS NOT NULL AND tenant_id <> $1", [who.session.tenantId]), /extraction_candidates_product/);
+});
+
+test("production is never sent to gas extraction", async () => {
+  const who = await producer("prodllm");
+  await uploadTo(who, who.outputRequest);
+  calls.length = 0;
+  assert.equal(await processExtractionJob(db, store, extractor(january, { tenants: [who.slug] })), null);
+  assert.equal(calls.length, 0);
+});
+
+test("a removed production link blocks confirmation, binding and snapshots", async () => {
+  const who = await producer("prodlink");
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel));
+  await db.enterManualUsage(who.session, output(file, who.steel, { periodStart: "2026-02-01", periodEnd: "2026-02-28" }));
+  const [first, second] = (await usage(who)).candidates;
+  const { fact } = await decide(who, first, "confirm");
+  await bind(who, fact);
+  assert.equal((await snapshot(who)).created, true);
+  const [link] = (await db.portalWorkspace(who.session)).records.filter((item) => item.kind === "production_link");
+  await db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: who.wire.id, facilityId: who.site.id } });
+  await assert.rejects(decide(who, second, "confirm"), { code: "REVISION_CONFLICT" });
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+  assert.equal((await cbam(who)).snapshots[0].current, false);
+  await db.withdrawCbamBinding(who.session, { bindingId: (await cbam(who)).bindings[0].id });
+  await assert.rejects(bind(who, fact), { code: "VALIDATION_FAILED" });
+});
+
+test("a snapshot carries gas and production with separate coverage", async () => {
+  const who = await producer("prodsnap");
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel));
+  const [made] = (await usage(who)).candidates;
+  await bind(who, (await decide(who, made, "confirm")).fact);
+  await bind(who, await confirmed(who, "50", "02"));
+  await snapshot(who);
+  const [{ inputs, coverage }] = (await cbam(who)).snapshots;
+  assert.deepEqual(inputs.map((item) => [item.usagePurpose, item.unit, Boolean(item.productMasterVersionId)]).sort(), [["FUEL_CONSUMPTION", "Nm3", false], ["PRODUCTION_OUTPUT", "t", true]]);
+  assert.deepEqual(coverage.map((item) => [item.dataItemCode, item.productRecordId, item.coveredDays]).sort(), [["NATURAL_GAS_NM3", null, 28], ["PRODUCTION_T", who.steel.id, 31]]);
+});
+
+const billet = (supplier, extra = {}) => ({ cnCode: "72071210", sourcing: "PURCHASED", supplier, country: "CN", consumption: "1.05", ...extra });
+const variantOf = (who, variant, precursors, extra = {}) => db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product",
+  record: { name: "热轧钢板", cnCode: "72085120", variant, precursors, ...extra } });
+
+test("same CN code with different precursors are separate products all the way to the snapshot", async () => {
+  const who = await producer("variant");
+  const edit = (id, record) => db.updatePortalProjectRecord(who.session, { recordId: id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120", ...record } });
+  await assert.rejects(variantOf(who, "", [billet("甲厂")]), { code: "VALIDATION_FAILED" });
+  const second = await variantOf(who, "乙厂方坯", [billet("乙厂")]);
+  await edit(who.steel.id, { variant: "甲厂方坯", precursors: [billet("甲厂")] });
+  await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: second.id, facilityId: who.site.id } });
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel, { value: "600" }));
+  await db.enterManualUsage(who.session, output(file, second, { value: "400" }));
+  for (const candidate of (await usage(who)).candidates) await bind(who, (await decide(who, candidate, "confirm")).fact);
+  await snapshot(who);
+  const [row] = await query("SELECT content FROM service_input_snapshots WHERE project_id = $1", [who.project.id]);
+  const content = JSON.parse(row.content);
+  const same = content.scope.products.filter((item) => item.cnCode === "72085120");
+  assert.deepEqual(same.map((item) => [item.variant, item.precursors[0].supplier]).sort(), [["乙厂方坯", "乙厂"], ["甲厂方坯", "甲厂"]].sort());
+  assert.deepEqual(content.inputs.map((item) => item.value).sort(), ["400", "600"]);
+  assert.equal(content.coverage.filter((item) => item.dataItemCode === "PRODUCTION_T").length, 2);
+  await edit(second.id, { precursors: [billet("丙厂")] });
+  assert.equal((await cbam(who)).snapshots[0].current, false, "a precursor change outdates the snapshot");
+  assert.ok((await usage(who)).facts.some((item) => item.productVariant === "乙厂方坯"));
+});
+
+test("variants must differ in name and precursors, and plain edits keep them", async () => {
+  const who = await producer("variantrules");
+  const first = await variantOf(who, "A", [billet("甲厂")]);
+  await assert.rejects(variantOf(who, "a", [billet("乙厂")]), { code: "VALIDATION_FAILED" });
+  await assert.rejects(variantOf(who, "B", [billet("甲厂", { consumption: "1.20" })]), { code: "VALIDATION_FAILED" }, "consumption alone is not a different precursor");
+  await assert.rejects(variantOf(who, "B", [billet(" 甲厂 ")]), { code: "VALIDATION_FAILED" });
+  for (const [label, rows] of [["B", [billet("甲厂", { country: "IN" })]], ["C", [billet("", { sourcing: "OWN" })]], ["D", [billet("甲厂"), billet("乙厂")]], ["E", [billet("甲厂", { cnCode: "72071114" })]]]) {
+    assert.ok((await variantOf(who, label, rows)).id, label);
+  }
+  const bad = [[billet("")], [billet("x", { cnCode: "00000000" })], [billet("x", { sourcing: "STOLEN" })], [billet("x", { consumption: "-1" })], [billet("x", { consumption: "0" })],
+    [billet("x"), billet("X")], Array.from({ length: 11 }, (_, i) => billet(`s${i}`)), "text", [null]];
+  for (const rows of bad) await assert.rejects(variantOf(who, "Z", rows), { code: "VALIDATION_FAILED" }, JSON.stringify(rows).slice(0, 80));
+  await db.updatePortalProjectRecord(who.session, { recordId: first.id, kind: "product", record: { name: "新名", cnCode: "72085120" } });
+  const kept = (await db.portalWorkspace(who.session)).records.find((item) => item.id === first.id);
+  assert.deepEqual([kept.name, kept.variant, kept.precursors[0].supplier], ["新名", "A", "甲厂"]);
+  const race = await Promise.allSettled([1, 2, 3].map(() => variantOf(who, "同名", [billet("同厂")])));
+  assert.equal(race.filter((item) => item.status === "fulfilled").length, 1);
+});
+
+test("reused variants keep their precursors in the next year", async () => {
+  const who = await producer("variantyear");
+  await variantOf(who, "A", [billet("甲厂")]);
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120", variant: "原线" } });
+  const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: "variantyear" });
+  const ids = (await db.portalMasters(who.session)).filter((item) => item.cnCode === "72085120").map((item) => item.id);
+  assert.equal((await db.reusePortalMasters(who.session, { projectId: next.id, masterIds: ids })).created.length, 2);
+  const copies = (await db.portalWorkspace(who.session)).records.filter((item) => item.projectId === next.id);
+  assert.deepEqual(copies.map((item) => item.variant).sort(), ["A", "原线"].sort());
+});
+
+test("a same-CN product without precursors blocks the snapshot", async () => {
+  const who = await producer("variantblock");
+  await variantOf(who, "B", [billet("甲厂")]);
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel));
+  const [candidate] = (await usage(who)).candidates;
+  await bind(who, (await decide(who, candidate, "confirm")).fact);
+  assert.deepEqual((await cbam(who)).blockers, ["VARIANT_WITHOUT_PRECURSORS"]);
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120", variant: "A", precursors: [billet("乙厂")] } });
+  assert.equal((await snapshot(who)).created, true);
+});
+
+test("output needs a production record or customs document and a matching basis", async () => {
+  const who = await producer("basis");
+  for (const declared of ["UNCLASSIFIED", "USAGE_LEDGER", "ENERGY_INVOICE", "OTHER"]) {
+    await assert.rejects(db.enterManualUsage(who.session, output(await uploadTo(who, who.outputRequest, declared), who.steel)), { code: "VALIDATION_FAILED" }, declared);
+  }
+  const record = await uploadTo(who, who.outputRequest);
+  const customs = await uploadTo(who, who.outputRequest, "CUSTOMS_EXPORT");
+  for (const [file, basis] of [[record, "EXPORTED_QUANTITY"], [record, null], [record, "toString"], [customs, "QUALIFIED_OUTPUT"], [customs, "TOTAL_OUTPUT"]]) {
+    await assert.rejects(db.enterManualUsage(who.session, output(file, who.steel, { outputBasis: basis })), { code: "VALIDATION_FAILED" }, String(basis));
+  }
+  await assert.rejects(db.enterManualUsage(who.session, entry(await uploadTo(who, who.gasRequest), { outputBasis: "TOTAL_OUTPUT" })), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(who.session, output(record, who.steel));
+  await db.enterManualUsage(who.session, output(customs, who.steel, { outputBasis: "EXPORTED_QUANTITY", value: "700" }));
+  const bindings = [];
+  for (const candidate of (await usage(who)).candidates) bindings.push(await bind(who, (await decide(who, candidate, "confirm")).fact));
+  assert.deepEqual((await cbam(who)).blockers, ["MIXED_OUTPUT_BASIS"]);
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+  await db.withdrawCbamBinding(who.session, { bindingId: bindings[0].bindingId });
+  assert.equal((await snapshot(who)).created, true);
+});
+
+test("one indistinct same-CN master does not stop the others from being reused", async () => {
+  const who = await producer("reuseconflict");
+  const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: "reuseconflict" });
+  await db.createPortalProjectRecord(who.session, { projectId: next.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120" } });
+  const ids = (await db.portalMasters(who.session)).filter((item) => item.uses.every((use) => use.year === 2026)).map((item) => item.id);
+  const result = await db.reusePortalMasters(who.session, { projectId: next.id, masterIds: ids });
+  assert.deepEqual([result.created.length, result.conflicts.length], [2, 1]);
+});
+
+// Precursor quantities: from purchase, receipt and issue documents only.
+const BILLET = { cnCode: "72071114", sourcing: "PURCHASED", supplier: "甲钢厂", country: "中国" };
+const BLOOM = { ...BILLET, supplier: "乙钢厂" };
+const RECEIPT = "一厂 入库台账 数量(吨)\nRK-001 2026-01-05 甲钢厂 方坯 120.5\nRK-002 2026-01-05 丙贸易 方坯 30\n";
+const receiptItem = (line, no, supplier, quantity) => ({ quantity, quantityRef: line, quantityQuote: quantity, unitRef: "L1", unitQuote: "数量(吨)", periodRef: line, periodQuote: "2026-01-05",
+  materialRef: line, materialQuote: "方坯", documentNo: no, documentRef: line, documentQuote: no, supplierRef: line, supplierQuote: supplier });
+const receipts = () => ({ items: [receiptItem("L2", "RK-001", "甲钢厂", "120.5"), receiptItem("L3", "RK-002", "丙贸易", "30")] });
+async function roller(slug) {
+  const who = await producer(slug);
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120", precursors: [BILLET] } });
+  return { ...who, precursorRequest: await who.request("PRECURSOR_T") };
+}
+const precursorFile = (who, declared, text = RECEIPT) => upload({ ...who, materialRequestId: who.precursorRequest }, text, { declared });
+const issued = (file, who, extra = {}) => entry(file, { value: "50", unit: "t", productRecordId: who.steel.id, outputBasis: "ISSUED_QUANTITY", precursor: BILLET, documentRef: "LL-1", ...extra });
+
+test("precursor quantities are extracted from the document and the confirmer settles the precursor", async () => {
+  const who = await roller("prec");
+  await precursorFile(who, "GOODS_RECEIPT");
+  assert.equal((await processExtractionJob(db, store, extractor(receipts, { tenants: [who.slug] }))).status, "SUCCEEDED");
+  const [known, unknown] = (await usage(who)).candidates.sort((a, b) => a.documentRef.localeCompare(b.documentRef));
+  assert.deepEqual([known.value, known.outputBasis, known.documentRef, known.precursor.supplier, known.productRecordId], ["120.5", "RECEIVED_QUANTITY", "RK-001", "甲钢厂", null]);
+  assert.equal(unknown.precursor, null);
+  await assert.rejects(decide(who, unknown, "confirm"), { code: "VALIDATION_FAILED" });
+  await assert.rejects(decide(who, unknown, "confirm", { precursor: BLOOM }), { code: "VALIDATION_FAILED" }, "not on the product list");
+  await assert.rejects(decide(who, known, "confirm", { productRecordId: who.steel.id }), { code: "VALIDATION_FAILED" }, "a receipt is not one product's consumption");
+  await assert.rejects(decide(who, known, "reject", { precursor: BILLET }), { code: "VALIDATION_FAILED" });
+  await decide(who, known, "confirm");
+  await assert.rejects(decide(who, unknown, "confirm", { precursor: BILLET }), { code: "VALIDATION_FAILED" }, "the document names another supplier");
+  await decide(who, unknown, "confirm", { precursor: BILLET, note: "丙为贸易商，甲钢厂生产" });
+  assert.deepEqual((await query("SELECT note FROM activity_fact_versions WHERE candidate_id = $1", [unknown.id]))[0].note, "丙为贸易商，甲钢厂生产");
+  const { facts } = await usage(who);
+  assert.deepEqual(facts.map((fact) => [fact.documentRef, fact.precursor.supplier]).sort(), [["RK-001", "甲钢厂"], ["RK-002", "甲钢厂"]], "two documents of one day are two facts");
+});
+
+test("documents whose type cannot prove a precursor quantity never reach the model", async () => {
+  const who = await roller("precdoc");
+  for (const declared of ["UNCLASSIFIED", "PRODUCTION_RECORD", "OTHER"]) {
+    const file = await precursorFile(who, declared);
+    calls.length = 0;
+    const result = await processExtractionJob(db, store, extractor(receipts, { tenants: [who.slug] }));
+    assert.deepEqual([result.status, result.errorCode, calls.length], ["NEEDS_MANUAL_REVIEW", "DOCUMENT_TYPE_UNSUPPORTED", 0]);
+    await assert.rejects(db.enterManualUsage(who.session, issued(file, who)), { code: "VALIDATION_FAILED" });
+  }
+});
+
+test("the same document is not counted twice, whatever date was read", async () => {
+  const who = await roller("precdup");
+  const file = await precursorFile(who, "MATERIAL_ISSUE");
+  await db.enterManualUsage(who.session, issued(file, who));
+  await assert.rejects(db.enterManualUsage(who.session, issued(file, who)), { code: "REVISION_CONFLICT" });
+  const [one] = (await usage(who)).candidates;
+  const { fact } = await decide(who, one, "confirm");
+  await db.enterManualUsage(who.session, issued(file, who, { documentRef: " ll-1 ", value: "40", periodStart: "2026-03-01", periodEnd: "2026-03-01" }));
+  const [again] = (await usage(who)).candidates;
+  assert.deepEqual(again.conflictingFactIds, [fact.id]);
+  await assert.rejects(decide(who, again, "confirm"), { code: "REVISION_CONFLICT" });
+  assert.equal((await decide(who, again, "confirm", { replacesFactId: fact.id })).fact.revision, 2);
+});
+
+test("precursor entries are checked against basis, product, precursor and document", async () => {
+  const who = await roller("precbad");
+  const issue = await precursorFile(who, "MATERIAL_ISSUE");
+  const invoice = await precursorFile(who, "PURCHASE_INVOICE");
+  const gas = await uploadTo(who, who.gasRequest);
+  for (const bad of [issued(issue, who, { productRecordId: null }), issued(issue, who, { outputBasis: "PURCHASED_QUANTITY", productRecordId: null }), issued(issue, who, { outputBasis: "QUALIFIED_OUTPUT" }),
+    issued(issue, who, { precursor: null }), issued(issue, who, { precursor: BLOOM }), issued(issue, who, { documentRef: null }), issued(issue, who, { documentRef: "x".repeat(61) }), issued(issue, who, { unit: "Nm3" }),
+    issued(issue, who, { productRecordId: who.wire.id }), issued(invoice, who), issued(invoice, who, { outputBasis: "PURCHASED_QUANTITY" }), entry(gas, { precursor: BILLET }), entry(gas, { documentRef: "1" })]) {
+    await assert.rejects(db.enterManualUsage(who.session, bad), { code: "VALIDATION_FAILED" });
+  }
+  await db.enterManualUsage(who.session, issued(issue, who));
+  const [candidate] = (await usage(who)).candidates;
+  await assert.rejects(decide(who, candidate, "confirm", { precursor: BLOOM }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(decide(other, candidate, "confirm"), { code: "RESOURCE_NOT_FOUND" });
+});
+
+test("bought, received and issued stay apart into the snapshot, and an undeclared precursor blocks it", async () => {
+  const who = await roller("precsnap");
+  const add = async (declared, fields) => {
+    const file = await precursorFile(who, declared);
+    await db.enterManualUsage(who.session, issued(file, who, fields));
+    const [candidate] = (await usage(who)).candidates;
+    const { fact } = await decide(who, candidate, "confirm");
+    return bind(who, fact);
+  };
+  await add("PURCHASE_INVOICE", { outputBasis: "PURCHASED_QUANTITY", productRecordId: null, value: "100", documentRef: "FP-1" });
+  await add("MATERIAL_ISSUE", { value: "50", documentRef: "LL-1" });
+  await add("MATERIAL_ISSUE", { value: "0.25", documentRef: "LL-2" });
+  const state = await cbam(who);
+  assert.deepEqual(state.precursorUse.map((item) => [item.basis, item.total, item.documents]), [["PURCHASED_QUANTITY", "100", 1], ["RECEIVED_QUANTITY", null, 0], ["ISSUED_QUANTITY", "50.25", 2]]);
+  assert.ok(!state.coverage.some((line) => line.dataItemCode === "PRECURSOR_T"));
+  assert.deepEqual((await query("SELECT usage_purpose FROM service_asset_bindings WHERE tenant_id = $1 ORDER BY confirmed_at", [who.session.tenantId])).map((row) => row.usage_purpose),
+    ["PRECURSOR_SUPPLY", "PRECURSOR_CONSUMPTION", "PRECURSOR_CONSUMPTION"]);
+  assert.equal((await snapshot(who)).created, true);
+  const { snapshots } = await cbam(who);
+  assert.equal(snapshots[0].inputs.find((item) => item.documentRef === "LL-1").precursor.supplier, "甲钢厂");
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120", precursors: [BLOOM] } });
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+  assert.equal((await cbam(who)).snapshots[0].current, false);
+});
+
+test("the workspace API carries precursor fields", async () => {
+  const who = await roller("precapi");
+  const file = await precursorFile(who, "MATERIAL_ISSUE");
+  process.env.PORTAL_AUTH_ENABLED = "1";
+  const { default: handler } = await import("../../../api/portal-workspace.js");
+  const account = (await query("SELECT email FROM users WHERE id = $1", [who.session.userId]))[0];
+  const { token } = await db.authenticatePortal({ email: account.email, password });
+  const call = async (method, body) => {
+    const result = { statusCode: 200, setHeader() {}, end(value) { this.body = value; }, status(value) { this.statusCode = value; return this; }, json(value) { this.body = JSON.stringify(value); return this; } };
+    await handler({ method, headers: { authorization: `Bearer ${token}` }, body }, result);
+    return { status: result.statusCode, data: JSON.parse(result.body).data };
+  };
+  assert.equal((await call("PUT", { operation: "enter_usage", ...issued(file, who) })).status, 201);
+  const [candidate] = (await call("GET")).data.usage.candidates;
+  assert.equal(candidate.precursor.supplier, "甲钢厂");
+  assert.equal((await call("PATCH", { operation: "decide_candidate", candidateId: candidate.id, expectedRevision: candidate.revision, decision: "confirm", precursor: BILLET, productRecordId: who.steel.id })).status, 200);
+});
+
+test("a scanned picture is kept, checked and transcribed, and is never sent to the model", async () => {
+  const who = await roller("picture");
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const file = await db.reservePortalEvidence(who.session, { materialRequestId: who.precursorRequest, filename: "领料单.jpg", mediaType: "image/jpeg", byteLength: bytes.length, sha256: sha(bytes), declaredDocumentType: "MATERIAL_ISSUE" });
+  objects.set(file.objectKey, bytes);
+  await db.setPortalEvidenceStatus(who.session, file.id, "STORED");
+  const job = await db.claimEvidenceScanJob();
+  await assert.rejects(db.enterManualUsage(who.session, issued(file, who)), { code: "RESOURCE_NOT_FOUND" }, "not before the scan");
+  await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
+  const parsed = await processParseJob(db, store);
+  assert.deepEqual([parsed.status, parsed.errorCode], ["NEEDS_MANUAL_REVIEW", "IMAGE_NO_TEXT"]);
+  calls.length = 0;
+  assert.equal(await processExtractionJob(db, store, extractor(receipts, { tenants: [who.slug] })), null);
+  assert.equal(calls.length, 0);
+  await db.enterManualUsage(who.session, issued(file, who));
+  assert.equal((await decide(who, (await usage(who)).candidates[0], "confirm")).status, "APPLIED");
+});
+
+test("only supported types and sizes can be registered", async () => {
+  const who = await roller("types");
+  const base = { materialRequestId: who.precursorRequest, filename: "a.pdf", mediaType: "application/pdf", byteLength: 3145728, sha256: "a".repeat(64) };
+  assert.ok(await db.reservePortalEvidence(who.session, base));
+  for (const bad of [{ byteLength: 3145729 }, { mediaType: "image/svg+xml" }, { mediaType: "text/html" }, { mediaType: "constructor" }]) await assert.rejects(db.reservePortalEvidence(who.session, { ...base, ...bad }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(query("UPDATE portal_evidence SET media_type = 'image/svg+xml' WHERE tenant_id = $1", [who.session.tenantId]), /media_type/);
+});
+
+test("a PDF reader that is missing is an outage, not a verdict on the file", async () => {
+  const who = await roller("nopdf");
+  await precursorFile(who, "GOODS_RECEIPT", RECEIPT).catch(() => null);
+  const file = await upload({ ...who, materialRequestId: who.precursorRequest }, "text", { parse: false, declared: "GOODS_RECEIPT" });
+  const { PARSER_NAME, PARSER_VERSION } = require("../evidence-parse.js");
+  const result = await processParseJob(db, store, { name: PARSER_NAME, version: PARSER_VERSION, parse: async () => { throw Object.assign(new Error("x"), { code: "PDF_READER_UNAVAILABLE" }); } });
+  assert.deepEqual([result.evidenceId, result.status], [file.id, "FAILED"]);
+  assert.equal((await query("SELECT status FROM evidence_parse_jobs WHERE evidence_id = $1", [file.id]))[0].status, "QUEUED");
 });

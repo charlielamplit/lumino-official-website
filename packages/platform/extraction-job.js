@@ -1,7 +1,17 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const { toSegments, validateItems } = require("./energy-extraction.js");
+const { toSegments, validateItems, review, buildPrompt } = require("./energy-extraction.js");
+const { buildPrecursorPrompt, validatePrecursorItems } = require("./precursor-extraction.js");
+const { allowedBases } = require("./data-items.js");
+
+// What to ask and how to check it. Documents that cannot prove the item are not sent.
+function plan(job) {
+  if (job.dataItemCode !== "PRECURSOR_T") return { prompt: buildPrompt, validate: validateItems };
+  const [basis] = allowedBases(job.dataItemCode, job.documentType);
+  if (!basis) throw review("DOCUMENT_TYPE_UNSUPPORTED");
+  return { prompt: buildPrecursorPrompt, validate: (payload, context) => validatePrecursorItems(payload, { ...context, basis }) };
+}
 
 async function processExtractionJob(db, store, extractor) {
   const identity = { extractorVersion: extractor.version, provider: extractor.provider, model: extractor.model, tenantSlugs: extractor.tenants };
@@ -18,9 +28,10 @@ async function processExtractionJob(db, store, extractor) {
     } else {
       stage = "EXTRACTOR_ERROR";
       const segments = toSegments(JSON.parse(bytes.toString("utf8")));
-      const located = await extractor.locate(segments);
+      const { prompt, validate } = plan(job);
+      const located = await extractor.locate(segments, prompt);
       usage = located.usage || null;
-      outcome = { status: "SUCCEEDED", candidates: validateItems(located.payload, { ...job, segments }) };
+      outcome = { status: "SUCCEEDED", candidates: validate(located.payload, { ...job, segments }) };
     }
   } catch (error) {
     if (error.manualReview) outcome = { status: "NEEDS_MANUAL_REVIEW", errorCode: error.code };

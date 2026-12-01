@@ -127,11 +127,12 @@
             <button type="button" class="text-button" id="customerProductionLinksSetup" data-customer-view="setup" hidden>先补充产品与设施 →</button>
           </section>
           <section class="customer-portal__panel customer-portal__next" aria-labelledby="customerMaterialPlanTitle">
-            <div><small>下一步 · 材料计划</small><h2 id="customerMaterialPlanTitle">确定要收集哪一季度的资料</h2><p>如果生产设施使用天然气，可先建立该季度的用量资料草稿。草稿不会发送通知；确认后可上传对应季度的用量文件。</p></div>
+            <div><small>下一步 · 材料计划</small><h2 id="customerMaterialPlanTitle">确定要收集哪一季度的资料</h2><p>按设施和季度建立天然气用量、产量或前体的资料草稿。草稿不会发送通知；确认后可上传对应季度的文件。</p></div>
             <p id="customerMaterialPlanHint"></p>
             <form id="customerMaterialPlanForm" hidden>
               <label>生产设施<select name="facilityId" required></select></label>
               <label>季度<select name="quarter" required><option value="">请选择季度</option><option value="1">Q1</option><option value="2">Q2</option><option value="3">Q3</option><option value="4">Q4</option></select></label>
+              <label>资料类型<select name="dataItemCode" required><option value="NATURAL_GAS_NM3">天然气用量</option><option value="PRODUCTION_T">产量</option><option value="PRECURSOR_T">前体采购与领用</option></select></label>
               <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">加入材料计划</button></div>
             </form>
             <p id="customerMaterialPlanFeedback" role="status"></p>
@@ -141,8 +142,8 @@
               <p id="customerEvidenceHint">先建立材料计划草稿。文件只与所选设施和季度关联，不会自动确认为申报数据。</p>
               <form id="customerEvidenceForm" hidden>
                 <label>对应材料计划<select name="materialRequestId" required></select></label>
-                <label>TXT 或 CSV 文件（UTF-8，最多 2 MiB）<input name="evidenceFile" type="file" accept=".txt,.csv,text/plain,text/csv" required></label>
-                <label>资料种类（由上传者声明，仍需核验）<select name="declaredDocumentType"><option value="UNCLASSIFIED">暂不确定</option><option value="ENERGY_INVOICE">能源账单</option><option value="METER_RECORD">仪表读数</option><option value="USAGE_LEDGER">用量台账</option><option value="OTHER">其他资料</option></select></label>
+                <label>原文件（PDF、XLSX、JPG、PNG、TXT、CSV，最多 3 MiB）<input name="evidenceFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
+                <label>资料种类（由上传者声明，仍需核验）<select name="declaredDocumentType"><option value="UNCLASSIFIED">暂不确定</option><option value="ENERGY_INVOICE">能源账单</option><option value="METER_RECORD">仪表读数</option><option value="USAGE_LEDGER">用量台账</option><option value="PRODUCTION_RECORD">排产或生产记录</option><option value="CUSTOMS_EXPORT">海关出口单据</option><option value="PURCHASE_INVOICE">采购发票</option><option value="GOODS_RECEIPT">入库单</option><option value="MATERIAL_ISSUE">生产领料单</option><option value="OTHER">其他资料</option></select></label>
                 <label>文件关系<select name="supersedesEvidenceId"><option value="">新增资料，不替代已有文件</option></select></label>
                 <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传文件</button></div>
               </form>
