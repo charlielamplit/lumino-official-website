@@ -152,9 +152,13 @@ async function portalWorkspace(session, options = {}) {
       `SELECT e.id, e.project_id, e.material_request_id, e.version, e.filename, e.media_type,
               e.declared_document_type, e.supersedes_evidence_id,
               e.byte_length, e.sha256, e.created_at, e.stored_at,
-              scan.status AS scan_status, scan.error_code AS scan_error_code
+              scan.status AS scan_status, scan.error_code AS scan_error_code,
+              parse.status AS parse_status, parse.error_code AS parse_error_code
        FROM portal_evidence e JOIN portal_annual_projects p ON p.id = e.project_id
        LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
+       LEFT JOIN LATERAL (SELECT status, error_code FROM evidence_parse_jobs
+                          WHERE tenant_id = $1 AND evidence_id = e.id
+                          ORDER BY created_at DESC, id DESC LIMIT 1) parse ON true
        WHERE e.tenant_id = $1 AND p.tenant_id = $1 AND e.status = 'STORED'
        ORDER BY e.created_at DESC, e.id DESC`,
       [session.tenantId],
@@ -168,7 +172,8 @@ async function portalWorkspace(session, options = {}) {
               v.classification_source, v.declared_document_type,
               taxonomy.label AS class_label, e.filename, e.sha256,
               e.supersedes_evidence_id, facility.payload->>'name' AS facility_name,
-              scan.status AS scan_status, scan.error_code AS scan_error_code
+              scan.status AS scan_status, scan.error_code AS scan_error_code,
+              parse.status AS parse_status, parse.error_code AS parse_error_code
        FROM enterprise_assets a
        JOIN LATERAL (SELECT id, revision, class_code, classification_status,
                            classification_source, declared_document_type
@@ -177,6 +182,9 @@ async function portalWorkspace(session, options = {}) {
        JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.class_code = v.class_code
        JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = $1 AND e.status = 'STORED'
        LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
+       LEFT JOIN LATERAL (SELECT status, error_code FROM evidence_parse_jobs
+                          WHERE tenant_id = $1 AND evidence_id = e.id
+                          ORDER BY created_at DESC, id DESC LIMIT 1) parse ON true
        JOIN portal_project_records facility ON facility.id = a.facility_record_id
          AND facility.tenant_id = $1 AND facility.kind = 'facility'
        WHERE a.tenant_id = $1 AND NOT $2::boolean
@@ -201,6 +209,7 @@ async function portalWorkspace(session, options = {}) {
         byteLength: row.byte_length, sha256: row.sha256,
         createdAt: row.created_at, storedAt: row.stored_at,
         scanStatus: row.scan_status || "QUEUED", scanErrorCode: row.scan_error_code,
+        parseStatus: row.parse_status, parseErrorCode: row.parse_error_code,
       })),
       assets: assets.rows.map((row) => ({
         id: row.id, evidenceId: row.source_evidence_id, projectId: row.project_id,
@@ -214,6 +223,7 @@ async function portalWorkspace(session, options = {}) {
         sha256: row.sha256, supersedesEvidenceId: row.supersedes_evidence_id,
         createdAt: row.created_at,
         scanStatus: row.scan_status || "QUEUED", scanErrorCode: row.scan_error_code,
+        parseStatus: row.parse_status, parseErrorCode: row.parse_error_code,
       })),
     };
   }, options);

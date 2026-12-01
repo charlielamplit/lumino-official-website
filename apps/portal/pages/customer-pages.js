@@ -362,6 +362,24 @@
     });
   }
 
+  // Shared by the upload panel and the asset list. "Parsed" means readable with
+  // source locations; values still need a named person to confirm them.
+  function customerEvidenceStatusLabel(item) {
+    if (item.scanErrorCode === "OBJECT_INTEGRITY_MISMATCH" || item.parseErrorCode === "OBJECT_INTEGRITY_MISMATCH") return "文件校验失败，请重新上传";
+    const scan = { QUEUED: "等待安全检查", RUNNING: "安全检查中", REJECTED: "安全检查未通过", FAILED: "安全检查失败" };
+    if (item.scanStatus !== "CLEAN") return scan[item.scanStatus] || scan.QUEUED;
+    const reasons = { EMPTY_CONTENT: "文件没有可读内容", UNSUPPORTED_ENCODING: "编码无法识别", BINARY_CONTENT: "不是文本文件",
+      MALFORMED_CSV: "表格结构不完整", AMBIGUOUS_DELIMITER: "分隔符无法确定", TOO_LARGE: "内容超出处理上限", UNSUPPORTED_FORMAT: "格式暂不支持" };
+    if (item.parseStatus === "NEEDS_MANUAL_REVIEW") return `需人工处理 · ${reasons[item.parseErrorCode] || "无法自动解析"}`;
+    return ({ QUEUED: "等待解析", RUNNING: "解析中", SUCCEEDED: "已解析 · 内容待核对", FAILED: "解析失败 · 原件已保存" })[item.parseStatus]
+      || "安全检查通过 · 内容待核验";
+  }
+
+  function customerEvidenceStatusTone(item) {
+    if (["REJECTED", "FAILED"].includes(item.scanStatus) || item.parseStatus === "FAILED") return "danger";
+    return item.scanStatus === "CLEAN" && item.parseStatus !== "NEEDS_MANUAL_REVIEW" ? "" : "warn";
+  }
+
   function renderTenantGlobalPages(data, project, projectRecords, links) {
     const drafts = projectRecords.filter((record) => record.kind === "material_request");
     const taskState = systemStatePanel({ title: "暂无已分配任务", reason: links.length
@@ -376,10 +394,9 @@
 
     const evidenceAssets = data.assets || [];
     const documentLabels = { UNCLASSIFIED: "文件种类待确认", ENERGY_INVOICE: "上传者声明：能源账单", METER_RECORD: "上传者声明：仪表读数", USAGE_LEDGER: "上传者声明：用量台账", OTHER: "上传者声明：其他资料" };
-    const scanLabels = { QUEUED: "等待安全检查", RUNNING: "安全检查中", CLEAN: "安全检查通过 · 内容待核验", REJECTED: "安全检查未通过", FAILED: "安全检查失败" };
     const evidenceRows = evidenceAssets.map((asset) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">原始证据 · ${safe(asset.classLabel)}</small><strong>${safe(asset.filename)}</strong><small>${safe(documentLabels[asset.declaredDocumentType] || documentLabels.UNCLASSIFIED)}</small></td>
       <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资季度 ${safe(asset.requestedPeriod)}</strong><small>文件实际覆盖期仍待核验</small></td>
-      <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip(asset.scanErrorCode === "OBJECT_INTEGRITY_MISMATCH" ? "文件校验失败，请重新上传" : scanLabels[asset.scanStatus] || scanLabels.QUEUED, ["REJECTED", "FAILED"].includes(asset.scanStatus) ? "danger" : asset.scanStatus === "CLEAN" ? "" : "warn")}</td>
+      <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset), customerEvidenceStatusTone(asset))}</td>
       <td data-label="操作">${asset.scanStatus === "FAILED" && asset.scanErrorCode !== "OBJECT_INTEGRITY_MISMATCH" && data.capabilities?.evidenceUpload
         ? `<button class="text-button" type="button" data-customer-evidence-retry="${safe(asset.evidenceId)}">重试检查</button>`
         : `<button class="text-button" type="button" data-customer-evidence-download="${safe(asset.evidenceId)}" ${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "" : "disabled"}>${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "下载" : "暂不可下载"}</button>`}</td></tr>`).join("");

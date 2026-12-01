@@ -4,6 +4,7 @@ const pool = require("./pool");
 const migrate = require("./migrate");
 const identity = require("./identity-repository");
 const portal = require("./portal-repository");
+const evidenceParse = require("./evidence-parse-repository");
 const leads = require("./leads-repository");
 const outboxNotify = require("./outbox-notify");
 const leadsJsonImport = require("./leads-json-import");
@@ -30,6 +31,7 @@ module.exports = {
   ...migrate,
   ...identity,
   ...portal,
+  ...evidenceParse,
   ...leads,
   ...outboxNotify,
   ...leadsJsonImport,
