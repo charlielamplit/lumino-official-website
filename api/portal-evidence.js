@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import evidenceFormats from "../packages/platform/evidence-formats.js";
 import { platformDb } from "./_lib/platform-db.js";
 import { createRequestId, sendError, sendSuccess, sendDomainError } from "./_lib/platform-api-response.js";
 import { createCosEvidenceStore, evidenceConfigured } from "./_lib/portal-evidence-cos.js";
@@ -13,20 +14,14 @@ function invalid(message) {
 
 function parseUpload(body) {
   const filename = typeof body?.filename === "string" ? body.filename.trim() : "";
-  const extension = /\.([a-z]+)$/i.exec(filename)?.[1]?.toLowerCase();
-  if (!filename || filename.length > 180 || /[\\/\x00-\x1f\x7f]/.test(filename)
-    || !["txt", "csv"].includes(extension)) throw invalid("仅支持 UTF-8 TXT/CSV 文件");
+  if (!filename || filename.length > 180 || /[\\/\x00-\x1f\x7f]/.test(filename)) throw invalid("文件名不正确");
   const encoded = body?.base64;
-  if (typeof encoded !== "string" || encoded.length > 2796204 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+  if (typeof encoded !== "string" || encoded.length > Math.ceil(evidenceFormats.MAX_EVIDENCE_BYTES / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
     throw invalid("文件内容不是有效的 Base64 数据");
   }
   const bytes = Buffer.from(encoded, "base64");
-  if (bytes.length < 1 || bytes.length > 2097152 || bytes.toString("base64") !== encoded) throw invalid("文件大小须为 1 字节至 2 MiB");
-  let text;
-  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-  catch { throw invalid("文件必须使用 UTF-8 编码"); }
-  if (text.includes("\0")) throw invalid("文本文件不能包含空字节");
-  return { filename, bytes, mediaType: extension === "csv" ? "text/csv; charset=utf-8" : "text/plain; charset=utf-8",
+  if (bytes.length < 1 || bytes.length > evidenceFormats.MAX_EVIDENCE_BYTES || bytes.toString("base64") !== encoded) throw invalid("文件大小须为 1 字节至 3 MiB");
+  return { filename, bytes, mediaType: evidenceFormats.checkEvidenceFile(filename, bytes),
     sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
 }
 

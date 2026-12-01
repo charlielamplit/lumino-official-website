@@ -1,11 +1,11 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const { PARSER_NAME, PARSER_VERSION, parseEvidence } = require("./evidence-parse.js");
+const { PARSER_NAME, PARSER_VERSION, parseIsolated } = require("./evidence-parse.js");
 
 const digest = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 
-async function processParseJob(db, store, parser = { name: PARSER_NAME, version: PARSER_VERSION, parse: parseEvidence }) {
+async function processParseJob(db, store, parser = { name: PARSER_NAME, version: PARSER_VERSION, parse: parseIsolated }) {
   await db.enqueueEvidenceParseJobs({ parserName: parser.name, parserVersion: parser.version });
   const job = await db.claimEvidenceParseJob({ parserName: parser.name, parserVersion: parser.version });
   if (!job) return null;
@@ -17,11 +17,12 @@ async function processParseJob(db, store, parser = { name: PARSER_NAME, version:
     } else {
       let parsed = null;
       try {
-        parsed = parser.parse({ bytes, mediaType: job.mediaType, sha256: job.sha256 });
+        parsed = await parser.parse({ bytes, mediaType: job.mediaType, sha256: job.sha256 });
       } catch (error) {
         outcome = error.manualReview
           ? { status: "NEEDS_MANUAL_REVIEW", errorCode: error.code }
-          : { status: "FAILED", errorCode: "PARSER_ERROR" };
+          : error.code === "PDF_READER_UNAVAILABLE" ? { status: "FAILED", errorCode: error.code, retryable: true }
+            : { status: "FAILED", errorCode: "PARSER_ERROR" };
       }
       if (parsed) {
         const body = Buffer.from(JSON.stringify(parsed));
