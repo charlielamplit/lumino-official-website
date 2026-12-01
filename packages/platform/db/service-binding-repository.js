@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { FUEL_ITEMS, dataItem } = require("../data-items.js");
+const { stepKey, stepStatus } = require("../outsourced-steps.js");
 const { declaredPrecursors, precursorKey } = require("../product-variants.js");
 const { ENGINE_VERSION, estimate } = require("../cbam-estimate.js");
 const { withClient, withTransaction } = require("./pool");
@@ -118,7 +119,8 @@ const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.p
 // binding ids, so an unchanged input set always hashes the same.
 async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const inputs = (await client.query(
-    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, f.precursor, f.precursor_key, f.document_ref, v.verifier, v.verification_ref, v.verification_evidence_id, v.verification_evidence_sha256,
+    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, f.precursor, f.precursor_key, f.document_ref, f.step_key, v.source_locators->'allocation' AS allocation,
+            EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id::text = v.source_locators->'allocation'->>'evidenceId' AND newer.status = 'STORED') AS allocation_outdated, v.verifier, v.verification_ref, v.verification_evidence_id, v.verification_evidence_sha256,
             EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = v.verification_evidence_id AND newer.status = 'STORED') AS verification_outdated, v.facility_master_version_id, v.product_master_version_id,
             f.data_item_code, b.usage_purpose, trim_scale(v.value)::text AS value, v.unit, v.raw_value, v.raw_unit,
             v.period_start::text AS period_start, v.period_end::text AS period_end, v.evidence_id, v.evidence_sha256,
@@ -148,6 +150,8 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     .filter((product) => !productId || product.id === productId).map((row) => ({ id: row.id, precursors: row.payload.precursors || [] }));
   // A precursor taken off the product list no longer belongs to this calculation.
   for (const row of inputs) if (row.precursor_key) row.linked &&= declaredPrecursors(productsAt(row.facility_record_id, row.product_record_id)).some((entry) => entry.key === row.precursor_key);
+  for (const row of inputs) if (row.step_key) row.linked &&= of("production_link").some((link) => link.payload.facilityId === row.facility_record_id && link.payload.productId === row.product_record_id
+    && (link.payload.outsourced || []).some((step) => stepKey(step) === row.step_key && stepStatus(step) === "COUNTED"));
   // Sums per basis; bought, received and issued are never added together.
   const precursorTotals = (await client.query(
     `SELECT f.facility_record_id, f.product_record_id, f.precursor_key, f.output_basis, trim_scale(sum(v.value))::text AS total, count(*)::int AS documents
@@ -185,24 +189,25 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   // One coverage line per requested facility and item; production also per product made there.
   const series = [...new Map(of("material_request").flatMap((row) => {
     const { facilityId, dataItemCode } = row.payload;
-    if (dataItem(dataItemCode)?.perPrecursor) return []; // documents, not days
+    if (dataItem(dataItemCode)?.perPrecursor || dataItem(dataItemCode)?.perStep) return []; // documents, not days
     const products = !dataItem(dataItemCode)?.perProduct() ? [null]
       : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId).map((link) => link.payload.productId))].sort();
     return products.map((productRecordId) => [`${facilityId}|${dataItemCode}|${productRecordId}`, { facilityRecordId: facilityId, dataItemCode, productRecordId }]);
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 7, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 8, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
         variant: row.payload.variant || null, origin: row.payload.origin || "OWN", precursors: row.payload.precursors || [] })),
       facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location, noFuelYear: row.payload.noFuelYear || null, fuelRecorded: fuelled.has(row.id) })),
-      productionLinks: of("production_link").map((row) => ({ recordId: row.id, productId: row.payload.productId, facilityId: row.payload.facilityId, processSummary: row.payload.processSummary || "" })),
+      productionLinks: of("production_link").map((row) => ({ recordId: row.id, productId: row.payload.productId, facilityId: row.payload.facilityId, processSummary: row.payload.processSummary || "", outsourced: row.payload.outsourced || null })),
     },
     inputs: inputs.map((row) => ({ factId: row.fact_id, factVersionId: row.version_id, factRevision: row.revision,
       facilityRecordId: row.facility_record_id, facilityMasterVersionId: row.facility_master_version_id,
       productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null,
       verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, evidenceSha256: row.verification_evidence_sha256 } : null,
+      stepKey: row.step_key || null, allocation: row.allocation || null,
       dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
       periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
     precursorUse,
@@ -222,6 +227,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   if ([...bases.values()].some((set) => set.size > 1)) blockers.push("MIXED_OUTPUT_BASIS");
   if (inputs.some((row) => row.data_item_code === "PRECURSOR_SEE" && (!row.verification_evidence_id || row.verification_outdated))) blockers.push("VERIFICATION_OUTDATED");
   if (supplierEmissions.some(({ values }) => values.some((one, i) => values.some((two, j) => j > i && one.periodStart <= two.periodEnd && two.periodStart <= one.periodEnd)))) blockers.push("OVERLAPPING_SUPPLIER_VALUES");
+  if (inputs.some((row) => row.allocation_outdated)) blockers.push("ALLOCATION_OUTDATED");
   const perCn = new Map();
   for (const item of content.scope.products) perCn.set(item.cnCode, (perCn.get(item.cnCode) || 0) + 1);
   const used = new Set(inputs.map((row) => row.product_record_id).filter(Boolean));
@@ -242,6 +248,7 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     if (built.unlinked) throw fail("VALIDATION_FAILED", 400, "有用量的设施已不再关联出口产品");
     if (built.blockers.includes("MIXED_OUTPUT_BASIS")) throw fail("VALIDATION_FAILED", 400, "同一产品混用了不同产量口径");
     if (built.blockers.includes("VERIFICATION_OUTDATED")) throw fail("VALIDATION_FAILED", 400, "供应商声明的核查报告已被更正，请重新确认");
+    if (built.blockers.includes("ALLOCATION_OUTDATED")) throw fail("VALIDATION_FAILED", 400, "外协分摊依据的用能记录已被更正，请重新录入");
     if (built.blockers.includes("OVERLAPPING_SUPPLIER_VALUES")) throw fail("VALIDATION_FAILED", 400, "同一前体有多个期间重叠的供应商数值，请只保留一个");
     if (built.blockers.length) throw fail("VALIDATION_FAILED", 400, "同 CN 码的产品须分别列出前体");
     if (built.stale) throw fail("REVISION_CONFLICT", 409, "有用量已更正，请先改用新版本或移除");

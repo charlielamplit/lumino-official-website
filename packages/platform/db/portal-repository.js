@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { MAX_EVIDENCE_BYTES, MEDIA_TYPES } = require("../evidence-formats.js");
 const { DATA_ITEMS, DOCUMENT_TYPES, FUEL_ITEMS, dataItem } = require("../data-items.js");
+const { normalizeOutsourced } = require("../outsourced-steps.js");
 const { normalizePrecursors, assertDistinctVariant, clean } = require("../product-variants.js");
 const { linkMaster, registerMaster, reviseMaster, latestMasterVersions } = require("./enterprise-master-repository");
 const { hashPassword, verifyPassword, hashToken } = require("./identity-repository");
@@ -552,7 +553,8 @@ function validatedRecord(kind, raw) {
     if (![productId, facilityId].every((id) => /^[0-9a-f-]{36}$/i.test(id))) throw portalError("VALIDATION_FAILED", 400, "请选择项目内的产品和设施");
     const processSummary = String(raw?.processSummary || "").trim();
     if (processSummary.length > 500) throw portalError("VALIDATION_FAILED", 400, "工艺说明不能超过 500 字符");
-    return { productId, facilityId, processSummary };
+    const outsourced = normalizeOutsourced(raw?.outsourced);
+    return { productId, facilityId, processSummary, ...(outsourced ? { outsourced } : {}) };
   }
   if (kind === "material_request") throw portalError("VALIDATION_FAILED", 400, "请通过设施与季度建立材料计划");
   throw portalError("VALIDATION_FAILED", 400, "记录类型不正确");
@@ -781,10 +783,14 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
     }
     if (kind === "production_link") {
       const existing = (await client.query(
-        `SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = $3`,
+        `SELECT project_id, payload FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = $3 FOR UPDATE`,
         [recordId, session.tenantId, kind],
       )).rows[0];
       if (!existing) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+      // The statement is about this product at this facility; another pair must state its own.
+      if (record?.outsourced === undefined && existing.payload.outsourced && existing.payload.productId === payload.productId && existing.payload.facilityId === payload.facilityId) {
+        payload = { ...payload, outsourced: existing.payload.outsourced };
+      }
       await validateProductionLinkReferences(client, session, existing.project_id, payload);
       const duplicate = (await client.query(
         `SELECT 1 FROM portal_project_records

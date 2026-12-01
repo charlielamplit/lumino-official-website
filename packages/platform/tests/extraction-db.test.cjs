@@ -994,12 +994,17 @@ test("issued quantity outranks received, received outranks bought", async () => 
 
 // Internal estimate from a locked snapshot.
 const loadLookup = async () => (await import("../../../api/_lib/cbam-lookup.js")).getCalculatorLookup();
+async function outsource(who, outsourced) {
+  const link = (await db.portalWorkspace(who.session)).records.find((item) => item.kind === "production_link" && item.productId === who.steel.id);
+  return db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: who.steel.id, facilityId: who.site.id, ...(outsourced === undefined ? {} : { outsourced }) } });
+}
 async function estimable(slug) {
   const who = await roller(slug);
   const confirm = async (file, fields) => { await db.enterManualUsage(who.session, { ...fields, evidenceId: file.id }); return bind(who, (await decide(who, (await usage(who)).candidates[0], "confirm")).fact); };
   await confirm(await uploadTo(who, who.outputRequest), output({ id: null }, who.steel, { value: "100" }));
   const slip = await precursorFile(who, "MATERIAL_ISSUE");
   await confirm(slip, issued(slip, who, { value: "110" }));
+  await outsource(who, []);
   const state = (noFuel) => db.updatePortalProjectRecord(who.session, { recordId: who.site.id, kind: "facility", record: { name: "一厂", location: "上海", noFuel } });
   return { ...who, state, confirm };
 }
@@ -1090,4 +1095,83 @@ test("the workspace API runs an estimate with the published tables", async () =>
   const body = { operation: "create_cbam_estimate", snapshotId: (await cbam(who)).snapshots[0].id };
   assert.deepEqual([(await call("PUT", body)).status, (await call("PUT", body)).status, (await call("PUT", { ...body, snapshotId: "x" })).status], [201, 200, 400]);
   assert.ok((await call("GET")).data.cbam[0].estimate.products[0].see > 0);
+});
+
+// Work done by contractors.
+const COAT = { step: "COATING", contractor: "丁喷涂厂", energy: "NATURAL_GAS" };
+async function coater(slug) {
+  const who = await estimable(slug);
+  await who.state(true);
+  await outsource(who, [COAT, { step: "PLATING", contractor: "戊电镀厂", energy: "NATURAL_GAS" }]);
+  const requestId = await who.request("OUTSOURCED_GAS_NM3");
+  const file = (declared, options = {}) => upload({ ...who, materialRequestId: requestId }, TEXT, { declared, ...options });
+  const gas = (evidence, extra = {}) => entry(evidence, { value: "500", unit: "Nm3", productRecordId: who.steel.id, outputBasis: "BATCH_METERED", outsourcedStep: { step: "COATING", contractor: "丁喷涂厂" }, periodStart: "2026-01-01", periodEnd: "2026-06-30", ...extra });
+  return { ...who, file, gas };
+}
+const sharing = (support, extra = {}) => ({ outputBasis: "SHARE_ALLOCATED", allocation: { totalBase: "3", ownBase: "1", baseUnit: "PIECES", evidenceId: support.id, ...extra } });
+
+test("an outsourced statement survives plain edits but not another product or facility", async () => {
+  const who = await estimable("outs");
+  const link = async () => (await db.portalWorkspace(who.session)).records.find((item) => item.kind === "production_link" && item.facilityId === who.site.id);
+  assert.deepEqual((await link()).outsourced, []);
+  await outsource(who, [COAT]);
+  await outsource(who, undefined);
+  assert.deepEqual((await link()).outsourced, [COAT]);
+  for (const bad of [[{ ...COAT, step: "toString" }], [{ ...COAT, energy: "X" }], [{ ...COAT, contractor: "" }], [COAT, COAT], "x"]) await assert.rejects(outsource(who, bad), { code: "VALIDATION_FAILED" });
+  const site2 = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "facility", record: { name: "二厂", location: "苏州" } });
+  await db.updatePortalProjectRecord(who.session, { recordId: (await link()).id, kind: "production_link", record: { productId: who.steel.id, facilityId: site2.id } });
+  const moved = (await db.portalWorkspace(who.session)).records.find((item) => item.kind === "production_link" && item.facilityId === site2.id);
+  assert.equal(moved.outsourced, undefined);
+});
+
+test("contractor gas belongs to a declared gas step and an allocated share is worked out exactly", async () => {
+  const who = await coater("coat");
+  const batch = await who.file("CONTRACTOR_BATCH_RECORD");
+  const letter = await who.file("CONTRACTOR_CONFIRMATION");
+  const bill = await who.file("ENERGY_INVOICE");
+  for (const bad of [who.gas(batch, { outsourcedStep: null }), who.gas(batch, { outsourcedStep: { step: "PLATING", contractor: "戊电镀厂" } }), who.gas(batch, { outsourcedStep: { step: "COATING", contractor: "别家" } }), who.gas(batch, { productRecordId: who.wire.id }),
+    who.gas(batch, { productRecordId: null }), who.gas(batch, sharing(bill)), who.gas(batch, { allocation: sharing(bill).allocation }), who.gas(letter), who.gas(letter, { outputBasis: "SHARE_ALLOCATED" }), who.gas(letter, sharing(batch)), who.gas(letter, sharing({ id: "x" })),
+    who.gas(letter, sharing(bill, { ownBase: "4" })), who.gas(letter, sharing(bill, { ownBase: "0" })), who.gas(letter, sharing(bill, { baseUnit: "TON" })), who.gas(bill), who.gas(batch, { periodStart: "2025-12-31" }), who.gas(batch, { unit: "t" })]) {
+    await assert.rejects(db.enterManualUsage(who.session, bad), { code: "VALIDATION_FAILED" });
+  }
+  const gasFile = await uploadTo(who, who.gasRequest);
+  await assert.rejects(db.enterManualUsage(who.session, entry(gasFile, { outsourcedStep: COAT })), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(who.session, who.gas(letter, { value: "0.1", unit: "万Nm3", ...sharing(bill) }));
+  const [candidate] = (await usage(who)).candidates;
+  assert.deepEqual([candidate.value, candidate.outsourcedStep.contractor, candidate.sourceLocators.allocation.ownBase], ["333.333333", "丁喷涂厂", "1"]);
+  const { fact } = await decide(who, candidate, "confirm");
+  await db.enterManualUsage(who.session, who.gas(batch));
+  assert.deepEqual((await usage(who)).candidates[0].conflictingFactIds, [], "another basis is a separate fact");
+  await bind(who, fact);
+  await snapshot(who);
+  await calculate(who);
+  const row = (await cbam(who)).estimate.products[0];
+  assert.deepEqual([row.see, row.issues.map((issue) => issue.code)], [null, ["OUTSOURCED_FACTOR_NOT_APPROVED"]]);
+  assert.equal((await query("SELECT usage_purpose FROM service_asset_bindings WHERE fact_id = $1", [fact.id]))[0].usage_purpose, "OUTSOURCED_FUEL");
+  await who.file("ENERGY_INVOICE", { supersedes: bill.id });
+  assert.deepEqual((await cbam(who)).blockers, ["ALLOCATION_OUTDATED"]);
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+});
+
+test("gas of a step that is no longer declared cannot be confirmed or locked", async () => {
+  const who = await coater("coatgone");
+  const batch = await who.file("CONTRACTOR_BATCH_RECORD");
+  await db.enterManualUsage(who.session, who.gas(batch));
+  await db.enterManualUsage(who.session, who.gas(batch, { periodStart: "2026-07-01", periodEnd: "2026-12-31" }));
+  const [first, second] = (await usage(who)).candidates;
+  await bind(who, (await decide(who, first, "confirm")).fact);
+  await outsource(who, [{ ...COAT, energy: "ELECTRIC" }]);
+  await assert.rejects(decide(who, second, "confirm"), { code: "VALIDATION_FAILED" });
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+});
+
+test("a gas step without data is a named gap, and plating or electric steps do not stop the number", async () => {
+  const who = await coater("gap");
+  await snapshot(who);
+  await calculate(who);
+  assert.deepEqual((await cbam(who)).estimate.products[0].issues.map((issue) => issue.code), ["OUTSOURCED_GAP"]);
+  await outsource(who, [{ ...COAT, energy: "ELECTRIC" }, { step: "PLATING", contractor: "戊电镀厂", energy: "UNKNOWN" }]);
+  await snapshot(who);
+  await calculate(who);
+  assert.ok((await cbam(who)).estimate.products[0].see > 0);
 });
