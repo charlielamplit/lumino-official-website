@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { toSegments } = require("../energy-extraction.js");
-const { validatePrecursorItems, buildPrecursorPrompt } = require("../precursor-extraction.js");
+const { validatePrecursorItems, buildPrecursorPrompt, segmentsForBasis } = require("../precursor-extraction.js");
 const { declaredPrecursors } = require("../product-variants.js");
 
 const csv = (rows) => toSegments({ format: "CSV", rows: rows.map((cells, index) => ({ line: index + 1, cells })) });
@@ -84,4 +84,36 @@ test("an issue belongs to the product the slip names", () => {
   assert.ok(vague.flags.includes("PRODUCT_UNRESOLVED"));
   const crossed = issue("线材 甲坯", swap(3, ["RK-002", "2026-01-05", "乙钢厂", "方坯", "300", "线材 甲坯"]));
   assert.deepEqual([crossed.productRecordId, crossed.precursor], ["p1", null], "a supplier of another product is not assumed");
+});
+
+const workbook = (sheets) => toSegments({ format: "XLSX", sheets: sheets.map(([name, ...rows], i) => ({ index: i + 1, name, rows: rows.map((cells, r) => ({ row: r + 1, cells: cells.map((text) => ({ text })) })) })) });
+const LEDGER = [["说明", ["T1 原材料入库台账", "T2 领料台账"]],
+  ["T1原材料入库", ["T1 原材料入库台账"], ["凭证：采购发票＋外部地磅称重单"], ["日期", "材料CN", "供应商", "数量(kg)", "入库单号"], ["2026-01-16", "72071114", "甲钢厂", "25,000", "RK-1"], ["2026-01-17", "72071114", "甲钢厂", "9,999", "RK-2", "示例行"]],
+  ["T2领料下料", ["T2 领料/下料台账"], ["凭证：领料单"], ["日期", "领料单号", "材料CN", "领用量(kg)"], ["2026-01-18", "LL-1", "72071114", "1,250"]],
+  ["T3成品出货", ["T3 成品入库/出货台账"], ["日期", "数量(kg)", "报关单号"], ["2026-01-20", "3,200", "BG-1"]],
+  ["T5外发加工", ["T5 外发加工台账"], ["送货单号", "发出量(kg)"], ["WF-1", "800"]],
+  ["T8贸易品采购", ["T8 贸易品采购台账（外购转售）"], ["发票号", "数量(kg)"], ["FP-9", "500"]]];
+
+test("example rows never reach the model or a candidate", () => {
+  assert.ok(!workbook(LEDGER).some((segment) => /示例|9,999/.test(segment.text)));
+  assert.deepEqual(csv([["2026", "（示例行）"], ["示例；待补"], ["2026", "1", "Sample row"], ["按示例填写"]]).map((segment) => segment.text), ["按示例填写"]);
+});
+
+test("a ledger workbook gives only the sheet that records the declared basis", () => {
+  const sheets = (basis) => [...new Set(segmentsForBasis(workbook(LEDGER), basis).map((segment) => segment.locator.sheet))];
+  assert.deepEqual(sheets("RECEIVED_QUANTITY"), ["T1原材料入库"]);
+  assert.deepEqual(sheets("PURCHASED_QUANTITY"), ["T1原材料入库"]);
+  assert.deepEqual(sheets("ISSUED_QUANTITY"), ["T2领料下料"]);
+  assert.throws(() => segmentsForBasis(workbook([LEDGER[3], LEDGER[4]]), "RECEIVED_QUANTITY"), { code: "BASIS_NOT_STATED" });
+  assert.throws(() => segmentsForBasis(csv(ROWS), "ISSUED_QUANTITY"), { code: "BASIS_NOT_STATED" });
+  assert.equal(segmentsForBasis(csv(ROWS), "RECEIVED_QUANTITY").length, 4);
+});
+
+test("an issue ledger without supplier is matched by the CN code of its row", () => {
+  const item = { quantity: "1,250", quantityRef: "S3R4", quantityQuote: "1,250", unitRef: "S3R3", unitQuote: "领用量(kg)", periodRef: "S3R4", periodQuote: "2026-01-18", materialRef: "S3R4", materialQuote: "72071114", documentNo: "LL-1", documentRef: "S3R4", documentQuote: "LL-1" };
+  const one = [PRODUCTS[0]];
+  const [found] = run([item], undefined, { segments: segmentsForBasis(workbook(LEDGER), "ISSUED_QUANTITY"), basis: "ISSUED_QUANTITY", products: one, declared: declaredPrecursors(one) });
+  assert.deepEqual([found.value, found.precursor.supplier, found.sourceLocators.quantity.sheet], ["1.25", "甲钢厂", "T2领料下料"]);
+  const [two] = run([item], undefined, { segments: segmentsForBasis(workbook(LEDGER), "ISSUED_QUANTITY"), basis: "ISSUED_QUANTITY" });
+  assert.equal(two.precursor, null, "two suppliers of one CN code stay undecided");
 });

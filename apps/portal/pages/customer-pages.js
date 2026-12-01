@@ -280,6 +280,10 @@
 
   const customerDataItems = {
     NATURAL_GAS_NM3: { label: "天然气", units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]] },
+    COAL_T: { label: "煤", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
+    COKE_T: { label: "焦炭", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
+    DIESEL_L: { label: "柴油", units: [["L", "升"], ["kL", "千升"]] },
+    LPG_T: { label: "液化石油气", units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
     PRODUCTION_T: { label: "产量", perProduct: true, evidence: { PRODUCTION_RECORD: ["QUALIFIED_OUTPUT", "TOTAL_OUTPUT"], CUSTOMS_EXPORT: ["EXPORTED_QUANTITY"] }, units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
     PRECURSOR_T: { label: "前体", perPrecursor: true, evidence: { PURCHASE_INVOICE: ["PURCHASED_QUANTITY"], GOODS_RECEIPT: ["RECEIVED_QUANTITY"], MATERIAL_ISSUE: ["ISSUED_QUANTITY"] }, units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]],
       evidenceHint: "前体数量须以采购发票、入库单或生产领料单为依据" },
@@ -358,6 +362,13 @@
       isLinked(fact) && !customerUnverified(fact) ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId)}">用于 ${safe(project.year)} CBAM</button>` : "")).join("");
     const coverage = state.coverage.map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · ${safe(customerItemLabel(item.dataItemCode))}${item.productRecordId ? ` · ${safe(products.get(item.productRecordId) || "产品待核对")}` : ""}：已覆盖 ${safe(item.coveredDays)} / ${safe(item.daysInYear)} 天</li>`).join("");
     const precursorUse = (state.precursorUse || []).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")}${item.productRecordId ? ` · ${safe(products.get(item.productRecordId) || "产品待核对")}` : ""} · ${safe(customerPrecursorLabel(item.precursor))} · ${safe(customerBasisLabels[item.basis])}：${item.total ? `${safe(Number(item.total).toLocaleString("en-US", { maximumFractionDigits: 6 }))} 吨（${safe(item.documents)} 条）` : "缺少"}</li>`).join("");
+    const gapNote = (item) => {
+      const sum = (basis) => (item.totals.find((entry) => entry.basis === basis)?.values || []).reduce((total, value) => total + Number(value.total), 0);
+      const used = sum(item.basis);
+      const gaps = item.totals.filter((entry) => entry.basis !== item.basis && Math.abs(sum(entry.basis) - used) > used * 0.02);
+      return gaps.length ? `，与${gaps.map((entry) => customerBasisLabels[entry.basis]).join("、")}相差超过 2%，请核对库存或补齐单据` : "";
+    };
+    const precursorQuantity = (state.precursorQuantity || []).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · ${safe(customerPrecursorLabel(item.precursor))}：${item.basis ? `按${safe(customerBasisLabels[item.basis])}${item.needsAllocation ? "，用于多个产品，须提供领料单才能分到产品" : ""}${item.missingProducts.length ? `，${safe(item.missingProducts.map((id) => products.get(id) || "产品待核对").join("、"))}缺少领用量` : ""}${gapNote(item)}` : "缺少"}</li>`).join("");
     const supplierEmissions = (state.supplierEmissions || []).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · ${safe(customerPrecursorLabel(item.precursor))}：${item.values.length ? item.values.map((entry) => `${safe(Number(entry.value))} ${safe(entry.unit)}（${safe(entry.periodStart)} 至 ${safe(entry.periodEnd)}，已核查）`).join("；") : "缺少已核查的声明"}</li>`).join("");
     const lock = canEdit ? `<button class="button button--primary" type="button" data-cbam-snapshot ${state.ready && !state.snapshots[0]?.current ? "" : "disabled"}>锁定输入快照</button>` : "";
     const hint = !state.bindings.length ? "先选择要用于本年度 CBAM 的数据。" : state.blockers?.includes("MIXED_OUTPUT_BASIS") ? "同一产品混用了不同产量口径，请只保留一种。" : state.blockers?.includes("VERIFICATION_OUTDATED") ? "供应商声明的核查报告已更正，请重新确认后再锁定。" : state.blockers?.includes("OVERLAPPING_SUPPLIER_VALUES") ? "同一前体有多个期间重叠的供应商数值，请只保留一个。" : state.blockers?.length ? "同 CN 码的产品须分别列出前体后才能锁定。" : !state.ready ? "有数据已更正，或设施与产品的关系已变化，处理后才能锁定。"
@@ -366,7 +377,7 @@
     const table = boundRows || freeRows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${boundRows}${freeRows}</tbody></table></section>` : "";
     if (!table && !snapshots) return "";
     return `${table}<section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerCbamSnapshotTitle"><div class="customer-master__head"><h2 id="customerCbamSnapshotTitle">输入快照</h2>${lock}</div>
-      <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>只有附第三方核查报告的声明可用于核算；缺少时不会自动填入默认值。</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>`;
+      <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>只有附第三方核查报告的声明可用于核算；缺少时，后续核算将采用欧盟默认值；核算功能尚未开通。</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>`;
   }
 
   function renderTenantCbamDetails(data, project, records, counts, productTab, dataTab) {
@@ -467,7 +478,7 @@
       HIDDEN_CONTENT: "含隐藏的工作表、行列或图层，请取消隐藏后重新上传", NUMBER_FORMAT_UNSUPPORTED: "有单元格显示值与实际值不一致，请改为普通数字后重新上传", ERROR_CELLS: "有公式错误单元格", FORMULA_WITHOUT_VALUE: "公式没有保存结果，请用表格软件保存后重新上传",
       DATE_INVALID: "日期单元格不正确", ENCRYPTED_FILE: "文件已加密，请去除密码后重新上传", MALFORMED_FILE: "文件结构不完整", PARSE_TIMEOUT: "处理超时" };
     if (item.parseStatus === "NEEDS_MANUAL_REVIEW") return `需人工处理 · ${reasons[item.parseErrorCode] || "无法自动解析"}`;
-    return ({ QUEUED: "等待解析", RUNNING: "解析中", SUCCEEDED: "已解析 · 内容待核对", FAILED: "解析失败 · 原件已保存" })[item.parseStatus]
+    return ({ QUEUED: "等待解析", RUNNING: "解析中", SUCCEEDED: item.skippedSheets?.length ? `已解析 · 未读取的工作表：${item.skippedSheets.map((sheet) => `${safe(sheet.name)}（${reasons[sheet.code] || "无法读取"}）`).join("、")}` : "已解析 · 内容待核对", FAILED: "解析失败 · 原件已保存" })[item.parseStatus]
       || "安全检查通过 · 内容待核验";
   }
 

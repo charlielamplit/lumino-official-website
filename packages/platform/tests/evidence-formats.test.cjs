@@ -78,13 +78,21 @@ test("content a person does not see, or that has no value, is refused", async ()
   await refused(read(book(data(row(cell, 'hidden="1"')))), "HIDDEN_CONTENT");
   await refused(read(book(data(row(cell, 'ht="0"')))), "HIDDEN_CONTENT");
   await refused(read(book(`<cols><col min="1" max="2" hidden="1"/></cols>${data(row(cell))}`)), "HIDDEN_CONTENT");
-  await refused(read(book([data(row(cell)), { xml: data(row(cell)), state: "veryHidden" }])), "HIDDEN_CONTENT");
+  assert.equal((await texts([data(row(cell)), { xml: data(row(cell)), state: "veryHidden" }])).length, 1, "a hidden sheet is left out");
   assert.equal((await texts([data(row(cell)), { xml: data(""), state: "hidden" }])).length, 1);
   await refused(read(book(data(row('<c r="A1"><f>B1*2</f></c>')))), "FORMULA_WITHOUT_VALUE");
   await refused(read(book(data(row('<c r="A1" t="e"><v>#REF!</v></c>')))), "ERROR_CELLS");
   await refused(read(book(data(""))), "EMPTY_CONTENT");
   const formula = await read(book(`${data(row('<c r="A1"><f>B1*2</f><v>4</v></c>'))}<mergeCells><mergeCell ref="A1:A2"/></mergeCells>`));
   assert.deepEqual(formula.stats.warnings, ["FORMULA_VALUES", "MERGED_CELLS"]);
+});
+
+test("a sheet that cannot be trusted is named and left out, the others are read", async () => {
+  const cell = '<c r="A1"><v>1</v></c>';
+  const parsed = await read(book([{ name: "T2", xml: data(row(cell)) }, { name: "T6", xml: data(row('<c r="A1"><f>B1*2</f></c>')) }, { name: "T9", xml: data(row(cell)), state: "hidden" }]));
+  assert.deepEqual(parsed.sheets.map((sheet) => sheet.name), ["T2"]);
+  assert.deepEqual(parsed.stats.skippedSheets, [{ name: "T6", code: "FORMULA_WITHOUT_VALUE" }, { name: "T9", code: "HIDDEN_CONTENT" }]);
+  await refused(read(book([data(row(cell)), data('<row r="1"><c r="B2"><v>1</v></c></row>')])), "MALFORMED_FILE");
 });
 
 test("broken, encrypted or oversized spreadsheets are refused without exhausting memory", async () => {

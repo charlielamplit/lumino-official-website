@@ -1,8 +1,14 @@
 "use strict";
 
 // What customers can collect. Factors are decimal strings so conversion stays exact in SQL.
+const MASS = Object.freeze({ t: "1", kg: "0.001", "万t": "10000" });
+const fuel = (title, unit, units) => Object.freeze({ title, unit, units: Object.freeze(units), purpose: () => "FUEL_CONSUMPTION", perProduct: () => false, extract: true });
 const DATA_ITEMS = Object.freeze({
-  NATURAL_GAS_NM3: Object.freeze({ title: "天然气用量资料", unit: "Nm3", units: Object.freeze({ Nm3: "1", "万Nm3": "10000" }), purpose: () => "FUEL_CONSUMPTION", perProduct: () => false, extract: true }),
+  NATURAL_GAS_NM3: fuel("天然气用量资料", "Nm3", { Nm3: "1", "万Nm3": "10000" }),
+  COAL_T: fuel("煤用量资料", "t", MASS),
+  COKE_T: fuel("焦炭用量资料", "t", MASS),
+  DIESEL_L: fuel("柴油用量资料", "L", { L: "1", kL: "1000" }),
+  LPG_T: fuel("液化石油气用量资料", "t", MASS),
   PRODUCTION_T: Object.freeze({ title: "产量资料", unit: "t", units: Object.freeze({ t: "1", kg: "0.001", "万t": "10000" }), purpose: () => "PRODUCTION_OUTPUT", perProduct: () => true,
     evidenceError: "产量须以排产或生产记录、海关出口单据为依据",
     // What each supporting document can prove. Exports are not production.

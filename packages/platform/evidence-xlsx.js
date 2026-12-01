@@ -6,6 +6,8 @@ const { zipReader } = require("./evidence-zip.js");
 // see differently from the stored value (hidden rows, scaled formats) is refused.
 const LIMITS = { sheets: 50, rows: 50000, columns: 200, cells: 200000, chars: 4000000 };
 
+const SHEET_ONLY = new Set(["HIDDEN_CONTENT", "NUMBER_FORMAT_UNSUPPORTED", "ERROR_CELLS", "FORMULA_WITHOUT_VALUE", "DATE_INVALID"]);
+
 function review(code) {
   return Object.assign(new Error(code), { code, manualReview: true });
 }
@@ -196,18 +198,27 @@ function parseXlsx(bytes) {
   const budget = { cells: 0, chars: 0 };
   const warnings = new Set();
   const result = [];
+  const skipped = [];
   for (const [index, sheet] of sheets.entries()) {
     const relation = targets.get(sheet.id);
     if (!relation) throw review("MALFORMED_FILE");
     if (!/\/worksheet$/.test(relation.Type || "")) continue; // chart sheets hold no cells
     const target = relation.Target.startsWith("/") ? relation.Target.slice(1) : `xl/${relation.Target}`;
-    const rows = readSheet(zip.read(target), { strings, kinds, date1904, budget, warnings });
-    if (!rows.length) continue;
-    if (sheet.state && sheet.state !== "visible") throw review("HIDDEN_CONTENT");
+    let rows;
+    try {
+      rows = readSheet(zip.read(target), { strings, kinds, date1904, budget, warnings });
+      if (!rows.length) continue;
+      if (sheet.state && sheet.state !== "visible") throw review("HIDDEN_CONTENT");
+    } catch (error) {
+      // One sheet that cannot be trusted does not hide the others; it is named instead.
+      if (!SHEET_ONLY.has(error.code)) throw error;
+      skipped.push({ name: sheet.name || "", code: error.code });
+      continue;
+    }
     result.push({ index: index + 1, name: sheet.name || "", rows });
   }
-  if (!result.length) throw review("EMPTY_CONTENT");
-  return { format: "XLSX", sheets: result, stats: { format: "XLSX", sheets: result.length, rows: result.reduce((sum, item) => sum + item.rows.length, 0), warnings: [...warnings].sort() } };
+  if (!result.length) throw review(skipped[0]?.code || "EMPTY_CONTENT");
+  return { format: "XLSX", sheets: result, skipped, stats: { format: "XLSX", skippedSheets: skipped, sheets: result.length, rows: result.reduce((sum, item) => sum + item.rows.length, 0), warnings: [...warnings].sort() } };
 }
 
 module.exports = { parseXlsx };
