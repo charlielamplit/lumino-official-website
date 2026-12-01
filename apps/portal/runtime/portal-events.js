@@ -505,9 +505,7 @@
       const item = document.createElement("li");
       const label = document.createElement("span");
       const replaced = (data.evidence || []).find((item) => item.id === evidence.supersedesEvidenceId);
-      const scanLabel = evidence.scanErrorCode === "OBJECT_INTEGRITY_MISMATCH" ? "文件校验失败，请重新上传"
-        : ({ QUEUED: "等待安全检查", RUNNING: "安全检查中", CLEAN: "安全检查通过，内容待核验", REJECTED: "安全检查未通过", FAILED: "安全检查失败" })[evidence.scanStatus] || "等待安全检查";
-      label.textContent = `${request.title} · ${evidence.filename} · 第 ${evidence.version} 次上传${replaced ? `（更正 ${replaced.filename}）` : ""} · ${scanLabel}`;
+      label.textContent = `${request.title} · ${evidence.filename} · 第 ${evidence.version} 次上传${replaced ? `（更正 ${replaced.filename}）` : ""} · ${customerEvidenceStatusLabel(evidence)}`;
       const download = document.createElement("button");
       download.type = "button";
       download.className = "text-button";
