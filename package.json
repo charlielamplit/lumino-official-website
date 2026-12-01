@@ -7,6 +7,7 @@
     "db:outbox-worker": "node scripts/db/outbox-worker.mjs",
     "db:outbox-once": "node scripts/db/outbox-worker.mjs --once",
     "db:evidence-scan-worker": "node scripts/db/evidence-scan-worker.mjs",
+    "db:extraction-worker": "node scripts/db/extraction-worker.mjs",
     "db:evidence-parse-worker": "node scripts/db/evidence-parse-worker.mjs",
     "db:provision-staff": "node scripts/db/provision-staff.mjs",
     "db:provision-portal-account": "node scripts/db/provision-portal-account.mjs",

@@ -68,10 +68,25 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, { record }, { requestId });
       }
+      if (request.body?.operation === "decide_candidate") {
+        const result = await platformDb.decideExtractionCandidate(session, {
+          candidateId: request.body?.candidateId,
+          expectedRevision: request.body?.expectedRevision,
+          decision: request.body?.decision,
+          note: request.body?.note ?? null,
+          replacesFactId: request.body?.replacesFactId ?? null,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId });
+      }
       return sendError(response, "VALIDATION_FAILED", { requestId });
     }
     const evidenceUpload = evidenceConfigured();
-    return sendSuccess(response, { ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }), capabilities: { evidenceUpload } }, { requestId });
+    return sendSuccess(response, {
+      ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
+      usage: await platformDb.portalUsage(session),
+      capabilities: { evidenceUpload },
+    }, { requestId });
   } catch (error) {
     return sendDomainError(response, error, { requestId });
   }

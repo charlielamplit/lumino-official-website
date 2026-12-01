@@ -380,6 +380,36 @@
     return item.scanStatus === "CLEAN" && item.parseStatus !== "NEEDS_MANUAL_REVIEW" ? "" : "warn";
   }
 
+  function customerUsageSection(data) {
+    const usage = data.usage || { candidates: [], facts: [] };
+    const roles = data.user?.roles || [];
+    const canConfirm = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canReject = canConfirm || roles.includes("customer_contrib");
+    const source = (item) => ["quantity", "unit", "period", "metric"].map((key) => item.sourceLocators?.[key]).filter(Boolean)
+      .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index)
+      .map((place) => `第 ${safe(place.line)} 行「${safe(place.quote)}」`).join("<br>");
+    const amount = (item) => `<strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong><small>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</small>`;
+    const candidateRows = usage.candidates.map((item) => {
+      const conflicts = item.conflictingFactIds || [];
+      const notes = [item.outdated ? "原文件已有更正版，不能确认" : "", item.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称，请核对" : "",
+        conflicts.length === 1 ? "该期间已有确认的用量" : conflicts.length > 1 ? "与多条已确认用量重叠，请退回" : ""].filter(Boolean);
+      const attrs = `data-candidate-id="${safe(item.id)}" data-candidate-revision="${safe(item.revision)}"`;
+      const confirm = canConfirm && !item.outdated && conflicts.length < 2
+        ? `<button class="text-button" type="button" data-candidate-decision="confirm" ${attrs} ${conflicts.length ? `data-replaces-fact="${safe(conflicts[0])}"` : ""}>${conflicts.length ? "作为更正确认" : "确认用量"}</button>` : "";
+      const reject = canReject ? `<button class="text-button" type="button" data-candidate-decision="reject" ${attrs}>退回</button>` : "";
+      return `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 待确认</small>${amount(item)}</td>
+        <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong><small>${safe(item.filename)}</small></td>
+        <td data-label="原文"><small>${source(item)}</small></td>
+        <td data-label="状态">${statusChip(notes.join("；") || "待具名确认", "warn")}</td><td data-label="操作"><div class="customer-usage__actions">${confirm}${reject}</div></td></tr>`;
+    }).join("");
+    const factRows = usage.facts.map((item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 已确认 · 第 ${safe(item.revision)} 版</small>${amount(item)}</td>
+      <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong><small>${safe(item.filename)}</small></td>
+      <td data-label="原文"><small>${source(item)}</small></td>
+      <td data-label="状态">${statusChip("已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small></td></tr>`).join("");
+    if (!candidateRows && !factRows) return "";
+    return `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="天然气用量"><table><thead><tr><th>用量</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}${factRows}</tbody></table></section>`;
+  }
+
   function renderTenantGlobalPages(data, project, projectRecords, links) {
     const drafts = projectRecords.filter((record) => record.kind === "material_request");
     const taskState = systemStatePanel({ title: "暂无已分配任务", reason: links.length
@@ -408,7 +438,7 @@
     const assetEmpty = `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "尚无资料或项目范围", reason: "进入 CBAM 项目设置后，可选择产品 CN 码并登记生产设施。上传资料后，原始证据会列在这里。", primary: { label: "前往项目设置", attrs: 'data-customer-view="setup"' } })}</td></tr>`;
     document.querySelector('[data-customer-view-panel="assets"]').innerHTML = listPageShell({
       meta: `${safe(data.tenant.name)} / 数据资产`, title: "数据资产", aside: statusChip(`${evidenceAssets.length} 份原始证据 · ${assetRecords.length} 项项目范围`),
-      body: `<p id="customerAssetsFeedback" role="status"></p><section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>`,
+      body: `<p id="customerAssetsFeedback" role="status"></p>${customerUsageSection(data)}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>`,
     });
 
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = listPageShell({
