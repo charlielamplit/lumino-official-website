@@ -43,4 +43,27 @@ function normalizeAllocation(raw, parse) {
   return { totalBase: total, ownBase: own, baseUnit: raw.baseUnit };
 }
 
-module.exports = { normalizeOutsourced, normalizeAllocation, stepKey, stepStatus };
+// Rows read off one bill for one step must agree on its period and totals, and must
+// not claim more than all of it. Other customers' shares are unknown, so less is normal.
+function allocationProblems(inputs) {
+  const groups = new Map();
+  for (const row of inputs.filter((item) => item.dataItemCode === "OUTSOURCED_GAS_NM3" && item.allocation)) {
+    const key = JSON.stringify([row.stepKey, row.allocation.sha256]);
+    groups.set(key, [...(groups.get(key) || []), row]);
+  }
+  // Integers, so that decimal shares add up exactly.
+  const scaled = (value) => { const [whole, part = ""] = String(value).split("."); return BigInt(whole + part.slice(0, 12).padEnd(12, "0")); };
+  const total = (row) => scaled(String(row.rawValue).replaceAll(",", "")) * (row.rawUnit === "万Nm3" ? 10000n : 1n);
+  const problems = [];
+  for (const rows of groups.values()) {
+    const overlap = (one, two) => one.periodStart <= two.periodEnd && two.periodStart <= one.periodEnd;
+    const agree = (one, two) => one.periodStart === two.periodStart && one.periodEnd === two.periodEnd && total(one) === total(two)
+      && one.allocation.baseUnit === two.allocation.baseUnit && scaled(one.allocation.totalBase) === scaled(two.allocation.totalBase);
+    const [step, contractor] = JSON.parse(rows[0].stepKey);
+    if (rows.some((one) => rows.some((two) => overlap(one, two) && !agree(one, two)))) problems.push({ code: "OUTSOURCED_TOTALS_DIFFER", step, contractor });
+    else if (rows.some((one) => rows.filter((two) => agree(one, two)).reduce((sum, row) => sum + scaled(row.allocation.ownBase), 0n) > scaled(one.allocation.totalBase))) problems.push({ code: "OUTSOURCED_OVER_ALLOCATED", step, contractor });
+  }
+  return problems;
+}
+
+module.exports = { allocationProblems, normalizeOutsourced, normalizeAllocation, stepKey, stepStatus };
