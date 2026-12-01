@@ -496,7 +496,7 @@
     $("#customerEvidenceHint").textContent = !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
       : !materialRequests.length ? "先建立材料计划草稿，再上传对应设施和季度的文件。"
-        : "每次上传都会保留为独立文件；更正旧文件时请明确选择被替代项。上传后仍需核对用量，文件不会自动成为申报数据。";
+        : "每次上传都会保留为独立文件；更正旧文件时请明确选择被替代项。上传后先进行安全检查，再核对用量。";
     const evidenceList = $("#customerEvidenceList");
     evidenceList.replaceChildren();
     for (const evidence of (data.evidence || []).filter((item) => item.projectId === project?.id)) {
@@ -505,14 +505,24 @@
       const item = document.createElement("li");
       const label = document.createElement("span");
       const replaced = (data.evidence || []).find((item) => item.id === evidence.supersedesEvidenceId);
-      label.textContent = `${request.title} · ${evidence.filename} · 第 ${evidence.version} 次上传${replaced ? `（更正 ${replaced.filename}）` : ""}`;
+      const scanLabel = evidence.scanErrorCode === "OBJECT_INTEGRITY_MISMATCH" ? "文件校验失败，请重新上传"
+        : ({ QUEUED: "等待安全检查", RUNNING: "安全检查中", CLEAN: "安全检查通过，内容待核验", REJECTED: "安全检查未通过", FAILED: "安全检查失败" })[evidence.scanStatus] || "等待安全检查";
+      label.textContent = `${request.title} · ${evidence.filename} · 第 ${evidence.version} 次上传${replaced ? `（更正 ${replaced.filename}）` : ""} · ${scanLabel}`;
       const download = document.createElement("button");
       download.type = "button";
       download.className = "text-button";
-      download.textContent = uploadEnabled ? "下载" : "暂不可下载";
-      download.disabled = !uploadEnabled;
+      download.textContent = uploadEnabled && evidence.scanStatus === "CLEAN" ? "下载" : "暂不可下载";
+      download.disabled = !uploadEnabled || evidence.scanStatus !== "CLEAN";
       download.addEventListener("click", () => downloadCustomerEvidence(evidence, download));
       item.append(label, download);
+      if (uploadEnabled && evidence.scanStatus === "FAILED" && evidence.scanErrorCode !== "OBJECT_INTEGRITY_MISMATCH") {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "text-button";
+        retry.textContent = "重试检查";
+        retry.addEventListener("click", () => retryCustomerEvidenceScan(evidence.id, retry));
+        item.append(retry);
+      }
       evidenceList.append(item);
     }
 
@@ -851,6 +861,11 @@
       if (asset) downloadCustomerEvidence({ id: asset.evidenceId, filename: asset.filename }, assetDownload, $("#customerAssetsFeedback"));
       return;
     }
+    const assetRetry = event.target.closest("[data-customer-evidence-retry]");
+    if (assetRetry) {
+      retryCustomerEvidenceScan(assetRetry.dataset.customerEvidenceRetry, assetRetry, $("#customerAssetsFeedback"));
+      return;
+    }
     const tab = event.target.closest("[data-customer-tab]");
     if (tab && customerPortalData) {
       const [view, section] = tab.dataset.customerTab.split(":");
@@ -983,6 +998,17 @@
     } catch (error) { feedback.textContent = error.message || "文件下载失败。"; }
     finally { button.disabled = false; }
   }
+
+  async function retryCustomerEvidenceScan(evidenceId, button, feedback = $("#customerEvidenceFeedback")) {
+    button.disabled = true;
+    try {
+      await portalCustomerApi("/api/portal-evidence", {
+        method: "PATCH", token: window.sessionStorage.getItem(portalCustomerTokenKey), body: { action: "retry-scan", evidenceId },
+      });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: window.sessionStorage.getItem(portalCustomerTokenKey) }));
+      $(feedback.id === "customerAssetsFeedback" ? "#customerAssetsFeedback" : "#customerEvidenceFeedback").textContent = "已重新排队检查，请稍后刷新查看结果。";
+    } catch (error) { feedback.textContent = error.message || "重试失败，请稍后再试。"; button.disabled = false; }
+  }
   $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", renderCustomerEvidenceReplacementOptions);
   $("#customerEvidenceForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1012,7 +1038,7 @@
       form.elements.evidenceFile.value = "";
       form.elements.supersedesEvidenceId.value = "";
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: window.sessionStorage.getItem(portalCustomerTokenKey) }));
-      feedback.textContent = "文件已保存并登记为待核验的证据资产；尚未确认用量。";
+      feedback.textContent = "原文件已保存，等待安全检查；检查通过后仍需核对文件内容与用量。";
     } catch (error) { feedback.textContent = error.message || "上传失败，请重试。"; }
     finally { button.disabled = false; }
   });

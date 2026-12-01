@@ -33,13 +33,19 @@ function parseUpload(body) {
 export function createPortalEvidenceHandler(storeFactory = createCosEvidenceStore, configured = evidenceConfigured) {
   return async function handler(request, response) {
   const requestId = createRequestId(request);
-  if (!["POST", "GET"].includes(request.method)) return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
+  if (!["POST", "GET", "PATCH"].includes(request.method)) return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
   if (process.env.PORTAL_AUTH_ENABLED !== "1") return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
   try {
     platformDb.assertPostgresMode();
     const session = await platformDb.resolvePortalSession(bearerToken(request));
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
     if (!configured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+    // Requeue shares this function: Vercel deploys one function per api/ file.
+    if (request.method === "PATCH") {
+      if (request.body?.action !== "retry-scan") return sendError(response, "VALIDATION_FAILED", { requestId });
+      const result = await platformDb.requeueEvidenceScanJob(session, request.body?.evidenceId, requestId);
+      return sendSuccess(response, result, { requestId });
+    }
     const store = await storeFactory();
     if (request.method === "POST") {
       const { filename, bytes, mediaType, sha256 } = parseUpload(request.body);
