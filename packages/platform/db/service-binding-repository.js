@@ -110,7 +110,7 @@ const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.p
 // binding ids, so an unchanged input set always hashes the same.
 async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const inputs = (await client.query(
-    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, v.facility_master_version_id, v.product_master_version_id,
+    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, v.facility_master_version_id, v.product_master_version_id,
             f.data_item_code, b.usage_purpose, trim_scale(v.value)::text AS value, v.unit, v.raw_value, v.raw_unit,
             v.period_start::text AS period_start, v.period_end::text AS period_end, v.evidence_id, v.evidence_sha256,
             (SELECT max(revision) FROM activity_fact_versions WHERE fact_id = f.id) AS latest_revision,
@@ -140,23 +140,36 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 2, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 3, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
-      products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode })),
+      products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
+        variant: row.payload.variant || null, precursors: row.payload.precursors || [] })),
       facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location })),
       productionLinks: of("production_link").map((row) => ({ recordId: row.id, productId: row.payload.productId, facilityId: row.payload.facilityId, processSummary: row.payload.processSummary || "" })),
     },
     inputs: inputs.map((row) => ({ factId: row.fact_id, factVersionId: row.version_id, factRevision: row.revision,
       facilityRecordId: row.facility_record_id, facilityMasterVersionId: row.facility_master_version_id,
-      productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id,
+      productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id, outputBasis: row.output_basis,
       dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
       periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
     coverage: series.map((line) => ({ ...line, daysInYear,
       coveredDays: inputs.filter((item) => item.facility_record_id === line.facilityRecordId && item.data_item_code === line.dataItemCode
         && item.product_record_id === line.productRecordId).reduce((sum, item) => sum + days(item.period_start, item.period_end), 0) })),
   };
+  // Reasons a calculation must not run on these inputs yet.
+  const blockers = [];
+  const bases = new Map();
+  for (const row of inputs.filter((item) => item.output_basis)) {
+    const key = `${row.facility_record_id}|${row.product_record_id}`;
+    bases.set(key, (bases.get(key) || new Set()).add(row.output_basis));
+  }
+  if ([...bases.values()].some((set) => set.size > 1)) blockers.push("MIXED_OUTPUT_BASIS");
+  const perCn = new Map();
+  for (const item of content.scope.products) perCn.set(item.cnCode, (perCn.get(item.cnCode) || 0) + 1);
+  const used = new Set(inputs.map((row) => row.product_record_id).filter(Boolean));
+  if (content.scope.products.some((item) => used.has(item.recordId) && perCn.get(item.cnCode) > 1 && !item.precursors.length)) blockers.push("VARIANT_WITHOUT_PRECURSORS");
   const text = JSON.stringify(content);
-  return { inputs, content, text, sha256: crypto.createHash("sha256").update(text).digest("hex"),
+  return { inputs, content, text, blockers, sha256: crypto.createHash("sha256").update(text).digest("hex"),
     stale: inputs.some((row) => row.revision !== row.latest_revision), unlinked: inputs.some((row) => !row.linked) };
 }
 
@@ -169,6 +182,8 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     const built = await buildInputs(client, session.tenantId, project);
     if (!built.inputs.length) throw fail("VALIDATION_FAILED", 400, "请先选择要使用的用量");
     if (built.unlinked) throw fail("VALIDATION_FAILED", 400, "有用量的设施已不再关联出口产品");
+    if (built.blockers.includes("MIXED_OUTPUT_BASIS")) throw fail("VALIDATION_FAILED", 400, "同一产品混用了不同产量口径");
+    if (built.blockers.length) throw fail("VALIDATION_FAILED", 400, "同 CN 码的产品须分别列出前体");
     if (built.stale) throw fail("REVISION_CONFLICT", 409, "有用量已更正，请先改用新版本或移除");
     const latest = (await client.query(
       "SELECT id, revision, content_sha256 FROM service_input_snapshots WHERE service_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1",
@@ -207,10 +222,11 @@ async function portalCbam(session, options = {}) {
       )).rows;
       result.push({
         projectId: project.id,
-        ready: built.inputs.length > 0 && !built.stale && !built.unlinked,
+        ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
+        blockers: built.blockers,
         coverage: built.content.coverage,
         bindings: built.inputs.map((row) => ({ id: row.binding_id, factId: row.fact_id, factVersionId: row.version_id, revision: row.revision,
-          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, rawValue: row.raw_value, rawUnit: row.raw_unit,
+          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, outputBasis: row.output_basis, rawValue: row.raw_value, rawUnit: row.raw_unit,
           value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end })),
         snapshots: snapshots.map((row) => {
           const content = JSON.parse(row.content);

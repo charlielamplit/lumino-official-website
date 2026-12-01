@@ -70,6 +70,7 @@ export default async function handler(request, response) {
           periodEnd: request.body?.periodEnd,
           sourceNote: request.body?.sourceNote,
           productRecordId: request.body?.productRecordId || null,
+          outputBasis: request.body?.outputBasis || null,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
