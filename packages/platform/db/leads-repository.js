@@ -187,7 +187,7 @@ async function createLead(input, options = {}) {
   }, options);
 }
 
-async function listLeads({ tenantId, includeDeleted = false } = {}, options = {}) {
+async function listLeads({ tenantId, includeDeleted = false, includeDemo = false } = {}, options = {}) {
   if (!tenantId) throw Object.assign(new Error("tenantId is required"), { code: "TENANT_REQUIRED" });
   return withClient(async (client) => {
     const result = await client.query(
@@ -196,8 +196,9 @@ async function listLeads({ tenantId, includeDeleted = false } = {}, options = {}
        LEFT JOIN users u ON u.id = l.claimed_by_user_id
        WHERE l.tenant_id = $1
          AND ($2::boolean OR l.deleted_at IS NULL)
+         AND ($3::boolean OR NOT l.is_demo)
        ORDER BY l.created_at DESC`,
-      [tenantId, includeDeleted],
+      [tenantId, includeDeleted, includeDemo],
     );
     return result.rows.map(mapLead);
   }, options);

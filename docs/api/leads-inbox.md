@@ -18,6 +18,10 @@
 | `GET /api/staff-login` | 检查员工登录是否配置 | 公开，不返回账号或密钥 |
 | `POST /api/staff-login` | 验证演示员工账号并返回共享 staff key | 邮箱 + 密码 |
 
+### 测试数据
+
+线索是否为测试数据由部署环境决定（`LEADS_DEMO_MODE=1`，或 Vercel 非 production 环境），请求体中的 `isDemo` 不生效。`GET /api/leads` 默认不返回测试数据；员工可加 `includeDemo=1` 查看。从 `leads.json` 导入的历史记录标记为测试数据，默认也不显示。测试与生产使用独立数据库，本标记只是第二道防线。
+
 ## 2. 员工登录
 
 ### `GET /api/staff-login`
