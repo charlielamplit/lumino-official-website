@@ -385,10 +385,11 @@
     const roles = data.user?.roles || [];
     const canConfirm = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canReject = canConfirm || roles.includes("customer_contrib");
-    const source = (item) => ["quantity", "unit", "period", "metric"].map((key) => item.sourceLocators?.[key]).filter(Boolean)
+    const origin = (item) => (item.origin === "MANUAL" ? `人工录入 · ${safe(item.enteredBy)}` : "系统提取");
+    const source = (item) => item.sourceLocators?.manual ? `录入说明：${safe(item.sourceLocators.manual.note)}` : ["quantity", "unit", "period", "metric"].map((key) => item.sourceLocators?.[key]).filter(Boolean)
       .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index)
       .map((place) => `第 ${safe(place.line)} 行「${safe(place.quote)}」`).join("<br>");
-    const amount = (item) => `<strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong><small>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</small>`;
+    const amount = (item) => `<strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong>${item.rawUnit.startsWith("万") ? `<small>= ${safe(Number(item.value).toLocaleString("en-US", { maximumFractionDigits: 6 }))} ${safe(item.unit)}</small>` : ""}<small>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</small>`;
     const candidateRows = usage.candidates.map((item) => {
       const conflicts = item.conflictingFactIds || [];
       const notes = [item.outdated ? "原文件已有更正版，不能确认" : "", item.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称，请核对" : "",
@@ -397,17 +398,36 @@
       const confirm = canConfirm && !item.outdated && conflicts.length < 2
         ? `<button class="text-button" type="button" data-candidate-decision="confirm" ${attrs} ${conflicts.length ? `data-replaces-fact="${safe(conflicts[0])}"` : ""}>${conflicts.length ? "作为更正确认" : "确认用量"}</button>` : "";
       const reject = canReject ? `<button class="text-button" type="button" data-candidate-decision="reject" ${attrs}>退回</button>` : "";
-      return `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 待确认</small>${amount(item)}</td>
+      return `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 待确认 · ${origin(item)}</small>${amount(item)}</td>
         <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong><small>${safe(item.filename)}</small></td>
         <td data-label="原文"><small>${source(item)}</small></td>
         <td data-label="状态">${statusChip(notes.join("；") || "待具名确认", "warn")}</td><td data-label="操作"><div class="customer-usage__actions">${confirm}${reject}</div></td></tr>`;
     }).join("");
-    const factRows = usage.facts.map((item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 已确认 · 第 ${safe(item.revision)} 版</small>${amount(item)}</td>
+    const factRows = usage.facts.map((item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">天然气 · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}</td>
       <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong><small>${safe(item.filename)}</small></td>
       <td data-label="原文"><small>${source(item)}</small></td>
       <td data-label="状态">${statusChip("已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small></td></tr>`).join("");
-    if (!candidateRows && !factRows) return "";
-    return `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="天然气用量"><table><thead><tr><th>用量</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}${factRows}</tbody></table></section>`;
+    const list = !candidateRows && !factRows ? "" : `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="天然气用量"><table><thead><tr><th>用量</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}${factRows}</tbody></table></section>`;
+    return list + (canReject ? customerUsageForm(data) : "");
+  }
+
+  function customerUsageForm(data) {
+    const assets = data.assets || [];
+    const replaced = new Set(assets.map((asset) => asset.supersedesEvidenceId).filter(Boolean));
+    const choices = assets.filter((asset) => asset.scanStatus === "CLEAN" && !replaced.has(asset.evidenceId));
+    if (!choices.length) return "";
+    const options = choices.map((asset) => `<option value="${safe(asset.evidenceId)}" data-period="${safe(asset.requestedPeriod)}">${safe(asset.facilityName)} · ${safe(asset.requestedPeriod)} · ${safe(asset.filename)}</option>`).join("");
+    return `<details class="customer-portal__panel customer-portal__next customer-usage-entry"><summary>人工录入天然气用量</summary>
+      <p>对照原文件填写。录入后仍需企业管理员或负责人确认，才会成为正式用量。</p>
+      <form id="customerUsageForm">
+        <label class="customer-portal__wide-field">依据的资料<select name="evidenceId" required>${options}</select></label>
+        <label>用量<input name="value" inputmode="decimal" autocomplete="off" required placeholder="例如 1,234.50"></label>
+        <label>单位<select name="unit"><option value="Nm3">Nm³（标准立方米）</option><option value="万Nm3">万 Nm³</option></select></label>
+        <label>起始日期<input name="periodStart" type="date" required></label>
+        <label>截止日期<input name="periodEnd" type="date" required></label>
+        <label class="customer-portal__wide-field">在原文件中的位置<textarea name="sourceNote" rows="2" minlength="2" maxlength="300" required placeholder="例如：第 2 页「本期用气量」合计行"></textarea></label>
+        <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">提交待确认</button></div>
+      </form><p id="customerUsageFeedback" role="status"></p></details>`;
   }
 
   function renderTenantGlobalPages(data, project, projectRecords, links) {
