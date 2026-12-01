@@ -18,10 +18,13 @@ const pad = (value) => String(value).padStart(2, "0");
 
 // Parser-neutral input: an OCR derivative only has to produce the same shape.
 function toSegments(derivative) {
-  const items = derivative?.format === "CSV" ? derivative.rows.map((row) => ({ line: row.line, text: row.cells.join(" | ") }))
+  const items = derivative?.format === "XLSX" ? derivative.sheets.flatMap((sheet) => sheet.rows.map((row) => ({ ref: `S${sheet.index}R${row.row}`, scope: sheet.index,
+      locator: { sheet: sheet.name, line: row.row }, text: row.cells.map((cell) => cell.text).join(" | ") })))
+    : derivative?.format === "PDF" ? derivative.pages.flatMap((page) => page.lines.map((item) => ({ ref: `P${page.page}L${item.line}`, locator: { page: page.page, line: item.line }, text: item.text })))
+    : derivative?.format === "CSV" ? derivative.rows.map((row) => ({ line: row.line, text: row.cells.join(" | ") }))
     : derivative?.format === "TXT" ? derivative.lines : null;
   if (!items) throw review("UNSUPPORTED_DERIVATIVE");
-  const segments = items.map((item) => ({ ref: `L${item.line}`, locator: { line: item.line }, text: squash(item.text) })).filter((item) => item.text);
+  const segments = items.map((item) => ({ ref: item.ref || `L${item.line}`, locator: item.locator || { line: item.line }, text: squash(item.text), ...(item.scope ? { scope: item.scope } : {}) })).filter((item) => item.text);
   if (!segments.length) throw review("EMPTY_CONTENT");
   if (segments.reduce((sum, item) => sum + item.text.length, 0) > MAX_CHARS) throw review("TOO_LARGE");
   return segments;
@@ -91,10 +94,16 @@ function requestedRange(period) {
 
 function citer(segments) {
   const byRef = new Map(segments.map((item) => [item.ref, item]));
+  const scopes = new WeakMap();
   return (item, key) => {
     const segment = byRef.get(String(item?.[`${key}Ref`] ?? "").replace(/^\[|\]$/g, ""));
     const quote = squash(item?.[`${key}Quote`]);
     if (!segment || !quote || !segment.text.includes(quote)) throw review("SOURCE_MISMATCH");
+    // A unit or date on another worksheet says nothing about this one.
+    if (item && segment.scope) {
+      if (scopes.has(item) && scopes.get(item) !== segment.scope) throw review("SHEET_MISMATCH");
+      scopes.set(item, segment.scope);
+    }
     return { segment, quote, stored: { ref: segment.ref, ...segment.locator, quote } };
   };
 }

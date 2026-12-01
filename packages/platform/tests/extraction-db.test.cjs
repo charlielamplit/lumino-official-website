@@ -823,3 +823,39 @@ test("the workspace API carries precursor fields", async () => {
   assert.equal(candidate.precursor.supplier, "甲钢厂");
   assert.equal((await call("PATCH", { operation: "decide_candidate", candidateId: candidate.id, expectedRevision: candidate.revision, decision: "confirm", precursor: BILLET, productRecordId: who.steel.id })).status, 200);
 });
+
+test("a scanned picture is kept, checked and transcribed, and is never sent to the model", async () => {
+  const who = await roller("picture");
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const file = await db.reservePortalEvidence(who.session, { materialRequestId: who.precursorRequest, filename: "领料单.jpg", mediaType: "image/jpeg", byteLength: bytes.length, sha256: sha(bytes), declaredDocumentType: "MATERIAL_ISSUE" });
+  objects.set(file.objectKey, bytes);
+  await db.setPortalEvidenceStatus(who.session, file.id, "STORED");
+  const job = await db.claimEvidenceScanJob();
+  await assert.rejects(db.enterManualUsage(who.session, issued(file, who)), { code: "RESOURCE_NOT_FOUND" }, "not before the scan");
+  await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
+  const parsed = await processParseJob(db, store);
+  assert.deepEqual([parsed.status, parsed.errorCode], ["NEEDS_MANUAL_REVIEW", "IMAGE_NO_TEXT"]);
+  calls.length = 0;
+  assert.equal(await processExtractionJob(db, store, extractor(receipts, { tenants: [who.slug] })), null);
+  assert.equal(calls.length, 0);
+  await db.enterManualUsage(who.session, issued(file, who));
+  assert.equal((await decide(who, (await usage(who)).candidates[0], "confirm")).status, "APPLIED");
+});
+
+test("only supported types and sizes can be registered", async () => {
+  const who = await roller("types");
+  const base = { materialRequestId: who.precursorRequest, filename: "a.pdf", mediaType: "application/pdf", byteLength: 3145728, sha256: "a".repeat(64) };
+  assert.ok(await db.reservePortalEvidence(who.session, base));
+  for (const bad of [{ byteLength: 3145729 }, { mediaType: "image/svg+xml" }, { mediaType: "text/html" }, { mediaType: "constructor" }]) await assert.rejects(db.reservePortalEvidence(who.session, { ...base, ...bad }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(query("UPDATE portal_evidence SET media_type = 'image/svg+xml' WHERE tenant_id = $1", [who.session.tenantId]), /media_type/);
+});
+
+test("a PDF reader that is missing is an outage, not a verdict on the file", async () => {
+  const who = await roller("nopdf");
+  await precursorFile(who, "GOODS_RECEIPT", RECEIPT).catch(() => null);
+  const file = await upload({ ...who, materialRequestId: who.precursorRequest }, "text", { parse: false, declared: "GOODS_RECEIPT" });
+  const { PARSER_NAME, PARSER_VERSION } = require("../evidence-parse.js");
+  const result = await processParseJob(db, store, { name: PARSER_NAME, version: PARSER_VERSION, parse: async () => { throw Object.assign(new Error("x"), { code: "PDF_READER_UNAVAILABLE" }); } });
+  assert.deepEqual([result.evidenceId, result.status], [file.id, "FAILED"]);
+  assert.equal((await query("SELECT status FROM evidence_parse_jobs WHERE evidence_id = $1", [file.id]))[0].status, "QUEUED");
+});

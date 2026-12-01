@@ -1281,8 +1281,8 @@
     const feedback = $("#customerEvidenceFeedback");
     const button = form.querySelector('button[type="submit"]');
     const file = form.elements.evidenceFile.files?.[0];
-    if (!file || file.size < 1 || file.size > 2097152 || !/\.(txt|csv)$/i.test(file.name)) {
-      feedback.textContent = "请选择不超过 2 MiB 的 TXT 或 CSV 文件。";
+    if (!file || file.size < 1 || file.size > 3145728 || !/\.(pdf|xlsx|jpe?g|png|txt|csv)$/i.test(file.name)) {
+      feedback.textContent = "请选择不超过 3 MiB 的 PDF、XLSX、JPG、PNG、TXT 或 CSV 文件。旧版 .xls 请另存为 .xlsx。";
       return;
     }
     try {
@@ -1304,7 +1304,7 @@
       form.elements.supersedesEvidenceId.value = "";
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: window.sessionStorage.getItem(portalCustomerTokenKey) }));
       feedback.textContent = "原文件已保存，等待安全检查；检查通过后仍需核对文件内容与用量。";
-    } catch (error) { feedback.textContent = error.message || "上传失败，请重试。"; }
+    } catch (error) { feedback.textContent = error.code === "VALIDATION_FAILED" ? "文件内容与扩展名不符，或文件已加密、含宏、编码不是 UTF-8。请另存为对应格式后重新上传。" : error.message || "上传失败，请重试。"; }
     finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);

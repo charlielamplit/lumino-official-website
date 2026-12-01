@@ -142,7 +142,7 @@
               <p id="customerEvidenceHint">先建立材料计划草稿。文件只与所选设施和季度关联，不会自动确认为申报数据。</p>
               <form id="customerEvidenceForm" hidden>
                 <label>对应材料计划<select name="materialRequestId" required></select></label>
-                <label>TXT 或 CSV 文件（UTF-8，最多 2 MiB）<input name="evidenceFile" type="file" accept=".txt,.csv,text/plain,text/csv" required></label>
+                <label>原文件（PDF、XLSX、JPG、PNG、TXT、CSV，最多 3 MiB）<input name="evidenceFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
                 <label>资料种类（由上传者声明，仍需核验）<select name="declaredDocumentType"><option value="UNCLASSIFIED">暂不确定</option><option value="ENERGY_INVOICE">能源账单</option><option value="METER_RECORD">仪表读数</option><option value="USAGE_LEDGER">用量台账</option><option value="PRODUCTION_RECORD">排产或生产记录</option><option value="CUSTOMS_EXPORT">海关出口单据</option><option value="PURCHASE_INVOICE">采购发票</option><option value="GOODS_RECEIPT">入库单</option><option value="MATERIAL_ISSUE">生产领料单</option><option value="OTHER">其他资料</option></select></label>
                 <label>文件关系<select name="supersedesEvidenceId"><option value="">新增资料，不替代已有文件</option></select></label>
                 <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传文件</button></div>

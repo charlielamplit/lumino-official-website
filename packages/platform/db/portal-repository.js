@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
+const { MAX_EVIDENCE_BYTES, MEDIA_TYPES } = require("../evidence-formats.js");
 const { DATA_ITEMS, DOCUMENT_TYPES, dataItem } = require("../data-items.js");
 const { normalizePrecursors, assertDistinctVariant, clean } = require("../product-variants.js");
 const { linkMaster, registerMaster, reviseMaster, latestMasterVersions } = require("./enterprise-master-repository");
@@ -236,8 +237,8 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(materialRequestId || ""))) throw portalError("VALIDATION_FAILED", 400, "材料计划标识不正确");
   if (typeof filename !== "string" || !filename || filename.length > 180 || /[\\/\x00-\x1f\x7f]/.test(filename)) throw portalError("VALIDATION_FAILED", 400, "文件名不正确");
-  if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > 2097152 || !/^[0-9a-f]{64}$/.test(String(sha256 || ""))
-    || !["text/plain; charset=utf-8", "text/csv; charset=utf-8"].includes(mediaType)) throw portalError("VALIDATION_FAILED", 400, "文件内容不符合上传要求");
+  if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > MAX_EVIDENCE_BYTES || !/^[0-9a-f]{64}$/.test(String(sha256 || ""))
+    || !Object.values(MEDIA_TYPES).includes(mediaType)) throw portalError("VALIDATION_FAILED", 400, "文件内容不符合上传要求");
   if (!DOCUMENT_TYPES.includes(declaredDocumentType)) {
     throw portalError("VALIDATION_FAILED", 400, "请选择有效的资料类型");
   }

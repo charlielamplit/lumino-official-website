@@ -7,12 +7,14 @@ import { createCosEvidenceStore, evidenceConfigured } from "../../api/_lib/porta
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const db = require(path.join(root, "packages/platform/db/index.js"));
+const { loadPdfjs } = require(path.join(root, "packages/platform/evidence-pdf.js"));
 const { processParseJob } = require(path.join(root, "packages/platform/evidence-parse-job.js"));
 const once = process.argv.includes("--once");
 
 async function main() {
   db.assertPostgresMode();
   if (!evidenceConfigured()) throw Object.assign(new Error("Evidence storage and scanning are disabled"), { code: "PARSE_DISABLED" });
+  await loadPdfjs(); // refuse to start rather than fail every PDF
   const store = await createCosEvidenceStore();
   do {
     const result = await processParseJob(db, store);

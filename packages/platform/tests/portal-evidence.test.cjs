@@ -213,3 +213,20 @@ test("an expired scan lease is reclaimed without accepting the stale worker resu
   assert.equal(await db.finishEvidenceScanJob({ jobId: second.id, attempt: second.attempt, status: "CLEAN" }), true);
   assert.equal((await call("GET", ownerToken, null, { evidenceId })).statusCode, 200);
 });
+
+test("uploads accept real document formats and refuse disguised files", async () => {
+  const post = (filename, bytes) => call("POST", ownerToken, { materialRequestId: materialId, filename, base64: Buffer.from(bytes).toString("base64") });
+  const pdf = Buffer.from("%PDF-1.7 body");
+  const stored = await post("发票.pdf", pdf);
+  assert.equal(stored.statusCode, 201);
+  const { id } = JSON.parse(stored.body).data.evidence;
+  let job;
+  do { job = await db.claimEvidenceScanJob(); if (job) await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" }); } while (job && job.evidenceId !== id);
+  const file = await call("GET", ownerToken, null, { evidenceId: id });
+  assert.equal(file.statusCode, 200);
+  const before = objects.size;
+  for (const [name, bytes] of [["a.html", "<script>"], ["a.svg", "<svg/>"], ["a.pdf", "<html>"], ["a.png", "GIF8"], ["a.xlsx", "PK"], ["a.xlsm", pdf], ["../a.pdf", pdf], ["a.pdf", Buffer.concat([pdf, Buffer.alloc(3145728)])]]) {
+    assert.equal((await post(name, bytes)).statusCode, 400, name);
+  }
+  assert.equal(objects.size, before);
+});
