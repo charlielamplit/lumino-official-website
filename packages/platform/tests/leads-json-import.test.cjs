@@ -20,7 +20,8 @@ test.after(async () => {
 test("JSON import is idempotent across two consecutive runs", async () => {
   const boot = await db.bootstrapStaffFromEnv();
   const suffix = crypto.randomBytes(3).toString("hex");
-  const publicId = `LM-20261118-${String(9000 + (Number.parseInt(suffix.slice(0, 3), 16) % 900)).padStart(4, "0")}`;
+  // A wide range: 900 possible ids collided when the same database was reused.
+  const publicId = `LM-20261118-${100_000_000 + crypto.randomInt(1_000_000_000)}`;
   const leads = [{
     id: publicId,
     company: `ImportCo-${suffix}`,

@@ -34,6 +34,7 @@ export default async function handler(request, response) {
           projectId: request.body?.projectId,
           facilityId: request.body?.facilityId,
           quarter: request.body?.quarter,
+          dataItemCode: request.body?.dataItemCode ?? "NATURAL_GAS_NM3",
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
@@ -68,6 +69,7 @@ export default async function handler(request, response) {
           periodStart: request.body?.periodStart,
           periodEnd: request.body?.periodEnd,
           sourceNote: request.body?.sourceNote,
+          productRecordId: request.body?.productRecordId || null,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });

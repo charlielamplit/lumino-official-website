@@ -1,10 +1,10 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { dataItem } = require("../data-items.js");
 const { withClient, withTransaction } = require("./pool");
 
 const SERVICE = "CBAM";
-const PURPOSE = "FUEL_CONSUMPTION";
 const ROLES = ["customer_admin", "customer_owner"];
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -53,7 +53,7 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     const project = await lockProject(client, session, projectId);
     // FOR UPDATE keeps a correction from adding a version while this one is bound.
     const fact = (await client.query(
-      `SELECT f.id, f.facility_record_id FROM activity_facts f
+      `SELECT f.id, f.facility_record_id, f.product_record_id, f.data_item_code FROM activity_facts f
        JOIN portal_project_records r ON r.id = f.facility_record_id AND r.tenant_id = f.tenant_id AND r.project_id = $3
        WHERE f.id = $1 AND f.tenant_id = $2 FOR UPDATE OF f`,
       [factId, session.tenantId, projectId],
@@ -67,8 +67,9 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     if (latest.id !== String(factVersionId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "用量已有新版本");
     if (!latest.in_year) throw fail("VALIDATION_FAILED", 400, "用量期间不在项目年度内");
     const linked = await client.query(
-      `SELECT 1 FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'production_link' AND payload->>'facilityId' = $3 LIMIT 1`,
-      [session.tenantId, projectId, fact.facility_record_id],
+      `SELECT 1 FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'production_link' AND payload->>'facilityId' = $3
+         AND ($4::text IS NULL OR payload->>'productId' = $4) LIMIT 1`,
+      [session.tenantId, projectId, fact.facility_record_id, fact.product_record_id],
     );
     if (!linked.rowCount) throw fail("VALIDATION_FAILED", 400, "该设施尚未关联出口产品");
     const active = (await client.query(
@@ -81,7 +82,7 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     const binding = (await client.query(
       `INSERT INTO service_asset_bindings (tenant_id, service_id, project_id, fact_id, fact_version_id, usage_purpose, replaces_binding_id, confirmed_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [session.tenantId, SERVICE, projectId, fact.id, latest.id, PURPOSE, active?.id || null, session.userId],
+      [session.tenantId, SERVICE, projectId, fact.id, latest.id, dataItem(fact.data_item_code).purpose, active?.id || null, session.userId],
     )).rows[0];
     await audit(client, session, "portal.cbam.binding.confirm", "service_asset_binding", binding.id,
       { projectId, factId: fact.id, factVersionId: latest.id, replacesBindingId: active?.id || null, requestId });
@@ -109,12 +110,13 @@ const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.p
 // binding ids, so an unchanged input set always hashes the same.
 async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const inputs = (await client.query(
-    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, v.facility_master_version_id,
+    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, v.facility_master_version_id, v.product_master_version_id,
             f.data_item_code, b.usage_purpose, trim_scale(v.value)::text AS value, v.unit, v.raw_value, v.raw_unit,
             v.period_start::text AS period_start, v.period_end::text AS period_end, v.evidence_id, v.evidence_sha256,
             (SELECT max(revision) FROM activity_fact_versions WHERE fact_id = f.id) AS latest_revision,
             EXISTS (SELECT 1 FROM portal_project_records l WHERE l.tenant_id = b.tenant_id AND l.project_id = b.project_id
-                    AND l.kind = 'production_link' AND l.payload->>'facilityId' = f.facility_record_id::text) AS linked
+                    AND l.kind = 'production_link' AND l.payload->>'facilityId' = f.facility_record_id::text
+                    AND (f.product_record_id IS NULL OR l.payload->>'productId' = f.product_record_id::text)) AS linked
      FROM service_asset_bindings b
      JOIN activity_facts f ON f.id = b.fact_id AND f.tenant_id = b.tenant_id
      JOIN activity_fact_versions v ON v.id = b.fact_version_id
@@ -129,10 +131,16 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     [tenantId, project.id],
   )).rows;
   const of = (kind) => records.filter((row) => row.kind === kind);
-  const gasFacilities = new Set(of("material_request").filter((row) => row.payload.dataItemCode === "NATURAL_GAS_NM3").map((row) => row.payload.facilityId));
+  // One coverage line per requested facility and item; production also per product made there.
+  const series = [...new Map(of("material_request").flatMap((row) => {
+    const { facilityId, dataItemCode } = row.payload;
+    const products = !dataItem(dataItemCode)?.perProduct ? [null]
+      : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId).map((link) => link.payload.productId))].sort();
+    return products.map((productRecordId) => [`${facilityId}|${dataItemCode}|${productRecordId}`, { facilityRecordId: facilityId, dataItemCode, productRecordId }]);
+  })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 1, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 2, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode })),
       facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location })),
@@ -140,10 +148,12 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     },
     inputs: inputs.map((row) => ({ factId: row.fact_id, factVersionId: row.version_id, factRevision: row.revision,
       facilityRecordId: row.facility_record_id, facilityMasterVersionId: row.facility_master_version_id,
+      productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id,
       dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
       periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
-    coverage: of("facility").filter((row) => gasFacilities.has(row.id)).map((row) => ({ facilityRecordId: row.id, dataItemCode: "NATURAL_GAS_NM3", daysInYear,
-      coveredDays: inputs.filter((item) => item.facility_record_id === row.id).reduce((sum, item) => sum + days(item.period_start, item.period_end), 0) })),
+    coverage: series.map((line) => ({ ...line, daysInYear,
+      coveredDays: inputs.filter((item) => item.facility_record_id === line.facilityRecordId && item.data_item_code === line.dataItemCode
+        && item.product_record_id === line.productRecordId).reduce((sum, item) => sum + days(item.period_start, item.period_end), 0) })),
   };
   const text = JSON.stringify(content);
   return { inputs, content, text, sha256: crypto.createHash("sha256").update(text).digest("hex"),
@@ -200,7 +210,7 @@ async function portalCbam(session, options = {}) {
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked,
         coverage: built.content.coverage,
         bindings: built.inputs.map((row) => ({ id: row.binding_id, factId: row.fact_id, factVersionId: row.version_id, revision: row.revision,
-          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, rawValue: row.raw_value, rawUnit: row.raw_unit,
+          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, rawValue: row.raw_value, rawUnit: row.raw_unit,
           value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end })),
         snapshots: snapshots.map((row) => {
           const content = JSON.parse(row.content);

@@ -519,3 +519,89 @@ test("the workspace API binds, snapshots and withdraws", async () => {
   assert.equal((await call("PATCH", { operation: "withdraw_cbam_binding", bindingId: bound.data.bindingId })).status, 200);
   assert.equal((await call("PUT", lock)).status, 400);
 });
+
+async function producer(slug) {
+  const who = await tenant(slug);
+  const { project } = await cbam(who);
+  const records = (await db.portalWorkspace(who.session)).records;
+  const pick = (kind) => records.find((item) => item.kind === kind);
+  const site = pick("facility");
+  const steel = pick("product");
+  const wire = await db.createPortalProjectRecord(who.session, { projectId: project.id, kind: "product", record: { name: "线材", cnCode: "72139110" } });
+  const request = async (dataItemCode, facilityId = site.id) => (await db.createPortalMaterialRequest(who.session, { projectId: project.id, facilityId, quarter: 1, dataItemCode })).record.id;
+  return { ...who, project, site, steel, wire, gasRequest: who.materialRequestId, outputRequest: await request("PRODUCTION_T"), request };
+}
+const output = (file, product, extra = {}) => entry(file, { value: "1,000", unit: "t", productRecordId: product.id, ...extra });
+const uploadTo = (who, requestId) => upload({ ...who, materialRequestId: requestId }, TEXT);
+
+test("production is recorded per product and keeps the product version", async () => {
+  const who = await producer("prod");
+  const link = (product) => db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: product.id, facilityId: who.site.id } });
+  await link(who.wire);
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel));
+  await db.enterManualUsage(who.session, output(file, who.wire, { value: "250000", unit: "kg" }));
+  const { candidates } = await usage(who);
+  assert.deepEqual(candidates.map((item) => [item.productName, Number(item.value), item.unit]).sort(), [["热轧钢板", 1000, "t"], ["线材", 250, "t"]].sort());
+  for (const candidate of candidates) await decide(who, candidate, "confirm");
+  const { facts } = await usage(who);
+  assert.equal(facts.length, 2, "two products may share a period");
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "改名", cnCode: "72085120" } });
+  assert.ok((await usage(who)).facts.some((item) => item.productName === "热轧钢板"));
+  await db.enterManualUsage(who.session, output(file, who.steel, { value: "900" }));
+  const [again] = (await usage(who)).candidates;
+  assert.equal(again.conflictingFactIds.length, 1);
+  await assert.rejects(decide(who, again, "confirm"), { code: "REVISION_CONFLICT" });
+});
+
+test("production input is checked against item, unit, product and production link", async () => {
+  const who = await producer("prodbad");
+  const file = await uploadTo(who, who.outputRequest);
+  const gas = await uploadTo(who, who.gasRequest);
+  for (const bad of [output(file, who.steel, { productRecordId: null }), output(file, who.steel, { unit: "Nm3" }), output(file, who.wire), output(file, who.site),
+    output(file, { id: crypto.randomUUID() }), output(file, who.steel, { productRecordId: "x" }), output(gas, who.steel), entry(gas, { unit: "t" }), output(gas, who.steel, { unit: "Nm3" })]) {
+    await assert.rejects(db.enterManualUsage(who.session, bad), { code: "VALIDATION_FAILED" });
+  }
+  await assert.rejects(who.request("OTHER"), { code: "VALIDATION_FAILED" });
+  await assert.rejects(who.request("toString"), { code: "VALIDATION_FAILED" });
+  await assert.rejects(query("UPDATE extraction_candidates SET product_record_id = NULL WHERE product_record_id IS NOT NULL AND tenant_id <> $1", [who.session.tenantId]), /extraction_candidates_product/);
+});
+
+test("production is never sent to gas extraction", async () => {
+  const who = await producer("prodllm");
+  await uploadTo(who, who.outputRequest);
+  calls.length = 0;
+  assert.equal(await processExtractionJob(db, store, extractor(january, { tenants: [who.slug] })), null);
+  assert.equal(calls.length, 0);
+});
+
+test("a removed production link blocks confirmation, binding and snapshots", async () => {
+  const who = await producer("prodlink");
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel));
+  await db.enterManualUsage(who.session, output(file, who.steel, { periodStart: "2026-02-01", periodEnd: "2026-02-28" }));
+  const [first, second] = (await usage(who)).candidates;
+  const { fact } = await decide(who, first, "confirm");
+  await bind(who, fact);
+  assert.equal((await snapshot(who)).created, true);
+  const [link] = (await db.portalWorkspace(who.session)).records.filter((item) => item.kind === "production_link");
+  await db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: who.wire.id, facilityId: who.site.id } });
+  await assert.rejects(decide(who, second, "confirm"), { code: "REVISION_CONFLICT" });
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+  assert.equal((await cbam(who)).snapshots[0].current, false);
+  await db.withdrawCbamBinding(who.session, { bindingId: (await cbam(who)).bindings[0].id });
+  await assert.rejects(bind(who, fact), { code: "VALIDATION_FAILED" });
+});
+
+test("a snapshot carries gas and production with separate coverage", async () => {
+  const who = await producer("prodsnap");
+  const file = await uploadTo(who, who.outputRequest);
+  await db.enterManualUsage(who.session, output(file, who.steel));
+  const [made] = (await usage(who)).candidates;
+  await bind(who, (await decide(who, made, "confirm")).fact);
+  await bind(who, await confirmed(who, "50", "02"));
+  await snapshot(who);
+  const [{ inputs, coverage }] = (await cbam(who)).snapshots;
+  assert.deepEqual(inputs.map((item) => [item.usagePurpose, item.unit, Boolean(item.productMasterVersionId)]).sort(), [["FUEL_CONSUMPTION", "Nm3", false], ["PRODUCTION_OUTPUT", "t", true]]);
+  assert.deepEqual(coverage.map((item) => [item.dataItemCode, item.productRecordId, item.coveredDays]).sort(), [["NATURAL_GAS_NM3", null, 28], ["PRODUCTION_T", who.steel.id, 31]]);
+});

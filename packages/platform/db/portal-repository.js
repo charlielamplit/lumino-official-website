@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
+const { DATA_ITEMS, dataItem } = require("../data-items.js");
 const { linkMaster, registerMaster, reviseMaster, latestMasterVersions } = require("./enterprise-master-repository");
 const { hashPassword, verifyPassword, hashToken } = require("./identity-repository");
 const cnCatalog = require("../../../apps/site/calculator/data/cn-codes.json");
@@ -171,7 +172,7 @@ async function portalWorkspace(session, options = {}) {
               a.facility_record_id, a.requested_period, a.created_at,
               v.id AS version_id, v.revision, v.class_code, v.classification_status,
               v.classification_source, v.declared_document_type,
-              taxonomy.label AS class_label, e.filename, e.sha256,
+              taxonomy.label AS class_label, taxonomy.data_item_code, e.filename, e.sha256,
               e.supersedes_evidence_id, facility.payload->>'name' AS facility_name,
               scan.status AS scan_status, scan.error_code AS scan_error_code,
               parse.status AS parse_status, parse.error_code AS parse_error_code
@@ -217,7 +218,7 @@ async function portalWorkspace(session, options = {}) {
         materialRequestId: row.material_request_id, facilityRecordId: row.facility_record_id,
         facilityName: row.facility_name, requestedPeriod: row.requested_period,
         versionId: row.version_id, revision: row.revision,
-        classCode: row.class_code, classLabel: row.class_label,
+        classCode: row.class_code, classLabel: row.class_label, dataItemCode: row.data_item_code,
         classificationStatus: row.classification_status,
         classificationSource: row.classification_source,
         declaredDocumentType: row.declared_document_type, filename: row.filename,
@@ -251,11 +252,11 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
        JOIN tenant_memberships m ON m.tenant_id = r.tenant_id AND m.user_id = $3
        JOIN users u ON u.id = m.user_id
        WHERE r.id = $1 AND r.tenant_id = $2 AND r.kind = 'material_request'
-         AND r.payload->>'status' = 'DRAFT' AND r.payload->>'dataItemCode' = 'NATURAL_GAS_NM3'
+         AND r.payload->>'status' = 'DRAFT' AND r.payload->>'dataItemCode' = ANY($5::text[])
          AND p.status IN ('SETUP_DRAFT', 'ACTIVE') AND NOT t.is_demo AND t.archived_at IS NULL
          AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
          AND m.roles && $4::text[] FOR UPDATE OF r`,
-      [materialRequestId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"]],
+      [materialRequestId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"], Object.keys(DATA_ITEMS)],
     )).rows[0];
     if (!request) throw portalError("RESOURCE_NOT_FOUND", 404, "材料计划不存在或当前账号无权上传");
     if (supersedesEvidenceId) {
@@ -595,11 +596,12 @@ async function createPortalProjectRecord(session, { projectId, kind, record, req
   }, options);
 }
 
-async function createPortalMaterialRequest(session, { projectId, facilityId, quarter, requestId = null } = {}, options = {}) {
+async function createPortalMaterialRequest(session, { projectId, facilityId, quarter, dataItemCode = "NATURAL_GAS_NM3", requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || !/^[0-9a-f-]{36}$/i.test(String(facilityId || ""))) {
     throw portalError("VALIDATION_FAILED", 400, "请选择当前项目的生产设施");
   }
+  if (!dataItem(dataItemCode)) throw portalError("VALIDATION_FAILED", 400, "资料类型不正确");
   const periodQuarter = Number(quarter);
   if (!Number.isInteger(periodQuarter) || periodQuarter < 1 || periodQuarter > 4) throw portalError("VALIDATION_FAILED", 400, "请选择 Q1 至 Q4");
   return withTransaction(async (client) => {
@@ -627,10 +629,9 @@ async function createPortalMaterialRequest(session, { projectId, facilityId, qua
     )).rows[0];
     if (!linked) throw portalError("VALIDATION_FAILED", 400, "请先建立设施与产品的生产关系");
     const period = `${project.service_year}-Q${periodQuarter}`;
-    const dataItemCode = "NATURAL_GAS_NM3";
     const payload = {
       facilityId, period, dataItemCode, status: "DRAFT",
-      title: `${facility.name} · ${period} 天然气用量资料`,
+      title: `${facility.name} · ${period} ${dataItem(dataItemCode).title}`,
     };
     const inserted = (await client.query(
       `INSERT INTO portal_project_records (tenant_id, project_id, kind, payload, created_by)

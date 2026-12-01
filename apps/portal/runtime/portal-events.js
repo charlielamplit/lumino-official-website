@@ -470,12 +470,12 @@
     planForm.elements.facilityId.replaceChildren(new Option("请选择设施", ""), ...linkedFacilities.map((facility) => new Option(facility.name, facility.id)));
     if (linkedFacilityIds.has(previousFacility)) planForm.elements.facilityId.value = previousFacility;
     planForm.elements.quarter.value = previousQuarter;
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && record.dataItemCode === "NATURAL_GAS_NM3");
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode]);
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
       : !linkedFacilities.length
         ? "先建立产品与设施的生产关系，再确定要收集的资料。"
-        : materialRequests.length ? `已有 ${materialRequests.length} 条材料计划草稿。` : "只为实际使用天然气的设施建立草稿；无需一次列齐所有资料。";
+        : materialRequests.length ? `已有 ${materialRequests.length} 条材料计划草稿。` : "按设施、季度和资料类型建立草稿；天然气只为实际使用的设施建立，无需一次列齐。";
     const materialList = $("#customerMaterialPlanList");
     materialList.replaceChildren();
     for (const request of materialRequests) {
@@ -601,9 +601,9 @@
     const snapshot = event.target.closest("[data-cbam-snapshot]");
     const project = customerProject();
     const run = (method, body, done) => void runCustomerMasterAction({ method, body }, done, null, "#customerCbamFeedback");
-    if (bind && window.confirm(bind.dataset.cbamReplaces ? "改用更正后的用量？原来的使用记录会保留在历史中。" : `确认这条用量适用于 ${project.year} 年度 CBAM？`)) {
+    if (bind && window.confirm(bind.dataset.cbamReplaces ? "改用更正后的数据？原来的使用记录会保留在历史中。" : `确认这条数据适用于 ${project.year} 年度 CBAM？`)) {
       run("PUT", { operation: "bind_cbam_usage", projectId: project.id, factId: bind.dataset.cbamBind, factVersionId: bind.dataset.cbamVersion, replacesBindingId: bind.dataset.cbamReplaces || null }, "已用于本年度 CBAM。");
-    } else if (remove && window.confirm("不再将这条用量用于本年度 CBAM？已锁定的快照不受影响。")) {
+    } else if (remove && window.confirm("不再将这条数据用于本年度 CBAM？已锁定的快照不受影响。")) {
       run("PATCH", { operation: "withdraw_cbam_binding", bindingId: remove.dataset.cbamWithdraw }, "已移除。");
     } else if (snapshot && window.confirm("锁定当前输入？快照创建后不能修改。")) {
       run("PUT", { operation: "create_cbam_snapshot", projectId: project.id }, "已锁定输入快照。");
@@ -715,6 +715,8 @@
         : "请先保存至少一个产品 CN 码和一座生产设施，才能完成引导。";
       $("#customerCompleteSetup").disabled = !counts.product || !counts.facility;
     }
+    const usageForm = $("#customerUsageForm");
+    if (usageForm) syncCustomerUsageForm(usageForm);
     setCustomerWorkspaceStep(customerWorkspaceStep);
     setCustomerPortalView(customerPortalView);
     window.sessionStorage.setItem("lumino-portal-session-mode", "customer");
@@ -1038,10 +1040,10 @@
       feedback.textContent = "";
       const result = await portalCustomerApi("/api/portal-workspace", {
         method: "PUT", token,
-        body: { operation: "create_material_request", projectId, facilityId: form.elements.facilityId.value, quarter: Number(form.elements.quarter.value) },
+        body: { operation: "create_material_request", projectId, facilityId: form.elements.facilityId.value, quarter: Number(form.elements.quarter.value), dataItemCode: form.elements.dataItemCode.value },
       });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      feedback.textContent = result.created ? "材料计划草稿已保存，尚未发送。" : "该设施与季度的草稿已在计划中。";
+      feedback.textContent = result.created ? "材料计划草稿已保存，尚未发送。" : "该设施、季度与资料类型的草稿已在计划中。";
       feedback.tabIndex = -1;
       feedback.focus({ preventScroll: true });
     } catch (error) {
@@ -1073,8 +1075,24 @@
     finally { button.disabled = false; }
   }
 
+  function syncCustomerUsageForm(form) {
+    const { item, facility, project } = form.elements.evidenceId.selectedOptions[0]?.dataset || {};
+    const config = customerDataItems[item];
+    if (!config) return;
+    form.elements.unit.replaceChildren(...config.units.map(([value, label]) => new Option(label, value)));
+    const records = (customerPortalData?.records || []).filter((record) => record.projectId === project);
+    const made = new Set(records.filter((record) => record.kind === "production_link" && record.facilityId === facility).map((record) => record.productId));
+    const select = form.elements.productRecordId;
+    form.querySelector("[data-usage-product]").hidden = !config.perProduct;
+    select.disabled = !config.perProduct;
+    select.required = Boolean(config.perProduct);
+    select.replaceChildren(new Option("请选择产品", ""), ...records.filter((record) => record.kind === "product" && made.has(record.id))
+      .map((record) => new Option(`${record.name} · CN ${record.cnCode}`, record.id)));
+  }
+
   function limitCustomerUsageDates(event) {
     const form = event.target.closest("#customerUsageForm");
+    if (form && (event.target.name === "evidenceId" || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
     const match = form && /^(\d{4})-Q([1-4])$/.exec(form.elements.evidenceId.selectedOptions[0]?.dataset.period || "");
     if (!match) return;
     const first = `${match[1]}-${String(match[2] * 3 - 2).padStart(2, "0")}-01`;
@@ -1101,8 +1119,8 @@
     try {
       await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "enter_usage", ...values } });
     } catch (error) {
-      feedback.textContent = error.code === "REVISION_CONFLICT" ? "相同的用量已在等待确认。"
-        : error.code === "VALIDATION_FAILED" ? "请检查用量格式、日期和原文位置；日期须在该资料的收资季度内。" : error.message || "提交失败，请稍后再试。";
+      feedback.textContent = error.code === "REVISION_CONFLICT" ? "相同的数据已在等待确认。"
+        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品、日期和原文位置；日期须在该资料的收资季度内。" : error.message || "提交失败，请稍后再试。";
       button.disabled = false;
       return;
     }
@@ -1112,17 +1130,17 @@
 
   async function decideCustomerCandidate(button) {
     const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
-    const question = candidateDecision === "reject" ? "退回这条用量？它不会成为正式数据。"
-      : replacesFact ? "将以新版本更正该期间已确认的用量，旧版本会保留。是否已核对数值、单位、设施和期间？"
-        : "确认后将以你的名义记录为正式用量。是否已核对数值、单位、设施和期间？";
+    const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
+      : replacesFact ? "将以新版本更正该期间已确认的数据，旧版本会保留。是否已核对数值、单位、设施和期间？"
+        : "确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施和期间？";
     if (!window.confirm(question)) return;
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
-    let message = candidateDecision === "reject" ? "已退回。" : "已确认用量。";
+    let message = candidateDecision === "reject" ? "已退回。" : "已确认。";
     try {
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId,
         expectedRevision: Number(candidateRevision), decision: candidateDecision, replacesFactId: replacesFact || null } });
-    } catch (error) { message = error.code === "REVISION_CONFLICT" ? "资料或用量已变化，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
+    } catch (error) { message = error.code === "REVISION_CONFLICT" ? "资料或数据已变化，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
     $("#customerAssetsFeedback").textContent = message;
   }
