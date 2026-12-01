@@ -38,6 +38,20 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
       }
+      if (request.body?.operation === "bind_cbam_usage") {
+        const result = await platformDb.bindCbamUsage(session, {
+          projectId: request.body?.projectId,
+          factId: request.body?.factId,
+          factVersionId: request.body?.factVersionId,
+          replacesBindingId: request.body?.replacesBindingId ?? null,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "create_cbam_snapshot") {
+        const result = await platformDb.createCbamSnapshot(session, { projectId: request.body?.projectId, requestId });
+        return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
+      }
       if (request.body?.operation === "reuse_masters") {
         const result = await platformDb.reusePortalMasters(session, {
           projectId: request.body?.projectId,
@@ -88,6 +102,10 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, { record }, { requestId });
       }
+      if (request.body?.operation === "withdraw_cbam_binding") {
+        const result = await platformDb.withdrawCbamBinding(session, { bindingId: request.body?.bindingId, requestId });
+        return sendSuccess(response, result, { requestId });
+      }
       if (request.body?.operation === "adopt_master") {
         const result = await platformDb.adoptPortalMasterVersion(session, {
           recordId: request.body?.recordId,
@@ -114,6 +132,7 @@ export default async function handler(request, response) {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
+      cbam: await platformDb.portalCbam(session),
       capabilities: { evidenceUpload },
     }, { requestId });
   } catch (error) {

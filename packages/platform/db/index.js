@@ -7,6 +7,7 @@ const portal = require("./portal-repository");
 const evidenceParse = require("./evidence-parse-repository");
 const extraction = require("./extraction-repository");
 const { portalMasters } = require("./enterprise-master-repository");
+const serviceBinding = require("./service-binding-repository");
 const leads = require("./leads-repository");
 const outboxNotify = require("./outbox-notify");
 const leadsJsonImport = require("./leads-json-import");
@@ -36,6 +37,7 @@ module.exports = {
   ...evidenceParse,
   ...extraction,
   portalMasters,
+  ...serviceBinding,
   ...leads,
   ...outboxNotify,
   ...leadsJsonImport,
