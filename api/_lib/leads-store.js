@@ -33,11 +33,11 @@ function asDbUnavailable(error) {
   return wrapped;
 }
 
-export async function listLeads(actor) {
+export async function listLeads(actor, { includeDemo = false } = {}) {
   try {
     platformDb.assertPostgresMode();
     const tenantId = actor?.tenantId || (await resolveDefaultTenantId());
-    return platformDb.listLeads({ tenantId });
+    return platformDb.listLeads({ tenantId, includeDemo });
   } catch (error) {
     throw asDbUnavailable(error);
   }
