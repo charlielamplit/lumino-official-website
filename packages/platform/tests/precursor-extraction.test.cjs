@@ -1,0 +1,82 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { toSegments } = require("../energy-extraction.js");
+const { validatePrecursorItems, buildPrecursorPrompt } = require("../precursor-extraction.js");
+const { declaredPrecursors } = require("../product-variants.js");
+
+const csv = (rows) => toSegments({ format: "CSV", rows: rows.map((cells, index) => ({ line: index + 1, cells })) });
+const pre = (supplier, cnCode = "72071114") => ({ cnCode, sourcing: "PURCHASED", supplier, country: "中国", consumption: "1.05" });
+const PRODUCTS = [{ id: "p1", name: "线材", variant: "甲坯", precursors: [pre("甲钢厂")] }, { id: "p2", name: "线材", variant: "乙坯", precursors: [pre("乙钢厂")] }];
+const ROWS = [["一厂 入库台账"], ["单据号", "日期", "供应商", "物料", "数量(吨)"], ["RK-001", "2026-01-05", "甲钢厂", "方坯", "1,200.5"], ["RK-002", "2026-01-05", "乙钢厂", "方坯", "300"]];
+const cite = (row, no, date, supplier, quantity, extra = {}) => ({ quantity, quantityRef: row, quantityQuote: quantity, unitRef: "L2", unitQuote: "数量(吨)", periodRef: row, periodQuote: date,
+  materialRef: row, materialQuote: "方坯", documentNo: no, documentRef: row, documentQuote: no, supplierRef: row, supplierQuote: supplier, ...extra });
+const first = (extra) => cite("L3", "RK-001", "2026-01-05", "甲钢厂", "1,200.5", extra);
+const second = (extra) => cite("L4", "RK-002", "2026-01-05", "乙钢厂", "300", extra);
+const run = (items, rows = ROWS, extra = {}) => validatePrecursorItems({ items }, { segments: csv(rows), requestedPeriod: "2026-Q1", facilityName: "一厂", otherFacilityNames: ["二厂"],
+  basis: "RECEIVED_QUANTITY", products: PRODUCTS, declared: declaredPrecursors(PRODUCTS), ...extra });
+const code = (expected, items, rows, extra) => assert.throws(() => run(items, rows, extra), (error) => error.code === expected && error.manualReview === true);
+const swap = (index, cells) => ROWS.map((row, i) => (i === index ? cells : row));
+
+test("document lines keep their own number, date and supplier", () => {
+  const [a, b] = run([first(), second()]);
+  assert.deepEqual([a.value, a.documentRef, a.periodStart, a.periodEnd, a.precursor.supplier, a.outputBasis], ["1200.5", "RK-001", "2026-01-05", "2026-01-05", "甲钢厂", "RECEIVED_QUANTITY"]);
+  assert.equal(b.precursor.supplier, "乙钢厂");
+  assert.deepEqual(a.flags, ["PRECURSOR_MATCHED"]);
+  assert.equal(a.productRecordId, null);
+  assert.equal(a.sourceLocators.supplier.line, 3);
+  assert.ok(buildPrecursorPrompt(csv(ROWS)).includes("[L3]"));
+});
+
+test("units are read from the whole row and converted exactly", () => {
+  const value = (header, quantity = "300", quote = header) => run([second({ quantity, quantityQuote: quantity, unitQuote: quote })], swap(1, [header]).map((row, i) => (i === 3 ? [...row.slice(0, 4), quantity] : row)))[0].value;
+  assert.equal(value("数量(kg)", "1234.5"), "1.2345");
+  assert.equal(value("数量(公斤)", "1000"), "1");
+  assert.equal(value("重量 t"), "300");
+  assert.equal(value("数量(万吨)", "0.03"), "300");
+  assert.equal(value("数量(万吨)", "0.03", "吨"), "300", "a partial quote cannot change the scale");
+  for (const header of ["数量(千吨)", "数量 吨×10³", "数量(10³t)"]) assert.throws(() => value(header, "300", header), { code: "UNIT_SCALED" });
+  assert.throws(() => value("数量(吨) 重量(kg)", "300", "吨"), { code: "UNIT_UNSUPPORTED" });
+  assert.throws(() => value("数量(件)"), { code: "UNIT_UNSUPPORTED" });
+  code("UNIT_ROW_MISMATCH", [second()], swap(3, ["RK-002", "2026-01-05", "乙钢厂", "方坯", "300", "kg"]));
+  assert.equal(run([second()], swap(3, ["RK-002", "2026-01-05", "乙钢厂", "方坯 150×100", "300"]))[0].value, "300", "dimensions are not units");
+});
+
+test("anything the document does not prove is refused", () => {
+  code("SOURCE_MISMATCH", [first({ quantity: "200.5" })]);
+  code("SOURCE_MISMATCH", [first({ supplierQuote: "丙钢厂" })]);
+  code("DOCUMENT_NO_UNPROVEN", [first({ documentNo: "RK-00" })]);
+  code("DOCUMENT_NO_UNPROVEN", [first({ documentNo: "" })]);
+  code("PERIOD_ROW_MISMATCH", [first({ periodRef: "L4" })]);
+  code("PERIOD_OUTSIDE_REQUEST", [first()], undefined, { requestedPeriod: "2026-Q2" });
+  code("PERIOD_UNCLEAR", [first({ periodQuote: "05" })]);
+  code("DUPLICATE_DOCUMENT_LINE", [first(), first()]);
+  code("TOTAL_ROW", [second()], swap(3, ["RK-002", "2026-01-05", "乙钢厂", "方坯", "300", "合计"]));
+  code("RETURN_OR_VOID_DOCUMENT", [first()], [...ROWS, ["RK-003 退货"]]);
+  code("FACILITY_CONFLICT", [first()], [...ROWS, ["二厂"]]);
+  code("NO_USAGE_FOUND", []);
+  code("MODEL_OUTPUT_INVALID", null);
+  assert.ok(run([first()], swap(0, ["入库台账"]))[0].flags.includes("FACILITY_NOT_STATED"));
+});
+
+test("precursors are matched only when one declared supplier fits", () => {
+  const unresolved = (items, rows, extra) => { const [item] = run(items, rows, extra); assert.equal(item.precursor, null); assert.ok(item.flags.includes("PRECURSOR_UNRESOLVED")); };
+  unresolved([first({ supplierRef: "", supplierQuote: "" })]);
+  unresolved([second({ supplierQuote: "丙钢厂" })], swap(3, ["RK-002", "2026-01-05", "丙钢厂", "方坯", "300"]));
+  const twoMaterials = [{ id: "p1", name: "线材", precursors: [pre("甲钢厂"), pre("甲钢厂", "72071210")] }];
+  unresolved([first()], undefined, { products: twoMaterials, declared: declaredPrecursors(twoMaterials) });
+  const coded = run([first({ materialQuote: "方坯 72071210" })], swap(2, ["RK-001", "2026-01-05", "甲钢厂", "方坯 72071210", "1,200.5"]), { products: twoMaterials, declared: declaredPrecursors(twoMaterials) });
+  assert.equal(coded[0].precursor.cnCode, "72071210");
+  const contradicting = run([first({ supplierRef: "L3" }), ], swap(2, ["RK-001", "2026-01-05", "甲钢厂", "方坯", "1,200.5"]), { declared: [] });
+  assert.equal(contradicting[0].precursor, null);
+});
+
+test("an issue belongs to the product the slip names", () => {
+  const rows = swap(3, ["RK-002", "2026-01-05", "乙钢厂", "方坯", "300", "线材 乙坯"]);
+  const issue = (quote, r = rows) => run([second({ productRef: "L4", productQuote: quote })], r, { basis: "ISSUED_QUANTITY" })[0];
+  assert.deepEqual([issue("线材 乙坯").productRecordId, issue("线材 乙坯").precursor.supplier], ["p2", "乙钢厂"]);
+  const vague = issue("线材");
+  assert.equal(vague.productRecordId, null);
+  assert.ok(vague.flags.includes("PRODUCT_UNRESOLVED"));
+  const crossed = issue("线材 甲坯", swap(3, ["RK-002", "2026-01-05", "乙钢厂", "方坯", "300", "线材 甲坯"]));
+  assert.deepEqual([crossed.productRecordId, crossed.precursor], ["p1", null], "a supplier of another product is not assumed");
+});

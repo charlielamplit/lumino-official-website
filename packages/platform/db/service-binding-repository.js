@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { dataItem } = require("../data-items.js");
+const { declaredPrecursors } = require("../product-variants.js");
 const { withClient, withTransaction } = require("./pool");
 
 const SERVICE = "CBAM";
@@ -53,7 +54,7 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     const project = await lockProject(client, session, projectId);
     // FOR UPDATE keeps a correction from adding a version while this one is bound.
     const fact = (await client.query(
-      `SELECT f.id, f.facility_record_id, f.product_record_id, f.data_item_code FROM activity_facts f
+      `SELECT f.id, f.facility_record_id, f.product_record_id, f.data_item_code, f.output_basis, f.precursor_key FROM activity_facts f
        JOIN portal_project_records r ON r.id = f.facility_record_id AND r.tenant_id = f.tenant_id AND r.project_id = $3
        WHERE f.id = $1 AND f.tenant_id = $2 FOR UPDATE OF f`,
       [factId, session.tenantId, projectId],
@@ -67,11 +68,14 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     if (latest.id !== String(factVersionId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "用量已有新版本");
     if (!latest.in_year) throw fail("VALIDATION_FAILED", 400, "用量期间不在项目年度内");
     const linked = await client.query(
-      `SELECT 1 FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'production_link' AND payload->>'facilityId' = $3
-         AND ($4::text IS NULL OR payload->>'productId' = $4) LIMIT 1`,
+      `SELECT p.id, p.payload->'precursors' AS precursors FROM portal_project_records k
+       JOIN portal_project_records p ON p.id::text = k.payload->>'productId' AND p.tenant_id = k.tenant_id
+       WHERE k.tenant_id = $1 AND k.project_id = $2 AND k.kind = 'production_link' AND k.payload->>'facilityId' = $3
+         AND ($4::text IS NULL OR k.payload->>'productId' = $4)`,
       [session.tenantId, projectId, fact.facility_record_id, fact.product_record_id],
     );
     if (!linked.rowCount) throw fail("VALIDATION_FAILED", 400, "该设施尚未关联出口产品");
+    if (fact.precursor_key && !declaredPrecursors(linked.rows).some((entry) => entry.key === fact.precursor_key)) throw fail("VALIDATION_FAILED", 400, "该前体已不在产品的前体清单中");
     const active = (await client.query(
       "SELECT id, fact_version_id FROM service_asset_bindings WHERE service_id = $1 AND project_id = $2 AND fact_id = $3 AND status = 'ACTIVE'",
       [SERVICE, projectId, fact.id],
@@ -82,7 +86,7 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     const binding = (await client.query(
       `INSERT INTO service_asset_bindings (tenant_id, service_id, project_id, fact_id, fact_version_id, usage_purpose, replaces_binding_id, confirmed_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [session.tenantId, SERVICE, projectId, fact.id, latest.id, dataItem(fact.data_item_code).purpose, active?.id || null, session.userId],
+      [session.tenantId, SERVICE, projectId, fact.id, latest.id, dataItem(fact.data_item_code).purpose(fact.output_basis), active?.id || null, session.userId],
     )).rows[0];
     await audit(client, session, "portal.cbam.binding.confirm", "service_asset_binding", binding.id,
       { projectId, factId: fact.id, factVersionId: latest.id, replacesBindingId: active?.id || null, requestId });
@@ -110,7 +114,7 @@ const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.p
 // binding ids, so an unchanged input set always hashes the same.
 async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const inputs = (await client.query(
-    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, v.facility_master_version_id, v.product_master_version_id,
+    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, f.precursor, f.precursor_key, f.document_ref, v.facility_master_version_id, v.product_master_version_id,
             f.data_item_code, b.usage_purpose, trim_scale(v.value)::text AS value, v.unit, v.raw_value, v.raw_unit,
             v.period_start::text AS period_start, v.period_end::text AS period_end, v.evidence_id, v.evidence_sha256,
             (SELECT max(revision) FROM activity_fact_versions WHERE fact_id = f.id) AS latest_revision,
@@ -131,16 +135,37 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     [tenantId, project.id],
   )).rows;
   const of = (kind) => records.filter((row) => row.kind === kind);
+  const productsAt = (facilityId, productId) => of("product").filter((product) => of("production_link").some((link) => link.payload.facilityId === facilityId && link.payload.productId === product.id))
+    .filter((product) => !productId || product.id === productId).map((row) => ({ id: row.id, precursors: row.payload.precursors || [] }));
+  // A precursor taken off the product list no longer belongs to this calculation.
+  for (const row of inputs) if (row.precursor_key) row.linked &&= declaredPrecursors(productsAt(row.facility_record_id, row.product_record_id)).some((entry) => entry.key === row.precursor_key);
+  // Sums per basis; bought, received and issued are never added together.
+  const precursorTotals = (await client.query(
+    `SELECT f.facility_record_id, f.product_record_id, f.precursor_key, f.output_basis, trim_scale(sum(v.value))::text AS total, count(*)::int AS documents
+     FROM service_asset_bindings b JOIN activity_facts f ON f.id = b.fact_id AND f.tenant_id = b.tenant_id JOIN activity_fact_versions v ON v.id = b.fact_version_id
+     WHERE b.tenant_id = $1 AND b.project_id = $2 AND b.service_id = $3 AND b.status = 'ACTIVE' AND f.precursor_key IS NOT NULL
+     GROUP BY 1, 2, 3, 4`,
+    [tenantId, project.id, SERVICE],
+  )).rows;
+  const precursorUse = [...new Set(of("production_link").map((link) => link.payload.facilityId))].sort().flatMap((facilityId) => {
+    const declared = declaredPrecursors(productsAt(facilityId));
+    const total = (key, basis, productId = null) => precursorTotals.find((row) => row.facility_record_id === facilityId && row.precursor_key === key && row.output_basis === basis && row.product_record_id === productId);
+    const line = (entry, row, basis, productRecordId) => ({ facilityRecordId: facilityId, productRecordId, precursor: entry.precursor, basis, total: row?.total || null, unit: "t", documents: row?.documents || 0 });
+    const supplied = [...new Map(declared.filter((entry) => entry.precursor.sourcing === "PURCHASED").map((entry) => [entry.key, entry])).values()]
+      .flatMap((entry) => ["PURCHASED_QUANTITY", "RECEIVED_QUANTITY"].map((basis) => line(entry, total(entry.key, basis), basis, null)));
+    return [...supplied, ...declared.map((entry) => line(entry, total(entry.key, "ISSUED_QUANTITY", entry.productRecordId), "ISSUED_QUANTITY", entry.productRecordId))];
+  });
   // One coverage line per requested facility and item; production also per product made there.
   const series = [...new Map(of("material_request").flatMap((row) => {
     const { facilityId, dataItemCode } = row.payload;
-    const products = !dataItem(dataItemCode)?.perProduct ? [null]
+    if (dataItem(dataItemCode)?.perPrecursor) return []; // documents, not days
+    const products = !dataItem(dataItemCode)?.perProduct() ? [null]
       : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId).map((link) => link.payload.productId))].sort();
     return products.map((productRecordId) => [`${facilityId}|${dataItemCode}|${productRecordId}`, { facilityRecordId: facilityId, dataItemCode, productRecordId }]);
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 3, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 4, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
         variant: row.payload.variant || null, precursors: row.payload.precursors || [] })),
@@ -149,9 +174,10 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     },
     inputs: inputs.map((row) => ({ factId: row.fact_id, factVersionId: row.version_id, factRevision: row.revision,
       facilityRecordId: row.facility_record_id, facilityMasterVersionId: row.facility_master_version_id,
-      productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id, outputBasis: row.output_basis,
+      productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null,
       dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
       periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
+    precursorUse,
     coverage: series.map((line) => ({ ...line, daysInYear,
       coveredDays: inputs.filter((item) => item.facility_record_id === line.facilityRecordId && item.data_item_code === line.dataItemCode
         && item.product_record_id === line.productRecordId).reduce((sum, item) => sum + days(item.period_start, item.period_end), 0) })),
@@ -159,7 +185,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   // Reasons a calculation must not run on these inputs yet.
   const blockers = [];
   const bases = new Map();
-  for (const row of inputs.filter((item) => item.output_basis)) {
+  for (const row of inputs.filter((item) => item.data_item_code === "PRODUCTION_T")) {
     const key = `${row.facility_record_id}|${row.product_record_id}`;
     bases.set(key, (bases.get(key) || new Set()).add(row.output_basis));
   }
@@ -224,9 +250,10 @@ async function portalCbam(session, options = {}) {
         projectId: project.id,
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
         blockers: built.blockers,
+        precursorUse: built.content.precursorUse,
         coverage: built.content.coverage,
         bindings: built.inputs.map((row) => ({ id: row.binding_id, factId: row.fact_id, factVersionId: row.version_id, revision: row.revision,
-          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, outputBasis: row.output_basis, rawValue: row.raw_value, rawUnit: row.raw_unit,
+          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null, rawValue: row.raw_value, rawUnit: row.raw_unit,
           value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end })),
         snapshots: snapshots.map((row) => {
           const content = JSON.parse(row.content);

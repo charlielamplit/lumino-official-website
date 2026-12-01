@@ -2,7 +2,7 @@
 
 // The model only points at places in the source. Every number, unit and period
 // stored on a candidate is derived here from the quoted source text.
-const EXTRACTOR_VERSION = "gas-llm-1";
+const EXTRACTOR_VERSION = "usage-llm-2";
 const MAX_CHARS = 80000;
 const MAX_ITEMS = 31;
 const UNIT = /Nm\s*[³3]|标准立方米|标方/i;
@@ -89,11 +89,20 @@ function requestedRange(period) {
   return { start: `${match[1]}-${pad(match[2] * 3 - 2)}-01`, end: monthEnd(match[1], match[2] * 3) };
 }
 
+function citer(segments) {
+  const byRef = new Map(segments.map((item) => [item.ref, item]));
+  return (item, key) => {
+    const segment = byRef.get(String(item?.[`${key}Ref`] ?? "").replace(/^\[|\]$/g, ""));
+    const quote = squash(item?.[`${key}Quote`]);
+    if (!segment || !quote || !segment.text.includes(quote)) throw review("SOURCE_MISMATCH");
+    return { segment, quote, stored: { ref: segment.ref, ...segment.locator, quote } };
+  };
+}
+
 function validateItems(payload, { segments, requestedPeriod, facilityName, otherFacilityNames = [] }) {
   const items = payload?.items;
   if (!Array.isArray(items) || items.length > MAX_ITEMS) throw review("MODEL_OUTPUT_INVALID");
   if (!items.length) throw review("NO_USAGE_FOUND");
-  const byRef = new Map(segments.map((item) => [item.ref, item]));
   const document = segments.map((item) => item.text).join("\n");
   if (SCALED_UNIT.test(document)) throw review("UNIT_SCALED");
   const own = document.includes(facilityName);
@@ -102,12 +111,7 @@ function validateItems(payload, { segments, requestedPeriod, facilityName, other
   const flags = own ? [] : ["FACILITY_NOT_STATED"];
   const range = requestedRange(requestedPeriod);
 
-  const cite = (item, key) => {
-    const segment = byRef.get(String(item?.[`${key}Ref`] ?? "").replace(/^\[|\]$/g, ""));
-    const quote = squash(item?.[`${key}Quote`]);
-    if (!segment || !quote || !segment.text.includes(quote)) throw review("SOURCE_MISMATCH");
-    return { segment, quote, stored: { ref: segment.ref, ...segment.locator, quote } };
-  };
+  const cite = citer(segments);
 
   const results = items.map((item) => {
     const quantity = cite(item, "quantity");
@@ -151,13 +155,13 @@ function modelConfig(env = process.env) {
 function createModelExtractor(config, fetchImpl = fetch) {
   return {
     version: EXTRACTOR_VERSION, provider: config.provider, model: config.model, tenants: config.tenants,
-    async locate(segments) {
+    async locate(segments, prompt = buildPrompt) {
       let upstream;
       try {
         upstream = await fetchImpl(`${config.base}/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: buildPrompt(segments) }] }),
+          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }] }),
           redirect: "error",
           signal: AbortSignal.timeout(60_000),
         });
@@ -175,4 +179,4 @@ function createModelExtractor(config, fetchImpl = fetch) {
   };
 }
 
-module.exports = { EXTRACTOR_VERSION, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };
+module.exports = { EXTRACTOR_VERSION, review, squash, containsNumber, mentionsPeriod, citer, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };

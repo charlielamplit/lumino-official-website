@@ -1,7 +1,9 @@
 "use strict";
 
 const { withClient, withTransaction } = require("./pool");
-const { DATA_ITEMS, dataItem } = require("../data-items.js");
+const { DATA_ITEMS, dataItem, allowedBases } = require("../data-items.js");
+const { normalizePrecursorChoice, declaredPrecursors } = require("../product-variants.js");
+const { normalizeDocumentRef } = require("../precursor-extraction.js");
 const { parseNumber, requestedRange, isoDate } = require("../energy-extraction.js");
 
 const MAX_ATTEMPTS = 3;
@@ -16,7 +18,7 @@ const ELIGIBLE = `
   JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
     AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
   JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id
-    AND r.kind = 'material_request' AND r.payload->>'dataItemCode' = 'NATURAL_GAS_NM3'`;
+    AND r.kind = 'material_request' AND r.payload->>'dataItemCode' = ANY(ARRAY['${Object.keys(DATA_ITEMS).filter((code) => DATA_ITEMS[code].extract).join("','")}'])`;
 const CURRENT = `
   NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
   AND NOT EXISTS (SELECT 1 FROM evidence_derivatives later WHERE later.evidence_id = d.evidence_id
@@ -24,6 +26,16 @@ const CURRENT = `
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
+}
+
+async function facilityScope(client, tenantId, projectId, facilityId) {
+  const products = (await client.query(
+    `SELECT DISTINCT p.id, p.payload FROM portal_project_records k
+     JOIN portal_project_records p ON p.id::text = k.payload->>'productId' AND p.tenant_id = k.tenant_id AND p.project_id = k.project_id AND p.kind = 'product'
+     WHERE k.tenant_id = $1 AND k.project_id = $2 AND k.kind = 'production_link' AND k.payload->>'facilityId' = $3::text`,
+    [tenantId, projectId, facilityId],
+  )).rows.map((row) => ({ id: row.id, name: row.payload.name, variant: row.payload.variant || "", precursors: row.payload.precursors || [] }));
+  return { products, declared: declaredPrecursors(products) };
 }
 
 async function enqueueExtractionJobs({ extractorVersion, provider, model, tenantSlugs }, options = {}) {
@@ -57,7 +69,8 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
     // The tenant list is re-checked here so that removing a tenant stops queued work.
     const job = (await client.query(
       `SELECT j.id, j.tenant_id, j.evidence_id, d.object_key, d.sha256 AS derivative_sha256,
-              r.payload->>'period' AS requested_period, r.payload->>'facilityId' AS facility_id, e.project_id
+              r.payload->>'period' AS requested_period, r.payload->>'facilityId' AS facility_id, e.project_id,
+              r.payload->>'dataItemCode' AS item, e.declared_document_type AS document_type
        FROM extraction_jobs j
        JOIN evidence_derivatives d ON d.id = j.derivative_id AND d.tenant_id = j.tenant_id ${ELIGIBLE}
        WHERE j.extractor_version = $1 AND j.provider = $2 AND j.model = $3 AND t.slug = ANY($4::text[])
@@ -71,6 +84,7 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
        WHERE tenant_id = $1 AND project_id = $2 AND kind = 'facility'`,
       [job.tenant_id, job.project_id],
     )).rows;
+    const scope = dataItem(job.item).perPrecursor ? await facilityScope(client, job.tenant_id, job.project_id, job.facility_id) : null;
     const { attempts } = (await client.query(
       `UPDATE extraction_jobs SET status = 'RUNNING', attempts = attempts + 1,
          lease_until = now() + interval '5 minutes', error_code = NULL, updated_at = now()
@@ -79,6 +93,7 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
     await client.query("INSERT INTO extraction_executions (job_id, attempt) VALUES ($1, $2)", [job.id, attempts]);
     return { id: job.id, evidenceId: job.evidence_id, attempt: attempts, objectKey: job.object_key,
       derivativeSha256: job.derivative_sha256, requestedPeriod: job.requested_period,
+      dataItemCode: job.item, documentType: job.document_type, ...(scope || {}),
       facilityName: facilities.find((item) => item.id === job.facility_id)?.name || "",
       otherFacilityNames: facilities.filter((item) => item.id !== job.facility_id).map((item) => item.name) };
   }, options);
@@ -114,13 +129,14 @@ async function finishExtractionJob({ jobId, attempt, status, errorCode = null, r
         const inserted = await client.query(
           `INSERT INTO extraction_candidates (tenant_id, evidence_id, job_id, execution_id, ordinal, project_id,
              material_request_id, facility_record_id, data_item_code, raw_value, raw_unit, value, unit,
-             period_start, period_end, source_locators, flags)
+             period_start, period_end, source_locators, flags, output_basis, document_ref, product_record_id, precursor, precursor_key)
            SELECT e.tenant_id, e.id, $2, $3, $4, e.project_id, r.id, (r.payload->>'facilityId')::uuid,
-                  r.payload->>'dataItemCode', $5, $6, $7::numeric, $8, $9::date, $10::date, $11::jsonb, $12::text[]
+                  r.payload->>'dataItemCode', $5, $6, $7::numeric, $8, $9::date, $10::date, $11::jsonb, $12::text[], $14, $15, $16::uuid, $17::jsonb, $18
            FROM portal_evidence e JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id
            WHERE e.id = $1 AND e.tenant_id = $13`,
           [job.evidence_id, jobId, execution.id, index + 1, item.rawValue, item.rawUnit, item.value, item.unit,
-            item.periodStart, item.periodEnd, JSON.stringify(item.sourceLocators), item.flags || [], job.tenant_id],
+            item.periodStart, item.periodEnd, JSON.stringify(item.sourceLocators), item.flags || [], job.tenant_id, item.outputBasis || null, item.documentRef || null,
+            item.productRecordId || null, item.precursor ? JSON.stringify(item.precursor) : null, item.precursorKey || null],
         );
         if (inserted.rowCount !== 1) throw fail("DEPENDENCY_UNAVAILABLE", 503, "候选无法登记");
       }
@@ -141,12 +157,15 @@ const OVERLAPS = `
                 WHERE fact_id = f.id ORDER BY revision DESC LIMIT 1) v ON true
   WHERE f.tenant_id = $1 AND f.facility_record_id = $2 AND f.data_item_code = $3 AND f.product_record_id IS NOT DISTINCT FROM $6::uuid
     AND f.output_basis IS NOT DISTINCT FROM $7::text
-    AND v.period_start <= $5::date AND v.period_end >= $4::date`;
+    AND f.precursor_key IS NOT DISTINCT FROM $8::text
+    -- A document is the same document whatever date was read from it.
+    AND (($9::text IS NOT NULL AND f.document_ref = $9) OR ($9::text IS NULL AND v.period_start <= $5::date AND v.period_end >= $4::date))`;
 
-async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, requestId = null } = {}, options = {}) {
+async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, precursor = null, productRecordId = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const text = note === null || note === undefined ? null : String(note).trim().slice(0, 500) || null;
   if (!UUID.test(String(candidateId || "")) || !Number.isInteger(expectedRevision) || !["confirm", "reject"].includes(decision)
+    || ((precursor !== null || productRecordId !== null) && decision !== "confirm") || (productRecordId !== null && !UUID.test(String(productRecordId)))
     || (replacesFactId !== null && (decision !== "confirm" || !UUID.test(String(replacesFactId))))) throw fail("VALIDATION_FAILED", 400, "候选操作不正确");
   return withTransaction(async (client) => {
     const member = (await client.query(
@@ -179,17 +198,42 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
     if (candidate.status !== "READY_FOR_REVIEW" || candidate.revision !== expectedRevision) throw fail("REVISION_CONFLICT", 409, "候选已变化");
     let fact = null;
     if (decision === "confirm") {
+      const item = dataItem(candidate.data_item_code);
+      if (item.perPrecursor) {
+        const chosen = precursor === null ? null : normalizePrecursorChoice(precursor);
+        // A proposed match may be changed by the confirmer; a transcription says what it says.
+        if (candidate.origin === "MANUAL" && ((chosen && chosen.key !== candidate.precursor_key) || (productRecordId && String(productRecordId).toLowerCase() !== candidate.product_record_id))) {
+          throw fail("VALIDATION_FAILED", 400, "补录的数据请退回后重新填写");
+        }
+        candidate.precursor_key = chosen?.key || candidate.precursor_key;
+        candidate.product_record_id = productRecordId ? String(productRecordId).toLowerCase() : candidate.product_record_id;
+        const needsProduct = item.perProduct(candidate.output_basis);
+        if (!candidate.precursor_key || needsProduct !== Boolean(candidate.product_record_id)) throw fail("VALIDATION_FAILED", 400, needsProduct ? "请选择领用的产品和前体" : "请选择对应的前体");
+        const scope = await facilityScope(client, session.tenantId, candidate.project_id, candidate.facility_record_id);
+        const match = scope.declared.find((entry) => entry.key === candidate.precursor_key && (!needsProduct || entry.productRecordId === candidate.product_record_id));
+        if (!match) throw fail("VALIDATION_FAILED", 400, "该前体未列在此设施生产的产品中");
+        candidate.precursor = match.precursor;
+        // The document outranks the choice: a different supplier (a trader, say) needs a stated reason.
+        const quoted = candidate.source_locators?.supplier?.quote;
+        if (quoted && !(match.precursor.supplier && quoted.toLowerCase().includes(match.precursor.supplier.toLowerCase())) && (text || "").length < 2) {
+          throw fail("VALIDATION_FAILED", 400, "原文供应商与所选前体不一致，请说明原因");
+        }
+        const link = needsProduct ? (await client.query("SELECT master_id, version_id FROM project_master_links WHERE record_id = $1 AND tenant_id = $2", [candidate.product_record_id, session.tenantId])).rows[0] : null;
+        candidate.product_master_id = link?.master_id || null;
+        candidate.product_master_version_id = link?.version_id || null;
+      } else if (precursor !== null || productRecordId !== null) throw fail("VALIDATION_FAILED", 400, "该数据没有前体");
       if (!candidate.current) throw fail("REVISION_CONFLICT", 409, "原文件已被更正或不可用");
       // Two users confirming overlapping periods must not both succeed.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-        [`activity-fact|${session.tenantId}|${candidate.facility_record_id}|${candidate.data_item_code}|${candidate.product_record_id || ""}|${candidate.output_basis || ""}`]);
+        [`activity-fact|${session.tenantId}|${candidate.facility_record_id}|${candidate.data_item_code}|${candidate.product_record_id || ""}|${candidate.output_basis || ""}|${candidate.precursor_key || ""}`]);
       const overlaps = (await client.query(OVERLAPS, [session.tenantId, candidate.facility_record_id, candidate.data_item_code,
-        candidate.start_text, candidate.end_text, candidate.product_record_id, candidate.output_basis])).rows;
+        candidate.start_text, candidate.end_text, candidate.product_record_id, candidate.output_basis, candidate.precursor_key, candidate.document_ref])).rows;
       const replaced = replacesFactId ? overlaps.find((row) => row.id === String(replacesFactId).toLowerCase()) : null;
       if (overlaps.length !== (replaced ? 1 : 0) || (replacesFactId && !replaced)) throw fail("REVISION_CONFLICT", 409, "该期间已有确认的用量");
       const factId = replaced?.id || (await client.query(
-        "INSERT INTO activity_facts (tenant_id, facility_record_id, data_item_code, facility_master_id, product_record_id, product_master_id, output_basis) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
-        [session.tenantId, candidate.facility_record_id, candidate.data_item_code, candidate.master_id, candidate.product_record_id, candidate.product_master_id, candidate.output_basis],
+        "INSERT INTO activity_facts (tenant_id, facility_record_id, data_item_code, facility_master_id, product_record_id, product_master_id, output_basis, precursor, precursor_key, document_ref) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10) RETURNING id",
+        [session.tenantId, candidate.facility_record_id, candidate.data_item_code, candidate.master_id, candidate.product_record_id, candidate.product_master_id, candidate.output_basis,
+          candidate.precursor ? JSON.stringify(candidate.precursor) : null, candidate.precursor_key, candidate.document_ref],
       )).rows[0].id;
       const version = (await client.query(
         `INSERT INTO activity_fact_versions (tenant_id, fact_id, revision, parent_version_id, candidate_id, evidence_id,
@@ -203,20 +247,21 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
     }
     const status = decision === "confirm" ? "APPLIED" : "REJECTED";
     await client.query(
-      `UPDATE extraction_candidates SET status = $2, revision = revision + 1, decided_by = $3, decided_at = now(), decision_note = $4 WHERE id = $1`,
-      [candidate.id, status, session.userId, text],
+      `UPDATE extraction_candidates SET status = $2, revision = revision + 1, decided_by = $3, decided_at = now(), decision_note = $4,
+         product_record_id = $5, precursor = $6::jsonb, precursor_key = $7 WHERE id = $1`,
+      [candidate.id, status, session.userId, text, candidate.product_record_id, candidate.precursor ? JSON.stringify(candidate.precursor) : null, candidate.precursor_key],
     );
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, $4, 'extraction_candidate', $5, $6::jsonb)`,
       [session.tenantId, session.userId, session.email, `portal.candidate.${decision}`, candidate.id,
-        JSON.stringify({ requestId, fact, replacesFactId, evidenceId: candidate.evidence_id })],
+        JSON.stringify({ requestId, fact, replacesFactId, evidenceId: candidate.evidence_id, ...(candidate.precursor ? { precursor: candidate.precursor, productRecordId: candidate.product_record_id } : {}) })],
     );
     return { candidateId: candidate.id, status, fact };
   }, options);
 }
 
-async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, requestId = null } = {}, options = {}) {
+async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, precursor = null, documentRef = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const note = String(sourceNote ?? "").replace(/\s+/g, " ").trim();
   const day = (text) => {
@@ -252,13 +297,22 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
     if (!evidence.roles.some((role) => REJECT_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能录入用量");
     const item = dataItem(evidence.item);
     const factor = Object.hasOwn(item.units, String(unit)) ? item.units[unit] : null;
-    if (!factor || item.perProduct !== (productRecordId !== null)) throw fail("VALIDATION_FAILED", 400, "单位或产品与资料类型不符");
+    if (!factor || item.perProduct(outputBasis) !== (productRecordId !== null)) throw fail("VALIDATION_FAILED", 400, "单位或产品与资料类型不符");
     if (item.evidence) {
-      const allowed = Object.hasOwn(item.evidence, evidence.document_type) ? item.evidence[evidence.document_type] : null;
-      if (!allowed) throw fail("VALIDATION_FAILED", 400, "产量须以排产或生产记录、海关出口单据为依据");
-      if (!allowed.includes(outputBasis)) throw fail("VALIDATION_FAILED", 400, "产量口径与单据种类不符");
-    } else if (outputBasis !== null) throw fail("VALIDATION_FAILED", 400, "该资料没有产量口径");
-    if (item.perProduct) {
+      const allowed = allowedBases(evidence.item, evidence.document_type);
+      if (!allowed.length) throw fail("VALIDATION_FAILED", 400, item.evidenceError);
+      if (!allowed.includes(outputBasis)) throw fail("VALIDATION_FAILED", 400, "口径与单据种类不符");
+    } else if (outputBasis !== null) throw fail("VALIDATION_FAILED", 400, "该资料没有口径");
+    const docRef = item.perPrecursor ? normalizeDocumentRef(documentRef) : null;
+    let match = null;
+    if (item.perPrecursor) {
+      const chosen = normalizePrecursorChoice(precursor);
+      if (!docRef) throw fail("VALIDATION_FAILED", 400, "请填写单据号");
+      const scope = await facilityScope(client, session.tenantId, evidence.project_id, evidence.facility_id);
+      match = scope.declared.find((entry) => entry.key === chosen.key && (!productRecordId || entry.productRecordId === String(productRecordId).toLowerCase()));
+      if (!match) throw fail("VALIDATION_FAILED", 400, "该前体未列在此设施生产的产品中");
+    } else if (precursor !== null || documentRef !== null) throw fail("VALIDATION_FAILED", 400, "该资料没有前体或单据号");
+    if (productRecordId !== null) {
       const link = await client.query(
         `SELECT 1 FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'production_link'
            AND payload->>'facilityId' = $3 AND payload->>'productId' = $4 LIMIT 1`,
@@ -270,11 +324,12 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
     if (start < range.start || end > range.end) throw fail("VALIDATION_FAILED", 400, "期间须在该资料的收资季度内");
     const candidate = (await client.query(
       `INSERT INTO extraction_candidates (tenant_id, evidence_id, origin, entered_by, ordinal, project_id, material_request_id,
-         facility_record_id, data_item_code, raw_value, raw_unit, value, unit, period_start, period_end, source_locators, product_record_id, output_basis)
-       VALUES ($1, $2, 'MANUAL', $3, 1, $4, $5, $6, $7, $8, $9, $10::numeric * $11::numeric, $15, $12::date, $13::date, $14::jsonb, $16, $17)
+         facility_record_id, data_item_code, raw_value, raw_unit, value, unit, period_start, period_end, source_locators, product_record_id, output_basis, precursor, precursor_key, document_ref)
+       VALUES ($1, $2, 'MANUAL', $3, 1, $4, $5, $6, $7, $8, $9, $10::numeric * $11::numeric, $15, $12::date, $13::date, $14::jsonb, $16, $17, $18::jsonb, $19, $20)
        ON CONFLICT DO NOTHING RETURNING id, revision`,
       [session.tenantId, evidence.id, session.userId, evidence.project_id, evidence.request_id, evidence.facility_id, evidence.item,
-        String(value).trim(), unit, raw, factor, start, end, JSON.stringify({ manual: { note } }), item.unit, productRecordId, outputBasis],
+        String(value).trim(), unit, raw, factor, start, end, JSON.stringify({ manual: { note } }), item.unit, productRecordId, outputBasis,
+        match ? JSON.stringify(match.precursor) : null, match?.key || null, docRef],
     )).rows[0];
     if (!candidate) throw fail("REVISION_CONFLICT", 409, "相同的用量已在等待确认");
     await client.query(
@@ -295,12 +350,12 @@ async function portalUsage(session, options = {}) {
       `SELECT c.id, c.evidence_id, c.project_id, c.facility_record_id, c.data_item_code, c.raw_value, c.raw_unit,
               c.value::text AS value, c.unit, c.period_start::text AS period_start, c.period_end::text AS period_end,
               c.source_locators, c.flags, c.revision, c.origin, entrant.name AS entered_by, e.filename, facility.payload->>'name' AS facility_name,
-              c.product_record_id, c.output_basis, product.payload->>'name' AS product_name, product.payload->>'cnCode' AS product_cn, product.payload->>'variant' AS product_variant,
+              c.product_record_id, c.output_basis, c.precursor, c.document_ref, product.payload->>'name' AS product_name, product.payload->>'cnCode' AS product_cn, product.payload->>'variant' AS product_variant,
               EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS outdated,
               ARRAY(SELECT f.id FROM activity_facts f JOIN LATERAL (SELECT period_start, period_end FROM activity_fact_versions
                       WHERE fact_id = f.id ORDER BY revision DESC LIMIT 1) v ON true
-                    WHERE f.tenant_id = c.tenant_id AND f.facility_record_id = c.facility_record_id AND f.data_item_code = c.data_item_code AND f.product_record_id IS NOT DISTINCT FROM c.product_record_id AND f.output_basis IS NOT DISTINCT FROM c.output_basis
-                      AND v.period_start <= c.period_end AND v.period_end >= c.period_start)::text[] AS conflicts
+                    WHERE f.tenant_id = c.tenant_id AND f.facility_record_id = c.facility_record_id AND f.data_item_code = c.data_item_code AND f.product_record_id IS NOT DISTINCT FROM c.product_record_id AND f.output_basis IS NOT DISTINCT FROM c.output_basis AND f.precursor_key IS NOT DISTINCT FROM c.precursor_key
+                      AND ((c.document_ref IS NOT NULL AND f.document_ref = c.document_ref) OR (c.document_ref IS NULL AND v.period_start <= c.period_end AND v.period_end >= c.period_start)))::text[] AS conflicts
        FROM extraction_candidates c
        JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
        JOIN portal_project_records facility ON facility.id = c.facility_record_id AND facility.tenant_id = c.tenant_id
@@ -313,7 +368,7 @@ async function portalUsage(session, options = {}) {
       `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.facility_master_id, f.data_item_code, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.value::text AS value, v.unit, v.period_start::text AS period_start, v.period_end::text AS period_end,
               v.source_locators, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename,
-              coalesce(pinned.payload, facility.payload)->>'name' AS facility_name, f.product_record_id, f.output_basis, coalesce(made.payload, product.payload)->>'variant' AS product_variant,
+              coalesce(pinned.payload, facility.payload)->>'name' AS facility_name, f.product_record_id, f.output_basis, f.precursor, f.document_ref, coalesce(made.payload, product.payload)->>'variant' AS product_variant,
               coalesce(made.payload, product.payload)->>'name' AS product_name, coalesce(made.payload, product.payload)->>'cnCode' AS product_cn
        FROM activity_facts f JOIN activity_fact_versions v ON v.fact_id = f.id AND v.tenant_id = f.tenant_id
        JOIN extraction_candidates c ON c.id = v.candidate_id AND c.tenant_id = v.tenant_id LEFT JOIN users entrant ON entrant.id = c.entered_by
@@ -333,7 +388,7 @@ async function portalUsage(session, options = {}) {
       dataItemCode: row.data_item_code, rawValue: row.raw_value, rawUnit: row.raw_unit, value: row.value, unit: row.unit,
       periodStart: row.period_start, periodEnd: row.period_end, sourceLocators: row.source_locators, filename: row.filename, revision: row.revision,
       origin: row.origin, enteredBy: row.entered_by, productRecordId: row.product_record_id, productName: row.product_name, productCn: row.product_cn,
-      productVariant: row.product_variant, outputBasis: row.output_basis });
+      productVariant: row.product_variant, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null });
     return {
       candidates: candidates.map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated, conflictingFactIds: row.conflicts })),
       facts: facts.map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
