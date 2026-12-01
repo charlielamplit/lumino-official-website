@@ -396,7 +396,7 @@
     if (!["home", "services", "cbam", "annual", "products", "data-calculation", "cbam-deliverables", "tasks", "assets", "deliverables", "setup"].includes(view)) return;
     customerPortalView = view;
     document.querySelectorAll("[data-customer-view-panel]").forEach((panel) => { panel.hidden = panel.dataset.customerViewPanel !== view; });
-    const project = customerPortalData?.projects?.[0];
+    const project = customerProject();
     syncRealCustomerShell(view, project);
     if (focus) {
       const panel = document.querySelector(`[data-customer-view-panel="${view}"]`);
@@ -559,6 +559,60 @@
     }
   }
 
+  // The newest year by default; a chosen year lasts for this browser tab.
+  function customerProject() {
+    const projects = customerPortalData?.projects || [];
+    let chosen = null;
+    try { chosen = window.sessionStorage.getItem("lumino-portal-customer-project"); } catch { /* optional */ }
+    return projects.find((item) => item.id === chosen) || projects[0];
+  }
+
+  function selectCustomerProject(projectId) {
+    try { window.sessionStorage.setItem("lumino-portal-customer-project", projectId); } catch { /* optional */ }
+    document.querySelectorAll("[data-customer-record]").forEach(resetCustomerRecordForm);
+    const linkForm = $("#customerProductionLinkForm");
+    linkForm.reset();
+    delete linkForm.dataset.recordId;
+    linkForm.querySelector('button[type="submit"]').textContent = "保存生产关系";
+    $("#customerProductionLinkCancel").hidden = true;
+    customerCnSelected.clear();
+    customerWorkspaceStep = null;
+    showCustomerWorkspace(customerPortalData);
+  }
+
+  async function runCustomerMasterAction(request, done, after) {
+    const controls = [...document.querySelectorAll("[data-master-reuse], [data-master-adopt], [data-customer-new-year]")];
+    controls.forEach((item) => { item.disabled = true; });
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    let message = done;
+    try {
+      // Send first: an optional call would skip its argument, and with it the request.
+      const result = await portalCustomerApi("/api/portal-workspace", { token, ...request });
+      if (after) after(result);
+    } catch (error) { message = error.code === "REVISION_CONFLICT" ? "主档已有更新，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
+    try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); }
+    catch { controls.forEach((item) => { item.disabled = false; }); }
+    $("#customerAssetsFeedback").textContent = message;
+  }
+
+  function handleCustomerMasterClick(event) {
+    const reuse = event.target.closest("[data-master-reuse]");
+    const adopt = event.target.closest("[data-master-adopt]");
+    const newYear = event.target.closest("[data-customer-new-year]");
+    const project = customerProject();
+    if (reuse) void runCustomerMasterAction({ method: "PUT", body: { operation: "reuse_masters", projectId: project.id, masterIds: reuse.dataset.masterReuse.split(",") } }, `已加入 ${project.year} 年度项目；用量与材料未复制。`);
+    else if (adopt && window.confirm(`将 ${project.year} 年度的这项信息更新为主档最新版？已确认的用量不受影响。`)) {
+      void runCustomerMasterAction({ method: "PATCH", body: { operation: "adopt_master", recordId: adopt.dataset.masterAdopt, versionId: adopt.dataset.masterVersion } }, "已采用主档最新版。");
+    } else if (newYear && window.confirm(`创建 ${newYear.dataset.customerNewYear} 年度项目？产品与设施可从企业主档加入。`)) {
+      void runCustomerMasterAction({ method: "POST", body: { serviceYear: Number(newYear.dataset.customerNewYear), confirmedTenantName: customerPortalData.tenant.name } },
+        `已切换到 ${newYear.dataset.customerNewYear} 年度项目。`, (result) => {
+          try { window.sessionStorage.setItem("lumino-portal-customer-project", result.project.id); } catch { /* optional */ }
+          customerWorkspaceStep = null;
+        });
+    }
+    return Boolean(reuse || adopt || newYear);
+  }
+
   function showCustomerWorkspace(data) {
     customerPortalData = data;
     mountRealCustomerPages();
@@ -567,7 +621,7 @@
     $("#customerWorkspaceTitle").textContent = "启动 CBAM 年度项目";
     $("#customerWorkspaceIntro").textContent = "分步建立项目范围，完成后进入 CBAM 项目继续工作。";
     $("#customerTenantName").value = data.tenant.name;
-    const project = data.projects?.[0];
+    const project = customerProject();
     $("#customerSetupForm").hidden = Boolean(project);
     $("#customerProjectSummary").hidden = !project;
     const projectRecords = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
@@ -859,6 +913,7 @@
       if (asset) downloadCustomerEvidence({ id: asset.evidenceId, filename: asset.filename }, assetDownload, $("#customerAssetsFeedback"));
       return;
     }
+    if (handleCustomerMasterClick(event)) return;
     const candidateAction = event.target.closest("[data-candidate-decision]");
     if (candidateAction) {
       decideCustomerCandidate(candidateAction);
@@ -875,7 +930,7 @@
       if (view === "products" && ["products", "facilities", "changes"].includes(section)) customerProductTab = section;
       else if (view === "data-calculation" && ["data", "results", "cost"].includes(section)) customerDataTab = section;
       else return;
-      const project = customerPortalData.projects?.[0];
+      const project = customerProject();
       const records = (customerPortalData.records || []).filter((record) => record.projectId === project?.id);
       const counts = Object.fromEntries(["product", "facility", "material_request", "production_link"].map((kind) => [kind, records.filter((record) => record.kind === kind).length]));
       renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
@@ -934,7 +989,7 @@
     const submit = form.querySelector('button[type="submit"]');
     const recordId = form.dataset.recordId;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
-    const projectId = customerPortalData?.projects?.[0]?.id;
+    const projectId = customerProject()?.id;
     if (!projectId) { feedback.textContent = "请先建立年度项目。"; return; }
     try {
       submit.disabled = true;
@@ -960,7 +1015,7 @@
     const feedback = $("#customerMaterialPlanFeedback");
     const submit = form.querySelector('button[type="submit"]');
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
-    const projectId = customerPortalData?.projects?.[0]?.id;
+    const projectId = customerProject()?.id;
     if (!projectId) { feedback.textContent = "请先建立年度项目。"; return; }
     try {
       submit.disabled = true;
@@ -1010,6 +1065,11 @@
     const last = new Date(Date.UTC(Number(match[1]), match[2] * 3, 0)).toISOString().slice(0, 10);
     for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: first, max: last });
   }
+  $("#portal")?.addEventListener("change", (event) => {
+    if (!event.target.matches("[data-customer-project]")) return;
+    selectCustomerProject(event.target.value);
+    document.querySelector("[data-customer-project]")?.focus();
+  });
   $("#portal")?.addEventListener("focusin", limitCustomerUsageDates);
   $("#portal")?.addEventListener("change", limitCustomerUsageDates);
   $("#portal")?.addEventListener("submit", async (event) => {
