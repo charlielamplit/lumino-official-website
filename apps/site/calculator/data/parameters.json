@@ -5,6 +5,7 @@
     { "quarter": "Q3", "price": 82.32, "published": "2026-10-05" },
     { "quarter": "Q4", "price": null, "published": "2027-01-04" }
   ],
+  "aiReferenceUnavailable": ["72051000", "72052100", "72052900"],
   "exchangeRate": 7.8,
   "displayCurrency": "CNY",
   "cscf": 1.0,

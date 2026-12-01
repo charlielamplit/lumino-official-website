@@ -58,6 +58,11 @@ export default async function handler(request, response) {
       response.end(JSON.stringify({ error: msg("请先提交并确认保存咨询信息，再使用 AI 推算。", "Please submit your enquiry details and wait for confirmation before using the AI estimate.") }));
       return;
     }
+    if (lookup.calculator.parameters.aiReferenceUnavailable?.includes(cnCode)) {
+      response.statusCode = 422;
+      response.end(JSON.stringify({ error: msg("该编码暂不提供 AI 参考情景，请联系人工核算", "AI reference scenarios are not available for this code; please ask for a manual calculation.") }));
+      return;
+    }
     // Commission steel guidance lists no relevant CBAM precursor for sintered ore.
     if (cnCode === "26011200") {
       response.statusCode = 200;
