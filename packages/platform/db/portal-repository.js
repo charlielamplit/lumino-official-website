@@ -616,7 +616,8 @@ async function createPortalMaterialRequest(session, { projectId, facilityId, qua
     throw portalError("VALIDATION_FAILED", 400, "请选择当前项目的生产设施");
   }
   if (!dataItem(dataItemCode)) throw portalError("VALIDATION_FAILED", 400, "资料类型不正确");
-  const periodQuarter = Number(quarter);
+  const { annual } = dataItem(dataItemCode);
+  const periodQuarter = annual ? 1 : Number(quarter);
   if (!Number.isInteger(periodQuarter) || periodQuarter < 1 || periodQuarter > 4) throw portalError("VALIDATION_FAILED", 400, "请选择 Q1 至 Q4");
   return withTransaction(async (client) => {
     const project = (await client.query(
@@ -642,7 +643,7 @@ async function createPortalMaterialRequest(session, { projectId, facilityId, qua
       [session.tenantId, projectId, facilityId],
     )).rows[0];
     if (!linked) throw portalError("VALIDATION_FAILED", 400, "请先建立设施与产品的生产关系");
-    const period = `${project.service_year}-Q${periodQuarter}`;
+    const period = annual ? `${project.service_year}` : `${project.service_year}-Q${periodQuarter}`;
     const payload = {
       facilityId, period, dataItemCode, status: "DRAFT",
       title: `${facility.name} · ${period} ${dataItem(dataItemCode).title}`,

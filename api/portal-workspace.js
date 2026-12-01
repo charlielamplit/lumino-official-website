@@ -142,6 +142,7 @@ export default async function handler(request, response) {
           replacesFactId: request.body?.replacesFactId ?? null,
           precursor: request.body?.precursor ?? null,
           productRecordId: request.body?.productRecordId || null,
+          verification: request.body?.verification ?? null,
           requestId,
         });
         return sendSuccess(response, result, { requestId });
