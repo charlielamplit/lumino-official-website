@@ -114,7 +114,7 @@ async function resolvePortalSession(token, options = {}) {
       `SELECT s.user_id, s.tenant_id, s.expires_at, s.revoked_at,
               u.email, u.name, u.is_active AS user_active, u.archived_at AS user_archived,
               m.roles, m.is_active AS member_active, m.archived_at AS member_archived,
-              t.name AS tenant_name, t.is_demo, t.archived_at AS tenant_archived
+              t.name AS tenant_name, t.slug AS tenant_slug, t.is_demo, t.archived_at AS tenant_archived
        FROM portal_sessions s
        JOIN users u ON u.id = s.user_id
        JOIN tenant_memberships m ON m.user_id = s.user_id AND m.tenant_id = s.tenant_id
@@ -126,7 +126,7 @@ async function resolvePortalSession(token, options = {}) {
     if (!row || row.revoked_at || new Date(row.expires_at).getTime() <= Date.now()
       || !row.user_active || row.user_archived || !row.member_active || row.member_archived || row.tenant_archived
       || !row.roles?.some((role) => CUSTOMER_ROLES.includes(role))) return null;
-    return { userId: row.user_id, tenantId: row.tenant_id, email: row.email, name: row.name, roles: row.roles, tenantName: row.tenant_name, isDemo: row.is_demo, expiresAt: row.expires_at };
+    return { userId: row.user_id, tenantId: row.tenant_id, email: row.email, name: row.name, roles: row.roles, tenantName: row.tenant_name, tenantSlug: row.tenant_slug, isDemo: row.is_demo, expiresAt: row.expires_at };
   }, options);
 }
 
@@ -876,4 +876,38 @@ async function adoptPortalMasterVersion(session, { recordId, versionId, requestI
   }, options);
 }
 
-module.exports = { reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };
+const SUGGESTIONS_PER_HOUR = 20;
+
+// Reserves one model call: authority and the hourly limit are checked under the
+// tenant lock, and the audit row is the counter. The route text is not stored.
+async function reservePrecursorSuggestion(session, { recordId, allowedTenants, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(recordId || ""))) throw portalError("VALIDATION_FAILED", 400, "产品标识不正确");
+  return withTransaction(async (client) => {
+    const tenant = (await client.query(
+      "SELECT slug FROM tenants WHERE id = $1 AND NOT is_demo AND archived_at IS NULL FOR UPDATE", [session.tenantId],
+    )).rows[0];
+    if (!tenant || !allowedTenants?.includes(tenant.slug)) throw portalError("DEPENDENCY_UNAVAILABLE", 503, "前体推算未开通");
+    const product = (await client.query(
+      `SELECT r.project_id, r.payload->>'cnCode' AS cn_code, p.service_year FROM portal_project_records r
+       JOIN portal_annual_projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id
+       WHERE r.id = $1 AND r.tenant_id = $2 AND r.kind = 'product'`,
+      [recordId, session.tenantId],
+    )).rows[0];
+    if (!product) throw portalError("RESOURCE_NOT_FOUND", 404, "产品不存在");
+    await assertProjectEditor(client, session, product.project_id);
+    const { rows: [{ used }] } = await client.query(
+      `SELECT count(*)::int AS used FROM audit_events WHERE tenant_id = $1 AND action = 'portal.precursor.suggest' AND created_at > now() - interval '1 hour'`,
+      [session.tenantId],
+    );
+    if (used >= SUGGESTIONS_PER_HOUR) throw Object.assign(portalError("RATE_LIMITED", 429, "推算次数过多"), { retryAfterSeconds: 3600 });
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.precursor.suggest', 'portal_project_record', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, recordId, JSON.stringify({ cnCode: product.cn_code, requestId })],
+    );
+    return { cnCode: product.cn_code, year: product.service_year };
+  }, options);
+}
+
+module.exports = { reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };

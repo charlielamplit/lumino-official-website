@@ -16,7 +16,7 @@
       "includeFiles": "apps/site/calculator/**"
     },
     "api/portal-*.js": {
-      "includeFiles": "packages/platform/**"
+      "includeFiles": "{packages/platform,apps/site/calculator}/**"
     }
   },
   "rewrites": [
