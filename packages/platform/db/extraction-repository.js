@@ -184,11 +184,11 @@ const OVERLAPS = `
     -- A document is the same document whatever date was read from it.
     AND (($9::text IS NOT NULL AND f.document_ref = $9) OR ($9::text IS NULL AND v.period_start <= $5::date AND v.period_end >= $4::date))`;
 
-async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, precursor = null, productRecordId = null, verification = null, requestId = null } = {}, options = {}) {
+async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, precursor = null, productRecordId = null, verification = null, volumeReference = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const text = note === null || note === undefined ? null : String(note).trim().slice(0, 500) || null;
   if (!UUID.test(String(candidateId || "")) || !Number.isInteger(expectedRevision) || !["confirm", "reject"].includes(decision)
-    || ((precursor !== null || productRecordId !== null || verification !== null) && decision !== "confirm") || (productRecordId !== null && !UUID.test(String(productRecordId)))
+    || ((precursor !== null || productRecordId !== null || verification !== null || volumeReference !== null) && decision !== "confirm") || (productRecordId !== null && !UUID.test(String(productRecordId)))
     || (replacesFactId !== null && (decision !== "confirm" || !UUID.test(String(replacesFactId))))) throw fail("VALIDATION_FAILED", 400, "候选操作不正确");
   return withTransaction(async (client) => {
     const member = (await client.query(
@@ -223,6 +223,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
     let verified = null;
     if (decision === "confirm") {
       const item = dataItem(candidate.data_item_code);
+      if (volumeReference !== null && (!item.gasVolume || !["C0", "C20"].includes(volumeReference))) throw fail("VALIDATION_FAILED", 400, "计量温度不正确");
       if (item.perPrecursor) {
         const chosen = precursor === null ? null : normalizePrecursorChoice(precursor);
         // A proposed match may be changed by the confirmer; a transcription says what it says.
@@ -277,12 +278,12 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
       const version = (await client.query(
         `INSERT INTO activity_fact_versions (tenant_id, fact_id, revision, parent_version_id, candidate_id, evidence_id,
            evidence_sha256, raw_value, raw_unit, value, unit, period_start, period_end, source_locators, confirmed_by, note, facility_master_version_id, product_master_version_id,
-           verifier, verification_ref, verification_evidence_id, verification_evidence_sha256)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING id, revision`,
+           verifier, verification_ref, verification_evidence_id, verification_evidence_sha256, volume_reference)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18, $19, $20, $21, $22, $23) RETURNING id, revision`,
         [session.tenantId, factId, (replaced?.revision || 0) + 1, replaced?.version_id || null, candidate.id, candidate.evidence_id,
           candidate.evidence_sha256, candidate.raw_value, candidate.raw_unit, candidate.value, candidate.unit,
           candidate.start_text, candidate.end_text, JSON.stringify(candidate.source_locators), session.userId, text, candidate.master_version_id, candidate.product_master_version_id,
-          verified?.verifier || null, verified?.reference || null, verified?.evidenceId || null, verified?.sha256 || null],
+          verified?.verifier || null, verified?.reference || null, verified?.evidenceId || null, verified?.sha256 || null, volumeReference],
       )).rows[0];
       fact = { id: factId, versionId: version.id, revision: version.revision };
     }
@@ -423,7 +424,7 @@ async function portalUsage(session, options = {}) {
       `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.facility_master_id, f.data_item_code, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.value::text AS value, v.unit, v.period_start::text AS period_start, v.period_end::text AS period_end,
               v.source_locators, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename,
-              coalesce(pinned.payload, facility.payload)->>'name' AS facility_name, f.product_record_id, f.output_basis, f.precursor, f.document_ref, f.step_key, v.verifier, v.verification_ref, v.verification_evidence_id,
+              coalesce(pinned.payload, facility.payload)->>'name' AS facility_name, f.product_record_id, f.output_basis, f.precursor, f.document_ref, f.step_key, v.volume_reference, v.verifier, v.verification_ref, v.verification_evidence_id,
               EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = v.verification_evidence_id AND newer.status = 'STORED') AS verification_outdated, coalesce(made.payload, product.payload)->>'variant' AS product_variant,
               coalesce(made.payload, product.payload)->>'name' AS product_name, coalesce(made.payload, product.payload)->>'cnCode' AS product_cn
        FROM activity_facts f JOIN activity_fact_versions v ON v.fact_id = f.id AND v.tenant_id = f.tenant_id
@@ -448,7 +449,7 @@ async function portalUsage(session, options = {}) {
       outsourcedStep: row.step_key ? { step: JSON.parse(row.step_key)[0], contractor: JSON.parse(row.step_key)[1] } : null });
     return {
       candidates: candidates.map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated, conflictingFactIds: row.conflicts })),
-      facts: facts.map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id,
+      facts: facts.map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, volumeReference: row.volume_reference,
         verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, outdated: row.verification_outdated } : null, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
       extractions: extractions.map((row) => ({ evidenceId: row.evidence_id, status: row.status, errorCode: row.error_code })),
     };

@@ -150,6 +150,7 @@ export default async function handler(request, response) {
           precursor: request.body?.precursor ?? null,
           productRecordId: request.body?.productRecordId || null,
           verification: request.body?.verification ?? null,
+          volumeReference: request.body?.volumeReference ?? null,
           requestId,
         });
         return sendSuccess(response, result, { requestId });
