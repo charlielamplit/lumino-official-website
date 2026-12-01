@@ -1133,8 +1133,10 @@
     }
     const basis = form.elements.outputBasis;
     const productVisible = Boolean(config.perProduct) && !stepVisible;
-    basis.disabled = !productVisible;
-    basis.required = productVisible;
+    const basisVisible = productVisible || (Boolean(config.verified) && bases.length > 1);
+    form.querySelectorAll("[data-usage-basis]").forEach((label) => { label.hidden = !basisVisible; });
+    basis.disabled = !basisVisible;
+    basis.required = basisVisible;
     basis.replaceChildren(new Option("请选择口径", ""), ...bases.map((value) => new Option(customerBasisLabels[value], value)));
     const unsupported = Boolean(config.evidence) && !bases.length;
     const hint = $("#customerUsageEvidenceHint");
@@ -1306,7 +1308,7 @@
     }
     if (precursorChoice) {
       const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
-      Object.assign(values, JSON.parse(precursorChoice), { outputBasis: customerDataItems[item].evidence[documentType][0] });
+      Object.assign(values, JSON.parse(precursorChoice), { outputBasis: values.outputBasis || customerDataItems[item].evidence[documentType][0] });
     }
     if (values.periodStart > values.periodEnd) { feedback.textContent = "截止日期不能早于起始日期。"; return; }
     button.disabled = true;

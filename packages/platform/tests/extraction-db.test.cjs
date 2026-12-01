@@ -893,6 +893,24 @@ test("an unverified declaration is kept but cannot be used until verified", asyn
   await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
 });
 
+test("a declared free allocation is a separate verified value of the same declaration", async () => {
+  const who = await declarant("sefa");
+  const file = await seeFile(who, "SUPPLIER_DECLARATION");
+  const report = await seeFile(who, "VERIFICATION_REPORT");
+  const keep = async (fields, extra = proof(report)) => { await db.enterManualUsage(who.session, see(file, fields)); return (await decide(who, (await usage(who)).candidates[0], "confirm", extra)).fact; };
+  await assert.rejects(db.enterManualUsage(who.session, see(file, { outputBasis: "ISSUED_QUANTITY" })), { code: "VALIDATION_FAILED" });
+  await bind(who, await keep({}));
+  const allocation = await keep({ outputBasis: "EMBEDDED_ALLOCATION", value: "0.06" }, {});
+  await assert.rejects(bind(who, allocation), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(who.session, see(file, { outputBasis: "EMBEDDED_ALLOCATION", value: "0.06" }));
+  await bind(who, (await decide(who, (await usage(who)).candidates[0], "confirm", { replacesFactId: allocation.id, ...proof(report) })).fact);
+  const [line] = (await cbam(who)).supplierEmissions;
+  assert.deepEqual([line.values.map((item) => item.value), line.allocations.map((item) => item.value)], [["1.85"], ["0.06"]]);
+  assert.ok(line.allocations[0].reportSha256 && line.allocations[0].reportSha256 === line.values[0].reportSha256 && line.allocations[0].documentRef === "SD-1");
+  await bind(who, await keep({ outputBasis: "EMBEDDED_ALLOCATION", value: "0.07", documentRef: "SD-2" }));
+  assert.ok((await cbam(who)).blockers.includes("OVERLAPPING_SUPPLIER_VALUES"));
+});
+
 test("verification must be a checked report of the same request", async () => {
   const who = await declarant("seebad");
   const file = await seeFile(who, "SUPPLIER_DECLARATION");

@@ -287,12 +287,12 @@
     PRODUCTION_T: { label: "产量", perProduct: true, evidence: { PRODUCTION_RECORD: ["QUALIFIED_OUTPUT", "TOTAL_OUTPUT"], CUSTOMS_EXPORT: ["EXPORTED_QUANTITY"] }, units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]] },
     PRECURSOR_T: { label: "前体", perPrecursor: true, evidence: { PURCHASE_INVOICE: ["PURCHASED_QUANTITY"], GOODS_RECEIPT: ["RECEIVED_QUANTITY"], MATERIAL_ISSUE: ["ISSUED_QUANTITY"] }, units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]],
       evidenceHint: "前体数量须以采购发票、入库单或生产领料单为依据" },
-    PRECURSOR_SEE: { label: "供应商排放声明", perPrecursor: true, annual: true, verified: true, evidence: { SUPPLIER_DECLARATION: ["DIRECT_SEE"] }, units: [["tCO2e/t", "吨 CO₂e／吨"], ["kgCO2e/t", "千克 CO₂e／吨"], ["kgCO2e/kg", "千克 CO₂e／千克"]],
+    PRECURSOR_SEE: { label: "供应商排放声明", perPrecursor: true, annual: true, verified: true, evidence: { SUPPLIER_DECLARATION: ["DIRECT_SEE", "EMBEDDED_ALLOCATION"] }, units: [["tCO2e/t", "吨 CO₂e／吨"], ["kgCO2e/t", "千克 CO₂e／吨"], ["kgCO2e/kg", "千克 CO₂e／千克"]],
       yearsBack: 1, evidenceHint: "数值须以供应商排放声明为依据；核查报告只作核查依据，在确认时选择" },
     OUTSOURCED_GAS_NM3: { label: "外协工序用气", perStep: true, perProduct: true, annual: true, evidence: { CONTRACTOR_BATCH_RECORD: ["BATCH_METERED"], CONTRACTOR_CONFIRMATION: ["SHARE_ALLOCATED"] }, units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]],
       evidenceHint: "外协用气须以外协厂批次计量记录或年度数据确认函为依据" },
   };
-  const customerBasisLabels = { QUALIFIED_OUTPUT: "合格品产量", TOTAL_OUTPUT: "总产出", EXPORTED_QUANTITY: "海关出口量", PURCHASED_QUANTITY: "采购量", RECEIVED_QUANTITY: "入库量", ISSUED_QUANTITY: "领用量", DIRECT_SEE: "单位直接排放", BATCH_METERED: "按批次计量", SHARE_ALLOCATED: "按比例分摊" };
+  const customerBasisLabels = { QUALIFIED_OUTPUT: "合格品产量", TOTAL_OUTPUT: "总产出", EXPORTED_QUANTITY: "海关出口量", PURCHASED_QUANTITY: "采购量", RECEIVED_QUANTITY: "入库量", ISSUED_QUANTITY: "领用量", DIRECT_SEE: "单位直接排放", EMBEDDED_ALLOCATION: "单位免费配额（SEFA，已含当年系数）", BATCH_METERED: "按批次计量", SHARE_ALLOCATED: "按比例分摊" };
   const customerStepLabels = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", PLATING: "电镀", OTHER: "其他" };
   const customerEnergyLabels = { ELECTRIC: "用电", NATURAL_GAS: "天然气", OTHER_FUEL: "其他燃料", UNKNOWN: "不清楚" };
   const customerBaseUnits = { PIECES: "件", KG: "千克", M2: "平方米" };
@@ -303,7 +303,7 @@
     const made = new Set(records.filter((record) => record.projectId === projectId && record.kind === "production_link" && record.facilityId === facilityId).map((record) => record.productId));
     const options = new Map();
     for (const product of records.filter((record) => record.kind === "product" && made.has(record.id))) for (const { cnCode, sourcing, supplier = "", country = "", producer = "" } of product.precursors || []) {
-      if (basis === "DIRECT_SEE" && sourcing !== "PURCHASED") continue;
+      if (["DIRECT_SEE", "EMBEDDED_ALLOCATION"].includes(basis) && sourcing !== "PURCHASED") continue;
       const precursor = { cnCode, sourcing, supplier, country, producer };
       const productRecordId = basis === "ISSUED_QUANTITY" ? product.id : null;
       options.set(JSON.stringify({ productRecordId, precursor }), `${productRecordId ? `${customerProductLabel(product)} ← ` : ""}${customerPrecursorLabel(precursor)}`);
@@ -353,7 +353,7 @@
     OUTSOURCED_REVIEW: "其他外协工序是否计入须由专业人员判断", OUTSOURCED_FUEL_NOT_SUPPORTED: "外协工序使用天然气以外的燃料，暂不支持", OUTSOURCED_ENERGY_UNKNOWN: "外协工序用能方式不清楚", OUTSOURCED_GAP: "外协工序缺少用气数据，登记为缺口（不按零处理）",
     OUTSOURCED_MIXED_BASIS: "同一外协工序混用了批次计量与比例分摊", OUTSOURCED_FACTOR_NOT_APPROVED: "已有外协用气数据，但排放因子尚未由专业人员确定",
     OUTSOURCED_TOTALS_DIFFER: "同一外协账单的期间、总量或分摊依据不一致", OUTSOURCED_OVER_ALLOCATED: "各产品分摊量合计超过外协厂总量", OUTSOURCED_OUTSIDE_OUTPUT_PERIOD: "外协用气期间不在产量期间内", OUTSOURCED_PERIOD_GAP: "外协用气没有覆盖全部产量期间",
-    COST_YEAR_NOT_SUPPORTED: "目前只提供 2026 年的免费配额与证书成本", BENCHMARK_MISSING: "法规基准表没有该编码", PRODUCTION_ROUTE_NEEDED: "该编码的基准取决于本厂工艺路线，暂不支持", SUPPLIER_ALLOCATION_MISSING: "供应商声明没有经核查的免费配额数值", PRECURSOR_ROUTE_UNKNOWN: "无法确定前体的默认工艺路线" };
+    COST_YEAR_NOT_SUPPORTED: "目前只提供 2026 年的免费配额与证书成本", BENCHMARK_MISSING: "法规基准表没有该编码", PRODUCTION_ROUTE_NEEDED: "该编码的基准取决于本厂工艺路线，暂不支持", SUPPLIER_ALLOCATION_MISSING: "供应商声明没有经核查的免费配额数值", SUPPLIER_ALLOCATION_MISMATCH: "供应商的排放与免费配额不是同一声明、核查报告或期间", PRECURSOR_ROUTE_UNKNOWN: "无法确定前体的默认工艺路线" };
   const customerEstimateNotes = { INTERNAL_ONLY: "内部测算，不是经核查的排放结果，不能用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_NOT_INCLUDED: "不含外协工序（如喷涂）的排放，可能偏低。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准：电镀不计入，用电工序只计间接排放故不计入。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算，未扣除库存变化。", PARTIAL_YEAR: "产量未覆盖全年。",
     COST_PER_TONNE: "证书成本按每吨产品、各季度已公布价格分别列出，适用哪一季取决于进口时间；未扣除原产国已付碳价，未考虑进口商 50 吨豁免。", LISTED_PRECURSORS_ONLY: "免费配额只含已列出的前体，厂内中间产品未单独计入，可能偏低。" };
 
@@ -420,7 +420,7 @@
       return gaps.length ? `，与${gaps.map((entry) => customerBasisLabels[entry.basis]).join("、")}相差超过 2%，请核对库存或补齐单据` : "";
     };
     const precursorQuantity = (state.precursorQuantity || []).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · ${safe(customerPrecursorLabel(item.precursor))}：${item.basis ? `按${safe(customerBasisLabels[item.basis])}${item.needsAllocation ? "，用于多个产品，须提供领料单才能分到产品" : ""}${item.missingProducts.length ? `，${safe(item.missingProducts.map((id) => products.get(id) || "产品待核对").join("、"))}缺少领用量` : ""}${gapNote(item)}` : "缺少"}</li>`).join("");
-    const supplierEmissions = (state.supplierEmissions || []).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · ${safe(customerPrecursorLabel(item.precursor))}：${item.values.length ? item.values.map((entry) => `${safe(Number(entry.value))} ${safe(entry.unit)}（${safe(entry.periodStart)} 至 ${safe(entry.periodEnd)}，已核查）`).join("；") : "缺少已核查的声明"}</li>`).join("");
+    const supplierEmissions = (state.supplierEmissions || []).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · ${safe(customerPrecursorLabel(item.precursor))}：${item.values.length ? item.values.map((entry) => `${safe(Number(entry.value))} ${safe(entry.unit)}（${safe(entry.periodStart)} 至 ${safe(entry.periodEnd)}，已核查）`).join("；") : "缺少已核查的声明"}；免费配额：${item.allocations?.length ? item.allocations.map((entry) => `${safe(Number(entry.value))} ${safe(entry.unit)}`).join("；") : "缺少"}</li>`).join("");
     const lock = canEdit ? `<button class="button button--primary" type="button" data-cbam-snapshot ${state.ready && !state.snapshots[0]?.current ? "" : "disabled"}>锁定输入快照</button>` : "";
     const hint = !state.bindings.length ? "先选择要用于本年度 CBAM 的数据。" : state.blockers?.includes("MIXED_OUTPUT_BASIS") ? "同一产品混用了不同产量口径，请只保留一种。" : state.blockers?.includes("VERIFICATION_OUTDATED") ? "供应商声明的核查报告已更正，请重新确认后再锁定。" : state.blockers?.includes("OVERLAPPING_SUPPLIER_VALUES") ? "同一前体有多个期间重叠的供应商数值，请只保留一个。" : state.blockers?.includes("ALLOCATION_OUTDATED") ? "外协分摊依据的用能记录已被更正，请重新录入。" : state.blockers?.includes("OUTSOURCED_TOTALS_DIFFER") ? "同一外协账单的期间、总量或分摊依据不一致，请核对。" : state.blockers?.includes("OUTSOURCED_OVER_ALLOCATED") ? "各产品分摊量合计超过外协厂总量，请核对。" : state.blockers?.length ? "同 CN 码的产品须分别列出前体后才能锁定。" : !state.ready ? "有数据已更正，或设施与产品的关系已变化，处理后才能锁定。"
       : state.snapshots[0]?.current ? "当前输入与最新快照一致。" : "输入已变化，可锁定新的快照。";
@@ -631,7 +631,7 @@
       <form id="customerUsageForm">
         <label class="customer-portal__wide-field">依据的资料<select name="evidenceId" required>${options}</select></label>
         <label class="customer-portal__wide-field" data-usage-product hidden>产品<select name="productRecordId"></select></label>
-        <label class="customer-portal__wide-field" data-usage-product hidden>产量口径（由企业声明）<select name="outputBasis"></select></label>
+        <label class="customer-portal__wide-field" data-usage-basis hidden>口径（由企业声明）<select name="outputBasis"></select></label>
         <label class="customer-portal__wide-field" data-usage-step hidden>外协工序<select name="stepChoice"></select></label>
         <label data-usage-share hidden>外协厂加工总量<input name="totalBase" inputmode="decimal" autocomplete="off"></label>
         <label data-usage-share hidden>其中本企业该产品<input name="ownBase" inputmode="decimal" autocomplete="off"></label>

@@ -15,7 +15,7 @@ const doc = (precursor, basis, value, productRecordId = null, date = "2026-03-01
 function content({ products, inputs, declared = [], facility = { noFuelYear: 2026 }, year = 2026, outsourced }) {
   const all = [...new Map(products.flatMap((item) => item.precursors).map((item) => [JSON.stringify([item.cnCode, item.supplier, item.producer]), item])).values()];
   const same = (a, b) => a.cnCode === b.cnCode && a.supplier === b.supplier && a.producer === b.producer;
-  return { schemaVersion: 8, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", ...item })),
+  return { schemaVersion: 9, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", allocations: [], ...item })),
     scope: { products, facilities: [{ recordId: "f", noFuelYear: null, fuelRecorded: false, ...facility }], productionLinks: products.map((item) => ({ productId: item.recordId, facilityId: "f", outsourced: outsourced === undefined ? [] : outsourced })) },
     precursorQuantity: all.map((precursor) => {
       const totals = ["ISSUED_QUANTITY", "RECEIVED_QUANTITY", "PURCHASED_QUANTITY"].map((basis) => {
@@ -69,7 +69,7 @@ test("missing inputs give a reason and no number", () => {
   }
   const own = { ...ZINC, sourcing: "OWN", supplier: "", country: "" };
   check({ products: [product("p1", "73089098", [own])] }, "OWN_PRECURSOR_NOT_SUPPORTED");
-  assert.throws(() => estimate({ ...content(base), schemaVersion: 7 }, lookup), { code: "VALIDATION_FAILED" });
+  assert.throws(() => estimate({ ...content(base), schemaVersion: 8 }, lookup), { code: "VALIDATION_FAILED" });
 });
 
 test("outsourced steps are settled by declaration, or stop the number", () => {
@@ -205,4 +205,18 @@ test("certificates of a CN code use its weighted values and never fall below zer
   assert.deepEqual([partly.sefa, partly.certificates, partly.see !== null], [null, null, true]);
   const low = estimate(content(input), { ...lookup, getDefaultEmission: (...args) => ({ ...lookup.getDefaultEmission(...args), seeWithMarkup: 0.1, direct: 1, total: 1 }) });
   assert.deepEqual([low.products[0].certificates, low.byCn[0].certificates], [0, 0]);
+});
+
+test("a verified allocation counts only beside the emissions of the same declaration", () => {
+  const same = { periodStart: "2026-01-01", periodEnd: "2026-12-31", documentRef: "SD-1", reportSha256: "r" };
+  const at = (allocations) => run({ products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")], declared: [{ precursor: ZINC, values: [{ value: "0.4", factVersionId: "v", ...same }], allocations }] }).products[0];
+  const ok = at([{ value: "0.06", factVersionId: "w", ...same }]);
+  assert.equal(ok.allocation.sefa, 0.1752, "0.975 × 0.112 + 1.1 × 0.06; the declared value already carries its factors");
+  assert.equal(ok.certificates, Number((ok.see - 0.1752).toFixed(6)));
+  assert.deepEqual([ok.allocation.precursors[0].source, ok.allocation.precursors[0].factVersionId], ["VERIFIED_SUPPLIER", "w"]);
+  for (const change of [{ documentRef: "SD-2" }, { reportSha256: "x" }, { reportSha256: null }, { periodEnd: "2026-06-30" }]) assert.deepEqual(at([{ value: "0.06", ...same, ...change }]).allocation.issues.map((issue) => issue.code), ["SUPPLIER_ALLOCATION_MISMATCH"]);
+  assert.equal(at([{ value: "0.06", ...same }, { value: "0.07", ...same }]).certificates, null);
+  assert.deepEqual(at([]).allocation.issues.map((issue) => issue.code), ["SUPPLIER_ALLOCATION_MISSING"]);
+  const alone = run({ products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")], declared: [{ precursor: ZINC, values: [], allocations: [{ value: "9", ...same }] }] }).products[0];
+  assert.equal(alone.allocation.sefa, 1.708298, "an allocation without verified emissions is not mixed with default emissions");
 });
