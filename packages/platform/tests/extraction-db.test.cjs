@@ -368,3 +368,19 @@ test("the workspace API accepts manual usage", async () => {
   assert.equal(await call(entry(file)), 201);
   assert.equal(await call(entry(file)), 409);
 });
+
+test("a fact keeps the facility identity and the version it was confirmed against", async () => {
+  const who = await tenant("pinned");
+  const [candidate] = await propose(who);
+  await decide(who, candidate, "confirm");
+  const [master] = (await db.portalMasters(who.session)).filter((item) => item.kind === "facility");
+  const [fact] = (await usage(who)).facts;
+  assert.equal(fact.facilityMasterId, master.id);
+  await db.updatePortalProjectRecord(who.session, { recordId: fact.facilityRecordId, kind: "facility", record: { name: "改名厂", location: "上海" } });
+  assert.equal((await usage(who)).facts[0].facilityName, "一厂");
+  const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: "pinned" });
+  const { created: [copy] } = await db.reusePortalMasters(who.session, { projectId: next.id, masterIds: [master.id] });
+  const facts = (await usage(who)).facts;
+  assert.deepEqual(facts.map((item) => item.facilityRecordId), [fact.facilityRecordId], "2026 usage is not copied into 2027");
+  assert.notEqual(copy.recordId, fact.facilityRecordId);
+});

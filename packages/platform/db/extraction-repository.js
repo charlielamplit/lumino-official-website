@@ -154,11 +154,12 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
       [session.tenantId, session.userId],
     )).rows[0];
     const candidate = member && (await client.query(
-      `SELECT c.*, c.period_start::text AS start_text, c.period_end::text AS end_text, e.sha256 AS evidence_sha256,
+      `SELECT c.*, l.master_id, l.version_id AS master_version_id, c.period_start::text AS start_text, c.period_end::text AS end_text, e.sha256 AS evidence_sha256,
               (e.status = 'STORED' AND (c.origin = 'MANUAL' OR e.sha256 = d.source_sha256) AND scan.id IS NOT NULL
                AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
                AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')) AS current
        FROM extraction_candidates c
+       LEFT JOIN project_master_links l ON l.record_id = c.facility_record_id AND l.tenant_id = c.tenant_id
        LEFT JOIN extraction_jobs j ON j.id = c.job_id LEFT JOIN evidence_derivatives d ON d.id = j.derivative_id
        JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
        JOIN portal_annual_projects p ON p.id = c.project_id AND p.tenant_id = c.tenant_id
@@ -182,16 +183,16 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
       const replaced = replacesFactId ? overlaps.find((row) => row.id === String(replacesFactId).toLowerCase()) : null;
       if (overlaps.length !== (replaced ? 1 : 0) || (replacesFactId && !replaced)) throw fail("REVISION_CONFLICT", 409, "该期间已有确认的用量");
       const factId = replaced?.id || (await client.query(
-        "INSERT INTO activity_facts (tenant_id, facility_record_id, data_item_code) VALUES ($1, $2, $3) RETURNING id",
-        [session.tenantId, candidate.facility_record_id, candidate.data_item_code],
+        "INSERT INTO activity_facts (tenant_id, facility_record_id, data_item_code, facility_master_id) VALUES ($1, $2, $3, $4) RETURNING id",
+        [session.tenantId, candidate.facility_record_id, candidate.data_item_code, candidate.master_id],
       )).rows[0].id;
       const version = (await client.query(
         `INSERT INTO activity_fact_versions (tenant_id, fact_id, revision, parent_version_id, candidate_id, evidence_id,
-           evidence_sha256, raw_value, raw_unit, value, unit, period_start, period_end, source_locators, confirmed_by, note)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16) RETURNING id, revision`,
+           evidence_sha256, raw_value, raw_unit, value, unit, period_start, period_end, source_locators, confirmed_by, note, facility_master_version_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17) RETURNING id, revision`,
         [session.tenantId, factId, (replaced?.revision || 0) + 1, replaced?.version_id || null, candidate.id, candidate.evidence_id,
           candidate.evidence_sha256, candidate.raw_value, candidate.raw_unit, candidate.value, candidate.unit,
-          candidate.start_text, candidate.end_text, JSON.stringify(candidate.source_locators), session.userId, text],
+          candidate.start_text, candidate.end_text, JSON.stringify(candidate.source_locators), session.userId, text, candidate.master_version_id],
       )).rows[0];
       fact = { id: factId, versionId: version.id, revision: version.revision };
     }
@@ -289,13 +290,15 @@ async function portalUsage(session, options = {}) {
       [session.tenantId],
     )).rows;
     const facts = (await client.query(
-      `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.data_item_code, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
+      `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.facility_master_id, f.data_item_code, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.value::text AS value, v.unit, v.period_start::text AS period_start, v.period_end::text AS period_end,
-              v.source_locators, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename, facility.payload->>'name' AS facility_name
+              v.source_locators, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename,
+              coalesce(pinned.payload, facility.payload)->>'name' AS facility_name
        FROM activity_facts f JOIN activity_fact_versions v ON v.fact_id = f.id AND v.tenant_id = f.tenant_id
        JOIN extraction_candidates c ON c.id = v.candidate_id AND c.tenant_id = v.tenant_id LEFT JOIN users entrant ON entrant.id = c.entered_by
        JOIN users u ON u.id = v.confirmed_by JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
        JOIN portal_project_records facility ON facility.id = f.facility_record_id AND facility.tenant_id = f.tenant_id
+       LEFT JOIN enterprise_master_versions pinned ON pinned.id = v.facility_master_version_id AND pinned.tenant_id = v.tenant_id
        WHERE f.tenant_id = $1 ORDER BY f.id, v.revision DESC`,
       [session.tenantId],
     )).rows;
@@ -309,7 +312,7 @@ async function portalUsage(session, options = {}) {
       origin: row.origin, enteredBy: row.entered_by });
     return {
       candidates: candidates.map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated, conflictingFactIds: row.conflicts })),
-      facts: facts.map((row) => ({ ...common(row), versionId: row.version_id, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
+      facts: facts.map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
       extractions: extractions.map((row) => ({ evidenceId: row.evidence_id, status: row.status, errorCode: row.error_code })),
     };
   }, options);

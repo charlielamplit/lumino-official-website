@@ -380,6 +380,34 @@
     return item.scanStatus === "CLEAN" && item.parseStatus !== "NEEDS_MANUAL_REVIEW" ? "" : "warn";
   }
 
+  function customerMasterSection(data, project) {
+    if (!project) return "";
+    const masters = data.masters || [];
+    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const editable = canEdit && project.status === "SETUP_DRAFT";
+    const facts = data.usage?.facts || [];
+    const years = (data.projects || []).map((item) => item.year);
+    const nextYear = [2026, 2027].find((year) => !years.includes(year));
+    const choice = `<label>当前年度<select data-customer-project>${(data.projects || []).map((item) => `<option value="${safe(item.id)}" ${item.id === project.id ? "selected" : ""}>${safe(item.year)} 年度</option>`).join("")}</select></label>`;
+    const create = canEdit && nextYear ? `<button class="button button--secondary" type="button" data-customer-new-year="${nextYear}">新建 ${nextYear} 年度</button>` : "";
+    const missing = masters.filter((item) => !item.uses.some((use) => use.projectId === project.id));
+    const all = editable && missing.length > 1 ? `<button class="button button--secondary" type="button" data-master-reuse="${missing.slice(0, 50).map((item) => safe(item.id)).join(",")}">全部加入 ${safe(project.year)} 年度（${Math.min(missing.length, 50)}）</button>` : "";
+    const rows = masters.map((item) => {
+      const use = item.uses.find((entry) => entry.projectId === project.id);
+      const usage = item.kind === "facility" ? facts.filter((fact) => fact.facilityMasterId === item.id).length : 0;
+      const behind = use && use.versionId !== item.versionId;
+      const action = !editable ? "" : !use ? `<button class="text-button" type="button" data-master-reuse="${safe(item.id)}">加入 ${safe(project.year)} 年度</button>`
+        : behind ? `<button class="text-button" type="button" data-master-adopt="${safe(use.recordId)}" data-master-version="${safe(item.versionId)}">采用第 ${safe(item.revision)} 版</button>` : "";
+      return `<tr class="shared-row"><td data-label="主档"><small class="shared-type">${item.kind === "product" ? "产品" : "生产设施"} · 第 ${safe(item.revision)} 版</small><strong>${safe(item.name)}</strong><small>${safe(item.kind === "product" ? `CN ${item.cnCode}` : item.location)}</small></td>
+        <td data-label="使用年度"><strong>${item.uses.map((entry) => `${safe(entry.year)}（第 ${safe(entry.revision)} 版）`).join("、") || "未使用"}</strong>${usage ? `<small>已确认用量 ${usage} 条</small>` : ""}</td>
+        <td data-label="当前年度">${statusChip(!use ? "未加入" : behind ? "有新版" : "已加入", use && !behind ? "" : "warn")}</td>
+        <td data-label="操作"><div class="customer-usage__actions">${action}</div></td></tr>`;
+    }).join("");
+    return `<section class="customer-portal__panel customer-master" aria-labelledby="customerMasterTitle"><div class="customer-master__head"><h2 id="customerMasterTitle">企业主档</h2>${choice}${create}${all}</div>
+      <p>产品与设施可在不同年度复用。加入新年度只复用主档信息，不复制用量、材料和生产关系；同名或同 CN 码的记录不会自动合并。</p></section>
+      ${rows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="企业主档"><table><thead><tr><th>主档</th><th>使用年度</th><th>当前年度</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>` : ""}`;
+  }
+
   function customerUsageSection(data) {
     const usage = data.usage || { candidates: [], facts: [] };
     const roles = data.user?.roles || [];
@@ -458,7 +486,7 @@
     const assetEmpty = `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "尚无资料或项目范围", reason: "进入 CBAM 项目设置后，可选择产品 CN 码并登记生产设施。上传资料后，原始证据会列在这里。", primary: { label: "前往项目设置", attrs: 'data-customer-view="setup"' } })}</td></tr>`;
     document.querySelector('[data-customer-view-panel="assets"]').innerHTML = listPageShell({
       meta: `${safe(data.tenant.name)} / 数据资产`, title: "数据资产", aside: statusChip(`${evidenceAssets.length} 份原始证据 · ${assetRecords.length} 项项目范围`),
-      body: `<p id="customerAssetsFeedback" role="status"></p>${customerUsageSection(data)}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>`,
+      body: `<p id="customerAssetsFeedback" role="status"></p>${customerMasterSection(data, project)}${customerUsageSection(data)}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>`,
     });
 
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = listPageShell({

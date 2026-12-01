@@ -38,6 +38,14 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
       }
+      if (request.body?.operation === "reuse_masters") {
+        const result = await platformDb.reusePortalMasters(session, {
+          projectId: request.body?.projectId,
+          masterIds: request.body?.masterIds,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId, httpStatus: result.created.length ? 201 : 200 });
+      }
       if (request.body?.operation === "enter_usage") {
         const result = await platformDb.enterManualUsage(session, {
           evidenceId: request.body?.evidenceId,
@@ -80,6 +88,14 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, { record }, { requestId });
       }
+      if (request.body?.operation === "adopt_master") {
+        const result = await platformDb.adoptPortalMasterVersion(session, {
+          recordId: request.body?.recordId,
+          versionId: request.body?.versionId,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId });
+      }
       if (request.body?.operation === "decide_candidate") {
         const result = await platformDb.decideExtractionCandidate(session, {
           candidateId: request.body?.candidateId,
@@ -97,6 +113,7 @@ export default async function handler(request, response) {
     return sendSuccess(response, {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       usage: await platformDb.portalUsage(session),
+      masters: await platformDb.portalMasters(session),
       capabilities: { evidenceUpload },
     }, { requestId });
   } catch (error) {
