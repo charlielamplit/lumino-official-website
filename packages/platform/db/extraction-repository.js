@@ -1,6 +1,7 @@
 "use strict";
 
 const { withClient, withTransaction } = require("./pool");
+const { parseNumber, requestedRange, isoDate } = require("../energy-extraction.js");
 
 const MAX_ATTEMPTS = 3;
 const CONFIRM_ROLES = ["customer_admin", "customer_owner"];
@@ -105,7 +106,7 @@ async function finishExtractionJob({ jobId, attempt, status, errorCode = null, r
     if (status === "SUCCEEDED") {
       await client.query(
         `UPDATE extraction_candidates SET status = 'SUPERSEDED', revision = revision + 1
-         WHERE tenant_id = $1 AND evidence_id = $2 AND status = 'READY_FOR_REVIEW'`,
+         WHERE tenant_id = $1 AND evidence_id = $2 AND status = 'READY_FOR_REVIEW' AND origin = 'MODEL'`,
         [job.tenant_id, job.evidence_id],
       );
       for (const [index, item] of candidates.entries()) {
@@ -154,11 +155,11 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
     )).rows[0];
     const candidate = member && (await client.query(
       `SELECT c.*, c.period_start::text AS start_text, c.period_end::text AS end_text, e.sha256 AS evidence_sha256,
-              (e.status = 'STORED' AND e.sha256 = d.source_sha256 AND scan.id IS NOT NULL
+              (e.status = 'STORED' AND (c.origin = 'MANUAL' OR e.sha256 = d.source_sha256) AND scan.id IS NOT NULL
                AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
                AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')) AS current
        FROM extraction_candidates c
-       JOIN extraction_jobs j ON j.id = c.job_id JOIN evidence_derivatives d ON d.id = j.derivative_id
+       LEFT JOIN extraction_jobs j ON j.id = c.job_id LEFT JOIN evidence_derivatives d ON d.id = j.derivative_id
        JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
        JOIN portal_annual_projects p ON p.id = c.project_id AND p.tenant_id = c.tenant_id
        LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
@@ -209,6 +210,63 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
   }, options);
 }
 
+const MANUAL_UNITS = { Nm3: 1, "万Nm3": 10000 };
+
+async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  const note = String(sourceNote ?? "").replace(/\s+/g, " ").trim();
+  const factor = Object.hasOwn(MANUAL_UNITS, String(unit)) ? MANUAL_UNITS[unit] : null;
+  const day = (text) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text ?? ""));
+    return match && isoDate(match[1], match[2], match[3]);
+  };
+  const start = day(periodStart);
+  const end = day(periodEnd);
+  let raw = null;
+  try { raw = parseNumber(String(value ?? "")); } catch { raw = null; }
+  if (!UUID.test(String(evidenceId || "")) || !raw || !factor || !start || !end || start > end || note.length < 2 || note.length > 300) {
+    throw fail("VALIDATION_FAILED", 400, "请填写有效的用量、单位、期间和原文位置");
+  }
+  return withTransaction(async (client) => {
+    const evidence = (await client.query(
+      `SELECT e.id, e.project_id, r.id AS request_id, r.payload->>'facilityId' AS facility_id,
+              r.payload->>'period' AS period, r.payload->>'dataItemCode' AS item, m.roles
+       FROM portal_evidence e
+       JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id
+         AND r.kind = 'material_request' AND r.payload->>'dataItemCode' = 'NATURAL_GAS_NM3'
+       JOIN portal_annual_projects p ON p.id = e.project_id AND p.tenant_id = e.tenant_id AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
+       JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
+         AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+       JOIN tenants t ON t.id = e.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = e.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
+       JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.status = 'STORED'
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+       FOR UPDATE OF e FOR SHARE OF m`,
+      [evidenceId, session.tenantId, session.userId],
+    )).rows[0];
+    if (!evidence) throw fail("RESOURCE_NOT_FOUND", 404, "资料不存在、未通过安全检查或已被更正");
+    if (!evidence.roles.some((role) => REJECT_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能录入用量");
+    const range = requestedRange(evidence.period);
+    if (start < range.start || end > range.end) throw fail("VALIDATION_FAILED", 400, "期间须在该资料的收资季度内");
+    const candidate = (await client.query(
+      `INSERT INTO extraction_candidates (tenant_id, evidence_id, origin, entered_by, ordinal, project_id, material_request_id,
+         facility_record_id, data_item_code, raw_value, raw_unit, value, unit, period_start, period_end, source_locators)
+       VALUES ($1, $2, 'MANUAL', $3, 1, $4, $5, $6, $7, $8, $9, $10::numeric * $11::int, 'Nm3', $12::date, $13::date, $14::jsonb)
+       ON CONFLICT DO NOTHING RETURNING id, revision`,
+      [session.tenantId, evidence.id, session.userId, evidence.project_id, evidence.request_id, evidence.facility_id, evidence.item,
+        String(value).trim(), unit, raw, factor, start, end, JSON.stringify({ manual: { note } })],
+    )).rows[0];
+    if (!candidate) throw fail("REVISION_CONFLICT", 409, "相同的用量已在等待确认");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.candidate.enter', 'extraction_candidate', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, candidate.id, JSON.stringify({ requestId, evidenceId: evidence.id })],
+    );
+    return { candidateId: candidate.id, revision: candidate.revision, status: "READY_FOR_REVIEW" };
+  }, options);
+}
+
 async function portalUsage(session, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (session.isDemo) return { candidates: [], facts: [], extractions: [] };
@@ -217,7 +275,7 @@ async function portalUsage(session, options = {}) {
     const candidates = (await client.query(
       `SELECT c.id, c.evidence_id, c.project_id, c.facility_record_id, c.data_item_code, c.raw_value, c.raw_unit,
               c.value::text AS value, c.unit, c.period_start::text AS period_start, c.period_end::text AS period_end,
-              c.source_locators, c.flags, c.revision, e.filename, facility.payload->>'name' AS facility_name,
+              c.source_locators, c.flags, c.revision, c.origin, entrant.name AS entered_by, e.filename, facility.payload->>'name' AS facility_name,
               EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS outdated,
               ARRAY(SELECT f.id FROM activity_facts f JOIN LATERAL (SELECT period_start, period_end FROM activity_fact_versions
                       WHERE fact_id = f.id ORDER BY revision DESC LIMIT 1) v ON true
@@ -226,14 +284,16 @@ async function portalUsage(session, options = {}) {
        FROM extraction_candidates c
        JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
        JOIN portal_project_records facility ON facility.id = c.facility_record_id AND facility.tenant_id = c.tenant_id
+       LEFT JOIN users entrant ON entrant.id = c.entered_by
        WHERE c.tenant_id = $1 AND c.status = 'READY_FOR_REVIEW' ORDER BY c.period_start, c.created_at, c.id`,
       [session.tenantId],
     )).rows;
     const facts = (await client.query(
       `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.data_item_code, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.value::text AS value, v.unit, v.period_start::text AS period_start, v.period_end::text AS period_end,
-              v.source_locators, v.confirmed_at, u.name AS confirmed_by, e.filename, facility.payload->>'name' AS facility_name
+              v.source_locators, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename, facility.payload->>'name' AS facility_name
        FROM activity_facts f JOIN activity_fact_versions v ON v.fact_id = f.id AND v.tenant_id = f.tenant_id
+       JOIN extraction_candidates c ON c.id = v.candidate_id AND c.tenant_id = v.tenant_id LEFT JOIN users entrant ON entrant.id = c.entered_by
        JOIN users u ON u.id = v.confirmed_by JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
        JOIN portal_project_records facility ON facility.id = f.facility_record_id AND facility.tenant_id = f.tenant_id
        WHERE f.tenant_id = $1 ORDER BY f.id, v.revision DESC`,
@@ -245,7 +305,8 @@ async function portalUsage(session, options = {}) {
     )).rows;
     const common = (row) => ({ id: row.id, evidenceId: row.evidence_id, facilityRecordId: row.facility_record_id, facilityName: row.facility_name,
       dataItemCode: row.data_item_code, rawValue: row.raw_value, rawUnit: row.raw_unit, value: row.value, unit: row.unit,
-      periodStart: row.period_start, periodEnd: row.period_end, sourceLocators: row.source_locators, filename: row.filename, revision: row.revision });
+      periodStart: row.period_start, periodEnd: row.period_end, sourceLocators: row.source_locators, filename: row.filename, revision: row.revision,
+      origin: row.origin, enteredBy: row.entered_by });
     return {
       candidates: candidates.map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated, conflictingFactIds: row.conflicts })),
       facts: facts.map((row) => ({ ...common(row), versionId: row.version_id, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
@@ -254,4 +315,4 @@ async function portalUsage(session, options = {}) {
   }, options);
 }
 
-module.exports = { enqueueExtractionJobs, claimExtractionJob, finishExtractionJob, decideExtractionCandidate, portalUsage };
+module.exports = { enqueueExtractionJobs, claimExtractionJob, finishExtractionJob, decideExtractionCandidate, enterManualUsage, portalUsage };

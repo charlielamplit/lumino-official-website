@@ -270,3 +270,101 @@ test("the workspace API exposes usage and maps decision errors", async () => {
   assert.equal(JSON.stringify(view).includes("portal-evidence/"), false, "object keys stay on the server");
   assert.deepEqual((await call("GET", otherToken)).data.usage.facts, []);
 });
+
+const entry = (file, extra = {}) => ({ evidenceId: file.id, value: "1,234.5", unit: "Nm3", periodStart: "2026-01-01", periodEnd: "2026-01-31", sourceNote: "第 1 页合计行", ...extra });
+
+test("manual usage needs a named confirmer and records both people", async () => {
+  const who = await tenant("manual");
+  const file = await upload(who, TEXT);
+  const contributor = await member(who, "customer_contrib");
+  const { candidateId } = await db.enterManualUsage(contributor.session, entry(file, { value: "1.5", unit: "万Nm3" }));
+  const [candidate] = (await usage(who)).candidates;
+  assert.deepEqual([candidate.id, Number(candidate.value), candidate.rawUnit, candidate.origin, candidate.enteredBy],
+    [candidateId, 15000, "万Nm3", "MANUAL", "customer_contrib"]);
+  await assert.rejects(decide(contributor, candidate, "confirm"), { code: "CAPABILITY_FORBIDDEN" });
+  await decide(who, candidate, "confirm");
+  const [fact] = (await usage(who)).facts;
+  assert.deepEqual([Number(fact.value), fact.origin, fact.enteredBy, fact.confirmedBy], [15000, "MANUAL", "customer_contrib", "负责人"]);
+  assert.equal(fact.sourceLocators.manual.note, "第 1 页合计行");
+  assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'portal.candidate.enter' AND entity_id = $1", [candidateId]))[0].n, 1);
+});
+
+test("a file the parser cannot read can still become usage", async () => {
+  const who = await tenant("unreadable");
+  const file = await upload(who, "\u0020 \n", { parse: false });
+  assert.equal((await processParseJob(db, store)).status, "NEEDS_MANUAL_REVIEW");
+  const { candidateId } = await db.enterManualUsage(who.session, entry(file));
+  assert.equal((await decide(who, { id: candidateId, revision: 1 }, "confirm")).status, "APPLIED");
+});
+
+test("manual usage is limited to checked, current originals of the same tenant and an editing role", async () => {
+  const who = await tenant("limits");
+  const file = await upload(who, TEXT);
+  await assert.rejects(db.enterManualUsage(other.session, entry(file)), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.enterManualUsage((await member(who, "customer_approver")).session, entry(file)), { code: "CAPABILITY_FORBIDDEN" });
+  const bytes = Buffer.from("unscanned");
+  const unscanned = await db.reservePortalEvidence(who.session, { materialRequestId: who.materialRequestId, filename: "x.txt",
+    mediaType: "text/plain; charset=utf-8", byteLength: bytes.length, sha256: sha(bytes) });
+  await db.setPortalEvidenceStatus(who.session, unscanned.id, "STORED");
+  await assert.rejects(db.enterManualUsage(who.session, entry(unscanned)), { code: "RESOURCE_NOT_FOUND" });
+  const scan = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempt, status: "REJECTED" });
+  await assert.rejects(db.enterManualUsage(who.session, entry(unscanned)), { code: "RESOURCE_NOT_FOUND" });
+  await db.enterManualUsage(who.session, entry(file));
+  const [old] = (await usage(who)).candidates;
+  await upload(who, `${TEXT} `, { supersedes: file.id });
+  await assert.rejects(db.enterManualUsage(who.session, entry(file, { value: "7" })), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(decide(who, old, "confirm"), { code: "REVISION_CONFLICT" });
+});
+
+test("invalid manual input is refused", async () => {
+  const who = await tenant("badinput");
+  const file = await upload(who, TEXT);
+  for (const bad of [{ value: "0" }, { value: "-1" }, { value: "1.234,5" }, { value: "1e3" }, { value: "" }, { value: null }, { unit: "m3" }, { unit: "toString" }, { unit: null },
+    { periodStart: "2026-02-30" }, { periodStart: "2026-02-01", periodEnd: "2026-01-31" }, { periodEnd: "2026-04-01" }, { periodStart: "2025-12-31" },
+    { sourceNote: " " }, { sourceNote: "x".repeat(301) }, { evidenceId: "x" }]) {
+    await assert.rejects(db.enterManualUsage(who.session, entry(file, bad)), { code: "VALIDATION_FAILED" }, JSON.stringify(bad));
+  }
+  assert.deepEqual((await usage(who)).candidates, []);
+});
+
+test("duplicate manual entries are refused, parallel ones create one candidate", async () => {
+  const who = await tenant("dup");
+  const file = await upload(who, TEXT);
+  const results = await Promise.allSettled(Array.from({ length: 4 }, () => db.enterManualUsage(who.session, entry(file))));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.ok(results.filter((result) => result.status === "rejected").every((result) => result.reason.code === "REVISION_CONFLICT"));
+  await assert.rejects(db.enterManualUsage(who.session, entry(file, { value: "1234.50" })), { code: "REVISION_CONFLICT" });
+  const [candidate] = (await usage(who)).candidates;
+  await decide(who, candidate, "reject");
+  assert.equal((await db.enterManualUsage(who.session, entry(file))).status, "READY_FOR_REVIEW");
+});
+
+test("extraction does not discard manual entries, and both cannot be confirmed for one period", async () => {
+  const who = await tenant("mixed");
+  const file = await upload(who, TEXT);
+  await db.enterManualUsage(who.session, entry(file, { value: "100" }));
+  assert.equal((await processExtractionJob(db, store, extractor(january, { tenants: [who.slug] }))).status, "SUCCEEDED");
+  const { candidates } = await usage(who);
+  assert.deepEqual(candidates.map((candidate) => candidate.origin).sort(), ["MANUAL", "MODEL"]);
+  await decide(who, candidates[0], "confirm");
+  await assert.rejects(decide(who, candidates[1], "confirm"), { code: "REVISION_CONFLICT" });
+});
+
+test("the workspace API accepts manual usage", async () => {
+  const path = require("node:path");
+  const { pathToFileURL } = require("node:url");
+  const handler = (await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-workspace.js")).href)).default;
+  const who = await tenant("apimanual");
+  const file = await upload(who, TEXT);
+  const token = (await db.authenticatePortal({ email: `apimanual-${suffix}@example.com`, password })).token;
+  const call = async (body, auth = token) => {
+    const result = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, setHeader() { return this; }, end(value) { this.body = value; return this; } };
+    await handler({ method: "PUT", headers: { authorization: `Bearer ${auth}` }, body: { operation: "enter_usage", ...body } }, result);
+    return result.statusCode;
+  };
+  assert.equal(await call(entry(file), "bad"), 401);
+  assert.equal(await call(entry(file, { value: "abc" })), 400);
+  assert.equal(await call(entry(file)), 201);
+  assert.equal(await call(entry(file)), 409);
+});

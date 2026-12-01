@@ -1002,6 +1002,38 @@
     finally { button.disabled = false; }
   }
 
+  function limitCustomerUsageDates(event) {
+    const form = event.target.closest("#customerUsageForm");
+    const match = form && /^(\d{4})-Q([1-4])$/.exec(form.elements.evidenceId.selectedOptions[0]?.dataset.period || "");
+    if (!match) return;
+    const first = `${match[1]}-${String(match[2] * 3 - 2).padStart(2, "0")}-01`;
+    const last = new Date(Date.UTC(Number(match[1]), match[2] * 3, 0)).toISOString().slice(0, 10);
+    for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: first, max: last });
+  }
+  $("#portal")?.addEventListener("focusin", limitCustomerUsageDates);
+  $("#portal")?.addEventListener("change", limitCustomerUsageDates);
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("#customerUsageForm");
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    const feedback = $("#customerUsageFeedback");
+    const values = Object.fromEntries(new FormData(form));
+    if (values.periodStart > values.periodEnd) { feedback.textContent = "截止日期不能早于起始日期。"; return; }
+    button.disabled = true;
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "enter_usage", ...values } });
+    } catch (error) {
+      feedback.textContent = error.code === "REVISION_CONFLICT" ? "相同的用量已在等待确认。"
+        : error.code === "VALIDATION_FAILED" ? "请检查用量格式、日期和原文位置；日期须在该资料的收资季度内。" : error.message || "提交失败，请稍后再试。";
+      button.disabled = false;
+      return;
+    }
+    try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { form.reset(); button.disabled = false; }
+    $("#customerAssetsFeedback").textContent = "已提交，等待具名确认。";
+  });
+
   async function decideCustomerCandidate(button) {
     const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
     const question = candidateDecision === "reject" ? "退回这条用量？它不会成为正式数据。"

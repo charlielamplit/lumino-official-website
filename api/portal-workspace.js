@@ -38,6 +38,18 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
       }
+      if (request.body?.operation === "enter_usage") {
+        const result = await platformDb.enterManualUsage(session, {
+          evidenceId: request.body?.evidenceId,
+          value: request.body?.value,
+          unit: request.body?.unit,
+          periodStart: request.body?.periodStart,
+          periodEnd: request.body?.periodEnd,
+          sourceNote: request.body?.sourceNote,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "add_products") {
         const result = await platformDb.createPortalProductBatch(session, {
           projectId: request.body?.projectId,

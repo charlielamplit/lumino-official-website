@@ -175,4 +175,4 @@ function createModelExtractor(config, fetchImpl = fetch) {
   };
 }
 
-module.exports = { EXTRACTOR_VERSION, toSegments, buildPrompt, resolvePeriod, validateItems, modelConfig, createModelExtractor };
+module.exports = { EXTRACTOR_VERSION, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };
