@@ -768,6 +768,7 @@
     },
     {
       "id": "F05-01",
+      "updatedAt": "2026-12-01",
       "kind": "feature",
       "parentId": "E05",
       "title": "[Feature] CBAM 数据、计算与报告血缘收口",
@@ -775,7 +776,7 @@
       "labels": [
         "Roadmap",
         "type/feature",
-        "status/backlog",
+        "status/in-progress",
         "priority/P1",
         "area/cbam",
         "area/data-assets"
