@@ -1,0 +1,216 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const { withClient, withTransaction } = require("./pool");
+
+const SERVICE = "CBAM";
+const PURPOSE = "FUEL_CONSUMPTION";
+const ROLES = ["customer_admin", "customer_owner"];
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function fail(code, httpStatus, message) {
+  return Object.assign(new Error(message), { code, httpStatus });
+}
+
+function requireInput(session, ids) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (ids.some((id) => !UUID.test(String(id || "")))) throw fail("VALIDATION_FAILED", 400, "标识不正确");
+}
+
+// The project row is the lock that serialises binding and snapshot changes.
+async function lockProject(client, session, projectId) {
+  const project = (await client.query(
+    `SELECT p.id, p.service_year, m.roles FROM portal_annual_projects p
+     JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+     JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
+     JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+     WHERE p.id = $1 AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE') FOR UPDATE OF p`,
+    [projectId, session.tenantId, session.userId],
+  )).rows[0];
+  if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在");
+  if (!project.roles.some((role) => ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能确认服务使用");
+  return project;
+}
+
+async function audit(client, session, action, entity, id, payload) {
+  await client.query(
+    `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+    [session.tenantId, session.userId, session.email, action, entity, id, JSON.stringify(payload)],
+  );
+}
+
+async function withdraw(client, session, bindingId) {
+  await client.query(
+    "UPDATE service_asset_bindings SET status = 'WITHDRAWN', withdrawn_by = $2, withdrawn_at = now() WHERE id = $1",
+    [bindingId, session.userId],
+  );
+}
+
+async function bindCbamUsage(session, { projectId, factId, factVersionId, replacesBindingId = null, requestId = null } = {}, options = {}) {
+  requireInput(session, [projectId, factId, factVersionId, ...(replacesBindingId === null ? [] : [replacesBindingId])]);
+  return withTransaction(async (client) => {
+    const project = await lockProject(client, session, projectId);
+    // FOR UPDATE keeps a correction from adding a version while this one is bound.
+    const fact = (await client.query(
+      `SELECT f.id, f.facility_record_id FROM activity_facts f
+       JOIN portal_project_records r ON r.id = f.facility_record_id AND r.tenant_id = f.tenant_id AND r.project_id = $3
+       WHERE f.id = $1 AND f.tenant_id = $2 FOR UPDATE OF f`,
+      [factId, session.tenantId, projectId],
+    )).rows[0];
+    if (!fact) throw fail("RESOURCE_NOT_FOUND", 404, "用量不属于该年度项目");
+    const latest = (await client.query(
+      `SELECT id, revision, period_start >= make_date($2, 1, 1) AND period_end <= make_date($2, 12, 31) AS in_year
+       FROM activity_fact_versions WHERE fact_id = $1 ORDER BY revision DESC LIMIT 1`,
+      [fact.id, project.service_year],
+    )).rows[0];
+    if (latest.id !== String(factVersionId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "用量已有新版本");
+    if (!latest.in_year) throw fail("VALIDATION_FAILED", 400, "用量期间不在项目年度内");
+    const linked = await client.query(
+      `SELECT 1 FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'production_link' AND payload->>'facilityId' = $3 LIMIT 1`,
+      [session.tenantId, projectId, fact.facility_record_id],
+    );
+    if (!linked.rowCount) throw fail("VALIDATION_FAILED", 400, "该设施尚未关联出口产品");
+    const active = (await client.query(
+      "SELECT id, fact_version_id FROM service_asset_bindings WHERE service_id = $1 AND project_id = $2 AND fact_id = $3 AND status = 'ACTIVE'",
+      [SERVICE, projectId, fact.id],
+    )).rows[0];
+    if ((active?.id || null) !== (replacesBindingId === null ? null : String(replacesBindingId).toLowerCase())
+      || active?.fact_version_id === latest.id) throw fail("REVISION_CONFLICT", 409, "该用量的使用状态已变化");
+    if (active) await withdraw(client, session, active.id);
+    const binding = (await client.query(
+      `INSERT INTO service_asset_bindings (tenant_id, service_id, project_id, fact_id, fact_version_id, usage_purpose, replaces_binding_id, confirmed_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [session.tenantId, SERVICE, projectId, fact.id, latest.id, PURPOSE, active?.id || null, session.userId],
+    )).rows[0];
+    await audit(client, session, "portal.cbam.binding.confirm", "service_asset_binding", binding.id,
+      { projectId, factId: fact.id, factVersionId: latest.id, replacesBindingId: active?.id || null, requestId });
+    return { bindingId: binding.id, factVersionId: latest.id, revision: latest.revision };
+  }, options);
+}
+
+async function withdrawCbamBinding(session, { bindingId, requestId = null } = {}, options = {}) {
+  requireInput(session, [bindingId]);
+  return withTransaction(async (client) => {
+    const found = (await client.query("SELECT project_id FROM service_asset_bindings WHERE id = $1 AND tenant_id = $2", [bindingId, session.tenantId])).rows[0];
+    if (!found) throw fail("RESOURCE_NOT_FOUND", 404, "使用记录不存在");
+    await lockProject(client, session, found.project_id);
+    const { status } = (await client.query("SELECT status FROM service_asset_bindings WHERE id = $1", [bindingId])).rows[0];
+    if (status !== "ACTIVE") throw fail("REVISION_CONFLICT", 409, "该使用记录已移除");
+    await withdraw(client, session, bindingId);
+    await audit(client, session, "portal.cbam.binding.withdraw", "service_asset_binding", bindingId, { requestId });
+    return { bindingId, status: "WITHDRAWN" };
+  }, options);
+}
+
+const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1;
+
+// Everything a calculation may depend on, in a stable order. No timestamps or
+// binding ids, so an unchanged input set always hashes the same.
+async function buildInputs(client, tenantId, project, { lock = false } = {}) {
+  const inputs = (await client.query(
+    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, v.facility_master_version_id,
+            f.data_item_code, b.usage_purpose, trim_scale(v.value)::text AS value, v.unit, v.raw_value, v.raw_unit,
+            v.period_start::text AS period_start, v.period_end::text AS period_end, v.evidence_id, v.evidence_sha256,
+            (SELECT max(revision) FROM activity_fact_versions WHERE fact_id = f.id) AS latest_revision,
+            EXISTS (SELECT 1 FROM portal_project_records l WHERE l.tenant_id = b.tenant_id AND l.project_id = b.project_id
+                    AND l.kind = 'production_link' AND l.payload->>'facilityId' = f.facility_record_id::text) AS linked
+     FROM service_asset_bindings b
+     JOIN activity_facts f ON f.id = b.fact_id AND f.tenant_id = b.tenant_id
+     JOIN activity_fact_versions v ON v.id = b.fact_version_id
+     WHERE b.tenant_id = $1 AND b.project_id = $2 AND b.service_id = $3 AND b.status = 'ACTIVE'
+     ORDER BY f.id ${lock ? "FOR UPDATE OF f" : ""}`,
+    [tenantId, project.id, SERVICE],
+  )).rows;
+  const records = (await client.query(
+    `SELECT r.id, r.kind, r.payload, l.master_id, l.version_id FROM portal_project_records r
+     LEFT JOIN project_master_links l ON l.record_id = r.id
+     WHERE r.tenant_id = $1 AND r.project_id = $2 ORDER BY r.id`,
+    [tenantId, project.id],
+  )).rows;
+  const of = (kind) => records.filter((row) => row.kind === kind);
+  const gasFacilities = new Set(of("material_request").filter((row) => row.payload.dataItemCode === "NATURAL_GAS_NM3").map((row) => row.payload.facilityId));
+  const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
+  const content = {
+    schemaVersion: 1, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    scope: {
+      products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode })),
+      facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location })),
+      productionLinks: of("production_link").map((row) => ({ recordId: row.id, productId: row.payload.productId, facilityId: row.payload.facilityId, processSummary: row.payload.processSummary || "" })),
+    },
+    inputs: inputs.map((row) => ({ factId: row.fact_id, factVersionId: row.version_id, factRevision: row.revision,
+      facilityRecordId: row.facility_record_id, facilityMasterVersionId: row.facility_master_version_id,
+      dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
+      periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
+    coverage: of("facility").filter((row) => gasFacilities.has(row.id)).map((row) => ({ facilityRecordId: row.id, dataItemCode: "NATURAL_GAS_NM3", daysInYear,
+      coveredDays: inputs.filter((item) => item.facility_record_id === row.id).reduce((sum, item) => sum + days(item.period_start, item.period_end), 0) })),
+  };
+  const text = JSON.stringify(content);
+  return { inputs, content, text, sha256: crypto.createHash("sha256").update(text).digest("hex"),
+    stale: inputs.some((row) => row.revision !== row.latest_revision), unlinked: inputs.some((row) => !row.linked) };
+}
+
+async function createCbamSnapshot(session, { projectId, requestId = null } = {}, options = {}) {
+  requireInput(session, [projectId]);
+  return withTransaction(async (client) => {
+    const project = await lockProject(client, session, projectId);
+    await buildInputs(client, session.tenantId, project, { lock: true });
+    // Read again: a correction may have committed while the fact locks were awaited.
+    const built = await buildInputs(client, session.tenantId, project);
+    if (!built.inputs.length) throw fail("VALIDATION_FAILED", 400, "请先选择要使用的用量");
+    if (built.unlinked) throw fail("VALIDATION_FAILED", 400, "有用量的设施已不再关联出口产品");
+    if (built.stale) throw fail("REVISION_CONFLICT", 409, "有用量已更正，请先改用新版本或移除");
+    const latest = (await client.query(
+      "SELECT id, revision, content_sha256 FROM service_input_snapshots WHERE service_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1",
+      [SERVICE, project.id],
+    )).rows[0];
+    if (latest?.content_sha256 === built.sha256) return { snapshotId: latest.id, revision: latest.revision, created: false };
+    const snapshot = (await client.query(
+      `INSERT INTO service_input_snapshots (tenant_id, service_id, project_id, revision, content, content_sha256, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, revision`,
+      [session.tenantId, SERVICE, project.id, (latest?.revision || 0) + 1, built.text, built.sha256, session.userId],
+    )).rows[0];
+    for (const item of built.inputs) await client.query(
+      "INSERT INTO service_input_snapshot_items (snapshot_id, tenant_id, binding_id, fact_id, fact_version_id) VALUES ($1, $2, $3, $4, $5)",
+      [snapshot.id, session.tenantId, item.binding_id, item.fact_id, item.version_id],
+    );
+    await audit(client, session, "portal.cbam.snapshot.create", "service_input_snapshot", snapshot.id,
+      { projectId: project.id, revision: snapshot.revision, sha256: built.sha256, inputs: built.inputs.length, requestId });
+    return { snapshotId: snapshot.id, revision: snapshot.revision, created: true };
+  }, options);
+}
+
+async function portalCbam(session, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (session.isDemo) return [];
+  return withClient(async (client) => {
+    if (!(await client.query("SELECT to_regclass('service_input_snapshots') IS NOT NULL AS ready")).rows[0].ready) return [];
+    const projects = (await client.query("SELECT id, service_year FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC", [session.tenantId])).rows;
+    const result = [];
+    for (const project of projects) {
+      const built = await buildInputs(client, session.tenantId, project);
+      const snapshots = (await client.query(
+        `SELECT s.id, s.revision, s.content, s.content_sha256, s.created_at, u.name AS created_by
+         FROM service_input_snapshots s JOIN users u ON u.id = s.created_by
+         WHERE s.tenant_id = $1 AND s.project_id = $2 AND s.service_id = $3 ORDER BY s.revision DESC LIMIT 10`,
+        [session.tenantId, project.id, SERVICE],
+      )).rows;
+      result.push({
+        projectId: project.id,
+        ready: built.inputs.length > 0 && !built.stale && !built.unlinked,
+        coverage: built.content.coverage,
+        bindings: built.inputs.map((row) => ({ id: row.binding_id, factId: row.fact_id, factVersionId: row.version_id, revision: row.revision,
+          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, rawValue: row.raw_value, rawUnit: row.raw_unit,
+          value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end })),
+        snapshots: snapshots.map((row) => {
+          const content = JSON.parse(row.content);
+          return { id: row.id, revision: row.revision, sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by,
+            current: row.content_sha256 === built.sha256 && !built.stale, inputs: content.inputs, coverage: content.coverage };
+        }),
+      });
+    }
+    return result;
+  }, options);
+}
+
+module.exports = { bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam };

@@ -580,8 +580,8 @@
     showCustomerWorkspace(customerPortalData);
   }
 
-  async function runCustomerMasterAction(request, done, after) {
-    const controls = [...document.querySelectorAll("[data-master-reuse], [data-master-adopt], [data-customer-new-year]")];
+  async function runCustomerMasterAction(request, done, after, feedback = "#customerAssetsFeedback") {
+    const controls = [...document.querySelectorAll("[data-master-reuse], [data-master-adopt], [data-customer-new-year], [data-cbam-bind], [data-cbam-withdraw], [data-cbam-snapshot]")].filter((item) => !item.disabled);
     controls.forEach((item) => { item.disabled = true; });
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
     let message = done;
@@ -589,10 +589,26 @@
       // Send first: an optional call would skip its argument, and with it the request.
       const result = await portalCustomerApi("/api/portal-workspace", { token, ...request });
       if (after) after(result);
-    } catch (error) { message = error.code === "REVISION_CONFLICT" ? "主档已有更新，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
+    } catch (error) { message = error.code === "REVISION_CONFLICT" ? "内容已有更新，请核对后再操作。" : error.message || "操作失败，请稍后再试。"; }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); }
     catch { controls.forEach((item) => { item.disabled = false; }); }
-    $("#customerAssetsFeedback").textContent = message;
+    $(feedback).textContent = message;
+  }
+
+  function handleCustomerCbamClick(event) {
+    const bind = event.target.closest("[data-cbam-bind]");
+    const remove = event.target.closest("[data-cbam-withdraw]");
+    const snapshot = event.target.closest("[data-cbam-snapshot]");
+    const project = customerProject();
+    const run = (method, body, done) => void runCustomerMasterAction({ method, body }, done, null, "#customerCbamFeedback");
+    if (bind && window.confirm(bind.dataset.cbamReplaces ? "改用更正后的用量？原来的使用记录会保留在历史中。" : `确认这条用量适用于 ${project.year} 年度 CBAM？`)) {
+      run("PUT", { operation: "bind_cbam_usage", projectId: project.id, factId: bind.dataset.cbamBind, factVersionId: bind.dataset.cbamVersion, replacesBindingId: bind.dataset.cbamReplaces || null }, "已用于本年度 CBAM。");
+    } else if (remove && window.confirm("不再将这条用量用于本年度 CBAM？已锁定的快照不受影响。")) {
+      run("PATCH", { operation: "withdraw_cbam_binding", bindingId: remove.dataset.cbamWithdraw }, "已移除。");
+    } else if (snapshot && window.confirm("锁定当前输入？快照创建后不能修改。")) {
+      run("PUT", { operation: "create_cbam_snapshot", projectId: project.id }, "已锁定输入快照。");
+    }
+    return Boolean(bind || remove || snapshot);
   }
 
   function handleCustomerMasterClick(event) {
@@ -913,7 +929,7 @@
       if (asset) downloadCustomerEvidence({ id: asset.evidenceId, filename: asset.filename }, assetDownload, $("#customerAssetsFeedback"));
       return;
     }
-    if (handleCustomerMasterClick(event)) return;
+    if (handleCustomerMasterClick(event) || handleCustomerCbamClick(event)) return;
     const candidateAction = event.target.closest("[data-candidate-decision]");
     if (candidateAction) {
       decideCustomerCandidate(candidateAction);

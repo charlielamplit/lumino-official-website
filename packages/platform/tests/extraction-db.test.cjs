@@ -384,3 +384,138 @@ test("a fact keeps the facility identity and the version it was confirmed agains
   assert.deepEqual(facts.map((item) => item.facilityRecordId), [fact.facilityRecordId], "2026 usage is not copied into 2027");
   assert.notEqual(copy.recordId, fact.facilityRecordId);
 });
+
+async function cbam(who) {
+  const [project] = (await db.portalWorkspace(who.session)).projects;
+  const state = (await db.portalCbam(who.session)).find((item) => item.projectId === project.id);
+  return { project, ...state };
+}
+async function confirmed(who, value = "100", month = "01", replacesFactId = null) {
+  const last = { "01": "31", "02": "28" }[month];
+  const file = await upload(who, TEXT);
+  const { candidateId } = await db.enterManualUsage(who.session, entry(file, { value, periodStart: `2026-${month}-01`, periodEnd: `2026-${month}-${last}` }));
+  return (await decide(who, { id: candidateId, revision: 1 }, "confirm", { replacesFactId })).fact;
+}
+const bind = async (who, fact, extra = {}) => db.bindCbamUsage(who.session, { projectId: (await cbam(who)).project.id, factId: fact.id, factVersionId: fact.versionId, ...extra });
+const snapshot = async (who) => db.createCbamSnapshot(who.session, { projectId: (await cbam(who)).project.id });
+
+test("a binding keeps its fact version and a correction must be adopted explicitly", async () => {
+  const who = await tenant("bind");
+  const fact = await confirmed(who);
+  const { bindingId } = await bind(who, fact);
+  await assert.rejects(bind(who, fact), { code: "REVISION_CONFLICT" });
+  assert.equal((await snapshot(who)).created, true);
+  const corrected = await confirmed(who, "120", "01", fact.id);
+  let state = await cbam(who);
+  assert.deepEqual([state.bindings[0].value, state.bindings[0].revision, state.bindings[0].latestRevision, state.ready, state.snapshots[0].current], ["100", 1, 2, false, false]);
+  await assert.rejects(snapshot(who), { code: "REVISION_CONFLICT" });
+  await assert.rejects(bind(who, fact, { replacesBindingId: bindingId }), { code: "REVISION_CONFLICT" });
+  await assert.rejects(bind(who, corrected), { code: "REVISION_CONFLICT" });
+  await bind(who, corrected, { replacesBindingId: bindingId });
+  assert.equal((await snapshot(who)).revision, 2);
+  state = await cbam(who);
+  assert.deepEqual(state.snapshots.map((item) => [item.revision, item.inputs[0].value, item.current]), [[2, "120", true], [1, "100", false]]);
+  assert.deepEqual((await query("SELECT status FROM service_asset_bindings WHERE fact_id = $1 ORDER BY confirmed_at", [fact.id])).map((row) => row.status), ["WITHDRAWN", "ACTIVE"]);
+});
+
+test("snapshots are verifiable, immutable and not duplicated", async () => {
+  const who = await tenant("snap");
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+  const first = await confirmed(who, "1.50", "01");
+  const second = await confirmed(who, "900", "02");
+  await bind(who, first);
+  await bind(who, second);
+  const results = await Promise.all([snapshot(who), snapshot(who), snapshot(who)]);
+  assert.deepEqual(results.map((item) => item.created).sort(), [false, false, true]);
+  const [row] = await query("SELECT * FROM service_input_snapshots WHERE id = $1", [results[0].snapshotId]);
+  assert.equal(sha(Buffer.from(row.content)), row.content_sha256);
+  const content = JSON.parse(row.content);
+  assert.deepEqual(content.inputs.map((item) => item.value).sort(), ["1.5", "900"]);
+  assert.ok(content.inputs.every((item) => item.facilityMasterVersionId && item.evidenceSha256));
+  assert.deepEqual(content.coverage.map((item) => [item.coveredDays, item.daysInYear]), [[59, 365]]);
+  assert.equal((await query("SELECT count(*)::int AS n FROM service_input_snapshot_items WHERE snapshot_id = $1", [row.id]))[0].n, 2);
+  for (const sql of ["UPDATE service_input_snapshots SET content = '{}' WHERE id = $1", "DELETE FROM service_input_snapshots WHERE id = $1",
+    "UPDATE service_input_snapshot_items SET fact_id = fact_id WHERE snapshot_id = $1", "DELETE FROM service_input_snapshot_items WHERE snapshot_id = $1"]) {
+    await assert.rejects(query(sql, [row.id]), /immutable/, sql);
+  }
+  const state = await cbam(who);
+  await db.withdrawCbamBinding(who.session, { bindingId: state.bindings[0].id });
+  await assert.rejects(db.withdrawCbamBinding(who.session, { bindingId: state.bindings[0].id }), { code: "REVISION_CONFLICT" });
+  assert.equal((await cbam(who)).snapshots[0].current, false);
+  assert.equal((await snapshot(who)).revision, 2);
+  await assert.rejects(query("UPDATE service_asset_bindings SET status = 'ACTIVE', withdrawn_by = NULL, withdrawn_at = NULL WHERE id = $1", [state.bindings[0].id]), /only be withdrawn/);
+  await assert.rejects(query("UPDATE service_asset_bindings SET fact_version_id = fact_version_id WHERE id = $1", [state.bindings[1].id]), /only be withdrawn/);
+});
+
+test("a scope change makes the snapshot outdated without changing it", async () => {
+  const who = await tenant("scope");
+  await bind(who, await confirmed(who));
+  await snapshot(who);
+  const { project } = await cbam(who);
+  await db.createPortalProductBatch(who.session, { projectId: project.id, cnCodes: ["72085198"] });
+  const [old] = (await cbam(who)).snapshots;
+  assert.equal(old.current, false);
+  await snapshot(who);
+  const { snapshots } = await cbam(who);
+  assert.deepEqual([snapshots[0].revision, snapshots[1].sha256], [2, old.sha256]);
+});
+
+test("binding needs an export-linked facility, the right year, tenant and role", async () => {
+  const who = await tenant("rules");
+  const fact = await confirmed(who);
+  const { project } = await cbam(who);
+  const args = { projectId: project.id, factId: fact.id, factVersionId: fact.versionId };
+  await assert.rejects(db.bindCbamUsage(other.session, args), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(bind(other, fact), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.bindCbamUsage((await member(who, "customer_contrib")).session, args), { code: "CAPABILITY_FORBIDDEN" });
+  const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: "rules" });
+  await db.reusePortalMasters(who.session, { projectId: next.id, masterIds: (await db.portalMasters(who.session)).map((item) => item.id) });
+  await assert.rejects(db.bindCbamUsage(who.session, { ...args, projectId: next.id }), { code: "RESOURCE_NOT_FOUND" });
+  for (const bad of [{ projectId: "x" }, { factId: null }, { replacesBindingId: "x" }]) await assert.rejects(db.bindCbamUsage(who.session, { ...args, ...bad }), { code: "VALIDATION_FAILED" });
+  const { bindingId } = await db.bindCbamUsage(who.session, args);
+  await assert.rejects(db.withdrawCbamBinding(other.session, { bindingId }), { code: "RESOURCE_NOT_FOUND" });
+  await query("DELETE FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'production_link'", [who.session.tenantId, project.id]);
+  await assert.rejects(db.createCbamSnapshot(who.session, { projectId: project.id }), { code: "VALIDATION_FAILED" });
+  await db.withdrawCbamBinding(who.session, { bindingId });
+  await assert.rejects(db.bindCbamUsage(who.session, args), { code: "VALIDATION_FAILED" });
+  assert.deepEqual(await db.portalCbam(other.session).then((list) => list.flatMap((item) => item.bindings)), []);
+});
+
+test("a correction racing with bind or snapshot never leaves a silently stale snapshot", async () => {
+  const who = await tenant("race2");
+  const fact = await confirmed(who);
+  await bind(who, fact);
+  const file = await upload(who, TEXT);
+  const { candidateId } = await db.enterManualUsage(who.session, entry(file, { value: "777" }));
+  const outcomes = await Promise.allSettled([
+    decide(who, { id: candidateId, revision: 1 }, "confirm", { replacesFactId: fact.id }),
+    snapshot(who), snapshot(who),
+  ]);
+  assert.equal(outcomes[0].status, "fulfilled", outcomes[0].reason?.message);
+  for (const outcome of outcomes.slice(1)) assert.ok(outcome.status === "fulfilled" || outcome.reason.code === "REVISION_CONFLICT", outcome.reason?.message);
+  const state = await cbam(who);
+  assert.equal(state.ready, false);
+  assert.ok(state.snapshots.every((item) => item.inputs[0].value === "100" && item.current === false));
+});
+
+test("the workspace API binds, snapshots and withdraws", async () => {
+  const path = require("node:path");
+  const { pathToFileURL } = require("node:url");
+  const handler = (await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-workspace.js")).href)).default;
+  const who = await tenant("apicbam");
+  const fact = await confirmed(who);
+  const token = (await db.authenticatePortal({ email: `apicbam-${suffix}@example.com`, password })).token;
+  const call = async (method, body) => {
+    const result = { statusCode: 200, status(code) { this.statusCode = code; return this; }, setHeader() { return this; }, end(value) { this.body = value; return this; } };
+    await handler({ method, headers: { authorization: `Bearer ${token}` }, body }, result);
+    return { status: result.statusCode, data: JSON.parse(result.body).data };
+  };
+  const { project } = await cbam(who);
+  const bound = await call("PUT", { operation: "bind_cbam_usage", projectId: project.id, factId: fact.id, factVersionId: fact.versionId });
+  assert.equal(bound.status, 201);
+  const lock = { operation: "create_cbam_snapshot", projectId: project.id };
+  assert.deepEqual([(await call("PUT", lock)).status, (await call("PUT", lock)).status], [201, 200]);
+  assert.equal((await call("GET")).data.cbam[0].snapshots[0].current, true);
+  assert.equal((await call("PATCH", { operation: "withdraw_cbam_binding", bindingId: bound.data.bindingId })).status, 200);
+  assert.equal((await call("PUT", lock)).status, 400);
+});
