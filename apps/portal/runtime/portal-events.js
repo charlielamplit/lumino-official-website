@@ -859,6 +859,11 @@
       if (asset) downloadCustomerEvidence({ id: asset.evidenceId, filename: asset.filename }, assetDownload, $("#customerAssetsFeedback"));
       return;
     }
+    const candidateAction = event.target.closest("[data-candidate-decision]");
+    if (candidateAction) {
+      decideCustomerCandidate(candidateAction);
+      return;
+    }
     const assetRetry = event.target.closest("[data-customer-evidence-retry]");
     if (assetRetry) {
       retryCustomerEvidenceScan(assetRetry.dataset.customerEvidenceRetry, assetRetry, $("#customerAssetsFeedback"));
@@ -995,6 +1000,23 @@
       feedback.textContent = "文件已下载。";
     } catch (error) { feedback.textContent = error.message || "文件下载失败。"; }
     finally { button.disabled = false; }
+  }
+
+  async function decideCustomerCandidate(button) {
+    const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
+    const question = candidateDecision === "reject" ? "退回这条用量？它不会成为正式数据。"
+      : replacesFact ? "将以新版本更正该期间已确认的用量，旧版本会保留。是否已核对数值、单位、设施和期间？"
+        : "确认后将以你的名义记录为正式用量。是否已核对数值、单位、设施和期间？";
+    if (!window.confirm(question)) return;
+    button.disabled = true;
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    let message = candidateDecision === "reject" ? "已退回。" : "已确认用量。";
+    try {
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId,
+        expectedRevision: Number(candidateRevision), decision: candidateDecision, replacesFactId: replacesFact || null } });
+    } catch (error) { message = error.code === "REVISION_CONFLICT" ? "资料或用量已变化，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
+    try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
+    $("#customerAssetsFeedback").textContent = message;
   }
 
   async function retryCustomerEvidenceScan(evidenceId, button, feedback = $("#customerEvidenceFeedback")) {
