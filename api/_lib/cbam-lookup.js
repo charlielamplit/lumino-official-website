@@ -16,6 +16,8 @@ function readJson(name) {
   return JSON.parse(fs.readFileSync(path.join(dataDir, name), "utf8"));
 }
 
+const dataPackLabel = (version) => [version.label, version.regulation, version.excelVersion].filter(Boolean).join(" · ").slice(0, 200);
+
 let cached = null;
 
 export async function getCalculatorLookup() {
@@ -39,6 +41,8 @@ export async function getCalculatorLookup() {
     calculator,
     cnCodes,
     actualFull,
+    countries: Object.keys(defaultValues),
+    dataPack: dataPackLabel(readJson("data-version.json")),
     getDefaultEmission: calculator.getDefaultEmission,
     getPrecursorBenchmark: calculator.getPrecursorBenchmark,
     getCnCodeInfo: calculator.getCnCodeInfo,

@@ -27,6 +27,8 @@ const DATA_ITEMS = Object.freeze({
 const DOCUMENT_TYPES = Object.freeze(["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT",
   "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "OTHER"]);
 
+const FUEL_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => DATA_ITEMS[code].purpose() === "FUEL_CONSUMPTION"));
+
 function dataItem(code) {
   return Object.hasOwn(DATA_ITEMS, String(code)) ? DATA_ITEMS[code] : null;
 }
@@ -36,4 +38,4 @@ function allowedBases(code, documentType) {
   return evidence && Object.hasOwn(evidence, String(documentType)) ? evidence[documentType] : [];
 }
 
-module.exports = { DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };
+module.exports = { FUEL_ITEMS, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };

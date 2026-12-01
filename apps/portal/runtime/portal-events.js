@@ -581,7 +581,7 @@
   }
 
   async function runCustomerMasterAction(request, done, after, feedback = "#customerAssetsFeedback") {
-    const controls = [...document.querySelectorAll("[data-master-reuse], [data-master-adopt], [data-customer-new-year], [data-cbam-bind], [data-cbam-withdraw], [data-cbam-snapshot]")].filter((item) => !item.disabled);
+    const controls = [...document.querySelectorAll("[data-master-reuse], [data-master-adopt], [data-customer-new-year], [data-cbam-bind], [data-cbam-withdraw], [data-cbam-snapshot], [data-cbam-estimate], [data-cbam-nofuel]")].filter((item) => !item.disabled);
     controls.forEach((item) => { item.disabled = true; });
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
     let message = done;
@@ -609,7 +609,17 @@
     } else if (snapshot && window.confirm("锁定当前输入？快照创建后不能修改。")) {
       run("PUT", { operation: "create_cbam_snapshot", projectId: project.id }, "已锁定输入快照。");
     }
-    return Boolean(bind || remove || snapshot);
+    const estimate = event.target.closest("[data-cbam-estimate]");
+    const noFuel = event.target.closest("[data-cbam-nofuel]");
+    if (estimate) run("PUT", { operation: "create_cbam_estimate", snapshotId: estimate.dataset.cbamEstimate }, "已完成内部测算。");
+    if (noFuel) {
+      const facility = customerPortalData.records.find((record) => record.id === noFuel.dataset.cbamNofuel);
+      const state = noFuel.dataset.state === "declare";
+      if (window.confirm(state ? `以你的名义声明：${facility.name} 在 ${project.year} 年度厂内没有任何燃料燃烧（含锅炉、烘干、发电机、火焰切割）。确认？` : "撤回该声明？")) {
+        run("PATCH", { operation: "update_record", recordId: facility.id, kind: "facility", record: { name: facility.name, location: facility.location, noFuel: state } }, state ? "已记录声明，请重新锁定快照。" : "已撤回声明。");
+      }
+    }
+    return Boolean(bind || remove || snapshot || estimate || noFuel);
   }
 
   function handleCustomerMasterClick(event) {
@@ -1136,20 +1146,30 @@
     } finally { button.disabled = false; }
   }
 
+  function syncCustomerProductOrigin(form) {
+    const resale = form.elements.origin.value === "RESALE";
+    for (const part of [form.querySelector("[data-precursor-rows]"), form.querySelector("[data-precursor-add]")]) part.hidden = resale;
+    form.querySelector("[data-precursor-rows]").toggleAttribute("inert", resale);
+    form.querySelectorAll("[data-precursor-rows] :is(input, select)").forEach((field) => { field.disabled = resale; });
+  }
+
   function syncCustomerPrecursorForm(form) {
     const value = form.elements.target.value;
     const isNew = value.startsWith("new:");
     const record = (customerPortalData?.records || []).find((item) => item.id === value.replace("new:", ""));
     form.elements.variant.value = isNew ? "" : record?.variant || "";
     form.elements.variant.required = isNew;
+    form.elements.origin.value = isNew ? "OWN" : record?.origin || "OWN";
     const rows = isNew ? [{}] : record?.precursors || [];
     form.querySelector("[data-precursor-suggestions]")?.replaceChildren();
     form.querySelector("[data-precursor-rows]").innerHTML = rows.map(customerPrecursorRow).join("");
+    syncCustomerProductOrigin(form);
   }
   $("#portal")?.addEventListener("change", (event) => {
     const form = event.target.closest("#customerPrecursorForm");
     if (!form) return;
     if (event.target.name === "target") syncCustomerPrecursorForm(form);
+    if (event.target.name === "origin") syncCustomerProductOrigin(form);
     if (event.target.name === "sourcing") {
       const row = event.target.closest("[data-precursor-row]");
       const own = event.target.value === "OWN";
@@ -1185,8 +1205,8 @@
     const isNew = target.startsWith("new:");
     const base = (customerPortalData?.records || []).find((item) => item.id === target.replace("new:", ""));
     const precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
-      ["cnCode", "sourcing", "supplier", "country", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
-    const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), precursors };
+      ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
+    const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value, precursors: form.elements.origin.value === "RESALE" ? [] : precursors };
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
@@ -1266,7 +1286,7 @@
         : `确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;
     const quoted = select?.dataset.supplier || "";
     let note = null;
-    if (quoted && !(choice.precursor?.supplier && quoted.toLowerCase().includes(choice.precursor.supplier.toLowerCase()))) {
+    if (quoted && ![choice.precursor?.supplier, choice.precursor?.producer].some((name) => name && quoted.toLowerCase().includes(name.toLowerCase()))) {
       note = window.prompt(`原文供应商为「${quoted}」，与所选前体不一致。请说明原因，例如：单据上是贸易商，实际由所选供应商生产。`);
       if (note === null) return;
       note = note.trim();

@@ -2,6 +2,8 @@
 
 const { review, squash, parseNumber, containsNumber, citer, resolvePeriod, mentionsPeriod, withoutValue, requestedRange, isoDate } = require("./energy-extraction.js");
 
+const { namesCompany } = require("./product-variants.js");
+
 const MAX_ITEMS = 60;
 // Longest first: "万吨" must not be read as "吨".
 const UNITS = [[/万吨|万\s*t(?![a-z])/gi, "万t", 10000n, 0], [/千克|公斤|kg(?![a-z])/gi, "kg", 1n, 3], [/吨|(?<![a-z])t(?![a-z0-9-])/gi, "t", 1n, 0]];
@@ -93,7 +95,7 @@ function matchPrecursor(declared, { material, supplier, productRecordId }) {
   };
   const codes = scope.filter((entry) => containsToken(material, entry.precursor.cnCode));
   if (supplier) {
-    const named = scope.filter((entry) => entry.precursor.supplier && supplier.toLowerCase().includes(entry.precursor.supplier.toLowerCase()));
+    const named = scope.filter((entry) => namesCompany(entry.precursor, supplier));
     return unique(codes.length ? named.filter((entry) => codes.some((code) => code.key === entry.key)) : named);
   }
   return codes.length ? unique(codes) : null;
