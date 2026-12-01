@@ -40,6 +40,21 @@ function precursorKey(row) {
   return JSON.stringify([row.cnCode, row.sourcing, row.supplier.toLowerCase(), row.country.toLowerCase()]);
 }
 
+// Identity only: what a document quantity is attributed to.
+function normalizePrecursorChoice(raw) {
+  const sourcing = String(raw?.sourcing ?? "");
+  if (!SOURCING.has(sourcing)) throw invalid("请选择对应的前体");
+  const precursor = { cnCode: String(raw.cnCode ?? ""), sourcing, supplier: clean(raw.supplier, 120), country: clean(raw.country, 60) };
+  return { precursor, key: precursorKey(precursor) };
+}
+
+function declaredPrecursors(products) {
+  return products.flatMap((product) => (product.precursors || []).map(({ cnCode, sourcing, supplier = "", country = "" }) => {
+    const precursor = { cnCode, sourcing, supplier, country };
+    return { productRecordId: product.id, precursor, key: precursorKey(precursor) };
+  }));
+}
+
 // Consumption is a measurement of the same route, not a different route.
 function precursorSignature(precursors = []) {
   return precursors.map(precursorKey).sort().join("|");
@@ -55,4 +70,4 @@ function assertDistinctVariant(product, siblings) {
   if (signature && siblings.some((item) => precursorSignature(item.precursors) === signature)) throw invalid("同一 CN 码已有前体相同的产品");
 }
 
-module.exports = { normalizePrecursors, precursorSignature, assertDistinctVariant, clean };
+module.exports = { normalizePrecursors, normalizePrecursorChoice, declaredPrecursors, precursorKey, precursorSignature, assertDistinctVariant, clean };

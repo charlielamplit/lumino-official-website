@@ -7388,7 +7388,10 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
   text-overflow: clip;
   overflow-wrap: anywhere;
 }
+.customer-usage .shared-row td .status-chip { height: auto; }
 .customer-usage__actions { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: flex-end; }
+.customer-usage__choice { display: grid; gap: 4px; flex: 1 1 100%; min-width: 0; text-align: left; font-size: 12px; }
+.customer-usage__choice select { width: 100%; min-width: 0; min-height: 44px; font: inherit; }
 @media (max-width: 760px) {
   .customer-usage table { display: block; min-width: 0; width: 100%; }
   .customer-usage thead { display: none; }

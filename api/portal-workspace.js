@@ -85,6 +85,8 @@ export default async function handler(request, response) {
           sourceNote: request.body?.sourceNote,
           productRecordId: request.body?.productRecordId || null,
           outputBasis: request.body?.outputBasis || null,
+          precursor: request.body?.precursor ?? null,
+          documentRef: request.body?.documentRef || null,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
@@ -138,6 +140,8 @@ export default async function handler(request, response) {
           decision: request.body?.decision,
           note: request.body?.note ?? null,
           replacesFactId: request.body?.replacesFactId ?? null,
+          precursor: request.body?.precursor ?? null,
+          productRecordId: request.body?.productRecordId || null,
           requestId,
         });
         return sendSuccess(response, result, { requestId });

@@ -1089,6 +1089,10 @@
     const select = form.elements.productRecordId;
     form.querySelectorAll("[data-usage-product]").forEach((label) => { label.hidden = !config.perProduct; });
     const bases = config.evidence?.[documentType] || [];
+    form.querySelectorAll("[data-usage-precursor]").forEach((label) => { label.hidden = !config.perPrecursor; });
+    for (const name of ["precursorChoice", "documentRef"]) { form.elements[name].disabled = !config.perPrecursor; form.elements[name].required = Boolean(config.perPrecursor); }
+    const choices = config.perPrecursor && bases.length ? customerPrecursorOptions(records, project, facility, bases[0]) : [];
+    form.elements.precursorChoice.replaceChildren(new Option(bases.length && config.perPrecursor && !choices.length ? "请先在产品中列出前体" : "请选择前体", ""), ...choices.map((choice) => new Option(choice.label, choice.value)));
     const basis = form.elements.outputBasis;
     basis.disabled = !config.perProduct;
     basis.required = Boolean(config.perProduct);
@@ -1096,7 +1100,7 @@
     const unsupported = Boolean(config.evidence) && !bases.length;
     const hint = $("#customerUsageEvidenceHint");
     hint.hidden = !unsupported;
-    hint.textContent = unsupported ? "产量须以排产或生产记录、海关出口单据为依据。请上传并选择对应的资料种类。" : "";
+    hint.textContent = unsupported ? `${config.perPrecursor ? "前体数量须以采购发票、入库单或生产领料单为依据" : "产量须以排产或生产记录、海关出口单据为依据"}。请上传并选择对应的资料种类。` : "";
     form.querySelector('[type="submit"]').disabled = unsupported;
     select.disabled = !config.perProduct;
     select.required = Boolean(config.perProduct);
@@ -1212,7 +1216,11 @@
     event.preventDefault();
     const button = form.querySelector('[type="submit"]');
     const feedback = $("#customerUsageFeedback");
-    const values = Object.fromEntries(new FormData(form));
+    const { precursorChoice, ...values } = Object.fromEntries(new FormData(form));
+    if (precursorChoice) {
+      const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
+      Object.assign(values, JSON.parse(precursorChoice), { outputBasis: customerDataItems[item].evidence[documentType][0] });
+    }
     if (values.periodStart > values.periodEnd) { feedback.textContent = "截止日期不能早于起始日期。"; return; }
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
@@ -1220,7 +1228,7 @@
       await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "enter_usage", ...values } });
     } catch (error) {
       feedback.textContent = error.code === "REVISION_CONFLICT" ? "相同的数据已在等待确认。"
-        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品、日期和原文位置；日期须在该资料的收资季度内。" : error.message || "提交失败，请稍后再试。";
+        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品或前体、单据号、日期和原文位置；日期须在该资料的收资季度内。" : error.message || "提交失败，请稍后再试。";
       button.disabled = false;
       return;
     }
@@ -1230,16 +1238,27 @@
 
   async function decideCustomerCandidate(button) {
     const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
+    const select = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-candidate-choice]") : null;
+    if (select && !select.value) { $("#customerAssetsFeedback").textContent = "请先选择对应的前体。"; select.focus(); return; }
+    const choice = select ? JSON.parse(select.value) : {};
     const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
-      : replacesFact ? "将以新版本更正该期间已确认的数据，旧版本会保留。是否已核对数值、单位、设施和期间？"
-        : "确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施和期间？";
+      : replacesFact ? `将以新版本更正已确认的数据，旧版本会保留。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`
+        : `确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;
+    const quoted = select?.dataset.supplier || "";
+    let note = null;
+    if (quoted && !(choice.precursor.supplier && quoted.toLowerCase().includes(choice.precursor.supplier.toLowerCase()))) {
+      note = window.prompt(`原文供应商为「${quoted}」，与所选前体不一致。请说明原因，例如：单据上是贸易商，实际由所选供应商生产。`);
+      if (note === null) return;
+      note = note.trim();
+      if (note.length < 2) { $("#customerAssetsFeedback").textContent = "供应商与原文不一致时须说明原因。"; return; }
+    }
     if (!window.confirm(question)) return;
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
     let message = candidateDecision === "reject" ? "已退回。" : "已确认。";
     try {
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId,
-        expectedRevision: Number(candidateRevision), decision: candidateDecision, replacesFactId: replacesFact || null } });
+        expectedRevision: Number(candidateRevision), decision: candidateDecision, replacesFactId: replacesFact || null, note, ...choice } });
     } catch (error) { message = error.code === "REVISION_CONFLICT" ? "资料或数据已变化，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
     $("#customerAssetsFeedback").textContent = message;
