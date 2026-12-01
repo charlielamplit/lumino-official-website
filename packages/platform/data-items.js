@@ -22,7 +22,7 @@ const DATA_ITEMS = Object.freeze({
   // Collected once a year. Usable only with a verification report on file.
   PRECURSOR_SEE: Object.freeze({ title: "供应商排放声明", unit: "tCO2e/t", units: Object.freeze({ "tCO2e/t": "1", "kgCO2e/t": "0.001", "kgCO2e/kg": "1" }), perPrecursor: true, extract: true, annual: true, yearsBack: 1, verified: true, max: 100,
     perProduct: () => false, purpose: () => "PRECURSOR_EMISSIONS", evidenceError: "须以供应商排放声明为依据",
-    evidence: Object.freeze({ SUPPLIER_DECLARATION: Object.freeze(["DIRECT_SEE"]) }) }),
+    evidence: Object.freeze({ SUPPLIER_DECLARATION: Object.freeze(["DIRECT_SEE", "EMBEDDED_ALLOCATION"]) }) }),
   // Read by a person: what share of a contractor's gas is ours is a judgement, not a quote.
   OUTSOURCED_GAS_NM3: Object.freeze({ title: "外协工序用能资料", unit: "Nm3", units: Object.freeze({ Nm3: "1", "万Nm3": "10000" }), perStep: true, annual: true,
     perProduct: () => true, purpose: () => "OUTSOURCED_FUEL", evidenceError: "须以外协厂批次计量记录或年度数据确认函为依据",

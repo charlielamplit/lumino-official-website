@@ -183,8 +183,9 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   });
   // Every bought precursor needs a verified supplier value; absence is stated, never filled in.
   const supplierEmissions = precursorUse.filter((line) => line.basis === "PURCHASED_QUANTITY").map(({ facilityRecordId, precursor }) => {
-    const found = inputs.filter((row) => row.data_item_code === "PRECURSOR_SEE" && row.facility_record_id === facilityRecordId && row.precursor_key === precursorKey(precursor));
-    return { facilityRecordId, precursor, values: found.map((row) => ({ value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end, factVersionId: row.version_id })) };
+    const values = (basis) => inputs.filter((row) => row.data_item_code === "PRECURSOR_SEE" && row.output_basis === basis && row.facility_record_id === facilityRecordId && row.precursor_key === precursorKey(precursor))
+      .map((row) => ({ value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end, factVersionId: row.version_id, documentRef: row.document_ref, reportSha256: row.verification_evidence_sha256 }));
+    return { facilityRecordId, precursor, values: values("DIRECT_SEE"), allocations: values("EMBEDDED_ALLOCATION") };
   });
   // One coverage line per requested facility and item; production also per product made there.
   const series = [...new Map(of("material_request").flatMap((row) => {
@@ -196,7 +197,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 8, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 9, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
         variant: row.payload.variant || null, origin: row.payload.origin || "OWN", precursors: row.payload.precursors || [] })),
@@ -226,7 +227,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   }
   if ([...bases.values()].some((set) => set.size > 1)) blockers.push("MIXED_OUTPUT_BASIS");
   if (inputs.some((row) => row.data_item_code === "PRECURSOR_SEE" && (!row.verification_evidence_id || row.verification_outdated))) blockers.push("VERIFICATION_OUTDATED");
-  if (supplierEmissions.some(({ values }) => values.some((one, i) => values.some((two, j) => j > i && one.periodStart <= two.periodEnd && two.periodStart <= one.periodEnd)))) blockers.push("OVERLAPPING_SUPPLIER_VALUES");
+  if (supplierEmissions.flatMap(({ values, allocations }) => [values, allocations]).some((list) => list.some((one, i) => list.some((two, j) => j > i && one.periodStart <= two.periodEnd && two.periodStart <= one.periodEnd)))) blockers.push("OVERLAPPING_SUPPLIER_VALUES");
   if (inputs.some((row) => row.allocation_outdated)) blockers.push("ALLOCATION_OUTDATED");
   blockers.push(...new Set(allocationProblems(content.inputs).map((item) => item.code)));
   const perCn = new Map();
