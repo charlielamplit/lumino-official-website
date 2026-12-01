@@ -306,6 +306,10 @@
       <form id="customerPrecursorForm">
         <label class="customer-portal__wide-field">操作<select name="target">${products.map((item) => `<option value="${safe(item.id)}">编辑：${safe(customerProductLabel(item))}</option>`).join("")}${products.map((item) => `<option value="new:${safe(item.id)}">新增同 CN 产品：${safe(item.name)} · CN ${safe(item.cnCode)}</option>`).join("")}</select></label>
         <label class="customer-portal__wide-field">区分名称<input name="variant" maxlength="60" placeholder="例如：外购甲厂方坯"></label>
+        ${data.capabilities?.precursorSuggest ? `<details class="customer-portal__wide-field"><summary>不清楚前体？先推算</summary>
+          <label>工艺说明（可选）<textarea name="productionRoute" rows="2" maxlength="400" placeholder="例如：外购方坯，加热后热轧"></textarea></label>
+          <p>系统会把 CN 码、商品目录描述和上面的说明发送给模型服务。请勿填写企业、供应商名称或联系方式。结果是典型工艺的推算，须由企业核对；单耗仅供参考，不会自动填入。</p>
+          <button class="button button--secondary" type="button" data-precursor-suggest>推算前体</button><div data-precursor-suggestions role="status"></div></details>` : ""}
         <div class="customer-portal__wide-field" data-precursor-rows></div>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="button" data-precursor-add>添加前体</button><button class="button button--primary" type="submit">保存</button></div>
       </form><p id="customerPrecursorFeedback" role="status"></p></section>`;

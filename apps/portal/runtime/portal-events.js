@@ -1104,6 +1104,24 @@
       .map((record) => new Option(customerProductLabel(record), record.id)));
   }
 
+  async function suggestCustomerPrecursors(form, button) {
+    const target = form.elements.target.value;
+    const output = form.querySelector("[data-precursor-suggestions]");
+    button.disabled = true;
+    output.textContent = "推算中，通常需要几十秒。";
+    try {
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token: window.sessionStorage.getItem(portalCustomerTokenKey),
+        body: { operation: "suggest_precursors", recordId: target.replace("new:", ""), productionRoute: form.elements.productionRoute.value } });
+      if (form.elements.target.value !== target) return;
+      const reasons = { NOT_IN_TABLE: "该 CN 码不在计算器数据表中，请人工填写。", UPSTREAM: "该产品没有需要列出的 CBAM 前体。", NOT_VERIFIABLE: "推算结果无法与数据表核对，请人工填写。" };
+      output.innerHTML = result.precursors.length
+        ? `<p>推算结果，请核对后填入：</p><ul>${result.precursors.map((item) => `<li><strong>${safe(item.name)} · CN ${safe(item.cnCode)}</strong><br><small>${safe(item.reason)} 典型单耗约 ${safe(item.consumption)} 吨/吨。</small><br><button class="text-button" type="button" data-precursor-use="${safe(item.cnCode)}">填入 CN 码</button></li>`).join("")}</ul>`
+        : `<p>${safe(reasons[result.reason] || "没有推算出前体，请人工填写。")}</p>`;
+    } catch (error) {
+      output.textContent = error.code === "RATE_LIMITED" ? "本小时推算次数已用完，请稍后再试或人工填写。" : "推算暂不可用，请稍后再试或人工填写。";
+    } finally { button.disabled = false; }
+  }
+
   function syncCustomerPrecursorForm(form) {
     const value = form.elements.target.value;
     const isNew = value.startsWith("new:");
@@ -1111,6 +1129,7 @@
     form.elements.variant.value = isNew ? "" : record?.variant || "";
     form.elements.variant.required = isNew;
     const rows = isNew ? [{}] : record?.precursors || [];
+    form.querySelector("[data-precursor-suggestions]")?.replaceChildren();
     form.querySelector("[data-precursor-rows]").innerHTML = rows.map(customerPrecursorRow).join("");
   }
   $("#portal")?.addEventListener("change", (event) => {
@@ -1131,6 +1150,16 @@
     if (event.target.closest("[data-precursor-add]") && list.children.length < 10) {
       list.insertAdjacentHTML("beforeend", customerPrecursorRow());
       list.lastElementChild.querySelector("input").focus();
+    }
+    const suggest = event.target.closest("[data-precursor-suggest]");
+    if (suggest) void suggestCustomerPrecursors(form, suggest);
+    const use = event.target.closest("[data-precursor-use]");
+    if (use && list.children.length < 10) {
+      const empty = [...list.children].find((row) => !row.querySelector('[name="cnCode"]').value);
+      if (empty) empty.querySelector('[name="cnCode"]').value = use.dataset.precursorUse;
+      else list.insertAdjacentHTML("beforeend", customerPrecursorRow({ cnCode: use.dataset.precursorUse }));
+      use.disabled = true;
+      use.textContent = "已填入，请补充供应商";
     }
     event.target.closest("[data-precursor-remove]")?.closest("[data-precursor-row]").remove();
   });
