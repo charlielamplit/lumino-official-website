@@ -27,14 +27,13 @@ export async function getCalculatorLookup() {
   const benchmarksByRoute = readJson("benchmarks-by-route.json");
   const parameters = readJson("parameters.json");
   const cnCodes = readJson("cn-codes.json");
-  const benchmarks = readJson("benchmarks.json");
   const defaultValues = readJson("default-values.json");
   const actualValues = readJson("actual-values.json");
   const actualFull = readJson("actual-full.json");
   const calculator = createCalculator({
     parameters,
     cnCodes,
-    benchmarks,
+    benchmarks: benchmarksByRoute.values,
     defaultValues,
     actualValues,
     actualFull,
