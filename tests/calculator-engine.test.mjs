@@ -12,7 +12,7 @@ const calculator = createCalculator({
     cbamFactors: { "2026": 0.975 },
   },
   cnCodes: [{ cnCode: "72000000", sector: "Iron and Steel", aggregatedCategory: "Steel", hasIndirectEmissions: false }],
-  benchmarks: [{ cnCode: "72000000", columnA: 0.5, columnB: 0.6 }],
+  benchmarks: { "72000000": { a: [[0.5, null, null]], b: [[0.6, null, null]] } },
   defaultValues: { China: { "72000000": { direct: 2, indirect: 1, total: 3, val2026: 3.3 } } },
   actualValues: { byCnCode: { "72000000": { direct: 1.5, indirect: 0.4 } }, _fallbackByCategory: {} },
   actualFull: { byCnCode: { "72000000": { direct: 1.7, indirect: 0.5 } }, _fallbackByCategory: {} },

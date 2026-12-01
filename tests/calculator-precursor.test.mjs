@@ -91,7 +91,7 @@ test("engine buildCostBasis?????? minSee/maxSee/bmA", () => {
       hasIndirectEmissions: false,
       description: "Bars",
     }],
-    benchmarks: [{ cnCode: "72142000", columnA: 0.2, columnB: 1.36 }],
+    benchmarks: { "72142000": { a: [[0.2, null, null]], b: [[1.36, null, null]] } },
     defaultValues: {
       China: { "72142000": { direct: 2.2, indirect: 0.3, total: 2.5, val2026: 2.75 } },
     },

@@ -10,7 +10,7 @@ export function digitsOnly(value) {
 function valueFor(code, lookup, country, year) {
   const info = lookup.getCnCodeInfo(code);
   const def = lookup.getDefaultEmission(code, country, year);
-  const benchmark = lookup.getPrecursorBenchmark(code);
+  const benchmark = lookup.getPrecursorBenchmark(code, country, year);
   if (!info || !def || !(benchmark?.columnB > 0)) return null;
   const defaultValue = info.hasIndirectEmissions || !(def.total > 0)
     ? def.seeWithMarkup : def.seeWithMarkup * def.direct / def.total;

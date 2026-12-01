@@ -89,7 +89,7 @@ const precursorCache = new Map();
 let lastPrecursorProductKey = "";
 
 async function loadData() {
-  const names = ["parameters", "cn-codes", "benchmarks", "default-values", "actual-values", "actual-full", "cn-description-zh", "data-version"];
+  const names = ["parameters", "cn-codes", "benchmarks-by-route", "default-values", "actual-values", "actual-full", "cn-description-zh", "data-version"];
   const values = await Promise.all(
     names.map(async (name) => {
       const response = await fetch(`${DATA_ROOT}/${name}.json`);
@@ -101,7 +101,7 @@ async function loadData() {
   calculator = createCalculator({
     parameters: data.parameters,
     cnCodes: data.cncodes,
-    benchmarks: data.benchmarks,
+    benchmarks: data.benchmarksbyroute.values,
     defaultValues: data.defaultvalues,
     actualValues: data.actualvalues,
     actualFull: data.actualfull,
