@@ -2,15 +2,20 @@
 
 const crypto = require("node:crypto");
 const { toSegments, validateItems, review, buildPrompt } = require("./energy-extraction.js");
-const { buildPrecursorPrompt, validatePrecursorItems } = require("./precursor-extraction.js");
+const { fuelPlan } = require("./fuel-extraction.js");
+const { buildPrecursorPrompt, validatePrecursorItems, segmentsForBasis } = require("./precursor-extraction.js");
+const { buildSupplierPrompt, validateSupplierItems } = require("./supplier-emissions.js");
 const { allowedBases } = require("./data-items.js");
 
 // What to ask and how to check it. Documents that cannot prove the item are not sent.
 function plan(job) {
-  if (job.dataItemCode !== "PRECURSOR_T") return { prompt: buildPrompt, validate: validateItems };
+  if (job.dataItemCode === "NATURAL_GAS_NM3") return { prompt: buildPrompt, validate: validateItems };
+  const fuel = fuelPlan(job.dataItemCode);
+  if (fuel) return fuel;
   const [basis] = allowedBases(job.dataItemCode, job.documentType);
   if (!basis) throw review("DOCUMENT_TYPE_UNSUPPORTED");
-  return { prompt: buildPrecursorPrompt, validate: (payload, context) => validatePrecursorItems(payload, { ...context, basis }) };
+  const [prompt, validate] = job.dataItemCode === "PRECURSOR_SEE" ? [buildSupplierPrompt, validateSupplierItems] : [buildPrecursorPrompt, validatePrecursorItems];
+  return { prompt, ...(job.dataItemCode === "PRECURSOR_T" ? { select: (segments) => segmentsForBasis(segments, basis) } : {}), validate: (payload, context) => validate(payload, { ...context, basis }) };
 }
 
 async function processExtractionJob(db, store, extractor) {
@@ -27,8 +32,8 @@ async function processExtractionJob(db, store, extractor) {
       outcome = { status: "FAILED", errorCode: "DERIVATIVE_INTEGRITY_MISMATCH" };
     } else {
       stage = "EXTRACTOR_ERROR";
-      const segments = toSegments(JSON.parse(bytes.toString("utf8")));
-      const { prompt, validate } = plan(job);
+      const { prompt, validate, select = (all) => all } = plan(job);
+      const segments = select(toSegments(JSON.parse(bytes.toString("utf8"))));
       const located = await extractor.locate(segments, prompt);
       usage = located.usage || null;
       outcome = { status: "SUCCEEDED", candidates: validate(located.payload, { ...job, segments }) };

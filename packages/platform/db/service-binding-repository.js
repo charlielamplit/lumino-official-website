@@ -1,8 +1,9 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const { dataItem } = require("../data-items.js");
-const { declaredPrecursors } = require("../product-variants.js");
+const { FUEL_ITEMS, dataItem } = require("../data-items.js");
+const { declaredPrecursors, precursorKey } = require("../product-variants.js");
+const { ENGINE_VERSION, estimate } = require("../cbam-estimate.js");
 const { withClient, withTransaction } = require("./pool");
 
 const SERVICE = "CBAM";
@@ -61,12 +62,15 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     )).rows[0];
     if (!fact) throw fail("RESOURCE_NOT_FOUND", 404, "用量不属于该年度项目");
     const latest = (await client.query(
-      `SELECT id, revision, period_start >= make_date($2, 1, 1) AND period_end <= make_date($2, 12, 31) AS in_year
+      `SELECT id, revision, verification_evidence_id,
+              EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = verification_evidence_id AND newer.status = 'STORED') AS verification_outdated,
+              period_start >= make_date($2, 1, 1) AND period_end <= make_date($2, 12, 31) AS in_year
        FROM activity_fact_versions WHERE fact_id = $1 ORDER BY revision DESC LIMIT 1`,
       [fact.id, project.service_year],
     )).rows[0];
     if (latest.id !== String(factVersionId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "用量已有新版本");
     if (!latest.in_year) throw fail("VALIDATION_FAILED", 400, "用量期间不在项目年度内");
+    if (dataItem(fact.data_item_code).verified && (!latest.verification_evidence_id || latest.verification_outdated)) throw fail("VALIDATION_FAILED", 400, "没有有效的第三方核查报告，不能用于核算");
     const linked = await client.query(
       `SELECT p.id, p.payload->'precursors' AS precursors FROM portal_project_records k
        JOIN portal_project_records p ON p.id::text = k.payload->>'productId' AND p.tenant_id = k.tenant_id
@@ -114,7 +118,8 @@ const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.p
 // binding ids, so an unchanged input set always hashes the same.
 async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const inputs = (await client.query(
-    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, f.precursor, f.precursor_key, f.document_ref, v.facility_master_version_id, v.product_master_version_id,
+    `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, f.precursor, f.precursor_key, f.document_ref, v.verifier, v.verification_ref, v.verification_evidence_id, v.verification_evidence_sha256,
+            EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = v.verification_evidence_id AND newer.status = 'STORED') AS verification_outdated, v.facility_master_version_id, v.product_master_version_id,
             f.data_item_code, b.usage_purpose, trim_scale(v.value)::text AS value, v.unit, v.raw_value, v.raw_unit,
             v.period_start::text AS period_start, v.period_end::text AS period_end, v.evidence_id, v.evidence_sha256,
             (SELECT max(revision) FROM activity_fact_versions WHERE fact_id = f.id) AS latest_revision,
@@ -134,6 +139,10 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
      WHERE r.tenant_id = $1 AND r.project_id = $2 ORDER BY r.id`,
     [tenantId, project.id],
   )).rows;
+  const fuelled = new Set((await client.query(
+    "SELECT DISTINCT f.facility_record_id AS id FROM activity_facts f JOIN portal_project_records r ON r.id = f.facility_record_id WHERE f.tenant_id = $1 AND r.project_id = $2 AND f.data_item_code = ANY($3::text[])",
+    [tenantId, project.id, FUEL_ITEMS],
+  )).rows.map((row) => row.id));
   const of = (kind) => records.filter((row) => row.kind === kind);
   const productsAt = (facilityId, productId) => of("product").filter((product) => of("production_link").some((link) => link.payload.facilityId === facilityId && link.payload.productId === product.id))
     .filter((product) => !productId || product.id === productId).map((row) => ({ id: row.id, precursors: row.payload.precursors || [] }));
@@ -155,6 +164,24 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
       .flatMap((entry) => ["PURCHASED_QUANTITY", "RECEIVED_QUANTITY"].map((basis) => line(entry, total(entry.key, basis), basis, null)));
     return [...supplied, ...declared.map((entry) => line(entry, total(entry.key, "ISSUED_QUANTITY", entry.productRecordId), "ISSUED_QUANTITY", entry.productRecordId))];
   });
+  // Issued is the best measure of use, then received, then bought. The choice is
+  // shown beside the others; different measures are never blended.
+  const precursorQuantity = [...new Set(precursorUse.map((line) => `${line.facilityRecordId}|${precursorKey(line.precursor)}`))].map((id) => {
+    const lines = precursorUse.filter((line) => `${line.facilityRecordId}|${precursorKey(line.precursor)}` === id);
+    const rank = ["ISSUED_QUANTITY", "RECEIVED_QUANTITY", "PURCHASED_QUANTITY"];
+    const basis = rank.find((name) => lines.some((line) => line.basis === name && line.total)) || null;
+    const { facilityRecordId, precursor } = lines[0];
+    const makers = lines.filter((line) => line.basis === "ISSUED_QUANTITY");
+    // Facility totals say nothing about which product used how much.
+    return { facilityRecordId, precursor, basis, unit: "t", needsAllocation: Boolean(basis) && basis !== "ISSUED_QUANTITY" && makers.length > 1,
+      missingProducts: basis === "ISSUED_QUANTITY" ? makers.filter((line) => !line.total).map((line) => line.productRecordId) : [],
+      totals: rank.map((name) => ({ basis: name, values: lines.filter((line) => line.basis === name && line.total).map((line) => ({ productRecordId: line.productRecordId, total: line.total })) })).filter((item) => item.values.length) };
+  });
+  // Every bought precursor needs a verified supplier value; absence is stated, never filled in.
+  const supplierEmissions = precursorUse.filter((line) => line.basis === "PURCHASED_QUANTITY").map(({ facilityRecordId, precursor }) => {
+    const found = inputs.filter((row) => row.data_item_code === "PRECURSOR_SEE" && row.facility_record_id === facilityRecordId && row.precursor_key === precursorKey(precursor));
+    return { facilityRecordId, precursor, values: found.map((row) => ({ value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end, factVersionId: row.version_id })) };
+  });
   // One coverage line per requested facility and item; production also per product made there.
   const series = [...new Map(of("material_request").flatMap((row) => {
     const { facilityId, dataItemCode } = row.payload;
@@ -165,19 +192,22 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
   const content = {
-    schemaVersion: 4, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
+    schemaVersion: 7, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
-        variant: row.payload.variant || null, precursors: row.payload.precursors || [] })),
-      facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location })),
+        variant: row.payload.variant || null, origin: row.payload.origin || "OWN", precursors: row.payload.precursors || [] })),
+      facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location, noFuelYear: row.payload.noFuelYear || null, fuelRecorded: fuelled.has(row.id) })),
       productionLinks: of("production_link").map((row) => ({ recordId: row.id, productId: row.payload.productId, facilityId: row.payload.facilityId, processSummary: row.payload.processSummary || "" })),
     },
     inputs: inputs.map((row) => ({ factId: row.fact_id, factVersionId: row.version_id, factRevision: row.revision,
       facilityRecordId: row.facility_record_id, facilityMasterVersionId: row.facility_master_version_id,
       productRecordId: row.product_record_id, productMasterVersionId: row.product_master_version_id, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null,
+      verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, evidenceSha256: row.verification_evidence_sha256 } : null,
       dataItemCode: row.data_item_code, usagePurpose: row.usage_purpose, value: row.value, unit: row.unit, rawValue: row.raw_value, rawUnit: row.raw_unit,
       periodStart: row.period_start, periodEnd: row.period_end, evidenceId: row.evidence_id, evidenceSha256: row.evidence_sha256 })),
     precursorUse,
+    precursorQuantity,
+    supplierEmissions,
     coverage: series.map((line) => ({ ...line, daysInYear,
       coveredDays: inputs.filter((item) => item.facility_record_id === line.facilityRecordId && item.data_item_code === line.dataItemCode
         && item.product_record_id === line.productRecordId).reduce((sum, item) => sum + days(item.period_start, item.period_end), 0) })),
@@ -190,6 +220,8 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     bases.set(key, (bases.get(key) || new Set()).add(row.output_basis));
   }
   if ([...bases.values()].some((set) => set.size > 1)) blockers.push("MIXED_OUTPUT_BASIS");
+  if (inputs.some((row) => row.data_item_code === "PRECURSOR_SEE" && (!row.verification_evidence_id || row.verification_outdated))) blockers.push("VERIFICATION_OUTDATED");
+  if (supplierEmissions.some(({ values }) => values.some((one, i) => values.some((two, j) => j > i && one.periodStart <= two.periodEnd && two.periodStart <= one.periodEnd)))) blockers.push("OVERLAPPING_SUPPLIER_VALUES");
   const perCn = new Map();
   for (const item of content.scope.products) perCn.set(item.cnCode, (perCn.get(item.cnCode) || 0) + 1);
   const used = new Set(inputs.map((row) => row.product_record_id).filter(Boolean));
@@ -209,6 +241,8 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     if (!built.inputs.length) throw fail("VALIDATION_FAILED", 400, "请先选择要使用的用量");
     if (built.unlinked) throw fail("VALIDATION_FAILED", 400, "有用量的设施已不再关联出口产品");
     if (built.blockers.includes("MIXED_OUTPUT_BASIS")) throw fail("VALIDATION_FAILED", 400, "同一产品混用了不同产量口径");
+    if (built.blockers.includes("VERIFICATION_OUTDATED")) throw fail("VALIDATION_FAILED", 400, "供应商声明的核查报告已被更正，请重新确认");
+    if (built.blockers.includes("OVERLAPPING_SUPPLIER_VALUES")) throw fail("VALIDATION_FAILED", 400, "同一前体有多个期间重叠的供应商数值，请只保留一个");
     if (built.blockers.length) throw fail("VALIDATION_FAILED", 400, "同 CN 码的产品须分别列出前体");
     if (built.stale) throw fail("REVISION_CONFLICT", 409, "有用量已更正，请先改用新版本或移除");
     const latest = (await client.query(
@@ -231,6 +265,30 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
   }, options);
 }
 
+// lookup carries the published tables; it is passed in so that this layer stays data-only.
+async function createCbamEstimate(session, { snapshotId, lookup, requestId = null } = {}, options = {}) {
+  requireInput(session, [snapshotId]);
+  return withTransaction(async (client) => {
+    const found = (await client.query("SELECT project_id FROM service_input_snapshots WHERE id = $1 AND tenant_id = $2", [snapshotId, session.tenantId])).rows[0];
+    if (!found) throw fail("RESOURCE_NOT_FOUND", 404, "快照不存在");
+    const project = await lockProject(client, session, found.project_id);
+    const snapshot = (await client.query(
+      "SELECT id, content, content_sha256, revision FROM service_input_snapshots WHERE service_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1", [SERVICE, project.id],
+    )).rows[0];
+    if (snapshot.id !== String(snapshotId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "已有更新的快照");
+    if (crypto.createHash("sha256").update(snapshot.content).digest("hex") !== snapshot.content_sha256) throw fail("DEPENDENCY_UNAVAILABLE", 503, "快照校验失败");
+    const text = JSON.stringify({ snapshotSha256: snapshot.content_sha256, dataPack: lookup.dataPack, ...estimate(JSON.parse(snapshot.content), lookup) });
+    const sha256 = crypto.createHash("sha256").update(text).digest("hex");
+    const row = (await client.query(
+      `INSERT INTO cbam_estimates (tenant_id, snapshot_id, engine_version, data_pack, content, content_sha256, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (snapshot_id, engine_version, content_sha256) DO NOTHING RETURNING id`,
+      [session.tenantId, snapshot.id, ENGINE_VERSION, lookup.dataPack, text, sha256, session.userId],
+    )).rows[0];
+    if (row) await audit(client, session, "portal.cbam.estimate.create", "cbam_estimate", row.id, { projectId: project.id, snapshotId: snapshot.id, sha256, dataPack: lookup.dataPack, requestId });
+    return { created: Boolean(row), sha256 };
+  }, options);
+}
+
 async function portalCbam(session, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (session.isDemo) return [];
@@ -246,11 +304,18 @@ async function portalCbam(session, options = {}) {
          WHERE s.tenant_id = $1 AND s.project_id = $2 AND s.service_id = $3 ORDER BY s.revision DESC LIMIT 10`,
         [session.tenantId, project.id, SERVICE],
       )).rows;
+      const estimates = snapshots.length && (await client.query("SELECT to_regclass('cbam_estimates') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        `SELECT e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
+         WHERE e.tenant_id = $1 AND e.snapshot_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, [session.tenantId, snapshots[0].id],
+      )).rows : [];
       result.push({
+        estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
         blockers: built.blockers,
         precursorUse: built.content.precursorUse,
+        precursorQuantity: built.content.precursorQuantity,
+        supplierEmissions: built.content.supplierEmissions,
         coverage: built.content.coverage,
         bindings: built.inputs.map((row) => ({ id: row.binding_id, factId: row.fact_id, factVersionId: row.version_id, revision: row.revision,
           latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null, rawValue: row.raw_value, rawUnit: row.raw_unit,
@@ -266,4 +331,4 @@ async function portalCbam(session, options = {}) {
   }, options);
 }
 
-module.exports = { bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam };
+module.exports = { createCbamEstimate, bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam };

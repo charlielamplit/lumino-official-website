@@ -1,0 +1,133 @@
+"use strict";
+
+const { FUEL_ITEMS } = require("./data-items.js");
+const { precursorKey } = require("./product-variants.js");
+
+// Specific embedded emissions of steel and aluminium goods, from one locked snapshot.
+// A missing input is a stated reason and no number; it is never read as zero.
+const ENGINE_VERSION = "see-direct-1";
+const SECTORS = new Set(["Iron and Steel", "Aluminium"]);
+const FUELS = new Set(FUEL_ITEMS);
+const COUNTRY_ALIASES = new Map(Object.entries({ 中国: "China", 中华人民共和国: "China", 中国大陆: "China", prc: "China", cn: "China", 日本: "Japan", 印度: "India", 越南: "Viet Nam", 印度尼西亚: "Indonesia", 印尼: "Indonesia",
+  土耳其: "Türkiye", 俄罗斯: "Russian Federation", 泰国: "Thailand", 马来西亚: "Malaysia", 巴西: "Brazil", 韩国: "Korea, Republic of (South Korea" }));
+
+const round = (value) => Number(value.toFixed(6));
+const sum = (rows, pick) => rows.reduce((total, row) => total + pick(row), 0);
+const dayMs = 86400000;
+const day = (text) => Date.parse(`${text}T00:00:00Z`) / dayMs;
+
+// Days as merged, sorted spans, so that two sets of periods can be compared.
+function spans(rows) {
+  const out = [];
+  for (const [start, end] of rows.map((row) => [day(row.periodStart), day(row.periodEnd)]).sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && start <= last[1] + 1) last[1] = Math.max(last[1], end);
+    else out.push([start, end]);
+  }
+  return out;
+}
+const inside = (start, end, list) => list.some(([from, to]) => day(start) >= from && day(end) <= to);
+
+function originCountry(raw, countries) {
+  const text = String(raw || "").trim();
+  const name = COUNTRY_ALIASES.get(text.toLowerCase()) || text;
+  return countries.find((item) => item.toLowerCase() === name.toLowerCase()) || null;
+}
+
+// The table falls back to the worst country when it has no entry; that is a choice
+// for a person, so it is reported instead of used.
+function defaultValue(precursor, year, lookup) {
+  const country = originCountry(precursor.country, lookup.countries);
+  if (!country) return { issue: "ORIGIN_UNKNOWN" };
+  const found = lookup.getDefaultEmission(precursor.cnCode, country, year);
+  if (!found || found.usingGlobalWorst || !(found.total > 0)) return { issue: "DEFAULT_NOT_AVAILABLE" };
+  return { value: round(found.seeWithMarkup * found.direct / found.total), source: "EU_DEFAULT", country };
+}
+
+function precursorQuantity(content, precursor, product, facilityId, outputs) {
+  const key = precursorKey(precursor);
+  const choice = content.precursorQuantity.find((item) => item.facilityRecordId === facilityId && precursorKey(item.precursor) === key);
+  const totals = (basis) => choice?.totals.find((item) => item.basis === basis)?.values || [];
+  if (!choice?.basis) return { issue: "PRECURSOR_QUANTITY_MISSING" };
+  if (choice.basis === "ISSUED_QUANTITY") {
+    const own = totals("ISSUED_QUANTITY").find((item) => item.productRecordId === product.recordId);
+    return own ? { quantity: Number(own.total), basis: choice.basis, allocated: false } : { issue: "PRECURSOR_ISSUE_MISSING" };
+  }
+  const total = sum(totals(choice.basis), (item) => Number(item.total));
+  const linked = new Set(content.scope.productionLinks.filter((item) => item.facilityId === facilityId).map((item) => item.productId));
+  const users = content.scope.products.filter((item) => linked.has(item.recordId)).flatMap((item) => item.precursors.filter((entry) => precursorKey(entry) === key).map((entry) => ({ recordId: item.recordId, consumption: Number(entry.consumption || 0) })));
+  if (users.length === 1) return { quantity: total, basis: choice.basis, allocated: false };
+  // Output × confirmed unit consumption; one unknown user makes every share unknown.
+  const weights = users.map((user) => ({ ...user, weight: (outputs.get(`${facilityId}|${user.recordId}`)?.quantity || 0) * user.consumption }));
+  if (weights.some((item) => !(item.weight > 0))) return { issue: "ALLOCATION_NOT_POSSIBLE" };
+  const share = weights.find((item) => item.recordId === product.recordId).weight / sum(weights, (item) => item.weight);
+  return { quantity: total * share, basis: choice.basis, allocated: true, share: round(share) };
+}
+
+function estimate(content, lookup) {
+  if (content.schemaVersion !== 7) throw Object.assign(new Error("快照格式过旧，请重新锁定"), { code: "VALIDATION_FAILED", httpStatus: 400 });
+  const year = content.serviceYear;
+  const facilities = new Map(content.scope.facilities.map((item) => [item.recordId, item]));
+  const outputs = new Map();
+  for (const link of content.scope.productionLinks) {
+    const rows = content.inputs.filter((item) => item.dataItemCode === "PRODUCTION_T" && item.facilityRecordId === link.facilityId && item.productRecordId === link.productId);
+    const qualified = rows.every((item) => item.outputBasis === "QUALIFIED_OUTPUT");
+    outputs.set(`${link.facilityId}|${link.productId}`, { rows, qualified, quantity: rows.length && qualified ? sum(rows, (item) => Number(item.value)) : null, spans: spans(rows) });
+  }
+  const results = content.scope.productionLinks.map((link) => {
+    const product = content.scope.products.find((item) => item.recordId === link.productId);
+    const info = lookup.getCnCodeInfo(product.cnCode);
+    const output = outputs.get(`${link.facilityId}|${link.productId}`);
+    const issues = [];
+    const add = (code, detail = null) => issues.push({ code, ...(detail ? { detail } : {}) });
+    if (product.origin === "RESALE") add("RESALE_PRODUCT");
+    if (!info || !SECTORS.has(info.sector) || info.hasIndirectEmissions) add("SECTOR_NOT_SUPPORTED");
+    if (!output.rows.length) add("OUTPUT_MISSING");
+    else if (!output.qualified) add("OUTPUT_NOT_QUALIFIED");
+    const fuels = content.inputs.filter((item) => item.facilityRecordId === link.facilityId && FUELS.has(item.dataItemCode));
+    const facility = facilities.get(link.facilityId);
+    // The statement is made for one year and does not follow the facility into the next.
+    const declaredNone = facility?.noFuelYear === year;
+    if ((fuels.length || facility?.fuelRecorded) && declaredNone) add("FUEL_CONTRADICTION");
+    else if (fuels.length || facility?.fuelRecorded) add("FUEL_FACTOR_NOT_APPROVED");
+    else if (!declaredNone) add("FUEL_STATUS_UNKNOWN");
+    if (!product.precursors.length) add("PRECURSORS_NOT_LISTED");
+    const lines = product.precursors.map((precursor) => {
+      const label = { cnCode: precursor.cnCode, supplier: precursor.supplier, producer: precursor.producer || "", country: precursor.country, sourcing: precursor.sourcing };
+      if (precursor.sourcing !== "PURCHASED") { add("OWN_PRECURSOR_NOT_SUPPORTED", label); return { ...label, quantity: null, value: null }; }
+      const amount = precursorQuantity(content, precursor, product, link.facilityId, outputs);
+      if (amount.issue) add(amount.issue, label);
+      // Issues dated outside the produced periods would be divided by output they did not make.
+      const key = precursorKey(precursor);
+      const documents = content.inputs.filter((item) => item.dataItemCode === "PRECURSOR_T" && item.facilityRecordId === link.facilityId && item.outputBasis === amount.basis
+        && precursorKey({ ...item.precursor }) === key && (item.productRecordId === null || item.productRecordId === product.recordId));
+      if (output.rows.length && documents.some((item) => !inside(item.periodStart, item.periodEnd, output.spans))) add("PRECURSOR_OUTSIDE_OUTPUT_PERIOD", label);
+      const declared = content.supplierEmissions.find((item) => item.facilityRecordId === link.facilityId && precursorKey(item.precursor) === key)?.values || [];
+      let value;
+      if (declared.length > 1) value = { issue: "SEVERAL_DECLARATIONS" };
+      else if (declared.length && output.spans.some(([from, to]) => from < day(declared[0].periodStart) || to > day(declared[0].periodEnd))) value = { issue: "DECLARATION_PERIOD" };
+      else value = declared.length ? { value: Number(declared[0].value), source: "VERIFIED_SUPPLIER", factVersionId: declared[0].factVersionId } : defaultValue(precursor, year, lookup);
+      if (value.issue) add(value.issue, label);
+      return { ...label, quantity: amount.quantity === undefined ? null : round(amount.quantity), basis: amount.basis || null, allocated: amount.allocated || false, share: amount.share ?? null,
+        value: value.value ?? null, source: value.source || null, sourceCountry: value.country || null, factVersionId: value.factVersionId || null };
+    });
+    const see = issues.length ? null : round(sum(lines, (line) => line.quantity * line.value) / output.quantity);
+    return { facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
+      fullYear: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) && output.spans[0][1] === day(`${year}-12-31`),
+      ownDirect: declaredNone && !fuels.length ? 0 : null, precursors: lines, see, issues };
+  });
+  // One CN code of one facility is reported as the output-weighted average of its products.
+  const groups = new Map();
+  for (const row of results.filter((item) => !item.issues.some((issue) => issue.code === "RESALE_PRODUCT"))) groups.set(`${row.facilityRecordId}|${row.cnCode}`, [...(groups.get(`${row.facilityRecordId}|${row.cnCode}`) || []), row]);
+  const byCn = [...groups.values()].map((rows) => {
+    const complete = rows.every((row) => row.see !== null);
+    const output = complete ? sum(rows, (row) => row.output) : null;
+    return { facilityRecordId: rows[0].facilityRecordId, cnCode: rows[0].cnCode, products: rows.length, output: output === null ? null : round(output),
+      see: complete ? round(sum(rows, (row) => row.see * row.output) / output) : null };
+  });
+  const bought = results.some((row) => row.precursors.some((line) => line.basis && line.basis !== "ISSUED_QUANTITY"));
+  return { engineVersion: ENGINE_VERSION, serviceYear: year, unit: "tCO2e/t", products: results, byCn,
+    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_NOT_INCLUDED", ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : [])] };
+}
+
+module.exports = { ENGINE_VERSION, estimate, originCountry };

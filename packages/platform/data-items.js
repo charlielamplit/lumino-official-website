@@ -1,8 +1,14 @@
 "use strict";
 
 // What customers can collect. Factors are decimal strings so conversion stays exact in SQL.
+const MASS = Object.freeze({ t: "1", kg: "0.001", "万t": "10000" });
+const fuel = (title, unit, units) => Object.freeze({ title, unit, units: Object.freeze(units), purpose: () => "FUEL_CONSUMPTION", perProduct: () => false, extract: true });
 const DATA_ITEMS = Object.freeze({
-  NATURAL_GAS_NM3: Object.freeze({ title: "天然气用量资料", unit: "Nm3", units: Object.freeze({ Nm3: "1", "万Nm3": "10000" }), purpose: () => "FUEL_CONSUMPTION", perProduct: () => false, extract: true }),
+  NATURAL_GAS_NM3: fuel("天然气用量资料", "Nm3", { Nm3: "1", "万Nm3": "10000" }),
+  COAL_T: fuel("煤用量资料", "t", MASS),
+  COKE_T: fuel("焦炭用量资料", "t", MASS),
+  DIESEL_L: fuel("柴油用量资料", "L", { L: "1", kL: "1000" }),
+  LPG_T: fuel("液化石油气用量资料", "t", MASS),
   PRODUCTION_T: Object.freeze({ title: "产量资料", unit: "t", units: Object.freeze({ t: "1", kg: "0.001", "万t": "10000" }), purpose: () => "PRODUCTION_OUTPUT", perProduct: () => true,
     evidenceError: "产量须以排产或生产记录、海关出口单据为依据",
     // What each supporting document can prove. Exports are not production.
@@ -13,9 +19,15 @@ const DATA_ITEMS = Object.freeze({
     purpose: (basis) => (basis === "ISSUED_QUANTITY" ? "PRECURSOR_CONSUMPTION" : "PRECURSOR_SUPPLY"),
     evidenceError: "前体数量须以采购发票、入库单或生产领料单为依据",
     evidence: Object.freeze({ PURCHASE_INVOICE: Object.freeze(["PURCHASED_QUANTITY"]), GOODS_RECEIPT: Object.freeze(["RECEIVED_QUANTITY"]), MATERIAL_ISSUE: Object.freeze(["ISSUED_QUANTITY"]) }) }),
+  // Collected once a year. Usable only with a verification report on file.
+  PRECURSOR_SEE: Object.freeze({ title: "供应商排放声明", unit: "tCO2e/t", units: Object.freeze({ "tCO2e/t": "1", "kgCO2e/t": "0.001", "kgCO2e/kg": "1" }), perPrecursor: true, extract: true, annual: true, verified: true, max: 100,
+    perProduct: () => false, purpose: () => "PRECURSOR_EMISSIONS", evidenceError: "须以供应商排放声明为依据",
+    evidence: Object.freeze({ SUPPLIER_DECLARATION: Object.freeze(["DIRECT_SEE"]) }) }),
 });
 const DOCUMENT_TYPES = Object.freeze(["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT",
-  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "OTHER"]);
+  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "OTHER"]);
+
+const FUEL_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => DATA_ITEMS[code].purpose() === "FUEL_CONSUMPTION"));
 
 function dataItem(code) {
   return Object.hasOwn(DATA_ITEMS, String(code)) ? DATA_ITEMS[code] : null;
@@ -26,4 +38,4 @@ function allowedBases(code, documentType) {
   return evidence && Object.hasOwn(evidence, String(documentType)) ? evidence[documentType] : [];
 }
 
-module.exports = { DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };
+module.exports = { FUEL_ITEMS, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };

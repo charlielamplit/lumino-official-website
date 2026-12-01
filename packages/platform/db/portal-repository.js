@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { MAX_EVIDENCE_BYTES, MEDIA_TYPES } = require("../evidence-formats.js");
-const { DATA_ITEMS, DOCUMENT_TYPES, dataItem } = require("../data-items.js");
+const { DATA_ITEMS, DOCUMENT_TYPES, FUEL_ITEMS, dataItem } = require("../data-items.js");
 const { normalizePrecursors, assertDistinctVariant, clean } = require("../product-variants.js");
 const { linkMaster, registerMaster, reviseMaster, latestMasterVersions } = require("./enterprise-master-repository");
 const { hashPassword, verifyPassword, hashToken } = require("./identity-repository");
@@ -177,7 +177,8 @@ async function portalWorkspace(session, options = {}) {
               taxonomy.label AS class_label, taxonomy.data_item_code, e.filename, e.sha256,
               e.supersedes_evidence_id, facility.payload->>'name' AS facility_name,
               scan.status AS scan_status, scan.error_code AS scan_error_code,
-              parse.status AS parse_status, parse.error_code AS parse_error_code
+              parse.status AS parse_status, parse.error_code AS parse_error_code,
+              (SELECT d.stats->'skippedSheets' FROM evidence_derivatives d WHERE d.tenant_id = $1 AND d.evidence_id = e.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS skipped_sheets
        FROM enterprise_assets a
        JOIN LATERAL (SELECT id, revision, class_code, classification_status,
                            classification_source, declared_document_type
@@ -223,7 +224,7 @@ async function portalWorkspace(session, options = {}) {
         classCode: row.class_code, classLabel: row.class_label, dataItemCode: row.data_item_code,
         classificationStatus: row.classification_status,
         classificationSource: row.classification_source,
-        declaredDocumentType: row.declared_document_type, filename: row.filename,
+        skippedSheets: row.skipped_sheets || [], declaredDocumentType: row.declared_document_type, filename: row.filename,
         sha256: row.sha256, supersedesEvidenceId: row.supersedes_evidence_id,
         createdAt: row.created_at,
         scanStatus: row.scan_status || "QUEUED", scanErrorCode: row.scan_error_code,
@@ -538,9 +539,13 @@ function validatedRecord(kind, raw) {
     if (!/^\d{8}(?:\d{2})?$/.test(cnCode) || !cnCatalogByCode.has(cnCode)) throw portalError("VALIDATION_FAILED", 400, "请从 CN 目录选择有效编码");
     const variant = clean(raw?.variant, 60);
     const precursors = normalizePrecursors(raw?.precursors, { cnCode, isKnownCn: (code) => cnCatalogByCode.has(code) });
-    return { name: value("name"), cnCode, ...(variant ? { variant } : {}), ...(precursors.length ? { precursors } : {}) };
+    const origin = String(raw?.origin ?? "OWN");
+    if (!["OWN", "RESALE"].includes(origin)) throw portalError("VALIDATION_FAILED", 400, "产品性质不正确");
+    return { name: value("name"), cnCode, ...(origin === "RESALE" ? { origin } : {}), ...(variant ? { variant } : {}), ...(precursors.length ? { precursors } : {}) };
   }
-  if (kind === "facility") return { name: value("name"), location: value("location") };
+  if (kind === "facility") {
+    return { name: value("name"), location: value("location") };
+  }
   if (kind === "production_link") {
     const productId = value("productId", 36);
     const facilityId = value("facilityId", 36);
@@ -564,7 +569,7 @@ async function checkProductVariant(client, session, projectId, payload, recordId
 
 async function validateProductionLinkReferences(client, session, projectId, payload) {
   const rows = (await client.query(
-    `SELECT id, kind FROM portal_project_records
+    `SELECT id, kind, payload FROM portal_project_records
      WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])`,
     [session.tenantId, projectId, [payload.productId, payload.facilityId]],
   )).rows;
@@ -572,6 +577,7 @@ async function validateProductionLinkReferences(client, session, projectId, payl
     || !rows.some((row) => row.id === payload.facilityId && row.kind === "facility")) {
     throw portalError("VALIDATION_FAILED", 400, "产品与设施必须属于当前项目");
   }
+  if (rows.some((row) => row.id === payload.productId && row.payload.origin === "RESALE")) throw portalError("VALIDATION_FAILED", 400, "外购转售品不在本厂生产");
 }
 
 async function createPortalProjectRecord(session, { projectId, kind, record, requestId = null } = {}, options = {}) {
@@ -616,7 +622,8 @@ async function createPortalMaterialRequest(session, { projectId, facilityId, qua
     throw portalError("VALIDATION_FAILED", 400, "请选择当前项目的生产设施");
   }
   if (!dataItem(dataItemCode)) throw portalError("VALIDATION_FAILED", 400, "资料类型不正确");
-  const periodQuarter = Number(quarter);
+  const { annual } = dataItem(dataItemCode);
+  const periodQuarter = annual ? 1 : Number(quarter);
   if (!Number.isInteger(periodQuarter) || periodQuarter < 1 || periodQuarter > 4) throw portalError("VALIDATION_FAILED", 400, "请选择 Q1 至 Q4");
   return withTransaction(async (client) => {
     const project = (await client.query(
@@ -642,7 +649,7 @@ async function createPortalMaterialRequest(session, { projectId, facilityId, qua
       [session.tenantId, projectId, facilityId],
     )).rows[0];
     if (!linked) throw portalError("VALIDATION_FAILED", 400, "请先建立设施与产品的生产关系");
-    const period = `${project.service_year}-Q${periodQuarter}`;
+    const period = annual ? `${project.service_year}` : `${project.service_year}-Q${periodQuarter}`;
     const payload = {
       facilityId, period, dataItemCode, status: "DRAFT",
       title: `${facility.name} · ${period} ${dataItem(dataItemCode).title}`,
@@ -753,8 +760,24 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
       await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id]);
       const current = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0].payload;
       // Forms that do not show variants must not erase them.
-      payload = validatedRecord(kind, { ...record, variant: record?.variant ?? current.variant, precursors: record?.precursors ?? current.precursors });
+      payload = validatedRecord(kind, { ...record, variant: record?.variant ?? current.variant, precursors: record?.precursors ?? current.precursors, origin: record?.origin ?? current.origin });
+      if (payload.origin === "RESALE" && (await client.query(
+        "SELECT 1 FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'production_link' AND payload->>'productId' = $3 LIMIT 1", [session.tenantId, found.project_id, recordId],
+      )).rowCount) throw portalError("VALIDATION_FAILED", 400, "该产品已关联生产设施，不能改为外购转售");
       await checkProductVariant(client, session, found.project_id, payload, recordId);
+    }
+    if (kind === "facility") {
+      const current = (await client.query(
+        `SELECT r.payload, p.service_year, EXISTS (SELECT 1 FROM activity_facts f WHERE f.tenant_id = r.tenant_id AND f.facility_record_id = r.id AND f.data_item_code = ANY($3::text[])) AS fuel
+         FROM portal_project_records r JOIN portal_annual_projects p ON p.id = r.project_id WHERE r.id = $1 AND r.tenant_id = $2 AND r.kind = 'facility' FOR UPDATE OF r`,
+        [recordId, session.tenantId, FUEL_ITEMS],
+      )).rows[0];
+      if (!current) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+      const statement = record?.noFuel;
+      if (![undefined, null, true, false].includes(statement)) throw portalError("VALIDATION_FAILED", 400, "燃料声明不正确");
+      if (statement === true && current.fuel) throw portalError("VALIDATION_FAILED", 400, "该设施已有燃料数据，不能声明无燃料");
+      const noFuelYear = statement === true ? current.service_year : statement === false ? null : current.payload.noFuelYear ?? null;
+      payload = { ...payload, ...(noFuelYear ? { noFuelYear } : {}) };
     }
     if (kind === "production_link") {
       const existing = (await client.query(
