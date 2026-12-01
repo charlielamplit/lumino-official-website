@@ -305,6 +305,9 @@ function productKey(input = readInput()) {
   return `${input.cnCode}|${input.country}|${input.year}|${input.productionRoute}`;
 }
 
+// Reference values of these codes may already include their precursors.
+const aiUnavailable = () => (data.parameters.aiReferenceUnavailable || []).includes(readInput().cnCode);
+
 function resetAiState() {
   resultTab = "default";
   scenarioId = "pure_actual";
@@ -313,7 +316,7 @@ function resetAiState() {
   precursorError = "";
   noPrecursorReason = "";
   aiReady = false;
-  $("#openLead").hidden = false;
+  $("#openLead").hidden = aiUnavailable();
   hideAiOverlay();
   const tabs = $("#resultTabs");
   const board = $("#scenarioBoard");
@@ -455,7 +458,8 @@ function refreshDisplay() {
     });
   }
   if (board) board.hidden = !(aiReady && resultTab === "scenarios");
-  $("#openLead").hidden = aiReady;
+  $("#openLead").hidden = aiReady || aiUnavailable();
+  $("#aiUnavailable").hidden = !aiUnavailable();
   if (aiReady && resultTab === "scenarios") renderScenarioBoard();
 
   const summary = $(".summary-total");
@@ -690,7 +694,7 @@ function hideAiOverlay() {
 }
 
 async function onAiCtaClick() {
-  if (!latest || aiRunning) return;
+  if (!latest || aiRunning || aiUnavailable()) return;
   if (!aiAccessByCn.has(readInput().cnCode)) {
     openLeadModal("ai");
     return;
