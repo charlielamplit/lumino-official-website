@@ -11,11 +11,11 @@ const product = (id, cnCode, precursors, extra = {}) => ({ recordId: id, name: i
 const output = (id, value, extra = {}) => ({ dataItemCode: "PRODUCTION_T", facilityRecordId: "f", productRecordId: id, outputBasis: "QUALIFIED_OUTPUT", value, periodStart: "2026-01-01", periodEnd: "2026-12-31", ...extra });
 const doc = (precursor, basis, value, productRecordId = null, date = "2026-03-01") => ({ dataItemCode: "PRECURSOR_T", facilityRecordId: "f", productRecordId, outputBasis: basis, precursor, value, periodStart: date, periodEnd: date });
 // Mirrors how a snapshot summarises quantities.
-function content({ products, inputs, declared = [], facility = { noFuelYear: 2026 }, year = 2026 }) {
+function content({ products, inputs, declared = [], facility = { noFuelYear: 2026 }, year = 2026, outsourced }) {
   const all = [...new Map(products.flatMap((item) => item.precursors).map((item) => [JSON.stringify([item.cnCode, item.supplier, item.producer]), item])).values()];
   const same = (a, b) => a.cnCode === b.cnCode && a.supplier === b.supplier && a.producer === b.producer;
-  return { schemaVersion: 7, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", ...item })),
-    scope: { products, facilities: [{ recordId: "f", noFuelYear: null, fuelRecorded: false, ...facility }], productionLinks: products.map((item) => ({ productId: item.recordId, facilityId: "f" })) },
+  return { schemaVersion: 8, serviceYear: year, inputs, supplierEmissions: declared.map((item) => ({ facilityRecordId: "f", ...item })),
+    scope: { products, facilities: [{ recordId: "f", noFuelYear: null, fuelRecorded: false, ...facility }], productionLinks: products.map((item) => ({ productId: item.recordId, facilityId: "f", outsourced: outsourced === undefined ? [] : outsourced })) },
     precursorQuantity: all.map((precursor) => {
       const totals = ["ISSUED_QUANTITY", "RECEIVED_QUANTITY", "PURCHASED_QUANTITY"].map((basis) => {
         const rows = inputs.filter((item) => item.dataItemCode === "PRECURSOR_T" && item.outputBasis === basis && same(item.precursor, precursor));
@@ -34,7 +34,7 @@ test("a cold-formed good is its precursor at the published default, with the yea
   const result = run(input);
   assert.equal(result.products[0].see, 3.87805, "1.1 t/t × 3.5255");
   assert.deepEqual([result.products[0].precursors[0].source, result.products[0].precursors[0].sourceCountry, result.products[0].ownDirect, result.products[0].fullYear], ["EU_DEFAULT", "China", 0, true]);
-  assert.deepEqual(result.notes, ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_NOT_INCLUDED"]);
+  assert.deepEqual(result.notes, ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_AS_DECLARED"]);
   assert.equal(estimate(content({ ...input, inputs: input.inputs.map((item) => ({ ...item, periodStart: item.periodStart.replace("2026", "2027"), periodEnd: item.periodEnd.replace("2026", "2027") })), facility: { noFuelYear: 2027 }, year: 2027 }), lookup).products[0].see, 4.2306, "1.1 × 3.846");
 });
 
@@ -68,7 +68,24 @@ test("missing inputs give a reason and no number", () => {
   }
   const own = { ...ZINC, sourcing: "OWN", supplier: "", country: "" };
   check({ products: [product("p1", "73089098", [own])] }, "OWN_PRECURSOR_NOT_SUPPORTED");
-  assert.throws(() => estimate({ ...content(base), schemaVersion: 6 }, lookup), { code: "VALIDATION_FAILED" });
+  assert.throws(() => estimate({ ...content(base), schemaVersion: 7 }, lookup), { code: "VALIDATION_FAILED" });
+});
+
+test("outsourced steps are settled by declaration, or stop the number", () => {
+  const base = { products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")] };
+  const step = (name, energy) => ({ step: name, contractor: "丁厂", energy });
+  const check = (outsourced, expected, inputs = []) => { const [row] = run({ ...base, inputs: [...base.inputs, ...inputs], outsourced }).products; assert.deepEqual(codes(row), expected); assert.equal(row.see, expected.length ? null : 3.87805); };
+  const gas = (outputBasis) => ({ dataItemCode: "OUTSOURCED_GAS_NM3", facilityRecordId: "f", productRecordId: "p1", stepKey: JSON.stringify(["COATING", "丁厂"]), outputBasis, value: "500" });
+  check(null, ["OUTSOURCED_STATUS_UNKNOWN"]);
+  check([], []);
+  check([step("PLATING", "NATURAL_GAS"), step("HEAT_TREATMENT", "ELECTRIC"), step("BLASTING", "ELECTRIC")], []);
+  check([step("COATING", "NATURAL_GAS")], ["OUTSOURCED_GAP"]);
+  check([step("COATING", "UNKNOWN")], ["OUTSOURCED_ENERGY_UNKNOWN"]);
+  check([step("COATING", "OTHER_FUEL")], ["OUTSOURCED_FUEL_NOT_SUPPORTED"]);
+  check([step("OTHER", "ELECTRIC")], ["OUTSOURCED_REVIEW"]);
+  check([step("COATING", "NATURAL_GAS")], ["OUTSOURCED_FACTOR_NOT_APPROVED"], [gas("BATCH_METERED")]);
+  check([step("COATING", "NATURAL_GAS")], ["OUTSOURCED_MIXED_BASIS"], [gas("BATCH_METERED"), gas("SHARE_ALLOCATED")]);
+  check([{ ...step("COATING", "NATURAL_GAS"), contractor: "戊厂" }], ["OUTSOURCED_GAP"], [gas("BATCH_METERED")]);
 });
 
 test("a missing table entry is never replaced by the worst country", () => {

@@ -1,11 +1,12 @@
 "use strict";
 
 const { FUEL_ITEMS } = require("./data-items.js");
+const { stepKey, stepStatus } = require("./outsourced-steps.js");
 const { precursorKey } = require("./product-variants.js");
 
 // Specific embedded emissions of steel and aluminium goods, from one locked snapshot.
 // A missing input is a stated reason and no number; it is never read as zero.
-const ENGINE_VERSION = "see-direct-1";
+const ENGINE_VERSION = "see-direct-2";
 const SECTORS = new Set(["Iron and Steel", "Aluminium"]);
 const FUELS = new Set(FUEL_ITEMS);
 const COUNTRY_ALIASES = new Map(Object.entries({ 中国: "China", 中华人民共和国: "China", 中国大陆: "China", prc: "China", cn: "China", 日本: "Japan", 印度: "India", 越南: "Viet Nam", 印度尼西亚: "Indonesia", 印尼: "Indonesia",
@@ -65,7 +66,7 @@ function precursorQuantity(content, precursor, product, facilityId, outputs) {
 }
 
 function estimate(content, lookup) {
-  if (content.schemaVersion !== 7) throw Object.assign(new Error("快照格式过旧，请重新锁定"), { code: "VALIDATION_FAILED", httpStatus: 400 });
+  if (content.schemaVersion !== 8) throw Object.assign(new Error("快照格式过旧，请重新锁定"), { code: "VALIDATION_FAILED", httpStatus: 400 });
   const year = content.serviceYear;
   const facilities = new Map(content.scope.facilities.map((item) => [item.recordId, item]));
   const outputs = new Map();
@@ -91,6 +92,17 @@ function estimate(content, lookup) {
     if ((fuels.length || facility?.fuelRecorded) && declaredNone) add("FUEL_CONTRADICTION");
     else if (fuels.length || facility?.fuelRecorded) add("FUEL_FACTOR_NOT_APPROVED");
     else if (!declaredNone) add("FUEL_STATUS_UNKNOWN");
+    if (!link.outsourced) add("OUTSOURCED_STATUS_UNKNOWN");
+    for (const row of link.outsourced || []) {
+      const status = stepStatus(row);
+      if (status === "EXCLUDED" || status === "INDIRECT_ONLY") continue;
+      if (status !== "COUNTED") { add(`OUTSOURCED_${status}`, row); continue; }
+      const used = content.inputs.filter((item) => item.dataItemCode === "OUTSOURCED_GAS_NM3" && item.facilityRecordId === link.facilityId && item.productRecordId === product.recordId && item.stepKey === stepKey(row));
+      // A gap is named. It is not zero, and no stand-in value has been approved.
+      if (!used.length) add("OUTSOURCED_GAP", row);
+      else if (new Set(used.map((item) => item.outputBasis)).size > 1) add("OUTSOURCED_MIXED_BASIS", row);
+      else add("OUTSOURCED_FACTOR_NOT_APPROVED", row);
+    }
     if (!product.precursors.length) add("PRECURSORS_NOT_LISTED");
     const lines = product.precursors.map((precursor) => {
       const label = { cnCode: precursor.cnCode, supplier: precursor.supplier, producer: precursor.producer || "", country: precursor.country, sourcing: precursor.sourcing };
@@ -114,7 +126,7 @@ function estimate(content, lookup) {
     const see = issues.length ? null : round(sum(lines, (line) => line.quantity * line.value) / output.quantity);
     return { facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
       fullYear: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) && output.spans[0][1] === day(`${year}-12-31`),
-      ownDirect: declaredNone && !fuels.length ? 0 : null, precursors: lines, see, issues };
+      ownDirect: declaredNone && !fuels.length ? 0 : null, outsourced: (link.outsourced || []).map((row) => ({ ...row, status: stepStatus(row) })), precursors: lines, see, issues };
   });
   // One CN code of one facility is reported as the output-weighted average of its products.
   const groups = new Map();
@@ -127,7 +139,7 @@ function estimate(content, lookup) {
   });
   const bought = results.some((row) => row.precursors.some((line) => line.basis && line.basis !== "ISSUED_QUANTITY"));
   return { engineVersion: ENGINE_VERSION, serviceYear: year, unit: "tCO2e/t", products: results, byCn,
-    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_NOT_INCLUDED", ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : [])] };
+    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_AS_DECLARED", ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : [])] };
 }
 
 module.exports = { ENGINE_VERSION, estimate, originCountry };
