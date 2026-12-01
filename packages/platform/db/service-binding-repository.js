@@ -2,7 +2,7 @@
 
 const crypto = require("node:crypto");
 const { FUEL_ITEMS, dataItem } = require("../data-items.js");
-const { stepKey, stepStatus } = require("../outsourced-steps.js");
+const { allocationProblems, stepKey, stepStatus } = require("../outsourced-steps.js");
 const { declaredPrecursors, precursorKey } = require("../product-variants.js");
 const { ENGINE_VERSION, estimate } = require("../cbam-estimate.js");
 const { withClient, withTransaction } = require("./pool");
@@ -228,6 +228,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   if (inputs.some((row) => row.data_item_code === "PRECURSOR_SEE" && (!row.verification_evidence_id || row.verification_outdated))) blockers.push("VERIFICATION_OUTDATED");
   if (supplierEmissions.some(({ values }) => values.some((one, i) => values.some((two, j) => j > i && one.periodStart <= two.periodEnd && two.periodStart <= one.periodEnd)))) blockers.push("OVERLAPPING_SUPPLIER_VALUES");
   if (inputs.some((row) => row.allocation_outdated)) blockers.push("ALLOCATION_OUTDATED");
+  blockers.push(...new Set(allocationProblems(content.inputs).map((item) => item.code)));
   const perCn = new Map();
   for (const item of content.scope.products) perCn.set(item.cnCode, (perCn.get(item.cnCode) || 0) + 1);
   const used = new Set(inputs.map((row) => row.product_record_id).filter(Boolean));
@@ -249,6 +250,8 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     if (built.blockers.includes("MIXED_OUTPUT_BASIS")) throw fail("VALIDATION_FAILED", 400, "同一产品混用了不同产量口径");
     if (built.blockers.includes("VERIFICATION_OUTDATED")) throw fail("VALIDATION_FAILED", 400, "供应商声明的核查报告已被更正，请重新确认");
     if (built.blockers.includes("ALLOCATION_OUTDATED")) throw fail("VALIDATION_FAILED", 400, "外协分摊依据的用能记录已被更正，请重新录入");
+    if (built.blockers.includes("OUTSOURCED_TOTALS_DIFFER")) throw fail("VALIDATION_FAILED", 400, "同一外协账单的期间、总量或分摊依据不一致，请核对");
+    if (built.blockers.includes("OUTSOURCED_OVER_ALLOCATED")) throw fail("VALIDATION_FAILED", 400, "各产品分摊量合计超过外协厂总量，请核对");
     if (built.blockers.includes("OVERLAPPING_SUPPLIER_VALUES")) throw fail("VALIDATION_FAILED", 400, "同一前体有多个期间重叠的供应商数值，请只保留一个");
     if (built.blockers.length) throw fail("VALIDATION_FAILED", 400, "同 CN 码的产品须分别列出前体");
     if (built.stale) throw fail("REVISION_CONFLICT", 409, "有用量已更正，请先改用新版本或移除");

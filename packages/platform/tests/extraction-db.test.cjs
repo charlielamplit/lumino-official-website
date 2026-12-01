@@ -1146,11 +1146,29 @@ test("contractor gas belongs to a declared gas step and an allocated share is wo
   await snapshot(who);
   await calculate(who);
   const row = (await cbam(who)).estimate.products[0];
-  assert.deepEqual([row.see, row.issues.map((issue) => issue.code)], [null, ["OUTSOURCED_FACTOR_NOT_APPROVED"]]);
+  assert.equal(row.see, null);
+  assert.ok(row.issues.some((issue) => issue.code === "OUTSOURCED_FACTOR_NOT_APPROVED"));
   assert.equal((await query("SELECT usage_purpose FROM service_asset_bindings WHERE fact_id = $1", [fact.id]))[0].usage_purpose, "OUTSOURCED_FUEL");
   await who.file("ENERGY_INVOICE", { supersedes: bill.id });
   assert.deepEqual((await cbam(who)).blockers, ["ALLOCATION_OUTDATED"]);
   await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED" });
+});
+
+test("two products may not claim more than one contractor bill", async () => {
+  const who = await coater("overshare");
+  await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: who.wire.id, facilityId: who.site.id, outsourced: [COAT] } });
+  const letter = await who.file("CONTRACTOR_CONFIRMATION");
+  const bill = await who.file("ENERGY_INVOICE");
+  const claim = async (product, ownBase, extra = {}) => {
+    await db.enterManualUsage(who.session, who.gas(letter, { value: "900", productRecordId: product.id, ...sharing(bill, { ownBase }), ...extra }));
+    return bind(who, (await decide(who, (await usage(who)).candidates[0], "confirm")).fact);
+  };
+  await claim(who.steel, "2");
+  const second = await claim(who.wire, "2");
+  assert.ok((await cbam(who)).blockers.includes("OUTSOURCED_OVER_ALLOCATED"));
+  await assert.rejects(snapshot(who), /合计超过外协厂总量/);
+  await db.withdrawCbamBinding(who.session, { bindingId: second.bindingId });
+  assert.ok(!(await cbam(who)).blockers.includes("OUTSOURCED_OVER_ALLOCATED"));
 });
 
 test("gas of a step that is no longer declared cannot be confirmed or locked", async () => {

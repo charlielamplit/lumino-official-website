@@ -69,6 +69,7 @@ export function createCalculator(data) {
       total: entry.total ?? entry.direct ?? seeWithMarkup,
       usingGlobalWorst,
       isGlobalWorst: usingGlobalWorst,
+      route: entry.bmRoute ?? null,
     };
   };
 
