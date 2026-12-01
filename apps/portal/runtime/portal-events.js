@@ -1002,8 +1002,8 @@
   async function retryCustomerEvidenceScan(evidenceId, button, feedback = $("#customerEvidenceFeedback")) {
     button.disabled = true;
     try {
-      await portalCustomerApi("/api/portal-evidence-scan-retry", {
-        method: "POST", token: window.sessionStorage.getItem(portalCustomerTokenKey), body: { evidenceId },
+      await portalCustomerApi("/api/portal-evidence", {
+        method: "PATCH", token: window.sessionStorage.getItem(portalCustomerTokenKey), body: { action: "retry-scan", evidenceId },
       });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: window.sessionStorage.getItem(portalCustomerTokenKey) }));
       $(feedback.id === "customerAssetsFeedback" ? "#customerAssetsFeedback" : "#customerEvidenceFeedback").textContent = "已重新排队检查，请稍后刷新查看结果。";

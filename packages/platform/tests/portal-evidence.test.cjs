@@ -33,15 +33,15 @@ async function call(method, token, body, query) {
   return result;
 }
 
-async function callRetry(token, evidenceId) {
+async function callRetry(token, evidenceId, action = "retry-scan") {
   const result = response();
   const keys = ["PORTAL_EVIDENCE_UPLOAD_ENABLED", "PORTAL_EVIDENCE_SCAN_ENABLED", "COS_BUCKET", "COS_REGION", "COS_SECRET_ID", "COS_SECRET_KEY"];
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, { PORTAL_EVIDENCE_UPLOAD_ENABLED: "1", PORTAL_EVIDENCE_SCAN_ENABLED: "1",
     COS_BUCKET: "test-private-bucket", COS_REGION: "ap-shanghai", COS_SECRET_ID: "test-id", COS_SECRET_KEY: "test-key" });
   try {
-    await retryHandler({ method: "POST", headers: token ? { authorization: `Bearer ${token}` } : {},
-      body: { evidenceId } }, result);
+    await retryHandler({ method: "PATCH", headers: token ? { authorization: `Bearer ${token}` } : {},
+      body: { action, evidenceId } }, result);
   } finally {
     for (const key of keys) if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
   }
@@ -65,7 +65,7 @@ test.before(async () => {
   materialId = (await db.createPortalMaterialRequest(session, { projectId: project.id, facilityId: facility.id, quarter: 1 })).record.id;
   const module = await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-evidence.js")).href);
   handler = module.createPortalEvidenceHandler(() => store, () => true);
-  retryHandler = (await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-evidence-scan-retry.js")).href)).default;
+  retryHandler = module.default;
 });
 
 test.after(async () => { await db.closePool(); });
@@ -117,6 +117,7 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
   const correctionScan = await db.claimEvidenceScanJob();
   assert.equal(correctionScan.evidenceId, correctionRecord.id);
   assert.equal(await db.finishEvidenceScanJob({ jobId: correctionScan.id, attempt: correctionScan.attempt, status: "FAILED", errorCode: "SCAN_FAILED" }), true);
+  assert.equal((await callRetry(ownerToken, null, "unknown")).statusCode, 400);
   assert.equal((await callRetry(null, correctionRecord.id)).statusCode, 401);
   assert.equal((await callRetry(otherToken, correctionRecord.id)).statusCode, 404);
   assert.equal(JSON.parse((await callRetry(ownerToken, correctionRecord.id)).body).data.scanStatus, "QUEUED");

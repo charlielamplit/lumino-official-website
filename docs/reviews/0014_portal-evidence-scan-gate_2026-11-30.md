@@ -12,7 +12,7 @@
 ## 验证
 
 - 隔离 PostgreSQL：平台测试 47/47 通过，包含跨租户隔离、下载门禁、拒绝与失败、重试、对象摘要不符和过期租约。
-- 本地 HTTP：`POST /api/portal-evidence-scan-retry` 无会话返回 401，`GET` 返回 405。
+- 重试动作为 `PATCH /api/portal-evidence`（`action: "retry-scan"`），2026-12-01 由独立接口并入，使 `api/` 函数数量保持 12 个；无会话返回 401。
 - 浏览器预览：合成客户数据的状态、下载按钮与 390px 布局检查通过。
 
 ## 仍需接入
