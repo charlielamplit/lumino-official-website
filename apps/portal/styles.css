@@ -7494,3 +7494,13 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .plan-comment, .plan-decide { display: grid; gap: 8px; margin-top: 12px; }
 .plan-comment label, .plan-decide label { display: grid; gap: 4px; font-size: .8125rem; }
 .plan-comment textarea, .plan-comment select, .plan-decide input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--white); }
+.customer-setup-upload { margin: 0 0 16px; }
+.customer-setup-upload p { margin: 0; grid-column: 1 / -1; font-size: .875rem; }
+.manual-plans { margin-top: 16px; }
+.manual-plans > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.annual-overview { display: grid; gap: 16px; }
+.annual-versions th { width: 120px; text-align: left; font-weight: 600; }
+.annual-stages { margin: 0; padding: 0; list-style: none; }
+.annual-stages li { display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: .875rem; }
+.annual-stages small { color: var(--muted); }
+@media (max-width: 760px) { .annual-stages li { grid-template-columns: minmax(0, 1fr) auto; } .annual-stages small { grid-column: 1 / -1; } }

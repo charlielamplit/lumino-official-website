@@ -620,6 +620,8 @@ test("a removed production link blocks confirmation, binding and snapshots", asy
 
 test("a snapshot carries gas and production with separate coverage", async () => {
   const who = await producer("prodsnap");
+  // Scope and unfiled documents belong to the project: they have no days to cover.
+  for (const dataItemCode of ["UNFILED_DOCUMENTS", "SCOPE_DOCUMENTS"]) await db.createPortalMaterialRequest(who.session, { projectId: who.project.id, dataItemCode });
   const file = await uploadTo(who, who.outputRequest);
   await db.enterManualUsage(who.session, output(file, who.steel));
   const [made] = (await usage(who)).candidates;

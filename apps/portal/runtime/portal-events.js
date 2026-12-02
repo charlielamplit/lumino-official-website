@@ -129,12 +129,32 @@
     $("#portal").classList.remove("portal--real-customer");
   }
 
+  // The production-link and manual material-plan sections are kept once in the page and
+  // shown inside the products and data pages, which are re-rendered as a whole.
+  function stashCustomerSections() {
+    const holder = $("#customerSectionHolder");
+    for (const id of ["customerProductionLinksSection", "customerMaterialPlanSection"]) {
+      const section = document.getElementById(id) || stashedSections[id];
+      if (section && holder && section.parentElement !== holder) holder.append(section);
+    }
+  }
+  const stashedSections = { customerProductionLinksSection: $("#customerProductionLinksSection"), customerMaterialPlanSection: $("#customerMaterialPlanSection") };
+  function placeCustomerSections() {
+    const slots = { links: stashedSections.customerProductionLinksSection, plans: stashedSections.customerMaterialPlanSection };
+    for (const [name, section] of Object.entries(slots)) {
+      const slot = document.querySelector(`[data-customer-slot="${name}"]`);
+      if (section && slot) slot.replaceWith(section);
+      else if (section && !section.isConnected) $("#customerSectionHolder")?.append(section);
+    }
+  }
+
   function clearRealCustomerViewData() {
     customerPortalData = null;
     customerCnExisting = new Set();
     customerCnSelected.clear();
     customerProductTab = "products";
     customerDataTab = "data";
+    stashCustomerSections();
     for (const panel of realCustomerPages) {
       if (!["setup", "cbam"].includes(panel.dataset.customerViewPanel)) panel.replaceChildren();
     }
@@ -493,12 +513,12 @@
     evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择材料计划", ""),
       new Option("不确定 · 交给 Agent 判断设施、季度和资料类型", "UNFILED"),
       ...materialRequests.map((request) => new Option(request.title, request.id)));
-    if (materialRequests.some((request) => request.id === priorRequestId)) evidenceForm.elements.materialRequestId.value = priorRequestId;
+    evidenceForm.elements.materialRequestId.value = materialRequests.some((request) => request.id === priorRequestId) ? priorRequestId : "UNFILED";
+    syncCustomerEvidenceFields(evidenceForm);
     renderCustomerEvidenceReplacementOptions();
     $("#customerEvidenceHint").textContent = !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
-      : !materialRequests.length ? "可以先建立材料计划；不确定文件属于哪一项时，选“交给 Agent 判断”直接上传。"
-        : "每次上传都会保留为独立文件；更正旧文件时请明确选择被替代项。上传后先进行安全检查，再核对用量。";
+      : "直接上传账单、台账、发票、领料单等资料，由 Agent 判断属于哪个设施、季度和资料类型；也可以选择已有的材料计划。上传后先做安全检查，用量要由具名人员确认后才算数。";
     const evidenceList = $("#customerEvidenceList");
     evidenceList.replaceChildren();
     for (const evidence of (data.evidence || []).filter((item) => item.projectId === project?.id)) {
@@ -528,7 +548,18 @@
 
     $("#customerFilingPanel").innerHTML = customerFilingSection(data, project, projectRecords);
     renderTenantGlobalPages(data, project, projectRecords, links);
+    stashCustomerSections();
     renderTenantCbamDetails(data, project, projectRecords, counts, customerProductTab, customerDataTab);
+    placeCustomerSections();
+  }
+
+  // Leaving it to the Agent needs no document type and replaces nothing.
+  function syncCustomerEvidenceFields(form) {
+    const unfiled = form.elements.materialRequestId.value === "UNFILED";
+    for (const name of ["declaredDocumentType", "supersedesEvidenceId"]) {
+      const label = form.elements[name].closest("label");
+      if (label) label.hidden = unfiled;
+    }
   }
 
   function renderCustomerEvidenceReplacementOptions() {
@@ -619,7 +650,7 @@
       const facility = customerPortalData.records.find((record) => record.id === noFuel.dataset.cbamNofuel);
       const state = noFuel.dataset.state === "declare";
       if (window.confirm(state ? `以你的名义声明：${facility.name} 在 ${project.year} 年度厂内没有任何燃料燃烧（含锅炉、烘干、发电机、火焰切割）。确认？` : "撤回该声明？")) {
-        run("PATCH", { operation: "update_record", recordId: facility.id, kind: "facility", record: { name: facility.name, location: facility.location, noFuel: state } }, state ? "已记录声明，请重新锁定快照。" : "已撤回声明。");
+        run("PATCH", { operation: "update_record", recordId: facility.id, kind: "facility", record: { name: facility.name, location: facility.location, noFuel: state } }, state ? ((customerPortalData.cbam || []).find((item) => item.projectId === project.id)?.snapshots?.length ? "已记录声明，请重新锁定快照。" : "已记录声明。") : "已撤回声明。");
       }
     }
     return Boolean(bind || remove || snapshot || estimate || noFuel);
@@ -982,7 +1013,9 @@
       const project = customerProject();
       const records = (customerPortalData.records || []).filter((record) => record.projectId === project?.id);
       const counts = Object.fromEntries(["product", "facility", "material_request", "production_link"].map((kind) => [kind, records.filter((record) => record.kind === kind).length]));
+      stashCustomerSections();
       renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
+      placeCustomerSections();
       if ($("#customerPrecursorForm")) syncCustomerPrecursorForm($("#customerPrecursorForm"));
       if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
       document.querySelector(`[data-customer-tab="${view}:${section}"]`)?.focus();
@@ -1387,7 +1420,7 @@
       $(feedback.id === "customerAssetsFeedback" ? "#customerAssetsFeedback" : "#customerEvidenceFeedback").textContent = "已重新排队检查，请稍后刷新查看结果。";
     } catch (error) { feedback.textContent = error.message || "重试失败，请稍后再试。"; button.disabled = false; }
   }
-  $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", renderCustomerEvidenceReplacementOptions);
+  $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", (event) => { renderCustomerEvidenceReplacementOptions(); syncCustomerEvidenceFields(event.target.form); });
   // 08: download the signed estimate's deliverable as a file.
   async function downloadFile(url, token, fallbackName) {
     const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
@@ -1511,11 +1544,11 @@
     reader.onerror = () => reject(new Error("无法读取文件，请重试。"));
     reader.readAsDataURL(file);
   });
-  $("#portal")?.addEventListener("submit", async (event) => {
-    const form = event.target.closest("#customerScopeUploadForm");
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-scope-upload]");
     if (!form) return;
     event.preventDefault();
-    const feedback = form.querySelector("#customerScopeUploadFeedback");
+    const feedback = form.querySelector("[role=status]");
     const button = form.querySelector('button[type="submit"]');
     const file = form.elements.scopeFile.files?.[0];
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
@@ -1527,12 +1560,15 @@
       button.disabled = true;
       feedback.textContent = "正在上传文件…";
       const plan = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token,
-        body: { operation: "create_material_request", projectId: customerProject()?.id, facilityId: form.elements.facilityId.value, quarter: 1, dataItemCode: "SCOPE_DOCUMENTS" } });
+        body: { operation: "create_material_request", projectId: customerProject()?.id, dataItemCode: "SCOPE_DOCUMENTS" } });
       await portalCustomerApi("/api/portal-evidence", { method: "POST", token,
         body: { materialRequestId: plan.record.id, filename: file.name, base64: await readFileBase64(file), declaredDocumentType: form.elements.declaredDocumentType.value, supersedesEvidenceId: null } });
+      const setup = Boolean(form.closest("#customerProductStep"));
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      const after = $("#customerScopeUploadFeedback");
-      if (after) after.textContent = "原文件已保存。安全检查和解析完成后，Agent 会读出候选；采用前不会写入范围。";
+      const after = setup ? form.querySelector("[role=status]") : $("#customerScopeUploadFeedback");
+      if (after) after.textContent = setup ? "已保存。Agent 读出的产品与 CN 候选会出现在“产品与设施”页，由你逐条采用；也可以继续用下面的搜索登记。"
+        : "原文件已保存。安全检查和解析完成后，Agent 会读出候选；采用前不会写入范围。";
+      if (setup) form.reset();
     } catch (error) {
       feedback.textContent = error.code === "VALIDATION_FAILED" ? (error.message || "文件内容与扩展名不符，或文件已加密、含宏。请另存后重新上传。") : error.message || "上传失败，请重试。";
     } finally { button.disabled = false; }

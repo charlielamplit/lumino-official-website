@@ -38,9 +38,9 @@
     const undeclared = links.filter((link) => !Array.isArray(link.outsourced));
     return [
       ...review,
-      ...(unlinked.length ? [task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "cbam")] : []),
+      ...(unlinked.length ? [task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "products")] : []),
       ...(noPrecursors.length ? [task(`说明 ${noPrecursors.length} 项产品的前体`, "自产产品要列出外购前体；外购转售的产品不列前体。", "products")] : []),
-      ...(undeclared.length ? [task(`说明 ${undeclared.length} 条生产关系有无外协工序`, "没有外协也要声明；用天然气的外协工序要收集用气资料。", "data-calculation")] : []),
+      ...(undeclared.length ? [task(`说明 ${undeclared.length} 条生产关系有无外协工序`, "没有外协也要声明；用天然气的外协工序要收集用气资料。", "products")] : []),
     ];
   }
 
@@ -74,7 +74,13 @@
     const bound = new Set(state.bindings.map((item) => item.factId));
     const linked = new Set(records.filter((record) => record.kind === "production_link").map((link) => link.facilityId));
     const empty = requests.filter((request) => !evidence.some((item) => item.materialRequestId === request.id));
-    const unreadable = evidence.filter((item) => item.scanStatus === "CLEAN" && item.parseStatus === "NEEDS_MANUAL_REVIEW"
+    // Files the Agent could not read, or did not read values from (production records are
+    // not read yet), wait for a person to enter the values from the original.
+    const reading = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item.status]));
+    const replaced = new Set(evidence.map((item) => item.supersedesEvidenceId).filter(Boolean));
+    const planned = new Set(requests.map((request) => request.id));
+    const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN"
+      && (item.parseStatus === "NEEDS_MANUAL_REVIEW" || (item.parseStatus === "SUCCEEDED" && !["QUEUED", "RUNNING"].includes(reading.get(item.id))))
       && !candidates.some((candidate) => candidate.evidenceId === item.id) && !facts.some((fact) => fact.evidenceId === item.id));
     // Supplier declarations without a current verification report cannot be used.
     const usable = (fact) => fact.dataItemCode !== "PRECURSOR_SEE" || (fact.verification && !fact.verification.outdated);
@@ -82,14 +88,16 @@
     const fuelUnknown = records.filter((record) => record.kind === "facility" && linked.has(record.id) && record.noFuelYear !== project.year
       && !facts.some((fact) => fact.facilityRecordId === record.id && FUEL_ITEMS.has(fact.dataItemCode)));
     const gaps = state.coverage.filter((item) => item.coveredDays < item.daysInYear);
+    // What can be done now comes first; uploads for later quarters and coverage are
+    // ongoing and give way to later stages (see cbamProgress).
     return [
       ...filing,
       ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
-      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份未能读出的文件`, "扫描件、图片或无法解析的文件，需要照原件补录数值。", "assets")] : []),
-      ...(empty.length ? [task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam")] : []),
+      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片、生产记录等），请在数据资产页对照原件补录。", "assets")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
-      ...(gaps.length ? [task(`补齐 ${gaps.length} 项数据的覆盖期间`, "已选用的数据还没有覆盖全年。", "cbam")] : []),
+      ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam"), ongoing: true }] : []),
+      ...(gaps.length ? [{ ...task(`补齐 ${gaps.length} 项数据的覆盖期间`, "已选用的数据还没有覆盖全年。", "data-calculation"), ongoing: true }] : []),
     ];
   }
 
@@ -109,7 +117,7 @@
     // The expert's review covers one snapshot and estimate; anything newer needs another.
     const review = state.review?.current ? state.review : null;
     if (review?.decision === "APPROVED") return { tasks: [], summary: `快照第 ${snapshot.revision} 版已由 ${review.reviewer} 复核签字`, done: true };
-    if (review?.decision === "RETURNED") return { tasks: [task("处理专家退回意见", `${review.reviewer}：${review.comment}`, "data-calculation")], summary: "专家已退回" };
+    if (review?.decision === "RETURNED") return { tasks: [{ ...task("处理专家退回意见", `${review.reviewer}：${review.comment}`, "data-calculation"), returned: true }], summary: "专家已退回" };
     return { tasks: [], summary: "内部测算已完成，等待 Lumino 专家复核" };
   }
 
@@ -173,7 +181,12 @@
       "09": project ? verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
     };
     const stages = STAGES.map(([id, title, owner]) => ({ id, title, owner, ...byStage[id] }));
-    const current = stages.find((stage) => stage.state === "OPEN") || null;
+    // Someone outside is waiting on a reply to a verification finding or an expert's return;
+    // otherwise the first open stage, except that 06 only waiting on later quarters gives way
+    // to a later stage with work that can be done now.
+    const waitedOn = stages.find((stage) => stage.state === "OPEN" && (stage.id === "09" || (stage.id === "07" && stage.tasks[0]?.returned)));
+    const firstOpen = stages.find((stage) => stage.state === "OPEN" && !stage.tasks.every((item) => item.ongoing));
+    const current = waitedOn || firstOpen || stages.find((stage) => stage.state === "OPEN") || null;
     const next = current ? { stageId: current.id, stageTitle: current.title, owner: current.owner, canAct: canEdit, ...current.tasks[0] } : null;
     return { project, stages, next };
   }
