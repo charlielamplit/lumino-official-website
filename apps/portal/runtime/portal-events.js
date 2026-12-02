@@ -1123,7 +1123,7 @@
     form.elements.stepChoice.required = stepVisible;
     for (const name of ["totalBase", "ownBase", "baseUnit", "supportEvidence"]) { form.elements[name].disabled = !shared; form.elements[name].required = shared; }
     if (stepVisible) {
-      const steps = records.filter((record) => record.kind === "production_link" && record.facilityId === facility).flatMap((link) => (link.outsourced || []).filter((row) => row.energy === "NATURAL_GAS" && ["COATING", "HEAT_TREATMENT", "BLASTING"].includes(row.step))
+      const steps = records.filter((record) => record.kind === "production_link" && record.facilityId === facility).flatMap((link) => (link.outsourced || []).filter((row) => row.energy === "NATURAL_GAS" && ["COATING", "HEAT_TREATMENT", "BLASTING", "GALVANIZING"].includes(row.step))
         .map((row) => ({ value: JSON.stringify({ productRecordId: link.productId, outsourcedStep: { step: row.step, contractor: row.contractor } }), label: `${customerProductLabel(records.find((record) => record.id === link.productId) || { name: "产品待核对", cnCode: "" })} ← ${customerStepLabel(row)}` })));
       form.elements.stepChoice.replaceChildren(new Option(steps.length ? "请选择" : "请先在 CBAM 数据页声明天然气外协工序", ""), ...steps.map((step) => new Option(step.label, step.value)));
       const assets = customerPortalData.assets || [];
