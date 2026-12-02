@@ -7436,3 +7436,8 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .scope-candidate .customer-portal__form-actions input { flex: 1 1 200px; min-width: 0; min-height: 44px; }
 .scope-candidate__feedback { margin: 0; color: #9a5b00; font-size: .8125rem; }
 .scope-upload input:not([type="file"]), .scope-upload select, .scope-candidate input, .scope-candidate select { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }
+.scope-confirm { display: grid; gap: 12px; }
+.scope-confirm__blockers { margin: 0; padding-left: 18px; color: #9a5b00; font-size: .8125rem; line-height: 1.7; }
+.scope-confirm__form { display: grid; gap: 12px; }
+.scope-confirm__form label { display: grid; gap: 6px; font-size: .8125rem; }
+.scope-confirm__form input { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }

@@ -146,6 +146,15 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      if (request.body?.operation === "confirm_scope") {
+        const result = await platformDb.confirmScope(session, {
+          projectId: request.body?.projectId,
+          expectedSha256: request.body?.expectedSha256,
+          note: request.body?.note ?? null,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "decide_scope_candidate") {
         const result = await platformDb.decideScopeCandidate(session, {
           candidateId: request.body?.candidateId,
@@ -181,7 +190,7 @@ export default async function handler(request, response) {
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
       cbam: await platformDb.portalCbam(session),
-      scope: { candidates: await platformDb.listScopeCandidates(session) },
+      scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
       capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {

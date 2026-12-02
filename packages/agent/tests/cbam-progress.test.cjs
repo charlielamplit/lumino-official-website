@@ -95,3 +95,15 @@ test("scope document plans do not count as quarterly material plans", () => {
   assert.equal(stage(base({ records: [facility, product("a"), link("a"), scopePlan], evidence: [] }), "06").tasks[0].title, "建立本年度的材料计划");
   assert.ok(!stage(base({ records: [facility, product("a"), link("a"), request("r1"), scopePlan] }), "06").tasks.some((item) => item.title.startsWith("上传")));
 });
+
+test("scope is done only when a named confirmation matches the current scope", () => {
+  const state = (confirmation) => ({ scope: { candidates: [], states: [{ projectId: P, confirmation }] } });
+  assert.equal(stage(base(state(null)), "03").tasks[0].title, "确认 2026 年度范围");
+  assert.equal(stage(base(state(null)), "03").tasks[0].view, "products");
+  assert.equal(stage(base(state({ revision: 1, confirmedBy: "周岚", current: false })), "03").tasks[0].title, "重新确认 2026 年度范围");
+  const done = stage(base(state({ revision: 2, confirmedBy: "周岚", current: true })), "03");
+  assert.deepEqual([done.state, done.summary], ["DONE", "第 2 版范围已由周岚确认"]);
+  // Open answers come before the confirmation; resold goods need no facility.
+  assert.equal(stage(base({ ...state(null), records: [facility, product("a", { precursors: [] }), link("a"), request("r1")] }), "03").tasks[0].title, "说明 1 项产品的前体");
+  assert.equal(stage(base({ ...state(null), records: [facility, product("a"), link("a"), product("b", { origin: "RESALE", precursors: [] }), request("r1")] }), "03").tasks[0].title, "确认 2026 年度范围");
+});
