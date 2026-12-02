@@ -1,0 +1,139 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const { Client } = require("pg");
+
+// Extraction workers claim jobs globally, so this file owns a database of its own.
+const suffix = crypto.randomBytes(4).toString("hex");
+const dbName = `lumino_filing_${suffix}`;
+const baseUrl = process.env.DATABASE_URL;
+const db = require("../db/index.js");
+const { processParseJob } = require("../evidence-parse-job.js");
+const { processExtractionJob } = require("../extraction-job.js");
+
+const password = `Filing-${suffix}-2026!`;
+const objects = new Map();
+const store = { put: async (key, bytes) => { objects.set(key, Buffer.from(bytes)); }, get: async (key) => objects.get(key) };
+const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+const query = async (sql, values) => (await db.withClient((client) => client.query(sql, values))).rows;
+
+async function admin(sql) {
+  const client = new Client({ connectionString: baseUrl });
+  await client.connect();
+  try { await client.query(sql); } finally { await client.end(); }
+}
+
+// Synthetic gas bill; nothing on it says which plan it belongs to.
+const BILL = ["燃气公司 天然气缴费通知单 用户 一厂", "计费期 2026-02-01 至 2026-02-28", "用气量 1200 Nm3"].join("\n");
+const USES = [
+  { dataItem: "NATURAL_GAS_NM3", documentType: "ENERGY_INVOICE", subjectRef: "L1", subjectQuote: "天然气缴费通知单", facilityRef: "L1", facilityQuote: "用户 一厂",
+    periodRef: "L2", periodQuote: "计费期 2026-02-01 至 2026-02-28" },
+  { dataItem: "OUTSOURCED_GAS_NM3", documentType: "ENERGY_INVOICE", subjectRef: "L1", subjectQuote: "天然气缴费通知单" },
+];
+const GAS = { items: [{ quantity: "1200", quantityRef: "L3", quantityQuote: "用气量 1200", unitRef: "L3", unitQuote: "Nm3",
+  periodRef: "L2", periodQuote: "计费期 2026-02-01 至 2026-02-28", metricRef: "L1", metricQuote: "天然气" }] };
+// One model stands in for both tasks; the prompt says which one is asked.
+const extractor = (slug) => ({ version: "file-1", provider: "stub", model: "stub", tenants: [slug],
+  locate: async (segments, prompt) => ({ payload: prompt(segments).includes("企业资料归类器") ? { uses: USES } : GAS, usage: null }) });
+
+async function tenant(slug) {
+  const account = await db.provisionPortalAccount({ email: `${slug}-${suffix}@example.com`, password, name: "协调人", tenantSlug: `${slug}-${suffix}`, tenantName: slug });
+  const session = await db.resolvePortalSession((await db.authenticatePortal({ email: account.user.email, password })).token);
+  const project = await db.createPortalAnnualProject(session, { serviceYear: 2026, confirmedTenantName: account.tenant.name });
+  const product = await db.createPortalProjectRecord(session, { projectId: project.id, kind: "product", record: { name: "热轧钢板", cnCode: "72085120" } });
+  const one = await db.createPortalProjectRecord(session, { projectId: project.id, kind: "facility", record: { name: "一厂", location: "上海" } });
+  const two = await db.createPortalProjectRecord(session, { projectId: project.id, kind: "facility", record: { name: "二厂", location: "苏州" } });
+  await db.createPortalProjectRecord(session, { projectId: project.id, kind: "production_link", record: { productId: product.id, facilityId: one.id } });
+  return { session, project, one, two, slug: account.tenant.slug };
+}
+
+async function contributor(who) {
+  const email = `contrib-${crypto.randomBytes(3).toString("hex")}@example.com`;
+  const account = await db.provisionPortalAccount({ email, password, name: "资料员", tenantSlug: `tmp-${crypto.randomBytes(3).toString("hex")}`, tenantName: "临时" });
+  await query("INSERT INTO tenant_memberships (tenant_id, user_id, roles) VALUES ($1, $2, $3)", [who.session.tenantId, account.user.id, ["customer_contrib"]]);
+  return { ...who.session, userId: account.user.id, email, roles: ["customer_contrib"] };
+}
+
+// Uploaded straight into the year's unfiled plan, as a contributor may.
+async function drop(who, session, content = BILL) {
+  const inbox = (await db.createPortalMaterialRequest(session, { projectId: who.project.id, dataItemCode: "UNFILED_DOCUMENTS" })).record;
+  const bytes = Buffer.from(content);
+  const reserved = await db.reservePortalEvidence(session, { materialRequestId: inbox.id, filename: "bill.txt", mediaType: "text/plain; charset=utf-8",
+    byteLength: bytes.length, sha256: sha(bytes) });
+  objects.set(reserved.objectKey, bytes);
+  await db.setPortalEvidenceStatus(session, reserved.id, "STORED");
+  const job = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
+  assert.equal((await processParseJob(db, store)).status, "SUCCEEDED");
+  return { inbox, evidence: reserved };
+}
+
+const asset = async (who, evidenceId) => (await db.portalWorkspace(who.session, { includeEvidence: true })).assets.find((item) => item.evidenceId === evidenceId);
+
+test.before(async () => {
+  await admin(`CREATE DATABASE "${dbName}"`);
+  const url = new URL(baseUrl);
+  url.pathname = `/${dbName}`;
+  process.env.DATABASE_URL = url.toString();
+  process.env.LEADS_STORE = "postgres";
+  await db.migrate();
+});
+
+test.after(async () => {
+  await db.closePool();
+  await admin(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+});
+
+test("an unfiled bill gets quoted filing proposals, is filed by name, and is then read for quantities", async () => {
+  const who = await tenant("flow");
+  const helper = await contributor(who);
+  const { inbox, evidence } = await drop(who, helper);
+  assert.equal(inbox.facilityId, null);
+  const unfiled = await asset(who, evidence.id);
+  assert.deepEqual([unfiled.dataItemCode, unfiled.facilityRecordId], ["UNFILED_DOCUMENTS", null]);
+
+  const triage = await processExtractionJob(db, store, extractor(who.slug));
+  assert.deepEqual([triage.status, triage.candidates], ["SUCCEEDED", 2]);
+  const [first, second] = (await db.listFilingCandidates(who.session)).sort((a, b) => a.ordinal - b.ordinal);
+  assert.deepEqual(first.proposal, { dataItemCode: "NATURAL_GAS_NM3", documentType: "ENERGY_INVOICE", facilityRecordId: who.one.id, quarter: 1,
+    periodStart: "2026-02-01", periodEnd: "2026-02-28" });
+  assert.deepEqual(first.flags, []);
+  assert.equal(first.sourceLocators.facility.quote, "用户 一厂");
+  // Two facilities and none named: the person chooses.
+  assert.deepEqual([second.proposal.facilityRecordId, second.flags], [null, ["FACILITY_UNRESOLVED"]]);
+  // Unfiled files are never read for quantities.
+  await assert.rejects(db.enterManualUsage(who.session, { evidenceId: evidence.id, value: "1200", unit: "Nm3", periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "第 3 行" }),
+    { code: "RESOURCE_NOT_FOUND" });
+
+  const choice = { evidenceId: evidence.id, candidateId: first.id, dataItemCode: "NATURAL_GAS_NM3", documentType: "ENERGY_INVOICE", facilityId: who.one.id, quarter: 1 };
+  await assert.rejects(db.fileEvidence(helper, choice), { code: "RESOURCE_NOT_FOUND" });
+  const filed = await db.fileEvidence(who.session, choice);
+  assert.equal(filed.period, "2026-Q1");
+  const moved = await asset(who, evidence.id);
+  assert.deepEqual([moved.dataItemCode, moved.facilityRecordId, moved.requestedPeriod, moved.revision, moved.classificationStatus, moved.classificationSource, moved.declaredDocumentType],
+    ["NATURAL_GAS_NM3", who.one.id, "2026-Q1", 2, "CONFIRMED", "FILING", "ENERGY_INVOICE"]);
+  assert.deepEqual(await db.listFilingCandidates(who.session), []);
+  await assert.rejects(db.fileEvidence(who.session, choice), { code: "RESOURCE_NOT_FOUND" });
+  assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'portal.evidence.file' AND entity_id = $1", [evidence.id]))[0].n, 1);
+
+  // The same derivative is now read as a gas bill by the same extractor.
+  const read = await processExtractionJob(db, store, extractor(who.slug));
+  assert.equal(read.status, "SUCCEEDED", read.errorCode);
+  const [candidate] = (await db.portalUsage(who.session)).candidates;
+  assert.deepEqual([candidate.dataItemCode, candidate.value, candidate.facilityName, candidate.periodStart], ["NATURAL_GAS_NM3", "1200", "一厂", "2026-02-01"]);
+});
+
+test("filing without a proposal works, and follows the plan rules", async () => {
+  const who = await tenant("manual");
+  const { evidence } = await drop(who, who.session);
+  const base = { evidenceId: evidence.id, dataItemCode: "NATURAL_GAS_NM3", documentType: "ENERGY_INVOICE", quarter: 2 };
+  // A facility with no product link cannot hold usage plans; scope documents may.
+  await assert.rejects(db.fileEvidence(who.session, { ...base, facilityId: who.two.id }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.fileEvidence(who.session, { ...base, documentType: "BILL_OF_MATERIALS", facilityId: who.one.id }), { code: "VALIDATION_FAILED" });
+  const stranger = await tenant("stranger");
+  await assert.rejects(db.fileEvidence(who.session, { ...base, facilityId: stranger.one.id }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.fileEvidence(stranger.session, { ...base, facilityId: stranger.one.id }), { code: "RESOURCE_NOT_FOUND" });
+  const filed = await db.fileEvidence(who.session, { ...base, dataItemCode: "SCOPE_DOCUMENTS", documentType: "PRODUCT_LIST", facilityId: who.two.id });
+  assert.equal(filed.period, "2026");
+  assert.equal((await asset(who, evidence.id)).dataItemCode, "SCOPE_DOCUMENTS");
+});

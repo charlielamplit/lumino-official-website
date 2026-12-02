@@ -146,6 +146,18 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      if (request.body?.operation === "file_evidence") {
+        const result = await platformDb.fileEvidence(session, {
+          evidenceId: request.body?.evidenceId,
+          candidateId: request.body?.candidateId || null,
+          dataItemCode: request.body?.dataItemCode,
+          documentType: request.body?.documentType,
+          facilityId: request.body?.facilityId,
+          quarter: request.body?.quarter,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId });
+      }
       if (request.body?.operation === "confirm_scope") {
         const result = await platformDb.confirmScope(session, {
           projectId: request.body?.projectId,
@@ -191,6 +203,7 @@ export default async function handler(request, response) {
       masters: await platformDb.portalMasters(session),
       cbam: await platformDb.portalCbam(session),
       scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
+      filing: { candidates: await platformDb.listFilingCandidates(session) },
       capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {

@@ -312,6 +312,73 @@
     CONTRACTOR_NOT_STATED: "资料未写外协厂，请填写" };
   const customerScopeKinds = { PRODUCT: "产品", PRECURSOR: "前体", OUTSOURCED_STEP: "外协工序" };
 
+  // 06: files uploaded without saying what they are. The Agent proposes a plan, facility
+  // and quarter with quotes; an editor files each one, and it is then read as usual.
+  const customerFilingDocuments = { ENERGY_INVOICE: "能源账单", METER_RECORD: "仪表读数", USAGE_LEDGER: "用量台账", PRODUCTION_RECORD: "排产或生产记录",
+    CUSTOMS_EXPORT: "出口报关单", PURCHASE_INVOICE: "采购发票", GOODS_RECEIPT: "入库单", MATERIAL_ISSUE: "生产领料单", SUPPLIER_DECLARATION: "供应商排放声明",
+    VERIFICATION_REPORT: "第三方核查报告", CONTRACTOR_BATCH_RECORD: "外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "外协厂年度数据确认函",
+    SHIPMENT_LEDGER: "发运台账", PRODUCT_LIST: "产品清单", BILL_OF_MATERIALS: "物料清单（BOM）", OUTSOURCING_ORDER: "外发加工单" };
+  const customerFilingFlags = { FACILITY_UNRESOLVED: "资料未写明属于哪个设施，请选择", FACILITY_ONLY_ONE: "资料未写设施，按唯一的设施预选",
+    PERIOD_UNCLEAR: "资料期间不清楚，请选择季度", PERIOD_SPANS_QUARTERS: "资料期间跨季度，请确认季度", PERIOD_OUTSIDE_YEAR: "资料期间不在本年度，请核对" };
+  function customerFilingTypes(code) {
+    if (code === "SCOPE_DOCUMENTS") return Object.keys(customerScopeDocuments);
+    const item = customerDataItems[code];
+    if (!item) return [];
+    const support = { PRECURSOR_SEE: ["VERIFICATION_REPORT"], OUTSOURCED_GAS_NM3: ["ENERGY_INVOICE"] }[code] || [];
+    return item.evidence ? [...Object.keys(item.evidence), ...support] : ["ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER"];
+  }
+  const customerFilingTargets = () => [...Object.keys(customerDataItems), "SCOPE_DOCUMENTS"];
+  const customerFilingLabel = (code) => (code === "SCOPE_DOCUMENTS" ? "年度范围资料" : customerItemLabel(code));
+  function customerFilingTypeOptions(code, selected) {
+    return customerFilingTypes(code).map((type) => `<option value="${type}" ${type === selected ? "selected" : ""}>${safe(customerFilingDocuments[type] || type)}</option>`).join("");
+  }
+
+  function customerFilingSection(data, project, records) {
+    if (!project) return "";
+    const inbox = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "UNFILED_DOCUMENTS").map((record) => record.id));
+    const files = (data.evidence || []).filter((item) => inbox.has(item.materialRequestId));
+    if (!files.length) return "";
+    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
+    const facilities = records.filter((record) => record.kind === "facility");
+    const extraction = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
+    const agentOn = Boolean(data.capabilities?.agentExtraction);
+    const proposals = (id) => (data.filing?.candidates || []).filter((item) => item.evidenceId === id).sort((a, b) => a.ordinal - b.ordinal);
+    const state = (item) => {
+      if (item.scanStatus !== "CLEAN" || item.parseStatus !== "SUCCEEDED") return customerEvidenceStatusLabel(item);
+      const job = extraction.get(item.id);
+      if (!job) return agentOn ? "等待 Agent 判断" : "Agent 判断尚未开启，请手动归类";
+      return { QUEUED: "Agent 判断中", RUNNING: "Agent 判断中", SUCCEEDED: "Agent 已给出建议", NEEDS_MANUAL_REVIEW: "Agent 无法可靠判断，请手动归类", FAILED: "判断失败，请手动归类" }[job.status] || "等待 Agent 判断";
+    };
+    const where = (locator) => [locator.sheet, locator.page ? `第 ${locator.page} 页` : "", locator.line ? `第 ${locator.line} 行` : ""].filter(Boolean).join(" ");
+    const label = (proposal) => [customerFilingLabel(proposal.dataItemCode), customerFilingDocuments[proposal.documentType], facilities.find((record) => record.id === proposal.facilityRecordId)?.name || "设施待选",
+      customerDataItems[proposal.dataItemCode]?.annual || proposal.dataItemCode === "SCOPE_DOCUMENTS" ? "全年" : proposal.quarter ? `Q${proposal.quarter}` : "季度待选"].join(" · ");
+    const cards = files.map((item) => {
+      const options = proposals(item.id);
+      const first = options[0]?.proposal || {};
+      const target = first.dataItemCode || "NATURAL_GAS_NM3";
+      const uses = options.map((option, index) => `<li><label><input type="radio" name="candidateId" value="${safe(option.id)}" ${index === 0 ? "checked" : ""}
+          data-filing-use='${safe(JSON.stringify(option.proposal))}'> ${safe(label(option.proposal))}</label>
+          ${Object.values(option.sourceLocators).map((locator) => `<small class="scope-source">${safe(where(locator))}：“${safe(locator.quote)}”</small>`).join("")}
+          ${option.flags.length ? `<ul class="scope-candidate__flags">${option.flags.map((flag) => `<li>${safe(customerFilingFlags[flag] || flag)}</li>`).join("")}</ul>` : ""}</li>`).join("");
+      const fields = canEdit ? `<fieldset class="scope-candidate__fields"><legend class="sr-only">归入的材料计划</legend>
+          <label>资料类型<select name="dataItemCode" data-filing-item>${customerFilingTargets().map((code) => `<option value="${code}" ${code === target ? "selected" : ""}>${safe(customerFilingLabel(code))}</option>`).join("")}</select></label>
+          <label>单据种类<select name="documentType">${customerFilingTypeOptions(target, first.documentType)}</select></label>
+          <label>生产设施<select name="facilityId" required><option value="">请选择</option>${facilities.map((record) => `<option value="${safe(record.id)}" ${record.id === first.facilityRecordId ? "selected" : ""}>${safe(record.name)}</option>`).join("")}</select></label>
+          <label>季度<select name="quarter">${[1, 2, 3, 4].map((quarter) => `<option value="${quarter}" ${quarter === (first.quarter || 0) ? "selected" : ""}>Q${quarter}</option>`).join("")}</select></label></fieldset>
+          <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">确认归类</button></div><p class="scope-candidate__feedback" role="status"></p>`
+        : "<small>由企业管理员或项目协调人确认归类。</small>";
+      return `<form class="scope-candidate" data-filing-evidence="${safe(item.id)}">
+        <div class="scope-candidate__head"><span class="status-chip warn">待归类</span><strong>${safe(item.filename)}</strong><small>${safe(state(item))}</small></div>
+        ${uses ? `<ul class="filing-uses">${uses}<li><label><input type="radio" name="candidateId" value=""> 都不对，手动选择</label></li></ul>` : ""}${fields}</form>`;
+    }).join("");
+    const pending = files.some((item) => ["QUEUED", "RUNNING"].includes(item.scanStatus) || (item.scanStatus === "CLEAN" && ["QUEUED", "RUNNING"].includes(item.parseStatus))
+      || (agentOn && item.parseStatus === "SUCCEEDED" && (!extraction.get(item.id) || ["QUEUED", "RUNNING"].includes(extraction.get(item.id).status))));
+    return `<section class="customer-filing" aria-labelledby="customerFilingTitle"${pending ? " data-scope-pending" : ""}>
+      <h3 id="customerFilingTitle">待归类资料 · ${files.length} 份</h3>
+      <p>这些文件上传时没有指定材料计划。Agent 会判断资料类型、设施和季度并引用原文；确认归类后，按所归入的材料计划识别用量。</p>
+      <div class="scope-candidates">${cards}</div></section>`;
+  }
+
   function customerScopeSource(item) {
     const where = (locator) => [locator.sheet, locator.page ? `第 ${locator.page} 页` : "", locator.line ? `第 ${locator.line} 行` : ""].filter(Boolean).join(" ");
     return Object.values(item.sourceLocators || {}).slice(0, 3).map((locator) => `<small class="scope-source">${safe(where(locator))}：“${safe(locator.quote)}”</small>`).join("");
@@ -790,7 +857,7 @@
     });
 
     const evidenceAssets = data.assets || [];
-    const documentLabels = { UNCLASSIFIED: "文件种类待确认", ENERGY_INVOICE: "上传者声明：能源账单", METER_RECORD: "上传者声明：仪表读数", USAGE_LEDGER: "上传者声明：用量台账", PRODUCTION_RECORD: "上传者声明：排产或生产记录", CUSTOMS_EXPORT: "上传者声明：海关出口单据", PURCHASE_INVOICE: "上传者声明：采购发票", GOODS_RECEIPT: "上传者声明：入库单", MATERIAL_ISSUE: "上传者声明：生产领料单", CONTRACTOR_BATCH_RECORD: "上传者声明：外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "上传者声明：外协厂年度数据确认函", SUPPLIER_DECLARATION: "上传者声明：供应商排放声明", VERIFICATION_REPORT: "上传者声明：第三方核查报告", OTHER: "上传者声明：其他资料" };
+    const documentLabels = { UNCLASSIFIED: "文件种类待确认", ENERGY_INVOICE: "上传者声明：能源账单", METER_RECORD: "上传者声明：仪表读数", USAGE_LEDGER: "上传者声明：用量台账", PRODUCTION_RECORD: "上传者声明：排产或生产记录", CUSTOMS_EXPORT: "上传者声明：海关出口单据", PURCHASE_INVOICE: "上传者声明：采购发票", GOODS_RECEIPT: "上传者声明：入库单", MATERIAL_ISSUE: "上传者声明：生产领料单", CONTRACTOR_BATCH_RECORD: "上传者声明：外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "上传者声明：外协厂年度数据确认函", SUPPLIER_DECLARATION: "上传者声明：供应商排放声明", VERIFICATION_REPORT: "上传者声明：第三方核查报告", SHIPMENT_LEDGER: "上传者声明：发运台账", PRODUCT_LIST: "上传者声明：产品清单", BILL_OF_MATERIALS: "上传者声明：物料清单", OUTSOURCING_ORDER: "上传者声明：外发加工单", OTHER: "上传者声明：其他资料" };
     const evidenceRows = evidenceAssets.map((asset) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">原始证据 · ${safe(asset.classLabel)}</small><strong>${safe(asset.filename)}</strong><small>${safe(documentLabels[asset.declaredDocumentType] || documentLabels.UNCLASSIFIED)}</small></td>
       <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资期间 ${safe(asset.requestedPeriod)}</strong><small>文件实际覆盖期仍待核验</small></td>
       <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset), customerEvidenceStatusTone(asset))}</td>

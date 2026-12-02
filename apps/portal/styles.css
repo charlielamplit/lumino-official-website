@@ -7441,3 +7441,14 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .scope-confirm__form { display: grid; gap: 12px; }
 .scope-confirm__form label { display: grid; gap: 6px; font-size: .8125rem; }
 .scope-confirm__form input { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }
+.customer-filing { display: grid; gap: 12px; margin-top: 16px; }
+.customer-filing h3 { margin: 0; }
+.customer-filing > p { margin: 0; color: var(--muted); font-size: .8125rem; }
+.customer-filing .scope-candidate { grid-template-columns: minmax(0, 1fr); }
+.filing-uses { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.filing-uses > li { display: grid; gap: 4px; }
+.filing-uses label { display: flex; gap: 8px; align-items: center; font-size: .875rem; }
+.filing-uses input[type="radio"] { width: auto; min-height: 0; }
+.customer-portal__next .filing-uses label { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.customer-portal__next form .filing-uses input[type="radio"][name] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: 0 0 auto; accent-color: var(--green); }
+.customer-portal__next .filing-uses > li { padding-bottom: 8px; border-bottom: 1px solid var(--line); }

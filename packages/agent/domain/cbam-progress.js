@@ -60,10 +60,13 @@
   }
 
   function dataTasks(data, project, records) {
-    // Scope documents belong to 03, not to the quarterly data.
-    const requests = records.filter((record) => record.kind === "material_request" && record.dataItemCode !== "SCOPE_DOCUMENTS");
-    if (!requests.length) return [task("建立本年度的材料计划", "按设施、季度和资料类型列出要收集的材料。", "cbam")];
+    // Scope documents belong to 03; unfiled ones wait to be filed, not read.
+    const requests = records.filter((record) => record.kind === "material_request" && !["SCOPE_DOCUMENTS", "UNFILED_DOCUMENTS"].includes(record.dataItemCode));
+    const inbox = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "UNFILED_DOCUMENTS").map((record) => record.id));
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id);
+    const unfiled = evidence.filter((item) => inbox.has(item.materialRequestId));
+    const filing = unfiled.length ? [task(`归类 ${unfiled.length} 份待归类资料`, "Agent 会判断资料类型、设施和季度；确认归类后才识别用量。", "cbam")] : [];
+    if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "cbam")];
     const facilities = new Set(records.filter((record) => record.kind === "facility").map((record) => record.id));
     const candidates = (data.usage?.candidates || []).filter((item) => item.projectId === project.id);
     const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
@@ -80,6 +83,7 @@
       && !facts.some((fact) => fact.facilityRecordId === record.id && FUEL_ITEMS.has(fact.dataItemCode)));
     const gaps = state.coverage.filter((item) => item.coveredDays < item.daysInYear);
     return [
+      ...filing,
       ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
       ...(unreadable.length ? [task(`补录 ${unreadable.length} 份未能读出的文件`, "扫描件、图片或无法解析的文件，需要照原件补录数值。", "assets")] : []),
       ...(empty.length ? [task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam")] : []),
