@@ -1,8 +1,9 @@
 "use strict";
 
 // Work done on a product outside this installation. Whether a step counts follows the
-// step and its energy; undeclared is unknown, an empty list is "none".
-const STEPS = Object.freeze({ COATING: "IN", HEAT_TREATMENT: "IN", BLASTING: "IN", PLATING: "OUT", OTHER: "REVIEW" });
+// step and its energy; undeclared is unknown, an empty list is "none". 2025/2547 Annex I
+// 3.16.2 lists coating and galvanizing (hot-dip) and excludes plating (electrolytic).
+const STEPS = Object.freeze({ COATING: "IN", HEAT_TREATMENT: "IN", BLASTING: "IN", GALVANIZING: "IN", PLATING: "OUT", OTHER: "REVIEW" });
 const ENERGY = new Set(["ELECTRIC", "NATURAL_GAS", "OTHER_FUEL", "UNKNOWN"]);
 const BASE_UNITS = new Set(["PIECES", "KG", "M2"]);
 

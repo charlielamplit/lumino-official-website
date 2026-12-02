@@ -70,6 +70,6 @@
 （EU）2025/2547 附件 I 第 3.16.2 节（钢铁制品系统边界）原文：计入 “re-heating, re-melting, casting, hot rolling, cold rolling, forging, annealing, **coating, galvanizing**, wire drawing, pickling”，并“excluding the following processes: **plating**, cutting, welding and finishing”。
 
 - **电镀（plating，电解镀锌、镀镍、镀铬等）不计入**：原文明确排除。
-- **热浸镀锌（galvanizing）计入**：原文明确列入。系统目前没有“热浸镀锌”这一选项，客户可能把热镀锌选成“电镀”，会少算。
+- **热浸镀锌（galvanizing）计入**：原文明确列入。系统 2026-12-02 起有单独的“热浸镀锌”选项，与“电镀（电解镀锌、镀镍、镀铬等）”分开。
 - 喷涂（coating）、热处理（annealing 等）计入；切割、焊接、精整不计入。
 - 计入的工序也只计燃料燃烧和烟气处理的直接排放；用电不计（钢铁不计间接排放）。

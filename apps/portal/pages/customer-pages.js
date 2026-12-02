@@ -296,7 +296,7 @@
   };
   const customerBasisLabels = { QUALIFIED_OUTPUT: "合格品产量", TOTAL_OUTPUT: "总产出", EXPORTED_QUANTITY: "海关出口量", PURCHASED_QUANTITY: "采购量", RECEIVED_QUANTITY: "入库量", ISSUED_QUANTITY: "领用量", DIRECT_SEE: "单位直接排放", EMBEDDED_ALLOCATION: "单位免费配额（SEFA，已含当年系数）", BATCH_METERED: "按批次计量", SHARE_ALLOCATED: "按比例分摊" };
   const customerVolumeReferences = { C0: "0 ℃", C20: "20 ℃" };
-  const customerStepLabels = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", PLATING: "电镀", OTHER: "其他" };
+  const customerStepLabels = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", GALVANIZING: "热浸镀锌", PLATING: "电镀（电解镀锌、镀镍、镀铬等）", OTHER: "其他" };
   const customerEnergyLabels = { ELECTRIC: "用电", NATURAL_GAS: "天然气", OTHER_FUEL: "其他燃料", UNKNOWN: "不清楚" };
   const customerBaseUnits = { PIECES: "件", KG: "千克", M2: "平方米" };
   const customerStepLabel = (row) => `${customerStepLabels[row.step] || row.step} · ${row.contractor}`;
@@ -357,7 +357,7 @@
     OUTSOURCED_MIXED_BASIS: "同一外协工序混用了批次计量与比例分摊", OUTSOURCED_FACTOR_NOT_APPROVED: "已有外协用气数据，但排放因子尚未由专业人员确定",
     OUTSOURCED_TOTALS_DIFFER: "同一外协账单的期间、总量或分摊依据不一致", OUTSOURCED_OVER_ALLOCATED: "各产品分摊量合计超过外协厂总量", OUTSOURCED_OUTSIDE_OUTPUT_PERIOD: "外协用气期间不在产量期间内", OUTSOURCED_PERIOD_GAP: "外协用气没有覆盖全部产量期间",
     COST_YEAR_NOT_SUPPORTED: "目前只提供 2026 年的免费配额与证书成本", BENCHMARK_MISSING: "法规基准表没有该编码", PRODUCTION_ROUTE_NEEDED: "该编码的基准取决于本厂工艺路线，暂不支持", SUPPLIER_ALLOCATION_MISSING: "供应商声明没有经核查的免费配额数值", SUPPLIER_ALLOCATION_MISMATCH: "供应商的排放与免费配额不是同一声明、核查报告或期间", PRECURSOR_ROUTE_UNKNOWN: "无法确定前体的默认工艺路线" };
-  const customerEstimateNotes = { INTERNAL_ONLY: "内部测算，不是经核查的排放结果，不能用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_NOT_INCLUDED: "不含外协工序（如喷涂）的排放，可能偏低。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准：电镀不计入，用电工序只计间接排放故不计入。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算，未扣除库存变化。", PARTIAL_YEAR: "产量未覆盖全年。",
+  const customerEstimateNotes = { INTERNAL_ONLY: "内部测算，不是经核查的排放结果，不能用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_NOT_INCLUDED: "不含外协工序（如喷涂）的排放，可能偏低。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准：热浸镀锌计入，电镀不计入，用电工序只计间接排放故不计入。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算，未扣除库存变化。", PARTIAL_YEAR: "产量未覆盖全年。",
     COST_PER_TONNE: "证书成本按每吨产品、各季度已公布价格分别列出，适用哪一季取决于进口时间；未扣除原产国已付碳价，未考虑进口商 50 吨豁免。", LISTED_PRECURSORS_ONLY: "免费配额只含已列出的前体，厂内中间产品未单独计入，可能偏低。" };
 
   function customerStepRow(item = {}) {
