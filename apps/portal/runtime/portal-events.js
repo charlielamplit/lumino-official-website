@@ -1658,7 +1658,7 @@
           render();
         },
       }))
-      : (roleConfig[state.role]?.nav || []).map(([id, , label]) => ({
+      : roleNav(state.role).map(([id, , label]) => ({
         kind: "页面",
         label,
         hay: id,

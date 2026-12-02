@@ -192,4 +192,4 @@ async function confirmScope(session, { projectId, expectedSha256, note = null, r
   }, options);
 }
 
-module.exports = { listScopeCandidates, decideScopeCandidate, portalScope, confirmScope };
+module.exports = { listScopeCandidates, decideScopeCandidate, portalScope, confirmScope, scopeState, scopeContent };

@@ -24,7 +24,7 @@
     },
     expert: {
       name: "王晨", initial: "王", title: "CBAM 制备专家", company: "Lumino 服务团队",
-      nav: [["queue", "◉", "判断队列", "12"], ["monitoring-plan", "✓", "监测计划", "1"], ["case-workspace", "▣", "案件工作台"], ["findings", "!", "Findings", "7"]]
+      nav: [["cbam-reviews", "✓", "CBAM 复核"], ["queue", "◉", "判断队列", "12"], ["monitoring-plan", "✓", "监测计划", "1"], ["case-workspace", "▣", "案件工作台"], ["findings", "!", "Findings", "7"]]
     },
     reviewer: {
       name: "李娜", initial: "李", title: "独立复核专家", company: "Lumino 复核中心",

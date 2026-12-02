@@ -9,6 +9,7 @@ const extraction = require("./extraction-repository");
 const scope = require("./scope-repository");
 const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
+const review = require("./review-repository");
 const { portalMasters } = require("./enterprise-master-repository");
 const serviceBinding = require("./service-binding-repository");
 const leads = require("./leads-repository");
@@ -42,6 +43,7 @@ module.exports = {
   ...scope,
   ...filing,
   ...agentLog,
+  ...review,
   portalMasters,
   ...serviceBinding,
   ...leads,

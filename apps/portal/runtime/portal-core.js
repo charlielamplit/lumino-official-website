@@ -673,12 +673,19 @@
     return Boolean(serviceRegistry[serviceId]?.roles.includes(role) && activeServiceNav(serviceId, role).some(([id]) => id === page));
   }
 
+  // Real Lumino experts see only real work; the demo keeps its sample queues.
+  function roleNav(role = state.role) {
+    const nav = roleConfig[role]?.nav || [];
+    if (role !== "expert") return nav;
+    return state.demoWorkspace ? nav.filter(([id]) => id !== "cbam-reviews") : nav.filter(([id]) => id === "cbam-reviews");
+  }
+
   function canAccessPage(page, role = state.role, serviceId = state.currentService) {
     if (customerRoles.has(role)) {
       if (globalCustomerPages.has(page)) return true;
       return isValidCustomerDestination(serviceId, page, role);
     }
-    return Boolean(roleConfig[role]?.nav.some(([id]) => id === page));
+    return Boolean(roleNav(role).some(([id]) => id === page));
   }
 
   function customerHasEnterableServices() {
@@ -740,7 +747,7 @@
       if (requestedService || requestedPage) setCustomerDestination(requestedService, requestedPage);
       else if (options.restore && isValidCustomerDestination(state.currentService, state.page)) setCustomerDestination(state.currentService, state.page);
       else setCustomerDestination(null, resolveCustomerHomePage());
-    } else state.page = defaultPages[state.role];
+    } else state.page = state.role === "expert" && !state.demoWorkspace ? "cbam-reviews" : defaultPages[state.role];
     state.serviceOverviewMode = isCustomer() ? "open" : "closed";
     state.loggedIn = true;
     window.sessionStorage.setItem("lumino-portal-session-role", state.role);
@@ -957,13 +964,13 @@
     } else {
       layout?.classList.remove("portal-layout--rail-only");
       sidebar.hidden = false;
-      rail.innerHTML = config.nav.map(([id, icon, label]) => {
+      rail.innerHTML = roleNav(state.role).map(([id, icon, label]) => {
         const known = { "◉": "circle-dot", "▣": "layout-grid", "✓": "list-checks", "!": "triangle-alert", "□": "package-check", "∿": "chart-no-axes-column", "◎": "users", "→": "route", "◇": "factory", "▦": "table-2" };
         return railButton(id, known[icon] || "circle", label, { short: label.length > 4 ? label.slice(0, 4) : label });
       }).join("");
       channel.hidden = false;
       channel.innerHTML = `<p class="sidebar-channel__eyebrow">${["importer", "verifier", "supplier"].includes(state.role) ? "共享空间" : "工作队列"}</p><strong>${safe(config.title)}</strong><span>${safe(config.company)}</span>`;
-      $("#roleNav").innerHTML = config.nav.map(([id, icon, label, badge]) => `
+      $("#roleNav").innerHTML = roleNav(state.role).map(([id, icon, label, badge]) => `
         <button class="nav-item ${state.page === id ? "active" : ""}" type="button" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ""}>
           <span class="nav-icon" aria-hidden="true">${icon}</span><span>${label}</span>${badge ? `<span class="nav-badge">${badge}</span>` : ""}
         </button>`).join("");
@@ -992,7 +999,7 @@
     const pageLabel = settingsLabel
       || (isCustomer()
         ? [...customerGlobalNav, customerRailExtras.services, customerRailExtras.settings, ...activeServiceNav()].find(([id]) => id === state.page)?.[2]
-        : roleConfig[state.role].nav.find(([id]) => id === state.page)?.[2]);
+        : roleNav(state.role).find(([id]) => id === state.page)?.[2]);
     document.title = `${pageLabel || "企业工作门户"} · Lumino`;
   }
 
