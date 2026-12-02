@@ -1,0 +1,116 @@
+(function (root, factory) {
+  "use strict";
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.LuminoCbamProgress = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  // The ten CBAM stages (design draft "CBAM 从零开始 · 流程与 Agent", 00–09), worked out
+  // from what an enterprise has actually saved. Stages the system does not run yet are
+  // OFFLINE: Lumino does them outside the system, and they never block the next step.
+  const STAGES = Object.freeze([
+    ["00", "账号与企业主档", "企业管理员"],
+    ["01", "开通 CBAM 服务", "Lumino 客户成功"],
+    ["02", "创建年度项目", "企业管理员"],
+    ["03", "确认年度范围", "项目协调人"],
+    ["04", "监测计划", "Lumino 编制 · 客户签收"],
+    ["05", "邀请数据贡献者", "企业管理员"],
+    ["06", "季度数据采集", "贡献者上传 · 协调人确认"],
+    ["07", "计算与复核", "Lumino 专家 · 客户审阅"],
+    ["08", "季度数据包交付", "项目协调人"],
+    ["09", "年度报告、核查与封存", "Lumino 专家 · 核查机构 · 客户"],
+  ]);
+  const EDITORS = ["customer_admin", "customer_owner"];
+  const FUEL_ITEMS = new Set(["NATURAL_GAS_NM3", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]);
+
+  // One open item: what to do, why, where, and whether this user can do it.
+  const task = (title, detail, view) => ({ title, detail, view });
+
+  function scopeTasks(records) {
+    const products = records.filter((record) => record.kind === "product");
+    const links = records.filter((record) => record.kind === "production_link");
+    if (!products.length) return [task("登记出口欧盟的产品与 CN 编码", "年度范围从出口欧盟的产品开始。", "setup")];
+    const unlinked = products.filter((product) => !links.some((link) => link.productId === product.id));
+    const noPrecursors = products.filter((product) => product.origin !== "RESALE" && !(product.precursors || []).length);
+    const undeclared = links.filter((link) => !Array.isArray(link.outsourced));
+    return [
+      ...(unlinked.length ? [task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "cbam")] : []),
+      ...(noPrecursors.length ? [task(`说明 ${noPrecursors.length} 项产品的前体`, "自产产品要列出外购前体；外购转售的产品不列前体。", "products")] : []),
+      ...(undeclared.length ? [task(`说明 ${undeclared.length} 条生产关系有无外协工序`, "没有外协也要声明；用天然气的外协工序要收集用气资料。", "data-calculation")] : []),
+    ];
+  }
+
+  function dataTasks(data, project, records) {
+    const requests = records.filter((record) => record.kind === "material_request");
+    if (!requests.length) return [task("建立本年度的材料计划", "按设施、季度和资料类型列出要收集的材料。", "cbam")];
+    const evidence = (data.evidence || []).filter((item) => item.projectId === project.id);
+    const facilities = new Set(records.filter((record) => record.kind === "facility").map((record) => record.id));
+    const candidates = (data.usage?.candidates || []).filter((item) => item.projectId === project.id);
+    const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
+    const state = (data.cbam || []).find((item) => item.projectId === project.id) || { bindings: [], coverage: [] };
+    const bound = new Set(state.bindings.map((item) => item.factId));
+    const linked = new Set(records.filter((record) => record.kind === "production_link").map((link) => link.facilityId));
+    const empty = requests.filter((request) => !evidence.some((item) => item.materialRequestId === request.id));
+    const unreadable = evidence.filter((item) => item.scanStatus === "CLEAN" && item.parseStatus === "NEEDS_MANUAL_REVIEW"
+      && !candidates.some((candidate) => candidate.evidenceId === item.id) && !facts.some((fact) => fact.evidenceId === item.id));
+    // Supplier declarations without a current verification report cannot be used.
+    const usable = (fact) => fact.dataItemCode !== "PRECURSOR_SEE" || (fact.verification && !fact.verification.outdated);
+    const unused = facts.filter((fact) => !bound.has(fact.id) && usable(fact) && linked.has(fact.facilityRecordId));
+    const fuelUnknown = records.filter((record) => record.kind === "facility" && linked.has(record.id) && record.noFuelYear !== project.year
+      && !facts.some((fact) => fact.facilityRecordId === record.id && FUEL_ITEMS.has(fact.dataItemCode)));
+    const gaps = state.coverage.filter((item) => item.coveredDays < item.daysInYear);
+    return [
+      ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
+      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份未能读出的文件`, "扫描件、图片或无法解析的文件，需要照原件补录数值。", "assets")] : []),
+      ...(empty.length ? [task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam")] : []),
+      ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
+      ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
+      ...(gaps.length ? [task(`补齐 ${gaps.length} 项数据的覆盖期间`, "已选用的数据还没有覆盖全年。", "cbam")] : []),
+    ];
+  }
+
+  function calculationTasks(data, project) {
+    const state = (data.cbam || []).find((item) => item.projectId === project.id);
+    if (!state?.bindings?.length) return { tasks: [], summary: "等待季度数据" };
+    const snapshot = state.snapshots?.[0];
+    if (!snapshot?.current) {
+      return state.ready
+        ? { tasks: [task("锁定输入快照", "快照固定本次核算使用的数据版本。", "data-calculation")], summary: "数据已可锁定" }
+        : { tasks: [], summary: "数据尚未齐全" };
+    }
+    // The estimate shown is always for the latest snapshot.
+    if (!state.estimate) {
+      return { tasks: [task("按最新快照进行内部测算", "测算只供内部参考，不是经核查的排放结果。", "data-calculation")], summary: "快照已锁定" };
+    }
+    return { tasks: [], summary: "内部测算已完成；专家复核尚未在系统中提供" };
+  }
+
+  function cbamProgress(data, projectId) {
+    const project = (data?.projects || []).find((item) => item.id === projectId) || (data?.projects || [])[0] || null;
+    const records = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
+    const canEdit = (data?.user?.roles || []).some((role) => EDITORS.includes(role));
+    const facilities = (data?.masters || []).some((item) => item.kind === "facility") || records.some((record) => record.kind === "facility");
+    const offline = (summary) => ({ state: "OFFLINE", summary, tasks: [] });
+    const open = (tasks, summary) => ({ state: tasks.length ? "OPEN" : "DONE", summary: tasks.length ? tasks[0].title : summary, tasks });
+
+    const byStage = {
+      "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([task("登记生产设施", "法定主体之外，至少要有一个生产设施。", "setup")]),
+      "01": { state: "DONE", summary: "CBAM 服务已开通", tasks: [] },
+      "02": project ? { state: "DONE", summary: `${project.year} 年度项目已建立`, tasks: [] } : open([task("建立 CBAM 年度项目", "确认年度、产品和生产设施后开始收集材料。", "setup")]),
+      "03": project ? open(scopeTasks(records), "产品、设施、前体与外协已说明") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "04": offline("由 Lumino 编制；系统内审阅与签收尚未提供"),
+      "05": offline("成员由管理员邀请；按监测计划生成邀请尚未提供"),
+      "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "08": offline("数据包交付尚未在系统中提供"),
+      "09": offline("年度报告与第三方核查尚未在系统中提供"),
+    };
+    const stages = STAGES.map(([id, title, owner]) => ({ id, title, owner, ...byStage[id] }));
+    const current = stages.find((stage) => stage.state === "OPEN") || null;
+    const next = current ? { stageId: current.id, stageTitle: current.title, owner: current.owner, canAct: canEdit, ...current.tasks[0] } : null;
+    return { project, stages, next };
+  }
+
+  return { STAGES, cbamProgress };
+});

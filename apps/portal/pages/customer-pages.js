@@ -504,27 +504,34 @@
       </div>`;
   }
 
-  function renderTenantCbamWork(data, project, counts) {
-    const projectReady = Boolean(counts.product && counts.facility);
-    const cbamNext = `<section class="next-action" aria-labelledby="customerCbamNextTitle">
-      <div class="next-action__copy"><small class="next-action__kicker">下一步 · 项目范围</small>
-        <strong id="customerCbamNextTitle">${project ? "核对产品与生产设施" : "建立 CBAM 年度项目"}</strong>
-        <span>${project ? "范围可持续补充；正式数据与结论需在后续工作中确认。" : "先确认企业、年度、产品 CN 码与实际生产设施。"}</span></div>
-      <button class="button button--primary" type="button" id="customerCbamProjectAction" data-customer-view="setup">${project ? "管理项目范围" : "启动项目"} <span aria-hidden="true">→</span></button>
-    </section>`;
-    const cbamBoard = `<div class="cbam-work__board">
-      <section class="cbam-work__queue ds-card" aria-label="项目范围"><header class="ds-card__head"><h2>产品与设施</h2><span>${projectReady ? "基础范围已保存" : "范围待完善"}</span></header>
-        <div class="tenant-scope-summary"><p>${counts.product} 项产品 CN 码 · ${counts.facility} 座生产设施 · ${counts.production_link} 条生产关系。</p>
-        <button class="text-button" type="button" data-customer-view="products">查看项目数据 →</button></div></section>
-      <aside class="cbam-work__progress ds-card" aria-label="材料准备"><strong>材料准备</strong>
-        <p>先确认产品的生产工艺、能源使用和前体路径，再安排资料与责任人。</p>
-        <button class="text-button" type="button" data-customer-view="tasks">查看任务 →</button></aside>
-    </div>`;
+  // The ten stages and the one next step, worked out from saved data (cbam-progress.js).
+  function renderTenantCbamWork(data, project) {
+    const progress = window.LuminoCbamProgress.cbamProgress(data, project?.id);
+    const next = progress.next;
+    const labels = { DONE: ["已完成", "pass"], OPEN: ["待处理", "fail"], WAITING: ["等待前一步", "blocked"], OFFLINE: ["线下进行", "blocked"] };
+    const go = (view, label) => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}">${safe(label)} <span aria-hidden="true">→</span></button>`;
+    const cbamNext = next ? `<section class="next-action" aria-labelledby="customerCbamNextTitle">
+      <div class="next-action__copy"><small class="next-action__kicker">下一步 · ${safe(next.stageId)} ${safe(next.stageTitle)}</small>
+        <strong id="customerCbamNextTitle">${safe(next.title)}</strong><span>${safe(next.detail)}${next.canAct ? "" : ` 由${safe(next.owner)}处理。`}</span></div>
+      ${next.canAct ? go(next.view, "去处理") : ""}
+    </section>` : `<section class="next-action" aria-labelledby="customerCbamNextTitle"><div class="next-action__copy"><small class="next-action__kicker">下一步</small>
+        <strong id="customerCbamNextTitle">系统内的步骤已完成</strong><span>后续阶段由 Lumino 在线下推进，完成后会在这里更新。</span></div></section>`;
+    const rows = progress.stages.map((stage) => {
+      const [label, tone] = labels[stage.state];
+      const more = stage.tasks.slice(1).map((item) => `<small>· ${safe(item.title)}</small>`).join("");
+      return `<li class="stage-gate-row stage-gate-row--${tone}" data-cbam-stage="${safe(stage.id)}"><span>${safe(stage.id)}</span>
+        <div><strong>${safe(stage.title)}</strong><small>${safe(stage.summary)} · ${safe(stage.owner)}</small>${more}</div><em>${label}</em></li>`;
+    }).join("");
+    const done = progress.stages.filter((stage) => stage.state === "DONE").length;
+    const board = `<section class="stage-gate-panel" aria-label="CBAM 服务流程">
+      <header><p class="eyebrow">服务流程 · 00–09</p><h2>${safe(project?.year || "")} 年度进度</h2></header>
+      <p class="stage-gate-summary"><strong>${done}/${progress.stages.length}</strong> 已完成${next ? ` · 当前：${safe(next.stageId)} ${safe(next.stageTitle)}` : ""}。标“线下进行”的阶段暂由 Lumino 在系统外完成，不影响其他步骤。</p>
+      <ol>${rows}</ol></section>`;
     $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({
       org: data.tenant.name,
-      aside: statusChip(`${project?.year || "待建立"} · ${projectReady ? "基础范围已保存" : "范围待完善"}`, projectReady ? "" : "warn"),
+      aside: statusChip(`${project?.year || "待建立"} · ${next ? `${next.stageId} ${next.stageTitle}` : "系统内步骤已完成"}`, next ? "warn" : ""),
       nextAction: cbamNext,
-      board: cbamBoard,
+      board,
     });
   }
 
