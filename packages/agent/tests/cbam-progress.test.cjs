@@ -1,0 +1,83 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { STAGES, cbamProgress } = require("../domain/cbam-progress.js");
+
+const P = "p1";
+const facility = { id: "f1", projectId: P, kind: "facility", name: "一厂" };
+const product = (id, extra = {}) => ({ id, projectId: P, kind: "product", name: id, cnCode: "73083000", precursors: [{ cnCode: "72104900" }], ...extra });
+const link = (productId, extra = {}) => ({ id: `l-${productId}`, projectId: P, kind: "production_link", productId, facilityId: "f1", outsourced: [], ...extra });
+const request = (id, dataItemCode = "PRODUCTION_T") => ({ id, projectId: P, kind: "material_request", facilityId: "f1", dataItemCode, period: "2026-Q1" });
+const base = (extra = {}) => ({
+  user: { roles: ["customer_owner"] }, projects: [{ id: P, year: "2026", status: "SETUP_DRAFT" }],
+  records: [facility, product("a"), link("a"), request("r1")], evidence: [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }],
+  usage: { candidates: [], facts: [] }, cbam: [{ projectId: P, ready: false, bindings: [], coverage: [], snapshots: [], estimate: null }], ...extra,
+});
+const stage = (data, id) => cbamProgress(data, P).stages.find((item) => item.id === id);
+
+test("the ten stages follow the agreed 00-09 flow", () => {
+  assert.deepEqual(STAGES.map(([id]) => id), ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09"]);
+  assert.deepEqual(cbamProgress(base(), P).stages.filter((item) => item.state === "OFFLINE").map((item) => item.id), ["04", "05", "08", "09"]);
+});
+
+test("without a project the next step is to create one", () => {
+  const result = cbamProgress({ user: { roles: ["customer_admin"] }, projects: [], records: [], masters: [{ kind: "facility" }] }, null);
+  assert.equal(result.next.stageId, "02");
+  assert.equal(result.next.view, "setup");
+  assert.equal(stage({ projects: [], records: [] }, "00").state, "OPEN");
+});
+
+test("scope is open until every product has a facility, precursors and an outsourcing answer", () => {
+  assert.equal(stage(base(), "03").state, "DONE");
+  const titles = (records) => stage(base({ records: [facility, request("r1"), ...records] }), "03").tasks.map((item) => item.title);
+  assert.deepEqual(titles([]), ["登记出口欧盟的产品与 CN 编码"]);
+  assert.deepEqual(titles([product("a"), product("b"), link("a")]), ["为 1 项产品关联生产设施"]);
+  assert.deepEqual(titles([product("a", { precursors: [] }), link("a")]), ["说明 1 项产品的前体"]);
+  // Resold goods have no precursors; an undeclared link is unknown, an empty list is "none".
+  assert.deepEqual(titles([product("a", { origin: "RESALE", precursors: [] }), link("a", { outsourced: undefined })]), ["说明 1 条生产关系有无外协工序"]);
+});
+
+test("data collection points at the most urgent open item first", () => {
+  const data = base({ usage: { candidates: [{ id: "c1", projectId: P, evidenceId: "e1" }], facts: [] } });
+  assert.equal(cbamProgress(data, P).next.title, "确认 1 条待确认数据");
+  assert.equal(cbamProgress(data, P).next.view, "assets");
+  assert.equal(cbamProgress(base({ records: [facility, product("a"), link("a")] }), P).next.title, "建立本年度的材料计划");
+  assert.equal(stage(base({ evidence: [] }), "06").tasks[0].title, "上传 1 项材料计划的文件");
+  const scan = base({ evidence: [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "NEEDS_MANUAL_REVIEW" }] });
+  assert.equal(stage(scan, "06").tasks[0].title, "补录 1 份未能读出的文件");
+});
+
+test("fuel must be declared or recorded for each producing facility", () => {
+  const fact = (extra) => ({ id: "x", facilityRecordId: "f1", dataItemCode: "PRODUCTION_T", ...extra });
+  const titles = (data) => stage(data, "06").tasks.map((item) => item.title);
+  assert.ok(titles(base()).includes("说明 1 座设施的厂内燃料"));
+  assert.ok(!titles(base({ records: [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1")] })).includes("说明 1 座设施的厂内燃料"));
+  assert.ok(!titles(base({ usage: { candidates: [], facts: [fact({ dataItemCode: "NATURAL_GAS_NM3" })] } })).includes("说明 1 座设施的厂内燃料"));
+  // An unverified supplier declaration is not offered for use.
+  assert.ok(!titles(base({ usage: { candidates: [], facts: [fact({ dataItemCode: "PRECURSOR_SEE" })] } })).some((title) => title.startsWith("选择")));
+  assert.ok(titles(base({ usage: { candidates: [], facts: [fact()] } })).includes("选择 1 条已确认数据用于本年度"));
+});
+
+test("calculation moves from snapshot to internal estimate and then waits for review", () => {
+  const cbam = (extra) => base({ records: [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1")],
+    cbam: [{ projectId: P, ready: true, bindings: [{ factId: "x" }], coverage: [], snapshots: [], estimate: null, ...extra }] });
+  assert.equal(stage(cbam(), "07").tasks[0].title, "锁定输入快照");
+  assert.equal(stage(cbam({ snapshots: [{ id: "s1", current: true }] }), "07").tasks[0].title, "按最新快照进行内部测算");
+  const finished = stage(cbam({ snapshots: [{ id: "s1", current: true }], estimate: { products: [] } }), "07");
+  assert.equal(finished.state, "WAITING");
+  assert.match(finished.summary, /专家复核尚未在系统中提供/);
+  assert.equal(stage(base(), "07").summary, "等待季度数据");
+});
+
+test("people who cannot confirm see who will act instead of a button", () => {
+  const data = base({ user: { roles: ["customer_contrib"] }, usage: { candidates: [{ id: "c1", projectId: P }], facts: [] } });
+  const { next } = cbamProgress(data, P);
+  assert.equal(next.canAct, false);
+  assert.equal(next.owner, "贡献者上传 · 协调人确认");
+});
+
+test("other projects' records do not leak into this project's progress", () => {
+  const data = base({ records: [facility, product("a"), link("a"), request("r1"), { ...request("r2"), projectId: "other" }] });
+  assert.equal(stage(data, "06").tasks.filter((item) => item.title.startsWith("上传")).length, 0);
+});
