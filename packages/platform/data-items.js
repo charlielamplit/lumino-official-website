@@ -34,13 +34,26 @@ const DATA_ITEMS = Object.freeze({
   SCOPE_DOCUMENTS: Object.freeze({ title: "年度范围资料", annual: true, extract: true, scope: true, perProduct: () => false, purpose: () => "SCOPE",
     evidence: Object.freeze({ CUSTOMS_EXPORT: Object.freeze(["SCOPE"]), SHIPMENT_LEDGER: Object.freeze(["SCOPE"]), PRODUCT_LIST: Object.freeze(["SCOPE"]),
       BILL_OF_MATERIALS: Object.freeze(["SCOPE"]), PURCHASE_INVOICE: Object.freeze(["SCOPE"]), OUTSOURCING_ORDER: Object.freeze(["SCOPE"]) }) }),
+  // Uploaded without saying what it is; never read for quantities until filed.
+  UNFILED_DOCUMENTS: Object.freeze({ title: "待归类资料", annual: true, extract: true, inbox: true, perProduct: () => false, purpose: () => "INBOX" }),
 });
 const DOCUMENT_TYPES = Object.freeze(["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT",
   "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "CONTRACTOR_BATCH_RECORD", "CONTRACTOR_CONFIRMATION",
   "SHIPMENT_LEDGER", "PRODUCT_LIST", "BILL_OF_MATERIALS", "OUTSOURCING_ORDER", "OTHER"]);
 
 // Items whose documents carry quantities.
-const USAGE_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => !DATA_ITEMS[code].scope));
+const USAGE_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => !DATA_ITEMS[code].scope && !DATA_ITEMS[code].inbox));
+// Where an unfiled document may be filed, and what it may be declared as there.
+const FILING_TARGETS = Object.freeze([...USAGE_ITEMS, "SCOPE_DOCUMENTS"]);
+const FUEL_DOCUMENTS = Object.freeze(["ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER"]);
+function filingDocumentTypes(code) {
+  const item = dataItem(code);
+  if (!item || !FILING_TARGETS.includes(code)) return [];
+  // Supporting documents filed beside the main ones: a verification report next to a
+  // supplier declaration, the contractor's gas bill next to its allocation letter.
+  const support = { PRECURSOR_SEE: ["VERIFICATION_REPORT"], OUTSOURCED_GAS_NM3: ["ENERGY_INVOICE"] }[code] || [];
+  return item.evidence ? [...Object.keys(item.evidence), ...support] : FUEL_DOCUMENTS;
+}
 const FUEL_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => DATA_ITEMS[code].purpose() === "FUEL_CONSUMPTION"));
 
 function dataItem(code) {
@@ -52,4 +65,4 @@ function allowedBases(code, documentType) {
   return evidence && Object.hasOwn(evidence, String(documentType)) ? evidence[documentType] : [];
 }
 
-module.exports = { FUEL_ITEMS, USAGE_ITEMS, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };
+module.exports = { FUEL_ITEMS, USAGE_ITEMS, FILING_TARGETS, filingDocumentTypes, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };

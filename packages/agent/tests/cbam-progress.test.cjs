@@ -42,7 +42,7 @@ test("data collection points at the most urgent open item first", () => {
   const data = base({ usage: { candidates: [{ id: "c1", projectId: P, evidenceId: "e1" }], facts: [] } });
   assert.equal(cbamProgress(data, P).next.title, "确认 1 条待确认数据");
   assert.equal(cbamProgress(data, P).next.view, "assets");
-  assert.equal(cbamProgress(base({ records: [facility, product("a"), link("a")] }), P).next.title, "建立本年度的材料计划");
+  assert.equal(cbamProgress(base({ records: [facility, product("a"), link("a")] }), P).next.title, "上传本年度的用量资料");
   assert.equal(stage(base({ evidence: [] }), "06").tasks[0].title, "上传 1 项材料计划的文件");
   const scan = base({ evidence: [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "NEEDS_MANUAL_REVIEW" }] });
   assert.equal(stage(scan, "06").tasks[0].title, "补录 1 份未能读出的文件");
@@ -92,7 +92,7 @@ test("open Agent candidates come first in scope", () => {
 
 test("scope document plans do not count as quarterly material plans", () => {
   const scopePlan = { ...request("s1", "SCOPE_DOCUMENTS") };
-  assert.equal(stage(base({ records: [facility, product("a"), link("a"), scopePlan], evidence: [] }), "06").tasks[0].title, "建立本年度的材料计划");
+  assert.equal(stage(base({ records: [facility, product("a"), link("a"), scopePlan], evidence: [] }), "06").tasks[0].title, "上传本年度的用量资料");
   assert.ok(!stage(base({ records: [facility, product("a"), link("a"), request("r1"), scopePlan] }), "06").tasks.some((item) => item.title.startsWith("上传")));
 });
 
@@ -106,4 +106,13 @@ test("scope is done only when a named confirmation matches the current scope", (
   // Open answers come before the confirmation; resold goods need no facility.
   assert.equal(stage(base({ ...state(null), records: [facility, product("a", { precursors: [] }), link("a"), request("r1")] }), "03").tasks[0].title, "说明 1 项产品的前体");
   assert.equal(stage(base({ ...state(null), records: [facility, product("a"), link("a"), product("b", { origin: "RESALE", precursors: [] }), request("r1")] }), "03").tasks[0].title, "确认 2026 年度范围");
+});
+
+test("unfiled documents are filed before anything else in data collection", () => {
+  const inbox = { ...request("u1", "UNFILED_DOCUMENTS"), facilityId: null };
+  const file = { id: "e9", projectId: P, materialRequestId: "u1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" };
+  const only = stage(base({ records: [facility, product("a"), link("a"), inbox], evidence: [file] }), "06");
+  assert.deepEqual(only.tasks.map((item) => item.title), ["归类 1 份待归类资料"]);
+  const mixed = stage(base({ records: [facility, product("a"), link("a"), request("r1"), inbox], evidence: [file], usage: { candidates: [{ id: "c", projectId: P }], facts: [] } }), "06");
+  assert.deepEqual(mixed.tasks.slice(0, 3).map((item) => item.title), ["归类 1 份待归类资料", "确认 1 条待确认数据", "上传 1 项材料计划的文件"]);
 });

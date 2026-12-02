@@ -7,10 +7,16 @@ const { buildPrecursorPrompt, validatePrecursorItems, segmentsForBasis } = requi
 const { buildSupplierPrompt, validateSupplierItems } = require("./supplier-emissions.js");
 const { allowedBases } = require("./data-items.js");
 const { buildScopePrompt, validateScopeItems } = require("./scope-extraction.js");
+const { buildFilingPrompt, validateFilingItems } = require("./filing-extraction.js");
 const catalog = require("../../apps/site/calculator/data/cn-codes.json");
 
 // What to ask and how to check it. Documents that cannot prove the item are not sent.
 function plan(job) {
+  if (job.dataItemCode === "UNFILED_DOCUMENTS") {
+    const facilities = job.projectFacilities || [];
+    return { prompt: (segments) => buildFilingPrompt(segments, { facilities }),
+      validate: (payload, context) => validateFilingItems(payload, { segments: context.segments, facilities, year: String(job.requestedPeriod).slice(0, 4) }) };
+  }
   if (job.dataItemCode === "SCOPE_DOCUMENTS") {
     if (!allowedBases(job.dataItemCode, job.documentType).length) throw review("DOCUMENT_TYPE_UNSUPPORTED");
     return { prompt: buildScopePrompt, validate: (payload, context) => validateScopeItems(payload, { segments: context.segments, catalog, products: job.projectProducts || [] }) };

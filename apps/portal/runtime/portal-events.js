@@ -488,14 +488,16 @@
     const uploadEnabled = Boolean(data.capabilities?.evidenceUpload);
     const canUploadEvidence = ["SETUP_DRAFT", "ACTIVE"].includes(project?.status)
       && data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
-    evidenceForm.hidden = !uploadEnabled || !materialRequests.length || !canUploadEvidence;
+    // Without a plan a file can still go in unfiled; the Agent proposes where it belongs.
+    evidenceForm.hidden = !uploadEnabled || !project || !canUploadEvidence;
     evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择材料计划", ""),
+      new Option("不确定 · 交给 Agent 判断设施、季度和资料类型", "UNFILED"),
       ...materialRequests.map((request) => new Option(request.title, request.id)));
     if (materialRequests.some((request) => request.id === priorRequestId)) evidenceForm.elements.materialRequestId.value = priorRequestId;
     renderCustomerEvidenceReplacementOptions();
     $("#customerEvidenceHint").textContent = !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
-      : !materialRequests.length ? "先建立材料计划草稿，再上传对应设施和季度的文件。"
+      : !materialRequests.length ? "可以先建立材料计划；不确定文件属于哪一项时，选“交给 Agent 判断”直接上传。"
         : "每次上传都会保留为独立文件；更正旧文件时请明确选择被替代项。上传后先进行安全检查，再核对用量。";
     const evidenceList = $("#customerEvidenceList");
     evidenceList.replaceChildren();
@@ -524,6 +526,7 @@
       evidenceList.append(item);
     }
 
+    $("#customerFilingPanel").innerHTML = customerFilingSection(data, project, projectRecords);
     renderTenantGlobalPages(data, project, projectRecords, links);
     renderTenantCbamDetails(data, project, projectRecords, counts, customerProductTab, customerDataTab);
   }
@@ -1384,6 +1387,41 @@
     } catch (error) { feedback.textContent = error.message || "重试失败，请稍后再试。"; button.disabled = false; }
   }
   $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", renderCustomerEvidenceReplacementOptions);
+  // 06: filing an unfiled document. Choosing a proposal fills the fields; the editor can change them.
+  $("#portal")?.addEventListener("change", (event) => {
+    const form = event.target.closest("[data-filing-evidence]");
+    if (!form || !form.elements.dataItemCode) return;
+    const setType = (code, selected) => { form.elements.documentType.innerHTML = customerFilingTypeOptions(code, selected); };
+    if (event.target.matches("[data-filing-item]")) setType(event.target.value);
+    if (event.target.name === "candidateId" && event.target.dataset.filingUse) {
+      const proposal = JSON.parse(event.target.dataset.filingUse);
+      form.elements.dataItemCode.value = proposal.dataItemCode;
+      setType(proposal.dataItemCode, proposal.documentType);
+      form.elements.facilityId.value = proposal.facilityRecordId || "";
+      form.elements.quarter.value = String(proposal.quarter || 1);
+    }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-filing-evidence]");
+    if (!form) return;
+    event.preventDefault();
+    if (!form.reportValidity() || !window.confirm("以你的名义把这份资料归入所选的材料计划？")) return;
+    const feedback = form.querySelector(".scope-candidate__feedback");
+    const button = form.querySelector('button[type="submit"]');
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const chosen = form.querySelector('input[name="candidateId"]:checked');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "file_evidence", evidenceId: form.dataset.filingEvidence,
+        candidateId: chosen?.value || null, dataItemCode: form.elements.dataItemCode.value, documentType: form.elements.documentType.value,
+        facilityId: form.elements.facilityId.value, quarter: Number(form.elements.quarter.value) } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) {
+      feedback.textContent = error.code === "CONFLICT" ? "归类建议已更新，请刷新页面。" : error.message || "归类失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
   // Stage 03: scope documents go to the project's scope plan; the Agent reads them later.
   const readFileBase64 = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1482,11 +1520,16 @@
         reader.onerror = () => reject(new Error("无法读取文件，请重试。"));
         reader.readAsDataURL(file);
       });
+      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      const unfiled = form.elements.materialRequestId.value === "UNFILED";
+      const materialRequestId = unfiled
+        ? (await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "create_material_request", projectId: customerProject()?.id, dataItemCode: "UNFILED_DOCUMENTS" } })).record.id
+        : form.elements.materialRequestId.value;
       await portalCustomerApi("/api/portal-evidence", {
-        method: "POST", token: window.sessionStorage.getItem(portalCustomerTokenKey),
-        body: { materialRequestId: form.elements.materialRequestId.value, filename: file.name, base64,
-          declaredDocumentType: form.elements.declaredDocumentType.value,
-          supersedesEvidenceId: form.elements.supersedesEvidenceId.value || null },
+        method: "POST", token,
+        body: { materialRequestId, filename: file.name, base64,
+          declaredDocumentType: unfiled ? "UNCLASSIFIED" : form.elements.declaredDocumentType.value,
+          supersedesEvidenceId: unfiled ? null : form.elements.supersedesEvidenceId.value || null },
       });
       form.elements.evidenceFile.value = "";
       form.elements.supersedesEvidenceId.value = "";
