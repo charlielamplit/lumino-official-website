@@ -687,10 +687,19 @@
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
       <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "本企业尚未完成受控数据采集、计算与复核，因此不能显示正式结果或成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}`;
 
+    // The signed estimate's deliverable; editors and approvers may download it.
+    const signed = (data.cbam || []).find((item) => item.projectId === project?.id);
+    const canDownload = data.user?.roles?.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    const deliverableRow = signed?.review?.current && signed.review.decision === "APPROVED" && signed.snapshots?.[0] ? `<tr class="shared-row">
+        <td data-label="服务"><span class="mono">CBAM</span></td>
+        <td data-label="交付物"><strong>CBAM 交付包</strong><small>排放数据通报草稿与计算底稿 · 快照第 ${safe(signed.snapshots[0].revision)} 版</small></td>
+        <td data-label="接收方 · 更新"><small>Lumino 专家 ${safe(signed.review.reviewer)} 签字 · ${safe(new Date(signed.review.createdAt).toLocaleString("zh-CN", { hour12: false }))}</small></td>
+        <td data-label="状态">${statusChip("可下载")}</td>
+        <td>${canDownload ? `<button class="text-button" type="button" data-cbam-deliverable="${safe(project.id)}">下载 Excel</button>` : "<small>由管理员、协调人或审批人下载</small>"}</td></tr>` : "";
     document.querySelector('[data-customer-view-panel="cbam-deliverables"]').innerHTML = `
       <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · 尚无交付物`, "warn"))}
         <section class="ds-table shared-list shared-list--deliverables cbam-reports__table" aria-label="CBAM 交付物"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead>
-          <tbody><tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无 CBAM 交付文件", reason: "项目尚未完成数据采集、核算与复核。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}</td></tr></tbody></table></section>
+          <tbody>${deliverableRow || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无 CBAM 交付文件", reason: "最新测算经 Lumino 专家复核签字后，这里可以下载交付包（排放数据通报草稿与计算底稿）。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>
       </div>`;
   }
 

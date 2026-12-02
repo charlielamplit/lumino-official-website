@@ -113,6 +113,11 @@
     return { tasks: [], summary: "内部测算已完成，等待 Lumino 专家复核" };
   }
 
+  function byStageSigned(data, project) {
+    const state = project && (data?.cbam || []).find((item) => item.projectId === project.id);
+    return Boolean(state?.review?.current && state.review.decision === "APPROVED");
+  }
+
   function cbamProgress(data, projectId) {
     const project = (data?.projects || []).find((item) => item.id === projectId) || (data?.projects || [])[0] || null;
     const records = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
@@ -130,7 +135,8 @@
       "05": offline("成员由管理员邀请；按监测计划生成邀请尚未提供"),
       "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
-      "08": offline("数据包交付尚未在系统中提供"),
+      // Delivery to the importer and its receipt are not recorded in the system yet.
+      "08": offline(byStageSigned(data, project) ? "交付包可在“报告与交付”页下载；发给进口商与回执暂在系统外进行" : "专家签字后可下载交付包；发给进口商暂在系统外进行"),
       "09": offline("年度报告与第三方核查尚未在系统中提供"),
     };
     const stages = STAGES.map(([id, title, owner]) => ({ id, title, owner, ...byStage[id] }));

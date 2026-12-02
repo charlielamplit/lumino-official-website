@@ -44,6 +44,7 @@
           ${inputs ? `<table class="data-table"><thead><tr><th>数据</th><th>设施</th><th>数值</th><th>期间</th></tr></thead><tbody>${inputs}</tbody></table>` : ""}</div>
         ${cbam.estimate ? customerEstimate(cbam, snapshot, false, facilities, "") : '<p class="workbench-quiet">最新快照还没有内部测算。</p>'}
         ${history ? `<div class="evidence-box"><h3>复核记录</h3><ul>${history}</ul></div>` : ""}
+        ${cbam.review?.current && cbam.review.decision === "APPROVED" ? `<div class="action-bar"><button class="button button--secondary" type="button" data-expert-deliverable="${safe(d.projectId)}">下载交付包（Excel）</button></div>` : ""}
         ${canDecide ? `<form class="expert-review-form" data-expert-review="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">
           <label>复核意见（退回时必填，客户可见）<textarea name="comment" rows="3" maxlength="2000"></textarea></label>
           <div class="action-bar"><button class="button button--primary" type="button" data-expert-decision="APPROVED">复核通过并签字</button><button class="button button--secondary" type="button" data-expert-decision="RETURNED">退回给客户</button></div>
@@ -55,6 +56,12 @@
       <section class="panel case-detail">${detail}</section></div></div>`;
   }
   document.addEventListener("click", async (event) => {
+    const deliverable = event.target.closest("[data-expert-deliverable]");
+    if (deliverable) {
+      try { await window.LuminoDownloadFile(`/api/portal-workspace?as=expert&export=deliverable&projectId=${encodeURIComponent(deliverable.dataset.expertDeliverable)}`,
+        window.sessionStorage.getItem("lumino-staff-session-token") || "", "CBAM交付包.xlsx"); } catch (error) { toast(error.message); }
+      return;
+    }
     const pick = event.target.closest("[data-expert-project]");
     if (pick) { expertReview.selected = pick.dataset.expertProject; await loadExpertReview(pick.dataset.expertProject); return; }
     const button = event.target.closest("[data-expert-decision]");

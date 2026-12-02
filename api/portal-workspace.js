@@ -10,6 +10,14 @@ function agentExtraction(session) {
   try { return !session.isDemo && energyExtraction.modelConfig().tenants.includes(session.tenantSlug); } catch { return false; }
 }
 
+function sendFile(response, { bytes, filename }) {
+  response.statusCode = 200;
+  response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  response.setHeader("Content-Disposition", `attachment; filename="cbam-deliverable.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  response.setHeader("Cache-Control", "no-store");
+  response.end(bytes);
+}
+
 function bearerToken(request) {
   const header = String(request.headers?.authorization || "");
   return /^Bearer ([A-Za-z0-9_-]{32,})$/.exec(header)?.[1] || null;
@@ -26,6 +34,9 @@ export default async function handler(request, response) {
     if (request.query?.as === "expert") {
       const staff = await platformDb.resolveExpertSession(token);
       if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
+      if (request.method === "GET" && request.query?.export === "deliverable") {
+        return sendFile(response, await platformDb.cbamDeliverable(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
+      }
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
         return sendSuccess(response, projectId ? await platformDb.expertProject(staff, projectId) : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
@@ -39,6 +50,9 @@ export default async function handler(request, response) {
     }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    if (request.method === "GET" && request.query?.export === "deliverable") {
+      return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
+    }
     if (request.method === "DELETE") {
       await platformDb.revokePortalSession(token);
       return sendSuccess(response, { revoked: true }, { requestId });

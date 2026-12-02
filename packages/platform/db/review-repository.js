@@ -4,6 +4,7 @@ const { withClient, withTransaction } = require("./pool");
 const { resolveSession } = require("./identity-repository");
 const { portalCbam } = require("./service-binding-repository");
 const { scopeState, scopeContent } = require("./scope-repository");
+const { buildDeliverable } = require("../cbam-deliverable.js");
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
@@ -124,4 +125,36 @@ async function assignExpert({ staffEmail, tenantSlug, year, assignedBy }, option
   }, options);
 }
 
-module.exports = { resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert };
+
+// The deliverable of the signed estimate, for the customer's editors and approvers or
+// the assigned expert. Without a current signature there is nothing to deliver.
+async function cbamDeliverable(actor, { projectId, asExpert = false, requestId = null } = {}, options = {}) {
+  if (!actor?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  const found = await withClient(async (client) => {
+    if (asExpert) return assignment(client, actor, projectId);
+    if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
+    const row = (await client.query(
+      `SELECT p.tenant_id, p.service_year, t.name AS tenant_name FROM portal_annual_projects p
+       JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
+       WHERE p.id = $1 AND p.tenant_id = $2`,
+      [projectId, actor.tenantId, actor.userId, ["customer_admin", "customer_owner", "customer_approver"]],
+    )).rows[0];
+    if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或当前账号不能下载交付包");
+    return row;
+  }, options);
+  const cbam = (await portalCbam({ userId: actor.userId, tenantId: found.tenant_id, isDemo: false }, options)).find((item) => item.projectId === projectId);
+  if (!cbam?.snapshots?.[0] || !cbam.estimate || !cbam.review?.current || cbam.review.decision !== "APPROVED") {
+    throw fail("VALIDATION_FAILED", 400, "最新测算经 Lumino 专家复核签字后，才能生成交付包");
+  }
+  const { content } = await withClient((client) => scopeContent(client, found.tenant_id, projectId), options);
+  const bytes = buildDeliverable({ tenantName: found.tenant_name, year: String(found.service_year), content, cbam });
+  await withClient((client) => client.query(
+    `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+     VALUES ($1, $2, $3, 'portal.cbam.deliverable.download', 'portal_annual_project', $4, $5::jsonb)`,
+    [found.tenant_id, actor.userId, actor.email || null, projectId, JSON.stringify({ snapshotRevision: cbam.snapshots[0].revision, estimateSha256: cbam.estimate.sha256, asExpert, requestId })],
+  ), options);
+  return { bytes, filename: `CBAM交付包-${found.tenant_name}-${found.service_year}-快照第${cbam.snapshots[0].revision}版.xlsx` };
+}
+
+module.exports = { cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert };
