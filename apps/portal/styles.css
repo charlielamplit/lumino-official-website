@@ -7466,3 +7466,10 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .tenant-agent-ask input { flex: 1; min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--wash, #f3f6f4); color: var(--muted); font: inherit; }
 .rt-chg-row small, .rt-src-row small { display: block; }
 .rt-art__head small { color: var(--muted); font-size: .75rem; }
+.estimate-review { padding: 10px 12px; border-left: 3px solid var(--line-strong); background: var(--wash, #f3f6f4); font-size: .8125rem; }
+.estimate-review.is-ok { border-left-color: var(--green); }
+.estimate-review.is-warn { border-left-color: #9a5b00; color: #6b4000; }
+.expert-review-form { display: grid; gap: 10px; margin-top: 16px; }
+.expert-review-form label { display: grid; gap: 6px; font-size: .8125rem; }
+.expert-review-form textarea { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.expert-review-feedback { margin: 0; color: #9a5b00; font-size: .8125rem; }

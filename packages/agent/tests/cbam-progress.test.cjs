@@ -66,7 +66,7 @@ test("calculation moves from snapshot to internal estimate and then waits for re
   assert.equal(stage(cbam({ snapshots: [{ id: "s1", current: true }] }), "07").tasks[0].title, "按最新快照进行内部测算");
   const finished = stage(cbam({ snapshots: [{ id: "s1", current: true }], estimate: { products: [] } }), "07");
   assert.equal(finished.state, "WAITING");
-  assert.match(finished.summary, /专家复核尚未在系统中提供/);
+  assert.match(finished.summary, /等待 Lumino 专家复核/);
   assert.equal(stage(base(), "07").summary, "等待季度数据");
 });
 
@@ -115,4 +115,15 @@ test("unfiled documents are filed before anything else in data collection", () =
   assert.deepEqual(only.tasks.map((item) => item.title), ["归类 1 份待归类资料"]);
   const mixed = stage(base({ records: [facility, product("a"), link("a"), request("r1"), inbox], evidence: [file], usage: { candidates: [{ id: "c", projectId: P }], facts: [] } }), "06");
   assert.deepEqual(mixed.tasks.slice(0, 3).map((item) => item.title), ["归类 1 份待归类资料", "确认 1 条待确认数据", "上传 1 项材料计划的文件"]);
+});
+
+test("the expert's review decides whether calculation is done", () => {
+  const with_ = (review) => base({ records: [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1")],
+    cbam: [{ projectId: P, ready: true, bindings: [{ factId: "x" }], coverage: [], snapshots: [{ id: "s1", revision: 3, current: true }], estimate: { products: [] }, review }] });
+  const approved = stage(with_({ decision: "APPROVED", reviewer: "王晨", current: true }), "07");
+  assert.deepEqual([approved.state, approved.summary], ["DONE", "快照第 3 版已由 王晨 复核签字"]);
+  const returned = stage(with_({ decision: "RETURNED", reviewer: "王晨", comment: "外协用气缺少分摊依据", current: true }), "07");
+  assert.deepEqual([returned.state, returned.tasks[0].title, returned.tasks[0].detail], ["OPEN", "处理专家退回意见", "王晨：外协用气缺少分摊依据"]);
+  // A review of an older snapshot or estimate does not count.
+  assert.equal(stage(with_({ decision: "APPROVED", reviewer: "王晨", current: false }), "07").state, "WAITING");
 });

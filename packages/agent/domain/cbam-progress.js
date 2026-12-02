@@ -106,7 +106,11 @@
     if (!state.estimate) {
       return { tasks: [task("按最新快照进行内部测算", "测算只供内部参考，不是经核查的排放结果。", "data-calculation")], summary: "快照已锁定" };
     }
-    return { tasks: [], summary: "内部测算已完成；专家复核尚未在系统中提供" };
+    // The expert's review covers one snapshot and estimate; anything newer needs another.
+    const review = state.review?.current ? state.review : null;
+    if (review?.decision === "APPROVED") return { tasks: [], summary: `快照第 ${snapshot.revision} 版已由 ${review.reviewer} 复核签字`, done: true };
+    if (review?.decision === "RETURNED") return { tasks: [task("处理专家退回意见", `${review.reviewer}：${review.comment}`, "data-calculation")], summary: "专家已退回" };
+    return { tasks: [], summary: "内部测算已完成，等待 Lumino 专家复核" };
   }
 
   function cbamProgress(data, projectId) {
@@ -125,7 +129,7 @@
       "04": offline("由 Lumino 编制；系统内审阅与签收尚未提供"),
       "05": offline("成员由管理员邀请；按监测计划生成邀请尚未提供"),
       "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
-      "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "08": offline("数据包交付尚未在系统中提供"),
       "09": offline("年度报告与第三方核查尚未在系统中提供"),
     };

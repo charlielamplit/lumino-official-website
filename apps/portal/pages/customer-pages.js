@@ -568,8 +568,14 @@
       ${item.see === null ? "" : item.precursors.map((line) => `<br><small>${safe(customerPrecursorLabel(line))}：${number(line.quantity)} 吨（${safe(customerBasisLabels[line.basis])}${line.allocated ? `，按产量×单耗分摊 ${number(line.share * 100)}%` : ""}）× ${number(line.value)}（${safe(source[line.source])}）</small>`).join("")}${cost(item)}${item.allocation?.issues.length ? `<br><small>未计算免费配额与成本：${issueText(item.allocation.issues)}</small>` : ""}</li>`).join("");
     const byCn = (result?.byCn || []).filter((item) => item.products > 1).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · CN ${safe(item.cnCode)}：${item.see === null ? "有产品未计算，不给出加权值" : `按产量加权 ${number(item.see)} 吨 CO₂e／吨（${safe(item.products)} 个产品）${cost(item)}`}</li>`).join("");
     const notes = (result?.notes || ["INTERNAL_ONLY"]).map((code) => customerEstimateNotes[code]).join("");
+    // The Lumino expert's review of this snapshot and estimate; an older one does not count.
+    const review = state.review?.current ? state.review : null;
+    const reviewTime = review ? new Date(review.createdAt).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    const reviewNote = !result ? "" : review?.decision === "APPROVED" ? `<p class="estimate-review is-ok">Lumino 专家 ${safe(review.reviewer)} 已于 ${safe(reviewTime)} 复核签字。</p>`
+      : review?.decision === "RETURNED" ? `<p class="estimate-review is-warn">Lumino 专家 ${safe(review.reviewer)} 退回：${safe(review.comment)}。请修改后重新锁定快照并测算。</p>`
+        : '<p class="estimate-review">等待 Lumino 专家复核。</p>';
     return `<section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerEstimateTitle"><div class="customer-master__head"><h2 id="customerEstimateTitle">单位产品隐含排放与证书成本（内部测算）</h2>${button}</div>
-      <p>${notes}</p>${snapshot && !snapshot.current ? "<p>输入已变化，请先锁定新的快照。</p>" : ""}${fuelRows ? `<h3>厂内燃料</h3><ul>${fuelRows}</ul>` : ""}${products ? `<h3>测算结果</h3><ul>${products}</ul>` : ""}${byCn ? `<h3>同 CN 码加权</h3><ul>${byCn}</ul>` : ""}
+      <p>${notes}</p>${reviewNote}${snapshot && !snapshot.current ? "<p>输入已变化，请先锁定新的快照。</p>" : ""}${fuelRows ? `<h3>厂内燃料</h3><ul>${fuelRows}</ul>` : ""}${products ? `<h3>测算结果</h3><ul>${products}</ul>` : ""}${byCn ? `<h3>同 CN 码加权</h3><ul>${byCn}</ul>` : ""}
       ${result ? `<p><small>数据包：${safe(result.dataPack)} · 测算人 ${safe(result.createdBy)} · ${safe(String(result.createdAt).slice(0, 10))} · 校验码 ${safe(result.sha256.slice(0, 16))}…</small></p>` : ""}</section>`;
   }
 

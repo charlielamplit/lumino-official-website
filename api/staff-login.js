@@ -50,7 +50,7 @@ async function handlePostgres(request, response, requestId) {
       const provisioned = await platformDb.countActiveStaffUsers();
       return sendSuccess(response, {
         configured: provisioned > 0,
-        roles: ["sales", "ops", "admin"],
+        roles: ["sales", "ops", "admin", "expert"],
         authMode: "staff_session",
       }, { requestId });
     } catch (error) {

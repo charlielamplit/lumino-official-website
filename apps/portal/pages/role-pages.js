@@ -1,6 +1,83 @@
 "use strict";
 
+  // Real Lumino experts: the customer projects assigned to them, with the confirmed
+  // scope, the snapshot inputs and the internal estimate, and one decision per estimate.
+  const expertReview = { projects: null, detail: null, selected: null, error: "", loading: false };
+  async function expertApi(query, init = {}) {
+    const token = window.sessionStorage.getItem("lumino-staff-session-token") || "";
+    const response = await fetch(`/api/portal-workspace?as=expert${query}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || "请求失败"), { code: body.error?.code });
+    return body.data;
+  }
+  async function loadExpertReview(projectId = expertReview.selected) {
+    expertReview.loading = true;
+    try {
+      expertReview.projects = (await expertApi("")).projects;
+      expertReview.selected = projectId || expertReview.projects[0]?.projectId || null;
+      expertReview.detail = expertReview.selected ? await expertApi(`&projectId=${encodeURIComponent(expertReview.selected)}`) : null;
+      expertReview.error = "";
+    } catch (error) { expertReview.error = error.code === "AUTH_REQUIRED" ? "请用 Lumino 专家账号登录。" : error.message; }
+    expertReview.loading = false;
+    if (state.page === "cbam-reviews") renderExpertReviews();
+  }
+  function renderExpertReviews() {
+    if (expertReview.projects === null && !expertReview.loading && !expertReview.error) { void loadExpertReview(); }
+    const d = expertReview.detail;
+    const list = (expertReview.projects || []).map((item) => `<button class="case-item${item.projectId === expertReview.selected ? " active" : ""}" type="button" data-expert-project="${safe(item.projectId)}">
+        <span><strong>${safe(item.tenantName)} · ${safe(item.year)}</strong></span><p>${item.snapshotRevision ? `快照第 ${safe(item.snapshotRevision)} 版` : "尚无快照"} · ${safe({ APPROVED: "已签字", RETURNED: "已退回" }[item.lastDecision] || "未复核")}</p></button>`).join("")
+      || `<p class="workbench-quiet">${expertReview.loading ? "加载中…" : "暂无指派给你的项目。"}</p>`;
+    let detail = `<p class="workbench-quiet">${safe(expertReview.error || "选择左侧项目。")}</p>`;
+    if (d) {
+      const records = [...d.content.products.map((item) => ({ ...item, kind: "product" })), ...d.content.facilities.map((item) => ({ ...item, kind: "facility" }))];
+      const facilities = new Map(d.content.facilities.map((item) => [item.id, item.name]));
+      const cbam = d.cbam || { bindings: [], snapshots: [] };
+      const snapshot = cbam.snapshots?.[0];
+      const scope = d.scope.confirmation ? `第 ${d.scope.confirmation.revision} 版${d.scope.confirmation.current ? "已确认" : "确认后有改动"}（${safe(d.scope.confirmation.confirmedBy)}）` : "尚未确认";
+      const inputs = (cbam.bindings || []).map((item) => `<tr><td>${safe(customerItemLabel(item.dataItemCode))}</td><td>${safe(facilities.get(item.facilityRecordId) || "—")}</td><td>${safe(item.rawValue)} ${safe(item.rawUnit)}</td><td>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</td></tr>`).join("");
+      const canDecide = Boolean(snapshot && cbam.estimate && !cbam.review?.current);
+      const history = d.reviews.map((item) => `<li>${safe(new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(item.reviewer)} · ${item.decision === "APPROVED" ? "复核通过并签字" : `退回：${safe(item.comment)}`}</li>`).join("");
+      detail = `<div class="case-meta"><span class="status-chip">${safe(d.tenantName)}</span><span class="status-chip">${safe(d.year)} 年度</span>${cbam.review?.current ? `<span class="status-chip ${cbam.review.decision === "APPROVED" ? "" : "warn"}">${cbam.review.decision === "APPROVED" ? "本版已签字" : "本版已退回"}</span>` : ""}</div>
+        <h2>内部测算复核</h2>
+        <div class="evidence-box"><h3>年度范围</h3><p>${d.scope.counts.products} 项产品 · ${d.scope.counts.facilities} 座设施 · ${d.scope.counts.links} 条生产关系 · ${scope}</p></div>
+        <div class="evidence-box"><h3>输入快照</h3><p>${snapshot ? `第 ${safe(snapshot.revision)} 版 · ${safe(snapshot.createdBy)} · ${safe(String(snapshot.createdAt).slice(0, 10))}${snapshot.current ? "" : " · 客户的输入已变化，等待新快照"}` : "客户尚未锁定快照"}</p>
+          ${inputs ? `<table class="data-table"><thead><tr><th>数据</th><th>设施</th><th>数值</th><th>期间</th></tr></thead><tbody>${inputs}</tbody></table>` : ""}</div>
+        ${cbam.estimate ? customerEstimate(cbam, snapshot, false, facilities, "") : '<p class="workbench-quiet">最新快照还没有内部测算。</p>'}
+        ${history ? `<div class="evidence-box"><h3>复核记录</h3><ul>${history}</ul></div>` : ""}
+        ${canDecide ? `<form class="expert-review-form" data-expert-review="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">
+          <label>复核意见（退回时必填，客户可见）<textarea name="comment" rows="3" maxlength="2000"></textarea></label>
+          <div class="action-bar"><button class="button button--primary" type="button" data-expert-decision="APPROVED">复核通过并签字</button><button class="button button--secondary" type="button" data-expert-decision="RETURNED">退回给客户</button></div>
+          <p class="expert-review-feedback" role="status"></p></form>` : ""}`;
+      void records;
+    }
+    $("#main").innerHTML = `<div data-template="T1">${pageHeader("CBAM 复核 · 制备专家", "指派给我的项目", '<p class="head-note">只显示指派给你的项目。你的结论记在客户项目里，客户可见；之后客户更新快照或测算，需要重新复核。</p>')}
+      <div class="staff-layout"><section class="panel"><div class="panel-head"><h2>项目</h2></div><div class="case-list">${list}</div></section>
+      <section class="panel case-detail">${detail}</section></div></div>`;
+  }
+  document.addEventListener("click", async (event) => {
+    const pick = event.target.closest("[data-expert-project]");
+    if (pick) { expertReview.selected = pick.dataset.expertProject; await loadExpertReview(pick.dataset.expertProject); return; }
+    const button = event.target.closest("[data-expert-decision]");
+    if (!button) return;
+    const form = button.closest("[data-expert-review]");
+    const decision = button.dataset.expertDecision;
+    const comment = form.elements.comment.value.trim();
+    const feedback = form.querySelector(".expert-review-feedback");
+    if (decision === "RETURNED" && comment.length < 2) { feedback.textContent = "退回时请写明意见。"; return; }
+    if (!window.confirm(decision === "APPROVED" ? "以你的名义对这一版测算复核通过并签字？" : "以你的名义把这一版测算退回给客户？")) return;
+    try {
+      form.querySelectorAll("button").forEach((item) => { item.disabled = true; });
+      await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "review_estimate", projectId: form.dataset.expertReview, snapshotId: form.dataset.snapshot,
+        estimateSha256: form.dataset.sha, decision, comment: comment || null }) });
+      await loadExpertReview();
+    } catch (error) {
+      feedback.textContent = error.code === "CONFLICT" ? "客户已更新快照或测算，或这一版已有结论，请刷新。" : error.message;
+      form.querySelectorAll("button").forEach((item) => { item.disabled = false; });
+    }
+  });
+
   function renderExpert() {
+    if (state.page === "cbam-reviews") return renderExpertReviews();
     if (state.page !== "queue") return renderStaffSecondary("expert");
     $("#main").innerHTML = `
       <div data-template="T1">

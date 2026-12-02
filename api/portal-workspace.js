@@ -22,6 +22,21 @@ export default async function handler(request, response) {
   try {
     platformDb.assertPostgresMode();
     const token = bearerToken(request);
+    // Lumino experts: only projects assigned to them, read-only apart from the review.
+    if (request.query?.as === "expert") {
+      const staff = await platformDb.resolveExpertSession(token);
+      if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
+      if (request.method === "GET") {
+        const projectId = request.query?.projectId;
+        return sendSuccess(response, projectId ? await platformDb.expertProject(staff, projectId) : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
+      }
+      if (request.method === "PATCH" && request.body?.operation === "review_estimate") {
+        const result = await platformDb.reviewEstimate(staff, { projectId: request.body?.projectId, snapshotId: request.body?.snapshotId,
+          estimateSha256: request.body?.estimateSha256, decision: request.body?.decision, comment: request.body?.comment ?? null, requestId });
+        return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
+      return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
+    }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
     if (request.method === "DELETE") {
