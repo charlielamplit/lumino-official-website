@@ -71,3 +71,11 @@ test("the portal offers every outsourced step the platform knows, and gas bills 
   assert.equal(stepStatus({ step: "GALVANIZING", energy: "NATURAL_GAS" }), "COUNTED");
   assert.equal(stepStatus({ step: "PLATING", energy: "NATURAL_GAS" }), "EXCLUDED");
 });
+
+test("the enterprise Agent dialog reads saved data and never writes", () => {
+  const source = read("runtime/tenant-agent.js");
+  assert.doesNotMatch(source, /portalCustomerApi|fetch\(|method:/);
+  assert.match(source, /LuminoCbamProgress\.cbamProgress/);
+  assert.match(source, /问答尚未开启/);
+  assert.match(read("index.html"), /runtime\/tenant-agent\.js\?v=/);
+});

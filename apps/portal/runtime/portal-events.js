@@ -659,6 +659,7 @@
     customerPortalData = data;
     mountRealCustomerPages();
     window.setTimeout(scheduleScopeRefresh, 0);
+    window.setTimeout(() => window.LuminoTenantAgent?.refresh(), 0);
     $("#loginScreen").hidden = true;
     $("#portal").hidden = false;
     $("#customerWorkspaceTitle").textContent = "启动 CBAM 年度项目";

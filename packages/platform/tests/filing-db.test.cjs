@@ -121,6 +121,15 @@ test("an unfiled bill gets quoted filing proposals, is filed by name, and is the
   assert.equal(read.status, "SUCCEEDED", read.errorCode);
   const [candidate] = (await db.portalUsage(who.session)).candidates;
   assert.deepEqual([candidate.dataItemCode, candidate.value, candidate.facilityName, candidate.periodStart], ["NATURAL_GAS_NM3", "1200", "一厂", "2026-02-01"]);
+
+  // The Agent log shows what the Agent did and who decided, newest first, per tenant.
+  const log = await db.portalAgentLog(who.session);
+  assert.deepEqual(log.slice(0, 3).map((entry) => [entry.by, entry.action]), [["AGENT", "USAGE"], ["PERSON", "evidence.file"], ["AGENT", "FILING"]]);
+  assert.equal(log[1].actor, "协调人");
+  assert.equal(log[0].filename, "bill.txt");
+  assert.ok(log.every((entry) => !("payload" in entry) && !("quote" in entry)));
+  const outsider = await tenant("outsider");
+  assert.deepEqual(await db.portalAgentLog(outsider.session), []);
 });
 
 test("filing without a proposal works, and follows the plan rules", async () => {

@@ -204,6 +204,7 @@ export default async function handler(request, response) {
       cbam: await platformDb.portalCbam(session),
       scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
       filing: { candidates: await platformDb.listFilingCandidates(session) },
+      agentLog: await platformDb.portalAgentLog(session),
       capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {
