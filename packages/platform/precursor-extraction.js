@@ -152,4 +152,4 @@ function validatePrecursorItems(payload, { segments, requestedPeriod, facilityNa
   }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
 }
 
-module.exports = { buildPrecursorPrompt, validatePrecursorItems, normalizeDocumentRef, matchPrecursor, containsToken, massUnit, segmentsForBasis };
+module.exports = { buildPrecursorPrompt, validatePrecursorItems, normalizeDocumentRef, matchPrecursor, containsToken, massUnit, resolveDate, segmentsForBasis };

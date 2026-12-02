@@ -192,6 +192,8 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     const { facilityId, dataItemCode } = row.payload;
     if (dataItem(dataItemCode)?.perPrecursor || dataItem(dataItemCode)?.perStep) return []; // documents, not days
     if (!facilityId) return []; // scope and unfiled documents belong to the project, not a facility
+    // A facility that declared no fuel this year has no fuel days to cover.
+    if (dataItem(dataItemCode)?.purpose() === "FUEL_CONSUMPTION" && of("facility").some((row) => row.id === facilityId && String(row.payload.noFuelYear) === String(project.service_year))) return [];
     const products = !dataItem(dataItemCode)?.perProduct() ? [null]
       : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId).map((link) => link.payload.productId))].sort();
     return products.map((productRecordId) => [`${facilityId}|${dataItemCode}|${productRecordId}`, { facilityRecordId: facilityId, dataItemCode, productRecordId }]);

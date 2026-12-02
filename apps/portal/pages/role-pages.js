@@ -43,6 +43,8 @@
     const current = d.verification;
     const signed = cbam.review?.current && cbam.review.decision === "APPROVED";
     if (!current || current.status === "CLOSED" && signed && current.snapshotId !== cbam.snapshots?.[0]?.id) {
+      const short = (cbam.snapshots?.[0]?.coverage || []).filter((line) => line.coveredDays < line.daysInYear);
+      if (signed && short.length) return `<div class="evidence-box expert-verification"><h3>第三方核查</h3><p>年度核查要等全年数据：还有 ${short.length} 项数据未覆盖全年（如 ${safe(customerItemLabel(short[0].dataItemCode))} ${safe(short[0].coveredDays)} / ${safe(short[0].daysInYear)} 天）。季度交付包不受影响。</p></div>`;
       return signed ? `<div class="evidence-box expert-verification"><h3>第三方核查</h3>${current ? `<p>上次：${safe(verificationConclusion[current.conclusion])} · 报告 ${safe(current.reportRef)}</p>` : ""}
         <form class="expert-verify-open" data-project="${safe(d.projectId)}"><label>核查机构<input name="verifier" maxlength="200" required placeholder="核查机构名称"></label>
         <div class="action-bar"><button class="button button--primary" type="submit">发起核查</button></div><p class="expert-review-feedback" role="status"></p></form></div>` : "";

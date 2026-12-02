@@ -112,7 +112,8 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
        WHERE tenant_id = $1 AND project_id = $2 AND kind = 'facility'`,
       [job.tenant_id, job.project_id],
     )).rows;
-    const scope = dataItem(job.item).perPrecursor ? await facilityScope(client, job.tenant_id, job.project_id, job.facility_id) : null;
+    // Precursors and production are matched against the products made at this facility.
+    const scope = dataItem(job.item).perPrecursor || job.item === "PRODUCTION_T" ? await facilityScope(client, job.tenant_id, job.project_id, job.facility_id) : null;
     // Scope documents are matched against every product of the project.
     const projectProducts = dataItem(job.item).scope ? (await client.query(
       `SELECT id, payload FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'product'`, [job.tenant_id, job.project_id],
