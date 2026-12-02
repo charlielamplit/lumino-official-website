@@ -32,7 +32,8 @@
     const links = records.filter((record) => record.kind === "production_link");
     const review = candidates.length ? [task(`处理 ${candidates.length} 条 Agent 候选`, "Agent 从上传的资料中读出了产品、前体或外协工序，采用后才写入年度范围。", "products")] : [];
     if (!products.length) return review.length ? review : [task("上传报关单或产品清单", "Agent 会读出出口欧盟的产品和 CN 编码候选；也可以直接登记。", "products")];
-    const unlinked = products.filter((product) => !links.some((link) => link.productId === product.id));
+    // Resold goods are not made here and have no facility.
+    const unlinked = products.filter((product) => product.origin !== "RESALE" && !links.some((link) => link.productId === product.id));
     const noPrecursors = products.filter((product) => product.origin !== "RESALE" && !(product.precursors || []).length);
     const undeclared = links.filter((link) => !Array.isArray(link.outsourced));
     return [
@@ -41,6 +42,21 @@
       ...(noPrecursors.length ? [task(`说明 ${noPrecursors.length} 项产品的前体`, "自产产品要列出外购前体；外购转售的产品不列前体。", "products")] : []),
       ...(undeclared.length ? [task(`说明 ${undeclared.length} 条生产关系有无外协工序`, "没有外协也要声明；用天然气的外协工序要收集用气资料。", "data-calculation")] : []),
     ];
+  }
+
+  // Answered is not confirmed: a named editor confirms the whole scope, and any later
+  // change asks for a new confirmation.
+  function scopeStage(data, project, records) {
+    const tasks = scopeTasks(records, (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW"));
+    if (tasks.length) return { state: "OPEN", summary: tasks[0].title, tasks };
+    const scope = (data.scope?.states || []).find((item) => item.projectId === project.id);
+    if (!scope) return { state: "DONE", summary: "产品、设施、前体与外协已说明", tasks: [] };
+    const confirmation = scope.confirmation;
+    if (confirmation?.current) return { state: "DONE", summary: `第 ${confirmation.revision} 版范围已由${confirmation.confirmedBy}确认`, tasks: [] };
+    const item = confirmation
+      ? task(`重新确认 ${project.year} 年度范围`, `第 ${confirmation.revision} 版确认后范围有改动，需要再次具名确认。`, "products")
+      : task(`确认 ${project.year} 年度范围`, "产品、设施、前体与外协都已说明，由项目协调人具名确认后，本步骤才算完成。", "products");
+    return { state: "OPEN", summary: item.title, tasks: [item] };
   }
 
   function dataTasks(data, project, records) {
@@ -101,7 +117,7 @@
       "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([task("登记生产设施", "法定主体之外，至少要有一个生产设施。", "setup")]),
       "01": { state: "DONE", summary: "CBAM 服务已开通", tasks: [] },
       "02": project ? { state: "DONE", summary: `${project.year} 年度项目已建立`, tasks: [] } : open([task("建立 CBAM 年度项目", "确认年度、产品和生产设施后开始收集材料。", "setup")]),
-      "03": project ? open(scopeTasks(records, (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW")), "产品、设施、前体与外协已说明") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "03": project ? scopeStage(data, project, records) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "04": offline("由 Lumino 编制；系统内审阅与签收尚未提供"),
       "05": offline("成员由管理员邀请；按监测计划生成邀请尚未提供"),
       "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },

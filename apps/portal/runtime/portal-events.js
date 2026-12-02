@@ -1417,6 +1417,25 @@
       feedback.textContent = error.code === "VALIDATION_FAILED" ? (error.message || "文件内容与扩展名不符，或文件已加密、含宏。请另存后重新上传。") : error.message || "上传失败，请重试。";
     } finally { button.disabled = false; }
   });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("#customerScopeConfirmForm");
+    if (!form) return;
+    event.preventDefault();
+    const project = customerProject();
+    if (!project || !window.confirm(`以你的名义确认 ${project.year} 年度范围？确认后如有改动，需要重新确认。`)) return;
+    const feedback = form.querySelector("#customerScopeConfirmFeedback");
+    const button = form.querySelector('button[type="submit"]');
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "confirm_scope", projectId: project.id,
+        expectedSha256: form.closest("[data-scope-sha]").dataset.scopeSha, note: form.elements.note.value.trim() || null } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) {
+      feedback.textContent = error.code === "CONFLICT" ? "范围已有改动或已被确认，请刷新页面后重新核对。" : error.message || "确认失败，请重试。";
+      button.disabled = false;
+    }
+  });
   async function decideScopeCandidate(form, decision) {
     const feedback = form.querySelector(".scope-candidate__feedback");
     const fields = Object.fromEntries([...form.querySelectorAll(".scope-candidate__fields [name]")].map((field) => [field.name, field.value.trim()]));

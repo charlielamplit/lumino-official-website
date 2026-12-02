@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { createRecordWith, updateRecordWith, validatedRecord } = require("./portal-repository");
 
@@ -97,4 +98,98 @@ async function decideScopeCandidate(session, { candidateId, expectedRevision, de
   }, options);
 }
 
-module.exports = { listScopeCandidates, decideScopeCandidate };
+
+// The year's scope as one canonical document: what a confirmation freezes and hashes.
+async function scopeContent(client, tenantId, projectId) {
+  const rows = (await client.query(
+    `SELECT id, kind, payload FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind IN ('product', 'facility', 'production_link') ORDER BY kind, id`,
+    [tenantId, projectId],
+  )).rows;
+  const of = (kind) => rows.filter((row) => row.kind === kind);
+  const content = {
+    products: of("product").map(({ id, payload }) => ({ id, name: payload.name, cnCode: payload.cnCode, variant: payload.variant || "", origin: payload.origin || "OWN", precursors: payload.precursors || [] })),
+    facilities: of("facility").map(({ id, payload }) => ({ id, name: payload.name, location: payload.location })),
+    links: of("production_link").map(({ id, payload }) => ({ id, productId: payload.productId, facilityId: payload.facilityId, outsourced: payload.outsourced ?? null })),
+  };
+  return { content, sha256: crypto.createHash("sha256").update(JSON.stringify(content)).digest("hex") };
+}
+
+// What still has to be answered before the scope can be confirmed.
+async function scopeBlockers(client, tenantId, projectId, content) {
+  const own = content.products.filter((product) => product.origin !== "RESALE");
+  const open = Number((await client.query(
+    "SELECT count(*) FROM scope_candidates WHERE tenant_id = $1 AND project_id = $2 AND status = 'READY_FOR_REVIEW'", [tenantId, projectId],
+  )).rows[0].count);
+  return [
+    ...(!content.products.length ? [{ code: "NO_PRODUCTS" }] : []),
+    ...(open ? [{ code: "CANDIDATES_OPEN", count: open }] : []),
+    ...own.filter((product) => !content.links.some((link) => link.productId === product.id)).map((product) => ({ code: "PRODUCT_UNLINKED", productId: product.id })),
+    ...own.filter((product) => !product.precursors.length).map((product) => ({ code: "PRECURSORS_MISSING", productId: product.id })),
+    ...content.links.filter((link) => !Array.isArray(link.outsourced)).map((link) => ({ code: "OUTSOURCING_UNDECLARED", linkId: link.id })),
+  ];
+}
+
+async function scopeState(client, tenantId, projectId) {
+  const { content, sha256 } = await scopeContent(client, tenantId, projectId);
+  const latest = (await client.query(
+    `SELECT c.revision, c.content_sha256, c.confirmed_at, c.note, u.name AS confirmed_by FROM scope_confirmations c JOIN users u ON u.id = c.confirmed_by
+     WHERE c.tenant_id = $1 AND c.project_id = $2 ORDER BY c.revision DESC LIMIT 1`, [tenantId, projectId],
+  )).rows[0];
+  return { projectId, sha256, blockers: await scopeBlockers(client, tenantId, projectId, content),
+    counts: { products: content.products.length, facilities: content.facilities.length, links: content.links.length },
+    confirmation: latest ? { revision: latest.revision, confirmedBy: latest.confirmed_by, confirmedAt: latest.confirmed_at, note: latest.note, current: latest.content_sha256 === sha256 } : null };
+}
+
+async function portalScope(session, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  return withClient(async (client) => {
+    if (!(await client.query("SELECT to_regclass('scope_confirmations') IS NOT NULL AS ready")).rows[0].ready) return [];
+    const projects = (await client.query(
+      `SELECT p.id FROM portal_annual_projects p JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $2 AND m.is_active AND m.archived_at IS NULL
+       WHERE p.tenant_id = $1 ORDER BY p.service_year DESC`, [session.tenantId, session.userId],
+    )).rows;
+    const states = [];
+    for (const project of projects) states.push(await scopeState(client, session.tenantId, project.id));
+    return states;
+  }, options);
+}
+
+// The confirmer sees a version of the scope; if it changed meanwhile, nothing is recorded.
+async function confirmScope(session, { projectId, expectedSha256, note = null, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (!UUID.test(String(projectId || "")) || !/^[0-9a-f]{64}$/.test(String(expectedSha256 || ""))) throw fail("VALIDATION_FAILED", 400, "项目或范围版本不正确");
+  const remark = note === null ? null : text(note, 500) || null;
+  return withTransaction(async (client) => {
+    const project = (await client.query(
+      `SELECT p.id FROM portal_annual_projects p
+       JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
+       JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE') FOR UPDATE OF p`,
+      [projectId, session.tenantId, session.userId, EDIT_ROLES],
+    )).rows[0];
+    if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或当前账号不能确认范围");
+    const { content, sha256 } = await scopeContent(client, session.tenantId, projectId);
+    if (sha256 !== expectedSha256) throw fail("CONFLICT", 409, "年度范围已有改动，请刷新后重新核对");
+    const blockers = await scopeBlockers(client, session.tenantId, projectId, content);
+    if (blockers.length) throw Object.assign(fail("VALIDATION_FAILED", 400, "年度范围还有未完成的事项"), { details: { blockers } });
+    const previous = (await client.query(
+      "SELECT revision, content_sha256 FROM scope_confirmations WHERE tenant_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1", [session.tenantId, projectId],
+    )).rows[0];
+    if (previous?.content_sha256 === sha256) throw fail("CONFLICT", 409, "当前范围已确认，无需重复确认");
+    const revision = (previous?.revision || 0) + 1;
+    const row = (await client.query(
+      `INSERT INTO scope_confirmations (tenant_id, project_id, revision, content, content_sha256, note, confirmed_by)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7) RETURNING id, confirmed_at`,
+      [session.tenantId, projectId, revision, JSON.stringify(content), sha256, remark, session.userId],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.scope.confirm', 'scope_confirmation', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId, revision, sha256, counts: { products: content.products.length, facilities: content.facilities.length, links: content.links.length }, requestId })],
+    );
+    return { id: row.id, projectId, revision, sha256, confirmedAt: row.confirmed_at };
+  }, options);
+}
+
+module.exports = { listScopeCandidates, decideScopeCandidate, portalScope, confirmScope };

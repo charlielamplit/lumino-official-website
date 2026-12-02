@@ -168,3 +168,47 @@ test("a new reading replaces open candidates, but a decided file is not read aga
   await decide(who, listed[0], "reject");
   assert.equal(await processExtractionJob(db, store, extractor(who.slug, () => ({ items: ITEMS }), "scope-3")), null);
 });
+
+test("the scope is confirmed by name, only when complete, and again after any change", async () => {
+  const who = await tenant("confirm");
+  const state = async () => (await db.portalScope(who.session)).find((item) => item.projectId === who.project.id);
+  const confirm = (extra = {}) => db.confirmScope(who.session, { projectId: who.project.id, ...extra });
+  const candidates = await propose(who);
+  let current = await state();
+  assert.deepEqual(current.blockers.map((item) => item.code), ["NO_PRODUCTS", "CANDIDATES_OPEN"]);
+  await assert.rejects(confirm({ expectedSha256: current.sha256 }), { code: "VALIDATION_FAILED" });
+
+  const find = (name) => candidates.find((item) => item.proposal.name === name);
+  const product = (await decide(who, find("热镀锌钢板"), "accept", { choice: { cnCode: "72104900" } })).record;
+  for (const name of ["钢结构支架", "热浸镀锌", "热轧钢板 Q235"]) await decide(who, find(name), "reject");
+  current = await state();
+  assert.deepEqual(current.blockers.map((item) => item.code), ["PRODUCT_UNLINKED", "PRECURSORS_MISSING"]);
+
+  await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product",
+    record: { name: product.name, cnCode: product.cnCode, precursors: [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "贸易商甲", country: "中国" }] } });
+  const link = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: product.id, facilityId: who.facility.id } });
+  assert.deepEqual((await state()).blockers.map((item) => item.code), ["OUTSOURCING_UNDECLARED"]);
+  await db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: product.id, facilityId: who.facility.id, outsourced: [] } });
+  current = await state();
+  assert.deepEqual([current.blockers, current.confirmation], [[], null]);
+
+  // A contributor cannot confirm; a stale view is refused; the confirmer is recorded.
+  const email = `confirm-contrib-${suffix}@example.com`;
+  const account = await db.provisionPortalAccount({ email, password, name: "资料员", tenantSlug: `tmp2-${suffix}`, tenantName: "临时" });
+  await query("INSERT INTO tenant_memberships (tenant_id, user_id, roles) VALUES ($1, $2, $3)", [who.session.tenantId, account.user.id, ["customer_contrib"]]);
+  await assert.rejects(db.confirmScope({ ...who.session, userId: account.user.id, email }, { projectId: who.project.id, expectedSha256: current.sha256 }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(confirm({ expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
+  assert.equal((await confirm({ expectedSha256: current.sha256, note: "按 2026 年报关单核对" })).revision, 1);
+  assert.deepEqual(await state().then((item) => [item.confirmation.revision, item.confirmation.confirmedBy, item.confirmation.current]), [1, "协调人", true]);
+  await assert.rejects(confirm({ expectedSha256: current.sha256 }), { code: "CONFLICT" });
+
+  // Any change to the scope makes the confirmation outdated until it is confirmed again.
+  await db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: product.id, facilityId: who.facility.id,
+    outsourced: [{ step: "GALVANIZING", contractor: "丁镀锌厂", energy: "NATURAL_GAS" }] } });
+  current = await state();
+  assert.equal(current.confirmation.current, false);
+  assert.equal((await confirm({ expectedSha256: current.sha256 })).revision, 2);
+  const stored = await query("SELECT content FROM scope_confirmations WHERE project_id = $1 ORDER BY revision", [who.project.id]);
+  assert.deepEqual(stored.map((row) => row.content.links[0].outsourced.length), [0, 1]);
+  assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'portal.scope.confirm' AND tenant_id = $1", [who.session.tenantId]))[0].n, 2);
+});
