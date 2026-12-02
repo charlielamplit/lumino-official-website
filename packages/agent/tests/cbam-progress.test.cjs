@@ -18,7 +18,7 @@ const stage = (data, id) => cbamProgress(data, P).stages.find((item) => item.id 
 
 test("the ten stages follow the agreed 00-09 flow", () => {
   assert.deepEqual(STAGES.map(([id]) => id), ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09"]);
-  assert.deepEqual(cbamProgress(base(), P).stages.filter((item) => item.state === "OFFLINE").map((item) => item.id), ["04", "05", "08", "09"]);
+  assert.deepEqual(cbamProgress(base(), P).stages.filter((item) => item.state === "OFFLINE").map((item) => item.id), ["04", "05", "08"]);
 });
 
 test("without a project the next step is to create one", () => {
@@ -126,4 +126,16 @@ test("the expert's review decides whether calculation is done", () => {
   assert.deepEqual([returned.state, returned.tasks[0].title, returned.tasks[0].detail], ["OPEN", "处理专家退回意见", "王晨：外协用气缺少分摊依据"]);
   // A review of an older snapshot or estimate does not count.
   assert.equal(stage(with_({ decision: "APPROVED", reviewer: "王晨", current: false }), "07").state, "WAITING");
+});
+
+test("verification follows the case: answers from the customer, closure and conclusion from Lumino", () => {
+  const withCase = (value) => base({ verification: [{ projectId: P, case: value }] });
+  const finding = (status) => ({ id: status, status });
+  assert.equal(stage(base(), "09").summary, "专家签字后交付第三方核查");
+  const open = stage(withCase({ status: "OPEN", verifier: "某核查机构", findings: [finding("OPEN"), finding("ANSWERED")] }), "09");
+  assert.deepEqual([open.state, open.tasks[0].title, open.tasks[0].view], ["OPEN", "回复 1 条核查发现", "cbam-deliverables"]);
+  assert.equal(stage(withCase({ status: "OPEN", verifier: "某核查机构", findings: [finding("ANSWERED"), finding("CLOSED")] }), "09").summary, "核查进行中：1 条发现待核查机构关闭");
+  const done = stage(withCase({ status: "CLOSED", conclusion: "VERIFIED_WITH_COMMENTS", reportRef: "VR-1", findings: [] }), "09");
+  assert.deepEqual([done.state, done.summary], ["DONE", "核查通过（附意见） · 报告 VR-1"]);
+  assert.equal(stage(withCase({ status: "CLOSED", conclusion: "NOT_VERIFIED", reportRef: "VR-2", findings: [] }), "09").state, "OPEN");
 });

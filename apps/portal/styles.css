@@ -7473,3 +7473,13 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .expert-review-form label { display: grid; gap: 6px; font-size: .8125rem; }
 .expert-review-form textarea { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
 .expert-review-feedback { margin: 0; color: #9a5b00; font-size: .8125rem; }
+.verification-panel { display: grid; gap: 12px; margin-top: 16px; }
+.verification-findings { display: grid; gap: 10px; }
+.verification-finding { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
+.verification-finding p { margin: 0; }
+.verification-history { margin: 0; padding-left: 18px; color: var(--muted); font-size: .8125rem; line-height: 1.6; }
+.verification-reply { display: grid; gap: 8px; }
+.verification-reply textarea, .expert-verification input, .expert-verification select, .expert-verification textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--white); }
+.expert-verification form { display: grid; gap: 8px; margin-top: 12px; }
+.expert-verification label { display: grid; gap: 4px; font-size: .8125rem; }
+.expert-verification h4 { margin: 8px 0 0; }

@@ -1416,6 +1416,29 @@
     } catch (error) { toast(error.message); } finally { button.disabled = false; }
   });
 
+  // 09: the customer answers the verifier's findings and downloads the package.
+  $("#portal")?.addEventListener("click", async (event) => {
+    const download = event.target.closest("[data-customer-view-panel] [data-verification-package]");
+    if (download) {
+      try { download.disabled = true; await downloadFile(`/api/portal-workspace?export=verification&projectId=${encodeURIComponent(download.dataset.verificationPackage)}`,
+        window.sessionStorage.getItem(portalCustomerTokenKey), "CBAM核查资料包.xlsx"); } catch (error) { toast(error.message); } finally { download.disabled = false; }
+      return;
+    }
+    const button = event.target.closest('[data-customer-view-panel] [data-finding-action="respond"]');
+    if (!button) return;
+    const finding = button.closest("[data-finding]");
+    const text = finding.querySelector("textarea").value.trim();
+    const feedback = finding.querySelector(".scope-candidate__feedback");
+    if (text.length < 2) { feedback.textContent = "请填写回复。"; return; }
+    if (!window.confirm("以你的名义回复这条核查发现？回复会转交核查机构。")) return;
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "respond_finding", projectId: finding.dataset.project, findingId: finding.dataset.finding, text } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) { feedback.textContent = error.message || "回复失败，请重试。"; button.disabled = false; }
+  });
+
   // 06: filing an unfiled document. Choosing a proposal fills the fields; the editor can change them.
   $("#portal")?.addEventListener("change", (event) => {
     const form = event.target.closest("[data-filing-evidence]");

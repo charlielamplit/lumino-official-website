@@ -37,14 +37,29 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.export === "deliverable") {
         return sendFile(response, await platformDb.cbamDeliverable(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
+      if (request.method === "GET" && request.query?.export === "verification") {
+        return sendFile(response, await platformDb.verificationPackage(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
+      }
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
-        return sendSuccess(response, projectId ? await platformDb.expertProject(staff, projectId) : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
+        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId), verification: await platformDb.projectVerification(staff, projectId) }
+          : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
       if (request.method === "PATCH" && request.body?.operation === "review_estimate") {
         const result = await platformDb.reviewEstimate(staff, { projectId: request.body?.projectId, snapshotId: request.body?.snapshotId,
           estimateSha256: request.body?.estimateSha256, decision: request.body?.decision, comment: request.body?.comment ?? null, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
+      if (request.method === "PATCH") {
+        const body = request.body || {};
+        const projectId = body.projectId;
+        const result = body.operation === "open_verification" ? await platformDb.openVerification(staff, { projectId, verifier: body.verifier, requestId })
+          : body.operation === "add_finding" ? await platformDb.addFinding(staff, { projectId, ref: body.ref, text: body.text, severity: body.severity, bindingId: body.bindingId || null, requestId })
+            : ["respond_finding", "close_finding"].includes(body.operation) ? await platformDb.recordFindingEvent(staff, { projectId, findingId: body.findingId,
+              kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
+              : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
+                : null;
+        if (result) return sendSuccess(response, result, { requestId });
       }
       return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
     }
@@ -52,6 +67,9 @@ export default async function handler(request, response) {
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
     if (request.method === "GET" && request.query?.export === "deliverable") {
       return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
+    }
+    if (request.method === "GET" && request.query?.export === "verification") {
+      return sendFile(response, await platformDb.verificationPackage(session, { projectId: request.query?.projectId, requestId }));
     }
     if (request.method === "DELETE") {
       await platformDb.revokePortalSession(token);
@@ -175,6 +193,10 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      if (request.body?.operation === "respond_finding") {
+        const result = await platformDb.recordFindingEvent(session, { projectId: request.body?.projectId, findingId: request.body?.findingId, kind: "RESPONSE", text: request.body?.text, requestId });
+        return sendSuccess(response, result, { requestId });
+      }
       if (request.body?.operation === "file_evidence") {
         const result = await platformDb.fileEvidence(session, {
           evidenceId: request.body?.evidenceId,
@@ -234,6 +256,7 @@ export default async function handler(request, response) {
       scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
       filing: { candidates: await platformDb.listFilingCandidates(session) },
       agentLog: await platformDb.portalAgentLog(session),
+      verification: await platformDb.portalVerification(session),
       capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {

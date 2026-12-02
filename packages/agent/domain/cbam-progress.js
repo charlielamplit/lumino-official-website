@@ -113,6 +113,23 @@
     return { tasks: [], summary: "内部测算已完成，等待 Lumino 专家复核" };
   }
 
+  // Third-party verification: Lumino records what the verifier raises; the customer answers.
+  const CONCLUSION = { VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "核查通过（附意见）", NOT_VERIFIED: "核查未通过" };
+  function verificationStage(data, project) {
+    const current = (data.verification || []).find((item) => item.projectId === project.id)?.case;
+    if (!current) return { state: "WAITING", summary: byStageSigned(data, project) ? "等待 Lumino 发起第三方核查" : "专家签字后交付第三方核查", tasks: [] };
+    if (current.status === "CLOSED") {
+      const summary = `${CONCLUSION[current.conclusion]} · 报告 ${current.reportRef}`;
+      return current.conclusion === "NOT_VERIFIED"
+        ? { state: "OPEN", summary, tasks: [task("按核查意见修改后重新核查", "修改数据、重新锁定快照并测算，经专家签字后再交核查。", "data-calculation")] }
+        : { state: "DONE", summary, tasks: [] };
+    }
+    const open = current.findings.filter((item) => item.status === "OPEN");
+    if (open.length) return { state: "OPEN", summary: `回复 ${open.length} 条核查发现`, tasks: [task(`回复 ${open.length} 条核查发现`, `${current.verifier} 提出的问题需要企业说明或补充资料。`, "cbam-deliverables")] };
+    const waiting = current.findings.filter((item) => item.status !== "CLOSED").length;
+    return { state: "WAITING", summary: waiting ? `核查进行中：${waiting} 条发现待核查机构关闭` : `核查进行中（${current.verifier}）`, tasks: [] };
+  }
+
   function byStageSigned(data, project) {
     const state = project && (data?.cbam || []).find((item) => item.projectId === project.id);
     return Boolean(state?.review?.current && state.review.decision === "APPROVED");
@@ -137,7 +154,7 @@
       "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       // Delivery to the importer and its receipt are not recorded in the system yet.
       "08": offline(byStageSigned(data, project) ? "交付包可在“报告与交付”页下载；发给进口商与回执暂在系统外进行" : "专家签字后可下载交付包；发给进口商暂在系统外进行"),
-      "09": offline("年度报告与第三方核查尚未在系统中提供"),
+      "09": project ? verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
     };
     const stages = STAGES.map(([id, title, owner]) => ({ id, title, owner, ...byStage[id] }));
     const current = stages.find((stage) => stage.state === "OPEN") || null;

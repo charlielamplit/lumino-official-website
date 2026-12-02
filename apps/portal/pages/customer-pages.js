@@ -697,10 +697,51 @@
         <td data-label="状态">${statusChip("可下载")}</td>
         <td>${canDownload ? `<button class="text-button" type="button" data-cbam-deliverable="${safe(project.id)}">下载 Excel</button>` : "<small>由管理员、协调人或审批人下载</small>"}</td></tr>` : "";
     document.querySelector('[data-customer-view-panel="cbam-deliverables"]').innerHTML = `
-      <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · 尚无交付物`, "warn"))}
+      <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · ${deliverableRow ? "交付包可下载" : "尚无交付物"}`, deliverableRow ? "" : "warn"))}
         <section class="ds-table shared-list shared-list--deliverables cbam-reports__table" aria-label="CBAM 交付物"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead>
           <tbody>${deliverableRow || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无 CBAM 交付文件", reason: "最新测算经 Lumino 专家复核签字后，这里可以下载交付包（排放数据通报草稿与计算底稿）。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>
+        ${customerVerificationSection(data, project, records)}
       </div>`;
+  }
+
+  // 09: third-party verification. Shared by the customer's delivery page and the expert page.
+  const verificationSeverity = { NON_CONFORMITY: "不符合项", MISSTATEMENT: "错报", RECOMMENDATION: "改进建议" };
+  const verificationConclusion = { VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "核查通过（附意见）", NOT_VERIFIED: "核查未通过" };
+  const verificationStatus = { OPEN: ["待回复", "warn"], ANSWERED: ["已回复，待核查机构关闭", ""], CLOSED: ["已关闭", ""] };
+  function verificationFindings(current, { bindings = [], facilities = new Map(), canRespond = false, lumino = false, projectId = "" } = {}) {
+    const binding = (id) => { const item = bindings.find((row) => row.id === id); return item ? `${customerItemLabel(item.dataItemCode)} · ${facilities.get(item.facilityRecordId) || ""} · ${item.rawValue} ${item.rawUnit} · ${item.periodStart}` : ""; };
+    const when = (value) => new Date(value).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    return current.findings.map((item) => {
+      const [label, tone] = verificationStatus[item.status];
+      const open = current.status === "OPEN" && item.status !== "CLOSED";
+      return `<article class="verification-finding" data-finding="${safe(item.id)}" data-project="${safe(projectId)}">
+        <div class="scope-candidate__head"><span class="status-chip ${tone}">${safe(label)}</span><strong>${safe(item.ref)} · ${safe(verificationSeverity[item.severity])}</strong></div>
+        <p>${safe(item.text)}</p>${item.bindingId ? `<small>涉及数据：${safe(binding(item.bindingId))}</small>` : ""}
+        ${item.history.length ? `<ul class="verification-history">${item.history.map((event) => `<li><strong>${event.kind === "CLOSED" ? "核查机构关闭" : event.side === "LUMINO" ? "Lumino 回复" : "企业回复"} · ${safe(event.author)}</strong> <small>${safe(when(event.at))}</small><br>${safe(event.text)}</li>`).join("")}</ul>` : ""}
+        ${open && canRespond ? `<div class="verification-reply"><textarea rows="2" maxlength="2000" aria-label="回复 ${safe(item.ref)}" placeholder="${lumino ? "Lumino 的说明，或核查机构关闭的依据（如邮件日期）" : "说明情况；需要补充资料时请先上传，再在这里写明文件名"}"></textarea>
+          <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-finding-action="respond">回复</button>${lumino ? '<button class="button button--secondary button--sm" type="button" data-finding-action="close">记录核查机构已关闭</button>' : ""}</div>
+          <p class="scope-candidate__feedback" role="status"></p></div>` : ""}
+      </article>`;
+    }).join("") || '<p class="workbench-quiet">核查机构尚未提出发现。</p>';
+  }
+
+  function customerVerificationSection(data, project, records) {
+    const current = (data.verification || []).find((item) => item.projectId === project?.id)?.case;
+    const cbam = (data.cbam || []).find((item) => item.projectId === project?.id);
+    const signed = cbam?.review?.current && cbam.review.decision === "APPROVED";
+    if (!current) return `<section class="panel verification-panel"><div class="panel-head"><h2>第三方核查</h2></div><p class="workbench-quiet">${signed ? "Lumino 将把交付包和证据索引提交给核查机构，发起核查后这里显示核查机构提出的问题。" : "最新测算经 Lumino 专家签字后，才会提交第三方核查。"}</p></section>`;
+    const roles = data.user?.roles || [];
+    const canRespond = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canDownload = roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
+    const head = current.status === "CLOSED" ? `${verificationConclusion[current.conclusion]} · 报告 ${current.reportRef}（${current.reportDate}）` : `核查进行中 · ${current.verifier}`;
+    const stale = !(cbam?.snapshots?.[0]?.id === current.snapshotId && cbam?.estimate?.sha256 === current.estimateSha256);
+    return `<section class="panel verification-panel" aria-labelledby="customerVerificationTitle"><div class="panel-head"><div><h2 id="customerVerificationTitle">第三方核查</h2>
+        <small>${safe(current.verifier)} · 送核查快照第 ${safe(current.snapshotRevision)} 版 · ${safe(current.openedBy)} 于 ${safe(String(current.openedAt).slice(0, 10))} 发起</small></div>
+        ${statusChip(head, current.status === "CLOSED" && current.conclusion !== "NOT_VERIFIED" ? "" : "warn")}</div>
+      ${canDownload && !stale ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-verification-package="${safe(project.id)}">下载核查资料包（Excel）</button></div>` : ""}
+      ${stale && current.status === "OPEN" ? '<p class="estimate-review is-warn">送核查后快照或测算已变化，请联系 Lumino 重新签字并发起核查。</p>' : ""}
+      <div class="verification-findings">${verificationFindings(current, { bindings: cbam?.bindings || [], facilities, canRespond, projectId: project.id })}</div></section>`;
   }
 
   // The ten stages and the one next step, worked out from saved data (cbam-progress.js).

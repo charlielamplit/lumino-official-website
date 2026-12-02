@@ -20,7 +20,7 @@ const day = (value) => (value ? new Date(value).toISOString().slice(0, 10) : "")
 const time = (value) => (value ? new Date(value).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
 const num = (value) => (value === null || value === undefined || value === "" ? "" : Number(value));
 
-function buildDeliverable({ tenantName, year, content, cbam }) {
+function deliverableSheets({ tenantName, year, content, cbam }) {
   const snapshot = cbam.snapshots[0];
   const estimate = cbam.estimate;
   const review = cbam.review;
@@ -57,14 +57,16 @@ function buildDeliverable({ tenantName, year, content, cbam }) {
     ...content.facilities.map((item) => ["设施", item.name, item.location, ""]),
     ...content.links.map((item) => ["生产关系", productName(item.productId), facilities.get(item.facilityId) || "", Array.isArray(item.outsourced) ? `外协 ${item.outsourced.length} 项` : "外协未说明"])];
 
-  return writeXlsx([
+  return [
     { name: "说明", rows: cover, widths: [16, 90] },
     { name: "产品汇总", rows: summary, widths: [14, 28, 12, 12, 18, 18, 20, 20, 14, 30] },
     { name: "前体", rows: precursors, widths: [28, 14, 8, 20, 20, 10, 12, 12, 18, 20] },
     { name: "外协工序", rows: outsourced, widths: [28, 12, 20, 12, 22] },
     { name: "计算底稿-输入", rows: inputs, widths: [20, 12, 24, 12, 10, 12, 8, 12, 12, 12, 16, 10] },
     { name: "年度范围", rows: scope, widths: [10, 30, 18, 20] },
-  ]);
+  ];
 }
 
-module.exports = { buildDeliverable };
+const buildDeliverable = (input) => writeXlsx(deliverableSheets(input));
+
+module.exports = { buildDeliverable, deliverableSheets };

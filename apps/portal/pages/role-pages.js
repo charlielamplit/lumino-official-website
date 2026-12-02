@@ -21,6 +21,34 @@
     expertReview.loading = false;
     if (state.page === "cbam-reviews") renderExpertReviews();
   }
+  // 09 on the expert side: open the case, record findings, closures and the conclusion.
+  function expertVerification(d, cbam, facilities) {
+    const current = d.verification;
+    const signed = cbam.review?.current && cbam.review.decision === "APPROVED";
+    if (!current || current.status === "CLOSED" && signed && current.snapshotId !== cbam.snapshots?.[0]?.id) {
+      return signed ? `<div class="evidence-box expert-verification"><h3>第三方核查</h3>${current ? `<p>上次：${safe(verificationConclusion[current.conclusion])} · 报告 ${safe(current.reportRef)}</p>` : ""}
+        <form class="expert-verify-open" data-project="${safe(d.projectId)}"><label>核查机构<input name="verifier" maxlength="200" required placeholder="核查机构名称"></label>
+        <div class="action-bar"><button class="button button--primary" type="submit">发起核查</button></div><p class="expert-review-feedback" role="status"></p></form></div>` : "";
+    }
+    const bindings = cbam.bindings || [];
+    const options = bindings.map((item) => `<option value="${safe(item.id)}">${safe(customerItemLabel(item.dataItemCode))} · ${safe(facilities.get(item.facilityRecordId) || "")} · ${safe(item.rawValue)} ${safe(item.rawUnit)} · ${safe(item.periodStart)}</option>`).join("");
+    const open = current.status === "OPEN";
+    return `<div class="evidence-box expert-verification"><h3>第三方核查 · ${safe(current.verifier)}</h3>
+      <p>${open ? `进行中 · 送核查快照第 ${safe(current.snapshotRevision)} 版` : `${safe(verificationConclusion[current.conclusion])} · 报告 ${safe(current.reportRef)}（${safe(current.reportDate)}） · ${safe(current.closedBy)}`}</p>
+      <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-expert-package="${safe(d.projectId)}">下载核查资料包（Excel）</button></div>
+      <div class="verification-findings">${verificationFindings(current, { bindings, facilities, canRespond: true, lumino: true, projectId: d.projectId })}</div>
+      ${open ? `<form class="expert-finding-add" data-project="${safe(d.projectId)}"><h4>录入核查机构提出的发现</h4>
+        <label>编号<input name="ref" maxlength="40" required placeholder="如 F-1"></label>
+        <label>类别<select name="severity">${Object.entries(verificationSeverity).map(([key, label]) => `<option value="${key}">${safe(label)}</option>`).join("")}</select></label>
+        <label>涉及数据（可选）<select name="bindingId"><option value="">不对应具体数据</option>${options}</select></label>
+        <label>内容<textarea name="text" rows="3" maxlength="2000" required></textarea></label>
+        <div class="action-bar"><button class="button button--secondary" type="submit">录入</button></div><p class="expert-review-feedback" role="status"></p></form>
+      <form class="expert-verify-close" data-project="${safe(d.projectId)}"><h4>记录核查结论</h4>
+        <label>结论<select name="conclusion">${Object.entries(verificationConclusion).map(([key, label]) => `<option value="${key}">${safe(label)}</option>`).join("")}</select></label>
+        <label>核查报告编号<input name="reportRef" maxlength="120" required></label><label>报告日期<input name="reportDate" type="date" required></label>
+        <div class="action-bar"><button class="button button--primary" type="submit">记录结论并结束核查</button></div><p class="expert-review-feedback" role="status"></p></form>` : ""}</div>`;
+  }
+
   function renderExpertReviews() {
     if (expertReview.projects === null && !expertReview.loading && !expertReview.error) { void loadExpertReview(); }
     const d = expertReview.detail;
@@ -45,6 +73,7 @@
         ${cbam.estimate ? customerEstimate(cbam, snapshot, false, facilities, "") : '<p class="workbench-quiet">最新快照还没有内部测算。</p>'}
         ${history ? `<div class="evidence-box"><h3>复核记录</h3><ul>${history}</ul></div>` : ""}
         ${cbam.review?.current && cbam.review.decision === "APPROVED" ? `<div class="action-bar"><button class="button button--secondary" type="button" data-expert-deliverable="${safe(d.projectId)}">下载交付包（Excel）</button></div>` : ""}
+        ${expertVerification(d, cbam, facilities)}
         ${canDecide ? `<form class="expert-review-form" data-expert-review="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">
           <label>复核意见（退回时必填，客户可见）<textarea name="comment" rows="3" maxlength="2000"></textarea></label>
           <div class="action-bar"><button class="button button--primary" type="button" data-expert-decision="APPROVED">复核通过并签字</button><button class="button button--secondary" type="button" data-expert-decision="RETURNED">退回给客户</button></div>
@@ -55,7 +84,39 @@
       <div class="staff-layout"><section class="panel"><div class="panel-head"><h2>项目</h2></div><div class="case-list">${list}</div></section>
       <section class="panel case-detail">${detail}</section></div></div>`;
   }
+  const expertSubmit = async (form, body, question) => {
+    const feedback = form.querySelector(".expert-review-feedback") || form.querySelector(".scope-candidate__feedback");
+    if (question && !window.confirm(question)) return;
+    try { form.querySelectorAll("button").forEach((item) => { item.disabled = true; }); await expertApi("", { method: "PATCH", body: JSON.stringify(body) }); await loadExpertReview(); }
+    catch (error) { if (feedback) feedback.textContent = error.message; form.querySelectorAll("button").forEach((item) => { item.disabled = false; }); }
+  };
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest(".expert-verify-open, .expert-finding-add, .expert-verify-close");
+    if (!form) return;
+    event.preventDefault();
+    const projectId = form.dataset.project;
+    const field = (name) => form.elements[name].value.trim();
+    if (form.matches(".expert-verify-open")) void expertSubmit(form, { operation: "open_verification", projectId, verifier: field("verifier") }, "发起第三方核查？之后客户可以看到核查发现并回复。");
+    if (form.matches(".expert-finding-add")) void expertSubmit(form, { operation: "add_finding", projectId, ref: field("ref"), severity: field("severity"), bindingId: field("bindingId") || null, text: field("text") });
+    if (form.matches(".expert-verify-close")) void expertSubmit(form, { operation: "close_verification", projectId, conclusion: field("conclusion"), reportRef: field("reportRef"), reportDate: field("reportDate") }, "记录核查结论并结束本次核查？结束后不能再录入发现。");
+  });
   document.addEventListener("click", async (event) => {
+    const pack = event.target.closest("[data-expert-package]");
+    if (pack) {
+      try { await window.LuminoDownloadFile(`/api/portal-workspace?as=expert&export=verification&projectId=${encodeURIComponent(pack.dataset.expertPackage)}`,
+        window.sessionStorage.getItem("lumino-staff-session-token") || "", "CBAM核查资料包.xlsx"); } catch (error) { toast(error.message); }
+      return;
+    }
+    const action = event.target.closest(".expert-verification [data-finding-action]");
+    if (action) {
+      const finding = action.closest("[data-finding]");
+      const text = finding.querySelector("textarea").value.trim();
+      const close = action.dataset.findingAction === "close";
+      if (text.length < 2) { finding.querySelector(".scope-candidate__feedback").textContent = close ? "请写明核查机构关闭的依据。" : "请填写回复。"; return; }
+      await expertSubmit(finding, { operation: close ? "close_finding" : "respond_finding", projectId: finding.dataset.project, findingId: finding.dataset.finding, text },
+        close ? "记录核查机构已关闭这条发现？" : null);
+      return;
+    }
     const deliverable = event.target.closest("[data-expert-deliverable]");
     if (deliverable) {
       try { await window.LuminoDownloadFile(`/api/portal-workspace?as=expert&export=deliverable&projectId=${encodeURIComponent(deliverable.dataset.expertDeliverable)}`,
