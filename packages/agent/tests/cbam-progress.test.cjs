@@ -166,6 +166,16 @@ test("verification follows the case: answers from the customer, closure and conc
   const withCase = (value) => base({ verification: [{ projectId: P, case: value }] });
   const finding = (status) => ({ id: status, status });
   assert.equal(stage(base(), "09").summary, "专家签字后交付第三方核查");
+  // Signed, but the year is not covered yet: the annual verification waits.
+  const signedWith = (coveredDays) => base({ cbam: [{ projectId: P, ready: true, bindings: [{ factId: "x" }], coverage: [], estimate: { products: [] },
+    snapshots: [{ id: "s1", revision: 1, current: true, coverage: [{ coveredDays, daysInYear: 365 }] }], review: { decision: "APPROVED", reviewer: "王晨", current: true } }] });
+  assert.equal(stage(signedWith(90), "09").summary, "全年数据覆盖并经专家签字后，发起年度核查");
+  assert.equal(stage(signedWith(365), "09").summary, "等待 Lumino 发起第三方核查");
+  // A conclusion on an older snapshot no longer completes the stage.
+  const closed = { status: "CLOSED", conclusion: "VERIFIED", reportRef: "R-1", snapshotId: "s0", findings: [] };
+  const later = signedWith(90);
+  assert.deepEqual([stage({ ...later, verification: [{ projectId: P, case: closed }] }, "09").state, stage({ ...later, verification: [{ projectId: P, case: closed }] }, "09").summary], ["WAITING", "数据已更新；全年数据覆盖后重新核查"]);
+  assert.equal(stage({ ...later, verification: [{ projectId: P, case: { ...closed, snapshotId: "s1" } }] }, "09").state, "DONE");
   const open = stage(withCase({ status: "OPEN", verifier: "某核查机构", findings: [finding("OPEN"), finding("ANSWERED")] }), "09");
   assert.deepEqual([open.state, open.tasks[0].title, open.tasks[0].view], ["OPEN", "回复 1 条核查发现", "cbam-deliverables"]);
   assert.equal(stage(withCase({ status: "OPEN", verifier: "某核查机构", findings: [finding("ANSWERED"), finding("CLOSED")] }), "09").summary, "核查进行中：1 条发现待核查机构关闭");

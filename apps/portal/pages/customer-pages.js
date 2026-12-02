@@ -799,7 +799,7 @@
     const current = (data.verification || []).find((item) => item.projectId === project?.id)?.case;
     const cbam = (data.cbam || []).find((item) => item.projectId === project?.id);
     const signed = cbam?.review?.current && cbam.review.decision === "APPROVED";
-    if (!current) return `<section class="panel verification-panel"><div class="panel-head"><h2>第三方核查</h2></div><p class="workbench-quiet">${signed ? "Lumino 将把交付包和证据索引提交给核查机构，发起核查后这里显示核查机构提出的问题。" : "最新测算经 Lumino 专家签字后，才会提交第三方核查。"}</p></section>`;
+    if (!current) return `<section class="panel verification-panel"><div class="panel-head"><h2>第三方核查</h2></div><p class="workbench-quiet">${!signed ? "最新测算经 Lumino 专家签字后，才会提交第三方核查。" : (cbam.snapshots?.[0]?.coverage || []).every((line) => line.coveredDays >= line.daysInYear) ? "Lumino 将把交付包和证据索引提交给核查机构，发起核查后这里显示核查机构提出的问题。" : "年度核查要等全年数据齐全并经专家签字；在此之前可以下载季度交付包。"}</p></section>`;
     const roles = data.user?.roles || [];
     const canRespond = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canDownload = roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));

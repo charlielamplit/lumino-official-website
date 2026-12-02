@@ -559,6 +559,21 @@ async function producer(slug) {
 const output = (file, product, extra = {}) => entry(file, { value: "1,000", unit: "t", productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT", ...extra });
 const uploadTo = (who, requestId, declared = requestId === who.outputRequest ? "PRODUCTION_RECORD" : "UNCLASSIFIED") => upload({ ...who, materialRequestId: requestId }, TEXT, { declared });
 
+test("the Agent reads a production record into a per-product candidate", async () => {
+  const who = await producer("prodread");
+  const record = "生产记录 一厂\n期间 2026-01-01 至 2026-03-31\n热轧钢板 合格品产量 300 吨\n";
+  const file = await upload({ ...who, materialRequestId: who.outputRequest }, record, { declared: "PRODUCTION_RECORD" });
+  const answer = () => ({ items: [{ quantity: "300", quantityRef: "L3", quantityQuote: "300 吨", unitRef: "L3", unitQuote: "吨", periodRef: "L2", periodQuote: "期间 2026-01-01 至 2026-03-31",
+    productRef: "L3", productQuote: "热轧钢板", basisRef: "L3", basisQuote: "合格品产量" }] });
+  const result = await processExtractionJob(db, store, extractor(answer, { tenants: [who.slug] }));
+  assert.deepEqual([result.evidenceId, result.status, result.candidates], [file.id, "SUCCEEDED", 1]);
+  const [made] = (await usage(who)).candidates.filter((item) => item.evidenceId === file.id);
+  assert.deepEqual([made.origin, made.productRecordId, made.outputBasis, made.value, made.documentRef], ["MODEL", who.steel.id, "QUALIFIED_OUTPUT", "300", null]);
+  const { fact } = await decide(who, made, "confirm");
+  assert.ok((await bind(who, fact)).bindingId);
+  assert.equal((await cbam(who)).coverage.find((line) => line.dataItemCode === "PRODUCTION_T" && line.productRecordId === who.steel.id).coveredDays, 90);
+});
+
 test("production is recorded per product and keeps the product version", async () => {
   const who = await producer("prod");
   const link = (product) => db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: product.id, facilityId: who.site.id } });
@@ -592,12 +607,13 @@ test("production input is checked against item, unit, product and production lin
   await assert.rejects(query("UPDATE extraction_candidates SET product_record_id = NULL WHERE product_record_id IS NOT NULL AND tenant_id <> $1", [who.session.tenantId]), /extraction_candidates_product/);
 });
 
-test("production is never sent to gas extraction", async () => {
+test("production is read with its own prompt, never as gas", async () => {
   const who = await producer("prodllm");
   await uploadTo(who, who.outputRequest);
-  calls.length = 0;
-  assert.equal(await processExtractionJob(db, store, extractor(january, { tenants: [who.slug] })), null);
-  assert.equal(calls.length, 0);
+  const prompts = [];
+  const result = await processExtractionJob(db, store, extractor(january, { tenants: [who.slug], locate: async (segments, prompt) => { prompts.push(prompt(segments)); return { payload: january(), usage: null }; } }));
+  assert.match(prompts[0], /产量资料定位器/);
+  assert.deepEqual([result.status, result.errorCode], ["NEEDS_MANUAL_REVIEW", "SOURCE_MISMATCH"]);
 });
 
 test("a removed production link blocks confirmation, binding and snapshots", async () => {
@@ -1322,11 +1338,23 @@ test("verification: Lumino records findings and closure, the customer answers, t
   await db.assignExpert({ staffEmail: `verify-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
   const state = async () => (await db.portalVerification(who.session)).find((item) => item.projectId === projectId).case;
 
-  // Only a signed estimate goes to the verifier.
+  const sign = async () => { const latest = await cbam(who); await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" }); };
+  // Only a signed estimate goes to the verifier, and only once the year is covered.
   await assert.rejects(db.openVerification(expert, { projectId, verifier: "某核查机构" }), { code: "VALIDATION_FAILED" });
-  const signed = await cbam(who);
-  await db.reviewEstimate(expert, { projectId, snapshotId: signed.snapshots[0].id, estimateSha256: signed.estimate.sha256, decision: "APPROVED" });
+  await sign();
+  await assert.rejects(db.openVerification(expert, { projectId, verifier: "某核查机构" }), { code: "VALIDATION_FAILED", message: /全年/ });
+  // The no-fuel statement leaves no gas days to cover; production fills the rest of the year.
+  assert.deepEqual((await cbam(who)).coverage.map((line) => line.dataItemCode), ["PRODUCTION_T"]);
+  const quarters = [[who.outputRequest, "2026-02-01", "2026-03-31"]];
+  for (const [quarter, end] of [[2, "2026-06-30"], [3, "2026-09-30"], [4, "2026-12-31"]]) {
+    quarters.push([(await db.createPortalMaterialRequest(who.session, { projectId, facilityId: who.site.id, quarter, dataItemCode: "PRODUCTION_T" })).record.id, `2026-${String(quarter * 3 - 2).padStart(2, "0")}-01`, end]);
+  }
+  for (const [requestId, periodStart, periodEnd] of quarters) await who.confirm(await uploadTo({ ...who, outputRequest: requestId }, requestId), output({ id: null }, who.steel, { value: "100", periodStart, periodEnd }));
+  await snapshot(who);
+  await calculate(who);
+  await sign();
   await db.openVerification(expert, { projectId, verifier: "某核查机构" });
+  const signed = await cbam(who);
   await assert.rejects(db.openVerification(expert, { projectId, verifier: "另一家" }), { code: "CONFLICT" });
 
   const binding = signed.bindings[0];

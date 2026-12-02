@@ -93,7 +93,7 @@
     return [
       ...filing,
       ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
-      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片、生产记录等），请在数据资产页对照原件补录。", "assets")] : []),
+      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在数据资产页对照原件补录。", "assets")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
       ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam"), ongoing: true }] : []),
@@ -141,7 +141,12 @@
   const CONCLUSION = { VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "核查通过（附意见）", NOT_VERIFIED: "核查未通过" };
   function verificationStage(data, project) {
     const current = (data.verification || []).find((item) => item.projectId === project.id)?.case;
-    if (!current) return { state: "WAITING", summary: byStageSigned(data, project) ? "等待 Lumino 发起第三方核查" : "专家签字后交付第三方核查", tasks: [] };
+    if (!current) return { state: "WAITING", summary: !byStageSigned(data, project) ? "专家签字后交付第三方核查" : fullYear(data, project) ? "等待 Lumino 发起第三方核查" : "全年数据覆盖并经专家签字后，发起年度核查", tasks: [] };
+    // A conclusion is about the snapshot that was verified; a newer signed one needs its own.
+    const latest = (data.cbam || []).find((item) => item.projectId === project.id)?.snapshots?.[0];
+    if (current.status === "CLOSED" && current.conclusion !== "NOT_VERIFIED" && latest && current.snapshotId && current.snapshotId !== latest.id) {
+      return { state: "WAITING", summary: !byStageSigned(data, project) ? "数据已更新，专家签字后重新核查" : fullYear(data, project) ? "数据已更新，等待 Lumino 重新发起核查" : "数据已更新；全年数据覆盖后重新核查", tasks: [] };
+    }
     if (current.status === "CLOSED") {
       const summary = `${CONCLUSION[current.conclusion]} · 报告 ${current.reportRef}`;
       return current.conclusion === "NOT_VERIFIED"
@@ -152,6 +157,12 @@
     if (open.length) return { state: "OPEN", summary: `回复 ${open.length} 条核查发现`, tasks: [task(`回复 ${open.length} 条核查发现`, `${current.verifier} 提出的问题需要企业说明或补充资料。`, "cbam-deliverables")] };
     const waiting = current.findings.filter((item) => item.status !== "CLOSED").length;
     return { state: "WAITING", summary: waiting ? `核查进行中：${waiting} 条发现待核查机构关闭` : `核查进行中（${current.verifier}）`, tasks: [] };
+  }
+
+  // The annual report is verified once the signed snapshot covers the whole year.
+  function fullYear(data, project) {
+    const state = (data?.cbam || []).find((item) => item.projectId === project.id);
+    return (state?.snapshots?.[0]?.coverage || []).every((line) => line.coveredDays >= line.daysInYear);
   }
 
   function byStageSigned(data, project) {

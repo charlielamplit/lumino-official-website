@@ -12,7 +12,7 @@ const DATA_ITEMS = Object.freeze({
   COKE_T: fuel("焦炭用量资料", "t", MASS),
   DIESEL_L: fuel("柴油用量资料", "L", { L: "1", kL: "1000" }),
   LPG_T: fuel("液化石油气用量资料", "t", MASS),
-  PRODUCTION_T: Object.freeze({ title: "产量资料", unit: "t", units: Object.freeze({ t: "1", kg: "0.001", "万t": "10000" }), purpose: () => "PRODUCTION_OUTPUT", perProduct: () => true,
+  PRODUCTION_T: Object.freeze({ title: "产量资料", unit: "t", units: Object.freeze({ t: "1", kg: "0.001", "万t": "10000" }), purpose: () => "PRODUCTION_OUTPUT", perProduct: () => true, extract: true,
     evidenceError: "产量须以排产或生产记录、海关出口单据为依据",
     // What each supporting document can prove. Exports are not production.
     evidence: Object.freeze({ PRODUCTION_RECORD: Object.freeze(["QUALIFIED_OUTPUT", "TOTAL_OUTPUT"]), CUSTOMS_EXPORT: Object.freeze(["EXPORTED_QUANTITY"]) }) }),
