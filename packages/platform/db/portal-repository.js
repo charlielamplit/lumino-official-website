@@ -586,7 +586,12 @@ async function createPortalProjectRecord(session, { projectId, kind, record, req
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw portalError("VALIDATION_FAILED", 400, "项目标识不正确");
   const payload = validatedRecord(kind, record);
-  return withTransaction(async (client) => {
+  return withTransaction((client) => createRecordWith(client, session, { projectId, kind, payload, requestId }), options);
+}
+
+// Shared by the form and by accepted Agent candidates, inside the caller's transaction.
+async function createRecordWith(client, session, { projectId, kind, payload, requestId = null }) {
+  {
     const allowed = (await client.query(
       `SELECT 1 FROM portal_annual_projects p
        JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
@@ -615,7 +620,7 @@ async function createPortalProjectRecord(session, { projectId, kind, record, req
       [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId, kind, requestId })],
     );
     return { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at };
-  }, options);
+  }
 }
 
 async function createPortalMaterialRequest(session, { projectId, facilityId, quarter, dataItemCode = "NATURAL_GAS_NM3", requestId = null } = {}, options = {}) {
@@ -650,7 +655,8 @@ async function createPortalMaterialRequest(session, { projectId, facilityId, qua
        AND kind = 'production_link' AND payload->>'facilityId' = $3 LIMIT 1`,
       [session.tenantId, projectId, facilityId],
     )).rows[0];
-    if (!linked) throw portalError("VALIDATION_FAILED", 400, "请先建立设施与产品的生产关系");
+    // Scope documents come before products and links; everything else needs a link.
+    if (!linked && !dataItem(dataItemCode).scope) throw portalError("VALIDATION_FAILED", 400, "请先建立设施与产品的生产关系");
     const period = annual ? `${project.service_year}` : `${project.service_year}-Q${periodQuarter}`;
     const payload = {
       facilityId, period, dataItemCode, status: "DRAFT",
@@ -751,8 +757,13 @@ async function renamePortalTenant(session, { tenantName, requestId = null } = {}
 async function updatePortalProjectRecord(session, { recordId, kind, record, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(recordId || ""))) throw portalError("VALIDATION_FAILED", 400, "记录标识不正确");
+  validatedRecord(kind, record);
+  return withTransaction((client) => updateRecordWith(client, session, { recordId, kind, record, requestId }), options);
+}
+
+async function updateRecordWith(client, session, { recordId, kind, record, requestId = null }) {
   let payload = validatedRecord(kind, record);
-  return withTransaction(async (client) => {
+  {
     if (kind === "product") {
       const found = (await client.query(
         "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = 'product'", [recordId, session.tenantId],
@@ -820,7 +831,7 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
       [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId: row.project_id, kind, requestId })],
     );
     return { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at };
-  }, options);
+  }
 }
 
 async function assertProjectEditor(client, session, projectId) {
@@ -940,4 +951,4 @@ async function reservePrecursorSuggestion(session, { recordId, allowedTenants, r
   }, options);
 }
 
-module.exports = { reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };
+module.exports = { createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };

@@ -27,14 +27,16 @@
   // One open item: what to do, why, where, and whether this user can do it.
   const task = (title, detail, view) => ({ title, detail, view });
 
-  function scopeTasks(records) {
+  function scopeTasks(records, candidates) {
     const products = records.filter((record) => record.kind === "product");
     const links = records.filter((record) => record.kind === "production_link");
-    if (!products.length) return [task("登记出口欧盟的产品与 CN 编码", "年度范围从出口欧盟的产品开始。", "setup")];
+    const review = candidates.length ? [task(`处理 ${candidates.length} 条 Agent 候选`, "Agent 从上传的资料中读出了产品、前体或外协工序，采用后才写入年度范围。", "products")] : [];
+    if (!products.length) return review.length ? review : [task("上传报关单或产品清单", "Agent 会读出出口欧盟的产品和 CN 编码候选；也可以直接登记。", "products")];
     const unlinked = products.filter((product) => !links.some((link) => link.productId === product.id));
     const noPrecursors = products.filter((product) => product.origin !== "RESALE" && !(product.precursors || []).length);
     const undeclared = links.filter((link) => !Array.isArray(link.outsourced));
     return [
+      ...review,
       ...(unlinked.length ? [task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "cbam")] : []),
       ...(noPrecursors.length ? [task(`说明 ${noPrecursors.length} 项产品的前体`, "自产产品要列出外购前体；外购转售的产品不列前体。", "products")] : []),
       ...(undeclared.length ? [task(`说明 ${undeclared.length} 条生产关系有无外协工序`, "没有外协也要声明；用天然气的外协工序要收集用气资料。", "data-calculation")] : []),
@@ -42,7 +44,8 @@
   }
 
   function dataTasks(data, project, records) {
-    const requests = records.filter((record) => record.kind === "material_request");
+    // Scope documents belong to 03, not to the quarterly data.
+    const requests = records.filter((record) => record.kind === "material_request" && record.dataItemCode !== "SCOPE_DOCUMENTS");
     if (!requests.length) return [task("建立本年度的材料计划", "按设施、季度和资料类型列出要收集的材料。", "cbam")];
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id);
     const facilities = new Set(records.filter((record) => record.kind === "facility").map((record) => record.id));
@@ -98,7 +101,7 @@
       "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([task("登记生产设施", "法定主体之外，至少要有一个生产设施。", "setup")]),
       "01": { state: "DONE", summary: "CBAM 服务已开通", tasks: [] },
       "02": project ? { state: "DONE", summary: `${project.year} 年度项目已建立`, tasks: [] } : open([task("建立 CBAM 年度项目", "确认年度、产品和生产设施后开始收集材料。", "setup")]),
-      "03": project ? open(scopeTasks(records), "产品、设施、前体与外协已说明") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "03": project ? open(scopeTasks(records, (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW")), "产品、设施、前体与外协已说明") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "04": offline("由 Lumino 编制；系统内审阅与签收尚未提供"),
       "05": offline("成员由管理员邀请；按监测计划生成邀请尚未提供"),
       "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },

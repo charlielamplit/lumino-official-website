@@ -640,9 +640,22 @@
     return Boolean(reuse || adopt || newYear);
   }
 
+  // While uploaded scope files are still being checked or read, fetch again quietly.
+  let scopeRefresh = null;
+  function scheduleScopeRefresh() {
+    window.clearTimeout(scopeRefresh);
+    if (!document.querySelector("[data-scope-pending]")) return;
+    scopeRefresh = window.setTimeout(async () => {
+      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      if (!token || !document.querySelector("[data-scope-pending]") || document.querySelector(".scope-candidate :focus")) return scheduleScopeRefresh();
+      try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { /* the next user action reloads */ }
+    }, 15000);
+  }
+
   function showCustomerWorkspace(data) {
     customerPortalData = data;
     mountRealCustomerPages();
+    window.setTimeout(scheduleScopeRefresh, 0);
     $("#loginScreen").hidden = true;
     $("#portal").hidden = false;
     $("#customerWorkspaceTitle").textContent = "启动 CBAM 年度项目";
@@ -1371,6 +1384,66 @@
     } catch (error) { feedback.textContent = error.message || "重试失败，请稍后再试。"; button.disabled = false; }
   }
   $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", renderCustomerEvidenceReplacementOptions);
+  // Stage 03: scope documents go to the project's scope plan; the Agent reads them later.
+  const readFileBase64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1] || "");
+    reader.onerror = () => reject(new Error("无法读取文件，请重试。"));
+    reader.readAsDataURL(file);
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("#customerScopeUploadForm");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("#customerScopeUploadFeedback");
+    const button = form.querySelector('button[type="submit"]');
+    const file = form.elements.scopeFile.files?.[0];
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    if (!file || file.size < 1 || file.size > 3145728 || !/\.(pdf|xlsx|jpe?g|png|txt|csv)$/i.test(file.name)) {
+      feedback.textContent = "请选择不超过 3 MiB 的 PDF、XLSX、JPG、PNG、TXT 或 CSV 文件。旧版 .xls 请另存为 .xlsx。";
+      return;
+    }
+    try {
+      button.disabled = true;
+      feedback.textContent = "正在上传文件…";
+      const plan = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token,
+        body: { operation: "create_material_request", projectId: customerProject()?.id, facilityId: form.elements.facilityId.value, quarter: 1, dataItemCode: "SCOPE_DOCUMENTS" } });
+      await portalCustomerApi("/api/portal-evidence", { method: "POST", token,
+        body: { materialRequestId: plan.record.id, filename: file.name, base64: await readFileBase64(file), declaredDocumentType: form.elements.declaredDocumentType.value, supersedesEvidenceId: null } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      const after = $("#customerScopeUploadFeedback");
+      if (after) after.textContent = "原文件已保存。安全检查和解析完成后，Agent 会读出候选；采用前不会写入范围。";
+    } catch (error) {
+      feedback.textContent = error.code === "VALIDATION_FAILED" ? (error.message || "文件内容与扩展名不符，或文件已加密、含宏。请另存后重新上传。") : error.message || "上传失败，请重试。";
+    } finally { button.disabled = false; }
+  });
+  async function decideScopeCandidate(form, decision) {
+    const feedback = form.querySelector(".scope-candidate__feedback");
+    const fields = Object.fromEntries([...form.querySelectorAll(".scope-candidate__fields [name]")].map((field) => [field.name, field.value.trim()]));
+    if (decision === "accept" && !form.reportValidity()) return;
+    const buttons = [...form.querySelectorAll("button")];
+    try {
+      buttons.forEach((button) => { button.disabled = true; });
+      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_scope_candidate", candidateId: form.dataset.scopeCandidate,
+        expectedRevision: Number(form.dataset.revision), decision, note: form.elements.note?.value.trim() || null, choice: decision === "accept" ? fields : null } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) {
+      feedback.textContent = error.code === "CONFLICT" ? "该候选已被处理，请刷新页面。" : error.message || "保存失败，请重试。";
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+  $("#portal")?.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-scope-candidate]");
+    if (!form) return;
+    event.preventDefault();
+    if (window.confirm("以你的名义采用这条候选，并写入年度范围？")) void decideScopeCandidate(form, "accept");
+  });
+  $("#portal")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-scope-reject]");
+    if (!button) return;
+    if (window.confirm("以你的名义不采用这条候选？")) void decideScopeCandidate(button.closest("[data-scope-candidate]"), "reject");
+  });
   $("#customerEvidenceForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;

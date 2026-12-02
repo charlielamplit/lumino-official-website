@@ -302,6 +302,93 @@
   const customerStepLabel = (row) => `${customerStepLabels[row.step] || row.step} · ${row.contractor}`;
   const customerPrecursorLabel = (item) => `前体 CN ${item.cnCode} · ${item.sourcing === "OWN" ? "自产" : [item.supplier, item.producer ? `产：${item.producer}` : "", item.country].filter(Boolean).join(" · ")}`;
   // Purchases and receipts belong to the facility; an issue belongs to one product.
+  // Stage 03: documents the Agent reads into scope candidates, and the candidates a
+  // named editor accepts or rejects. Accepting writes through the same rules as the forms.
+  const customerScopeDocuments = { CUSTOMS_EXPORT: "出口报关单", SHIPMENT_LEDGER: "发运台账", PRODUCT_LIST: "产品清单", BILL_OF_MATERIALS: "物料清单（BOM）",
+    PURCHASE_INVOICE: "采购发票", OUTSOURCING_ORDER: "外发加工单" };
+  const customerScopeFlags = { NOT_IN_CBAM: "商品编码不在 CBAM 覆盖范围，通常不纳入", NOT_EU_DESTINATION: "目的国不是欧盟成员国，通常不纳入",
+    DESTINATION_NOT_STATED: "资料未写目的国，请确认是否出口欧盟", CODE_NOT_STATED: "资料未写商品编码，请选择 CN 编码", ALREADY_IN_SCOPE: "年度范围中已有同名、同编码的产品",
+    PRODUCT_UNRESOLVED: "未能对应到已登记的产品，请选择", ZINC_METHOD_UNCLEAR: "资料只写了“镀锌”：热浸镀锌计入，电镀不计入，请选择",
+    CONTRACTOR_NOT_STATED: "资料未写外协厂，请填写" };
+  const customerScopeKinds = { PRODUCT: "产品", PRECURSOR: "前体", OUTSOURCED_STEP: "外协工序" };
+
+  function customerScopeSource(item) {
+    const where = (locator) => [locator.sheet, locator.page ? `第 ${locator.page} 页` : "", locator.line ? `第 ${locator.line} 行` : ""].filter(Boolean).join(" ");
+    return Object.values(item.sourceLocators || {}).slice(0, 3).map((locator) => `<small class="scope-source">${safe(where(locator))}：“${safe(locator.quote)}”</small>`).join("");
+  }
+
+  function customerScopeFields(item, records) {
+    const products = records.filter((record) => record.kind === "product");
+    const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
+    const productOptions = (selected) => `<option value="">请选择产品</option>${products.map((record) => `<option value="${safe(record.id)}" ${record.id === selected ? "selected" : ""}>${safe(customerProductLabel(record))}</option>`).join("")}`;
+    const cn = (options, suggested, label) => options.length
+      ? `<label>${label}<select name="cnCode" required>${options.length > 1 && !suggested ? '<option value="">请选择</option>' : ""}${options.map((code) => `<option value="${safe(code)}" ${code === suggested ? "selected" : ""}>${safe(code)}</option>`).join("")}</select></label>`
+      : `<label>${label}<input name="cnCode" inputmode="numeric" pattern="\\d{8}" maxlength="8" required placeholder="8 位 CN 编码"></label>`;
+    const p = item.proposal;
+    if (item.kind === "PRODUCT") {
+      return `<label>产品名称<input name="name" maxlength="120" required value="${safe(p.name)}"></label>${cn(p.cnOptions || [], p.suggestedCn, "CN 编码")}
+        <label>区分名称（同一 CN 已有产品时必填）<input name="variant" maxlength="60"></label>
+        <label>产品性质<select name="origin"><option value="OWN">本企业生产</option><option value="RESALE">外购转售</option></select></label>`;
+    }
+    if (item.kind === "PRECURSOR") {
+      return `<label>用于哪个产品<select name="productRecordId" required>${productOptions(p.productRecordId)}</select></label>${cn(p.cnOptions || [], p.suggestedCn, "前体 CN 编码")}
+        <label>供应商<input name="supplier" maxlength="120" required value="${safe(p.supplier || "")}"></label>
+        <label>供应商所在国<input name="country" maxlength="60" value="中国"></label><label>实际生产厂（可选）<input name="producer" maxlength="120"></label>`;
+    }
+    const links = records.filter((record) => record.kind === "production_link");
+    const linkLabel = (link) => `${customerProductLabel(products.find((record) => record.id === link.productId) || { name: "产品待核对", cnCode: "" })} · ${facilities.get(link.facilityId) || "设施待核对"}`;
+    const preferred = links.filter((link) => link.productId === p.productRecordId);
+    return `<label>外协所属的产品与设施<select name="linkId" required><option value="">请选择</option>${links.map((link) => `<option value="${safe(link.id)}" ${preferred.length === 1 && preferred[0].id === link.id ? "selected" : ""}>${safe(linkLabel(link))}</option>`).join("")}</select></label>
+      <label>工序<select name="step" required>${p.step ? "" : '<option value="">请选择</option>'}${Object.entries(customerStepLabels).map(([key, label]) => `<option value="${key}" ${key === p.step ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>
+      <label>外协厂<input name="contractor" minlength="2" maxlength="120" required value="${safe(p.contractor || "")}"></label>
+      <label>主要用能<select name="energy">${Object.entries(customerEnergyLabels).map(([key, label]) => `<option value="${key}" ${key === "UNKNOWN" ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>`;
+  }
+
+  function customerScopeSection(data, project, records) {
+    if (!project) return "";
+    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
+    const facilities = records.filter((record) => record.kind === "facility");
+    const requests = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "SCOPE_DOCUMENTS").map((record) => record.id));
+    const files = (data.evidence || []).filter((item) => requests.has(item.materialRequestId));
+    const extraction = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
+    const agentOn = Boolean(data.capabilities?.agentExtraction);
+    const fileState = (item) => {
+      if (item.scanStatus !== "CLEAN" || item.parseStatus !== "SUCCEEDED") return customerEvidenceStatusLabel(item);
+      const job = extraction.get(item.id);
+      if (!job) return agentOn ? "等待 Agent 识别" : "已保存；Agent 识别尚未开启";
+      return { QUEUED: "Agent 识别中", RUNNING: "Agent 识别中", SUCCEEDED: "Agent 已识别", NEEDS_MANUAL_REVIEW: "Agent 无法可靠识别，请在下方表单中手动填写", FAILED: "识别失败，可稍后重试" }[job.status] || "等待 Agent 识别";
+    };
+    const candidates = (data.scope?.candidates || []).filter((item) => item.projectId === project.id);
+    const open = candidates.filter((item) => item.status === "READY_FOR_REVIEW");
+    const decided = candidates.filter((item) => item.status !== "READY_FOR_REVIEW");
+    const cards = open.map((item) => `<form class="scope-candidate" data-scope-candidate="${safe(item.id)}" data-revision="${safe(item.revision)}">
+        <div class="scope-candidate__head"><span class="status-chip">${safe(customerScopeKinds[item.kind])}</span><strong>${safe(item.proposal.name)}</strong>
+          ${item.proposal.hsCode ? `<small>资料编码 ${safe(item.proposal.hsCode)}</small>` : ""}${item.proposal.destination ? `<small>${safe(item.proposal.destination)}</small>` : ""}</div>
+        <div class="scope-candidate__source"><small>来源：${safe(item.filename)}</small>${customerScopeSource(item)}</div>
+        ${item.flags.length ? `<ul class="scope-candidate__flags">${item.flags.map((flag) => `<li>${safe(customerScopeFlags[flag] || flag)}</li>`).join("")}</ul>` : ""}
+        ${canEdit ? `<fieldset class="scope-candidate__fields"><legend class="sr-only">采用时写入的内容</legend>${customerScopeFields(item, records)}</fieldset>
+        <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">采用</button>
+          <input name="note" maxlength="500" placeholder="不采用的原因（可选）" aria-label="不采用的原因"><button class="button button--secondary" type="button" data-scope-reject>不采用</button></div>
+        <p class="scope-candidate__feedback" role="status"></p>` : "<small>由企业管理员或项目协调人决定是否采用。</small>"}
+      </form>`).join("");
+    const upload = canEdit && data.capabilities?.evidenceUpload && facilities.length ? `<form id="customerScopeUploadForm" class="scope-upload">
+        ${facilities.length > 1 ? `<label>资料所属设施<select name="facilityId" required>${facilities.map((record) => `<option value="${safe(record.id)}">${safe(record.name)}</option>`).join("")}</select></label>` : `<input type="hidden" name="facilityId" value="${safe(facilities[0].id)}">`}
+        <label>资料种类<select name="declaredDocumentType">${Object.entries(customerScopeDocuments).map(([key, label]) => `<option value="${key}">${safe(label)}</option>`).join("")}</select></label>
+        <label>原文件（PDF、XLSX、TXT、CSV，最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
+        <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传，由 Agent 识别</button></div>
+        <p id="customerScopeUploadFeedback" role="status"></p></form>` : "";
+    const fileList = files.length ? `<ul class="scope-files">${files.map((item) => `<li><strong>${safe(item.filename)}</strong> · ${safe(customerScopeDocuments[item.declaredDocumentType] || "资料")} · ${safe(fileState(item))}</li>`).join("")}</ul>` : "";
+    // Files still being checked, parsed or read: the page refreshes itself until they settle.
+    const pending = files.some((item) => ["QUEUED", "RUNNING"].includes(item.scanStatus) || (item.scanStatus === "CLEAN" && ["QUEUED", "RUNNING"].includes(item.parseStatus))
+      || (agentOn && item.parseStatus === "SUCCEEDED" && (!extraction.get(item.id) || ["QUEUED", "RUNNING"].includes(extraction.get(item.id).status))));
+    return `<section class="panel scope-agent" aria-labelledby="customerScopeTitle"${pending ? " data-scope-pending" : ""}><div class="panel-head"><div><h2 id="customerScopeTitle">Agent 候选 · 年度范围</h2>
+        <small>上传报关单、发运台账、产品清单、BOM、采购发票或外发加工单，Agent 读出产品、前体和外协工序，标明出处；采用后才写入。${agentOn ? "" : "Agent 识别尚未开启：资料会先保存，开启后自动识别。"}</small></div>
+        <span class="status-chip ${open.length ? "warn" : ""}">${open.length ? `${open.length} 条待处理` : "暂无待处理候选"}</span></div>
+      ${upload}${fileList}${cards ? `<div class="scope-candidates">${cards}</div>` : ""}
+      ${decided.length ? `<p class="workbench-quiet">已处理 ${decided.length} 条：采用 ${decided.filter((item) => item.status === "ACCEPTED").length} 条，不采用 ${decided.filter((item) => item.status === "REJECTED").length} 条。</p>` : ""}
+    </section>`;
+  }
+
   function customerPrecursorOptions(records, projectId, facilityId, basis) {
     const made = new Set(records.filter((record) => record.projectId === projectId && record.kind === "production_link" && record.facilityId === facilityId).map((record) => record.productId));
     const options = new Map();
@@ -477,7 +564,7 @@
       <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${(record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip("范围草稿", "warn")}</div></div>`).join("");
     const facilityRows = facilities.map((record) => `<div class="prod-fac"><div class="prod-fac__top"><strong>${safe(record.name)}</strong>${statusChip("已登记")}</div><small class="prod-fac__code">${safe(record.location)}</small><span class="prod-fac__proc">关联 ${links.filter((link) => link.facilityId === record.id).length} 项产品</span></div>`).join("");
     const productContent = productTab === "products"
-      ? `<section class="panel prod-table"><div class="panel-head"><div><h2>出口欧盟的产品与 CN 编码</h2><small>报关归类仍需企业具名核对。</small></div></div>
+      ? `${customerScopeSection(data, project, records)}<section class="panel prod-table"><div class="panel-head"><div><h2>出口欧盟的产品与 CN 编码</h2><small>报关归类仍需企业具名核对。</small></div></div>
           <div class="prod-table__head" aria-hidden="true"><span>产品</span><span>CN Code</span><span>生产配置</span><span>状态</span></div>
           <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerPrecursorForm(data, project, products)}`
       : productTab === "facilities"

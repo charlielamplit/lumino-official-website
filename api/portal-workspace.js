@@ -3,6 +3,12 @@ import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib
 import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
 import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
+import energyExtraction from "../packages/platform/energy-extraction.js";
+
+// Whether the Agent reads this tenant's documents; the page says so when it does not.
+function agentExtraction(session) {
+  try { return !session.isDemo && energyExtraction.modelConfig().tenants.includes(session.tenantSlug); } catch { return false; }
+}
 
 function bearerToken(request) {
   const header = String(request.headers?.authorization || "");
@@ -140,6 +146,17 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      if (request.body?.operation === "decide_scope_candidate") {
+        const result = await platformDb.decideScopeCandidate(session, {
+          candidateId: request.body?.candidateId,
+          expectedRevision: request.body?.expectedRevision,
+          decision: request.body?.decision,
+          note: request.body?.note ?? null,
+          choice: request.body?.choice ?? null,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId });
+      }
       if (request.body?.operation === "decide_candidate") {
         const result = await platformDb.decideExtractionCandidate(session, {
           candidateId: request.body?.candidateId,
@@ -164,7 +181,8 @@ export default async function handler(request, response) {
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
       cbam: await platformDb.portalCbam(session),
-      capabilities: { evidenceUpload, precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
+      scope: { candidates: await platformDb.listScopeCandidates(session) },
+      capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {
     return sendDomainError(response, error, { requestId });
