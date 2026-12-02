@@ -1388,6 +1388,34 @@
     } catch (error) { feedback.textContent = error.message || "重试失败，请稍后再试。"; button.disabled = false; }
   }
   $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", renderCustomerEvidenceReplacementOptions);
+  // 08: download the signed estimate's deliverable as a file.
+  async function downloadFile(url, token, fallbackName) {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error?.message || "下载失败，请重试");
+    }
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const name = decodeURIComponent((/filename\*=UTF-8''([^;]+)/.exec(disposition) || [])[1] || fallbackName);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  window.LuminoDownloadFile = downloadFile;
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-cbam-deliverable]");
+    if (!button) return;
+    try {
+      button.disabled = true;
+      await downloadFile(`/api/portal-workspace?export=deliverable&projectId=${encodeURIComponent(button.dataset.cbamDeliverable)}`,
+        window.sessionStorage.getItem(portalCustomerTokenKey), "CBAM交付包.xlsx");
+    } catch (error) { toast(error.message); } finally { button.disabled = false; }
+  });
+
   // 06: filing an unfiled document. Choosing a proposal fills the fields; the editor can change them.
   $("#portal")?.addEventListener("change", (event) => {
     const form = event.target.closest("[data-filing-evidence]");

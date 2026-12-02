@@ -1266,6 +1266,7 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   await assert.rejects(db.reviewEstimate(expert, { ...target, decision: "RETURNED", comment: "" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.reviewEstimate(expert, { ...target, estimateSha256: "0".repeat(64), decision: "APPROVED" }), { code: "CONFLICT" });
   await db.reviewEstimate(expert, { ...target, decision: "RETURNED", comment: "请补充钢坯供应商声明" });
+  await assert.rejects(db.cbamDeliverable(who.session, { projectId }), { code: "VALIDATION_FAILED" }, "returned estimates are not delivered");
   assert.deepEqual((await cbam(who)).review, { ...(await cbam(who)).review, decision: "RETURNED", reviewer: "王晨", comment: "请补充钢坯供应商声明", current: true });
   await assert.rejects(db.reviewEstimate(expert, { ...target, decision: "APPROVED" }), { code: "CONFLICT" });
   await assert.rejects(query("UPDATE cbam_reviews SET decision = 'APPROVED'"), /immutable/);
@@ -1283,4 +1284,23 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   assert.deepEqual([(await cbam(who)).review.decision, (await cbam(who)).review.current], ["APPROVED", true]);
   const actions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.cbam.review.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
   assert.deepEqual(actions, ["portal.cbam.review.return", "portal.cbam.review.approve"]);
+
+  // The signed estimate's deliverable: the same file every time, readable, matching the estimate.
+  const { parseXlsx } = require("../evidence-xlsx.js");
+  const file = await db.cbamDeliverable(who.session, { projectId });
+  assert.ok(file.filename.endsWith(`快照第${latest.snapshots[0].revision}版.xlsx`));
+  assert.ok(file.bytes.equals((await db.cbamDeliverable(who.session, { projectId })).bytes));
+  assert.ok(file.bytes.equals((await db.cbamDeliverable(expert, { projectId, asExpert: true })).bytes));
+  const book = parseXlsx(file.bytes);
+  assert.deepEqual(book.sheets.map((sheet) => sheet.name), ["说明", "产品汇总", "前体", "外协工序", "计算底稿-输入", "年度范围"]);
+  const cells = (name) => book.sheets.find((sheet) => sheet.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
+  assert.ok(cells("说明").some((row) => row[0] === "专家复核" && row[1].startsWith("王晨 · 复核通过并签字")));
+  const summary = cells("产品汇总");
+  const product = latest.estimate.products[0];
+  assert.equal(Number(summary[1][6]), product.see);
+  assert.equal(summary[1][2], "72085120");
+  assert.equal(cells("计算底稿-输入").length - 1, latest.bindings.length);
+  await assert.rejects(db.cbamDeliverable((await member(who, "customer_contrib")).session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.cbamDeliverable(other.session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
+  assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id = $1 AND action = 'portal.cbam.deliverable.download'", [who.session.tenantId]))[0].n, 3);
 });
