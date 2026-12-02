@@ -157,4 +157,4 @@ async function cbamDeliverable(actor, { projectId, asExpert = false, requestId =
   return { bytes, filename: `CBAM交付包-${found.tenant_name}-${found.service_year}-快照第${cbam.snapshots[0].revision}版.xlsx` };
 }
 
-module.exports = { cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert };
+module.exports = { assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert };

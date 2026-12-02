@@ -1,0 +1,233 @@
+"use strict";
+
+const { withClient, withTransaction } = require("./pool");
+const { portalCbam } = require("./service-binding-repository");
+const { scopeContent } = require("./scope-repository");
+const { assignment } = require("./review-repository");
+const { deliverableSheets } = require("../cbam-deliverable.js");
+const { writeXlsx } = require("../xlsx-writer.js");
+const { DATA_ITEMS } = require("../data-items.js");
+
+// Stage 09: third-party verification of a signed estimate. The verifier does not log
+// in. A Lumino expert opens the case, records the verifier's findings and their
+// closure, and records the conclusion and report; the customer answers findings.
+const EDIT_ROLES = ["customer_admin", "customer_owner"];
+const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
+const SEVERITIES = ["NON_CONFORMITY", "MISSTATEMENT", "RECOMMENDATION"];
+const CONCLUSIONS = ["VERIFIED", "VERIFIED_WITH_COMMENTS", "NOT_VERIFIED"];
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const DOCUMENTS = { ENERGY_INVOICE: "能源账单", METER_RECORD: "仪表读数", USAGE_LEDGER: "用量台账", PRODUCTION_RECORD: "生产记录", CUSTOMS_EXPORT: "出口报关单",
+  PURCHASE_INVOICE: "采购发票", GOODS_RECEIPT: "入库单", MATERIAL_ISSUE: "领料单", SUPPLIER_DECLARATION: "供应商排放声明", VERIFICATION_REPORT: "核查报告",
+  CONTRACTOR_BATCH_RECORD: "外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "外协厂年度数据确认函", UNCLASSIFIED: "未声明" };
+const SEVERITY_LABELS = { NON_CONFORMITY: "不符合项", MISSTATEMENT: "错报", RECOMMENDATION: "改进建议" };
+
+function fail(code, httpStatus, message) {
+  return Object.assign(new Error(message), { code, httpStatus });
+}
+
+const clean = (value, min, max, message) => {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (text.length < min || text.length > max) throw fail("VALIDATION_FAILED", 400, message);
+  return text;
+};
+
+// Who may act on the project, and as which side.
+async function access(client, actor, projectId, { asExpert = false, roles = VIEW_ROLES } = {}) {
+  if (!actor?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (asExpert) return { ...(await assignment(client, actor, projectId)), side: "LUMINO" };
+  if (!UUID.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
+  const row = (await client.query(
+    `SELECT p.tenant_id, p.service_year, t.name AS tenant_name FROM portal_annual_projects p
+     JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+     JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
+     WHERE p.id = $1 AND p.tenant_id = $2`,
+    [projectId, actor.tenantId, actor.userId, roles],
+  )).rows[0];
+  if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或当前账号不能处理");
+  return { ...row, side: "CUSTOMER" };
+}
+
+async function caseState(client, tenantId, projectId) {
+  if (!(await client.query("SELECT to_regclass('verification_cases') IS NOT NULL AS ready")).rows[0].ready) return null;
+  const found = (await client.query(
+    `SELECT c.*, c.report_date::text AS report_day, s.revision AS snapshot_revision, u.name AS opened_by_name, cu.name AS closed_by_name FROM verification_cases c
+     JOIN service_input_snapshots s ON s.id = c.snapshot_id JOIN users u ON u.id = c.opened_by LEFT JOIN users cu ON cu.id = c.closed_by
+     WHERE c.tenant_id = $1 AND c.project_id = $2 ORDER BY c.opened_at DESC, c.id DESC LIMIT 1`, [tenantId, projectId],
+  )).rows[0];
+  if (!found) return null;
+  const findings = (await client.query(
+    "SELECT id, ref, text, severity, binding_id, created_at FROM verification_findings WHERE case_id = $1 ORDER BY created_at, ref", [found.id],
+  )).rows;
+  const events = (await client.query(
+    "SELECT finding_id, kind, text, author_name, author_side, created_at FROM verification_events WHERE tenant_id = $1 AND finding_id = ANY($2::uuid[]) ORDER BY created_at, id",
+    [tenantId, findings.map((row) => row.id)],
+  )).rows;
+  return {
+    id: found.id, verifier: found.verifier, status: found.status, openedBy: found.opened_by_name, openedAt: found.opened_at, snapshotId: found.snapshot_id,
+    snapshotRevision: found.snapshot_revision, estimateSha256: found.estimate_sha256, conclusion: found.conclusion, reportRef: found.report_ref,
+    reportDate: found.report_day || null, closedBy: found.closed_by_name, closedAt: found.closed_at,
+    findings: findings.map((row) => {
+      const history = events.filter((event) => event.finding_id === row.id).map((event) => ({ kind: event.kind, text: event.text, author: event.author_name, side: event.author_side, at: event.created_at }));
+      const status = history.some((event) => event.kind === "CLOSED") ? "CLOSED" : history.some((event) => event.kind === "RESPONSE") ? "ANSWERED" : "OPEN";
+      return { id: row.id, ref: row.ref, text: row.text, severity: row.severity, bindingId: row.binding_id, createdAt: row.created_at, status, history };
+    }),
+  };
+}
+
+async function portalVerification(session, options = {}) {
+  if (!session?.userId || !session.tenantId || session.isDemo) return [];
+  return withClient(async (client) => {
+    const projects = (await client.query(
+      `SELECT p.id FROM portal_annual_projects p JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $2 AND m.is_active AND m.archived_at IS NULL
+       WHERE p.tenant_id = $1`, [session.tenantId, session.userId],
+    )).rows;
+    const out = [];
+    for (const project of projects) out.push({ projectId: project.id, case: await caseState(client, session.tenantId, project.id) });
+    return out;
+  }, options);
+}
+
+const projectVerification = (expert, projectId, options = {}) => withClient(async (client) => {
+  const found = await access(client, expert, projectId, { asExpert: true });
+  return caseState(client, found.tenant_id, projectId);
+}, options);
+
+const audit = (client, tenantId, actor, action, entityId, payload) => client.query(
+  `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1, $2, $3, $4, 'verification_case', $5, $6::jsonb)`,
+  [tenantId, actor.userId, actor.email || null, action, entityId, JSON.stringify(payload)],
+);
+
+async function openCase(client, tenantId, projectId, caseId = null) {
+  const row = (await client.query(
+    `SELECT * FROM verification_cases WHERE tenant_id = $1 AND project_id = $2 AND status = 'OPEN' ${caseId ? "AND id = $3" : ""} FOR UPDATE`,
+    caseId ? [tenantId, projectId, caseId] : [tenantId, projectId],
+  )).rows[0];
+  if (!row) throw fail("VALIDATION_FAILED", 400, "没有进行中的核查");
+  return row;
+}
+
+// Only a signed, current estimate goes to the verifier.
+async function openVerification(expert, { projectId, verifier, requestId = null } = {}, options = {}) {
+  const name = clean(verifier, 2, 200, "请填写核查机构名称");
+  return withTransaction(async (client) => {
+    const found = await access(client, expert, projectId, { asExpert: true });
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const cbam = (await portalCbam({ userId: expert.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
+    if (!cbam?.review?.current || cbam.review.decision !== "APPROVED") throw fail("VALIDATION_FAILED", 400, "最新测算经专家签字后，才能交付核查");
+    if ((await client.query("SELECT 1 FROM verification_cases WHERE project_id = $1 AND status = 'OPEN'", [projectId])).rowCount) throw fail("CONFLICT", 409, "已有进行中的核查");
+    const row = (await client.query(
+      `INSERT INTO verification_cases (tenant_id, project_id, snapshot_id, estimate_sha256, verifier, opened_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [found.tenant_id, projectId, cbam.snapshots[0].id, cbam.estimate.sha256, name, expert.userId],
+    )).rows[0];
+    await audit(client, found.tenant_id, expert, "portal.verification.open", row.id, { projectId, verifier: name, requestId });
+    return { id: row.id };
+  }, options);
+}
+
+async function addFinding(expert, { projectId, ref, text, severity, bindingId = null, requestId = null } = {}, options = {}) {
+  const label = clean(ref, 1, 40, "请填写发现编号");
+  const body = clean(text, 2, 2000, "请填写核查发现");
+  if (!SEVERITIES.includes(severity)) throw fail("VALIDATION_FAILED", 400, "请选择发现类别");
+  if (bindingId !== null && !UUID.test(String(bindingId))) throw fail("VALIDATION_FAILED", 400, "关联数据不正确");
+  return withTransaction(async (client) => {
+    const found = await access(client, expert, projectId, { asExpert: true });
+    const current = await openCase(client, found.tenant_id, projectId);
+    if (bindingId && !(await client.query("SELECT 1 FROM service_input_snapshot_items WHERE snapshot_id = $1 AND binding_id = $2", [current.snapshot_id, bindingId])).rowCount) {
+      throw fail("VALIDATION_FAILED", 400, "关联数据不在送核查的快照中");
+    }
+    if ((await client.query("SELECT 1 FROM verification_findings WHERE case_id = $1 AND ref = $2", [current.id, label])).rowCount) throw fail("CONFLICT", 409, "发现编号重复");
+    const row = (await client.query(
+      `INSERT INTO verification_findings (tenant_id, case_id, ref, text, severity, binding_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [found.tenant_id, current.id, label, body, severity, bindingId, expert.userId],
+    )).rows[0];
+    await audit(client, found.tenant_id, expert, "portal.verification.finding.add", current.id, { projectId, findingId: row.id, ref: label, severity, requestId });
+    return { id: row.id };
+  }, options);
+}
+
+// A response from either side, or (Lumino only) the verifier's closure of a finding.
+async function recordFindingEvent(actor, { projectId, findingId, kind, text, asExpert = false, requestId = null } = {}, options = {}) {
+  if (!["RESPONSE", "CLOSED"].includes(kind) || (kind === "CLOSED" && !asExpert)) throw fail("VALIDATION_FAILED", 400, "操作不正确");
+  if (!UUID.test(String(findingId || ""))) throw fail("VALIDATION_FAILED", 400, "核查发现不正确");
+  const body = clean(text, 2, 2000, kind === "CLOSED" ? "请写明核查机构关闭的依据" : "请填写回复");
+  return withTransaction(async (client) => {
+    const found = await access(client, actor, projectId, { asExpert, roles: EDIT_ROLES });
+    const finding = (await client.query(
+      `SELECT f.id, c.id AS case_id, c.status FROM verification_findings f JOIN verification_cases c ON c.id = f.case_id
+       WHERE f.id = $1 AND f.tenant_id = $2 AND c.project_id = $3 FOR UPDATE OF c`, [findingId, found.tenant_id, projectId],
+    )).rows[0];
+    if (!finding) throw fail("RESOURCE_NOT_FOUND", 404, "核查发现不存在");
+    if (finding.status !== "OPEN") throw fail("VALIDATION_FAILED", 400, "核查已结束");
+    if ((await client.query("SELECT 1 FROM verification_events WHERE finding_id = $1 AND kind = 'CLOSED'", [findingId])).rowCount) throw fail("CONFLICT", 409, "这条发现已关闭");
+    const name = (await client.query("SELECT name FROM users WHERE id = $1", [actor.userId])).rows[0]?.name || actor.email;
+    await client.query(
+      `INSERT INTO verification_events (tenant_id, finding_id, kind, text, author_user_id, author_name, author_side) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [found.tenant_id, findingId, kind, body, actor.userId, name, found.side],
+    );
+    await audit(client, found.tenant_id, actor, kind === "CLOSED" ? "portal.verification.finding.close" : "portal.verification.finding.respond", finding.case_id, { projectId, findingId, side: found.side, requestId });
+    return { findingId, kind };
+  }, options);
+}
+
+// A positive conclusion needs every finding closed; "not verified" may stand on open ones.
+async function closeVerification(expert, { projectId, conclusion, reportRef, reportDate, requestId = null } = {}, options = {}) {
+  if (!CONCLUSIONS.includes(conclusion)) throw fail("VALIDATION_FAILED", 400, "请选择核查结论");
+  const ref = clean(reportRef, 1, 120, "请填写核查报告编号");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(reportDate || "")) || Number.isNaN(Date.parse(reportDate))) throw fail("VALIDATION_FAILED", 400, "请填写核查报告日期");
+  return withTransaction(async (client) => {
+    const found = await access(client, expert, projectId, { asExpert: true });
+    const current = await openCase(client, found.tenant_id, projectId);
+    const state = await caseState(client, found.tenant_id, projectId);
+    if (conclusion !== "NOT_VERIFIED" && state.findings.some((item) => item.status !== "CLOSED")) throw fail("VALIDATION_FAILED", 400, "还有核查发现未关闭");
+    await client.query(
+      `UPDATE verification_cases SET status = 'CLOSED', conclusion = $2, report_ref = $3, report_date = $4, closed_by = $5, closed_at = now() WHERE id = $1 AND status = 'OPEN'`,
+      [current.id, conclusion, ref, reportDate, expert.userId],
+    );
+    await audit(client, found.tenant_id, expert, "portal.verification.close", current.id, { projectId, conclusion, reportRef: ref, reportDate, requestId });
+    return { id: current.id, conclusion };
+  }, options);
+}
+
+// What goes to the verifier: the deliverable of the case's snapshot, the source of
+// every input with its file checksum, and the findings so far.
+async function verificationPackage(actor, { projectId, asExpert = false, requestId = null } = {}, options = {}) {
+  return withClient(async (client) => {
+    const found = await access(client, actor, projectId, { asExpert, roles: ["customer_admin", "customer_owner", "customer_approver"] });
+    const state = await caseState(client, found.tenant_id, projectId);
+    if (!state) throw fail("VALIDATION_FAILED", 400, "还没有核查");
+    const cbam = (await portalCbam({ userId: actor.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
+    if (!cbam?.snapshots?.[0] || cbam.snapshots[0].id !== state.snapshotId || cbam.estimate?.sha256 !== state.estimateSha256 || !cbam.review?.current) {
+      throw fail("CONFLICT", 409, "送核查的快照已不是最新版本，请重新签字并发起核查");
+    }
+    const { content } = await scopeContent(client, found.tenant_id, projectId);
+    const inputs = (await client.query(
+      `SELECT i.binding_id, f.data_item_code, fac.payload->>'name' AS facility, v.raw_value, v.raw_unit, v.period_start::text AS period_start, v.period_end::text AS period_end, v.source_locators,
+              e.filename, e.declared_document_type, v.evidence_sha256, u.name AS confirmed_by, v.confirmed_at, v.verifier, v.verification_ref, ve.filename AS report_file, v.verification_evidence_sha256
+       FROM service_input_snapshot_items i
+       JOIN activity_fact_versions v ON v.id = i.fact_version_id AND v.tenant_id = i.tenant_id
+       JOIN activity_facts f ON f.id = i.fact_id AND f.tenant_id = i.tenant_id
+       JOIN portal_project_records fac ON fac.id = f.facility_record_id
+       JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
+       LEFT JOIN portal_evidence ve ON ve.id = v.verification_evidence_id AND ve.tenant_id = v.tenant_id
+       JOIN users u ON u.id = v.confirmed_by
+       WHERE i.snapshot_id = $1 AND i.tenant_id = $2 ORDER BY f.data_item_code, v.period_start, e.filename`, [state.snapshotId, found.tenant_id],
+    )).rows;
+    const where = (locators) => Object.values(locators || {}).filter((item) => item && (item.quote || item.note)).map((item) => item.note
+      ? `补录：${item.note}` : `${[item.sheet, item.page ? `第${item.page}页` : "", item.line ? `第${item.line}行` : ""].filter(Boolean).join("")}“${item.quote}”`).slice(0, 4).join("；");
+    const index = [["数据项", "设施", "原始数值", "单位", "期间起", "期间止", "原件", "单据种类", "原件 SHA-256", "原文位置", "确认人", "确认时间", "供应商声明核查机构", "核查报告编号", "核查报告文件", "核查报告 SHA-256"],
+      ...inputs.map((row) => [DATA_ITEMS[row.data_item_code]?.title || row.data_item_code, row.facility, String(row.raw_value), row.raw_unit, row.period_start,
+        row.period_end, row.filename, DOCUMENTS[row.declared_document_type] || row.declared_document_type, row.evidence_sha256, where(row.source_locators),
+        row.confirmed_by, new Date(row.confirmed_at).toISOString().replace("T", " ").slice(0, 16), row.verifier || "", row.verification_ref || "", row.report_file || "", row.verification_evidence_sha256 || ""])];
+    const findings = [["编号", "类别", "内容", "状态", "往来记录"],
+      ...state.findings.map((item) => [item.ref, SEVERITY_LABELS[item.severity], item.text, { OPEN: "待回复", ANSWERED: "已回复", CLOSED: "已关闭" }[item.status],
+        item.history.map((event) => `${event.kind === "CLOSED" ? "核查机构关闭" : "回复"}（${event.author}）：${event.text}`).join("\n")])];
+    const sheets = deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content, cbam });
+    sheets[0].rows.push(["核查机构", state.verifier], ["发起核查", `${state.openedBy} · ${new Date(state.openedAt).toISOString().slice(0, 10)}`]);
+    const bytes = writeXlsx([...sheets, { name: "证据索引", rows: index, widths: [18, 10, 12, 8, 12, 12, 28, 14, 66, 40, 10, 18, 18, 16, 24, 66] },
+      { name: "核查发现", rows: findings, widths: [10, 12, 60, 10, 80] }]);
+    await audit(client, found.tenant_id, actor, "portal.verification.package.download", state.id, { projectId, asExpert, requestId });
+    return { bytes, filename: `CBAM核查资料包-${found.tenant_name}-${found.service_year}-快照第${state.snapshotRevision}版.xlsx` };
+  }, options);
+}
+
+module.exports = { portalVerification, projectVerification, openVerification, addFinding, recordFindingEvent, closeVerification, verificationPackage };
