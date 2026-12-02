@@ -324,11 +324,22 @@ async function portalCbam(session, options = {}) {
       )).rows : [];
       // The latest expert review, and whether it still covers the latest snapshot and estimate.
       const review = (await client.query("SELECT to_regclass('cbam_reviews') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
-        `SELECT decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews
+        `SELECT id, decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews
          WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1`, [session.tenantId, project.id],
       )).rows[0] : null;
+      // The enterprise approver's release of the signed version to the importer.
+      const approval = review && (await client.query("SELECT to_regclass('deliverable_approvals') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        "SELECT review_id, approver_name, note, created_at FROM deliverable_approvals WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [session.tenantId, project.id],
+      )).rows[0] : null;
+      // Who may approve: approvers and owners, or the administrator where there are none.
+      const approvers = (await client.query(
+        `SELECT count(*)::int AS n FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+         WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && ARRAY['customer_approver', 'customer_owner']::text[]`, [session.tenantId],
+      )).rows[0].n;
       result.push({
-        review: review ? { decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
+        approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
+        approval: approval ? { approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id } : null,
+        review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
           current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
         estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,

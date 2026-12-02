@@ -99,6 +99,43 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
   }, options);
 }
 
+// The enterprise's approver releases the version the expert signed. Coordinators prepare;
+// an approver or the owner approves; an enterprise without either lets its administrator.
+const APPROVE_ROLES = ["customer_approver", "customer_owner"];
+async function approveDeliverable(session, { projectId, reviewId, note = null, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || !/^[0-9a-f-]{36}$/i.test(String(reviewId || ""))) throw fail("VALIDATION_FAILED", 400, "交付包标识不正确");
+  const remark = String(note ?? "").replace(/\s+/g, " ").trim();
+  if (remark.length > 1000) throw fail("VALIDATION_FAILED", 400, "说明过长");
+  return withTransaction(async (client) => {
+    const member = (await client.query(
+      `SELECT p.tenant_id, u.name, u.email FROM portal_annual_projects p
+       JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
+       JOIN users u ON u.id = m.user_id
+       WHERE p.id = $1 AND p.tenant_id = $2 AND (m.roles && $4::text[] OR ('customer_admin' = ANY(m.roles) AND NOT EXISTS (
+         SELECT 1 FROM tenant_memberships o JOIN users ou ON ou.id = o.user_id AND ou.is_active AND ou.archived_at IS NULL
+         WHERE o.tenant_id = p.tenant_id AND o.is_active AND o.archived_at IS NULL AND o.roles && $4::text[]))) FOR UPDATE OF p`,
+      [projectId, session.tenantId, session.userId, APPROVE_ROLES],
+    )).rows[0];
+    if (!member) throw fail("CAPABILITY_FORBIDDEN", 403, "由审批人或负责人批准");
+    const cbam = (await portalCbam(session)).find((item) => item.projectId === projectId);
+    if (!cbam?.review?.current || cbam.review.decision !== "APPROVED") throw fail("VALIDATION_FAILED", 400, "最新测算经 Lumino 专家签字后才能批准");
+    if (cbam.review.id !== reviewId) throw fail("CONFLICT", 409, "交付包已更新，请刷新后重新审阅");
+    if (cbam.approval?.current) throw fail("CONFLICT", 409, "这一版交付包已批准");
+    const row = (await client.query(
+      `INSERT INTO deliverable_approvals (tenant_id, project_id, review_id, note, approved_by, approver_name) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
+      [member.tenant_id, projectId, reviewId, remark || null, session.userId, member.name || member.email],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.deliverable.approve', 'deliverable_approval', $4, $5::jsonb)`,
+      [member.tenant_id, session.userId, member.email, row.id, JSON.stringify({ projectId, reviewId, requestId })],
+    );
+    return { id: row.id, createdAt: row.created_at };
+  }, options);
+}
+
 // Operator script only: gives an expert one customer project.
 async function assignExpert({ staffEmail, tenantSlug, year, assignedBy }, options = {}) {
   return withTransaction(async (client) => {
@@ -157,4 +194,4 @@ async function cbamDeliverable(actor, { projectId, asExpert = false, requestId =
   return { bytes, filename: `CBAM交付包-${found.tenant_name}-${found.service_year}-快照第${cbam.snapshots[0].revision}版.xlsx` };
 }
 
-module.exports = { assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert };
+module.exports = { assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };

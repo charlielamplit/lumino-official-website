@@ -18,14 +18,14 @@
     ["05", "邀请数据贡献者", "企业管理员"],
     ["06", "季度数据采集", "贡献者上传 · 协调人确认"],
     ["07", "计算与复核", "Lumino 专家 · 客户审阅"],
-    ["08", "季度数据包交付", "项目协调人"],
+    ["08", "季度数据包交付", "审批人批准 · 协调人发出"],
     ["09", "年度报告、核查与封存", "Lumino 专家 · 核查机构 · 客户"],
   ]);
   const EDITORS = ["customer_admin", "customer_owner"];
   const FUEL_ITEMS = new Set(["NATURAL_GAS_NM3", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]);
 
   // One open item: what to do, why, where, and whether this user can do it.
-  const task = (title, detail, view) => ({ title, detail, view });
+  const task = (title, detail, view, roles = null) => ({ title, detail, view, ...(roles ? { roles } : {}) });
 
   function scopeTasks(records, candidates) {
     const products = records.filter((record) => record.kind === "product");
@@ -165,6 +165,15 @@
     return (state?.snapshots?.[0]?.coverage || []).every((line) => line.coveredDays >= line.daysInYear);
   }
 
+  // The enterprise's approver releases the signed version; sending it is still done outside.
+  function deliveryStage(data, project) {
+    const state = (data.cbam || []).find((item) => item.projectId === project.id);
+    if (!byStageSigned(data, project)) return { state: "OFFLINE", summary: "专家签字后可下载交付包；发给进口商暂在系统外进行", tasks: [] };
+    if (state.approval?.current) return { state: "DONE", summary: `已由 ${state.approval.approvedBy} 批准；发给进口商与回执在系统外进行`, tasks: [] };
+    const item = task("批准交付包发给进口商", "审阅 Lumino 专家签字的交付包；批准后由项目协调人发给进口商。", "cbam-deliverables", state.approvalRoles || ["customer_approver", "customer_owner"]);
+    return { state: "OPEN", summary: item.title, tasks: [item] };
+  }
+
   function byStageSigned(data, project) {
     const state = project && (data?.cbam || []).find((item) => item.projectId === project.id);
     return Boolean(state?.review?.current && state.review.decision === "APPROVED");
@@ -188,7 +197,7 @@
       "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       // Delivery to the importer and its receipt are not recorded in the system yet.
-      "08": offline(byStageSigned(data, project) ? "交付包可在“报告与交付”页下载；发给进口商与回执暂在系统外进行" : "专家签字后可下载交付包；发给进口商暂在系统外进行"),
+      "08": project ? deliveryStage(data, project) : offline("专家签字后可下载交付包；发给进口商暂在系统外进行"),
       "09": project ? verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
     };
     const stages = STAGES.map(([id, title, owner]) => ({ id, title, owner, ...byStage[id] }));
@@ -198,7 +207,9 @@
     const waitedOn = stages.find((stage) => stage.state === "OPEN" && (stage.id === "09" || (stage.id === "07" && stage.tasks[0]?.returned)));
     const firstOpen = stages.find((stage) => stage.state === "OPEN" && !stage.tasks.every((item) => item.ongoing));
     const current = waitedOn || firstOpen || stages.find((stage) => stage.state === "OPEN") || null;
-    const next = current ? { stageId: current.id, stageTitle: current.title, owner: current.owner, canAct: canEdit, ...current.tasks[0] } : null;
+    const roles = data?.user?.roles || [];
+    const next = current ? { stageId: current.id, stageTitle: current.title, owner: current.owner,
+      canAct: current.tasks[0]?.roles ? current.tasks[0].roles.some((role) => roles.includes(role)) : canEdit, ...current.tasks[0] } : null;
     return { project, stages, next };
   }
 

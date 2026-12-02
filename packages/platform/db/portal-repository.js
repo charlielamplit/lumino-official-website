@@ -54,7 +54,7 @@ async function provisionPortalAccount({ email, password, name, tenantSlug, tenan
   }, options);
 }
 
-async function authenticatePortal({ email, password, requestId = null }, options = {}) {
+async function authenticatePortal({ email, password, tenantId = null, requestId = null }, options = {}) {
   const normalizedEmail = normalizeEmail(email);
   const emailHash = crypto.createHash("sha256").update(normalizedEmail).digest("hex");
   const outcome = await withTransaction(async (client) => {
@@ -73,11 +73,18 @@ async function authenticatePortal({ email, password, requestId = null }, options
        WHERE u.email = $1 AND u.is_active AND u.archived_at IS NULL
          AND m.is_active AND m.archived_at IS NULL AND t.archived_at IS NULL
          AND m.roles && $2::text[]
-       ORDER BY m.created_at ASC LIMIT 2`,
+       ORDER BY m.created_at ASC, t.name ASC LIMIT 50`,
       [normalizedEmail, CUSTOMER_ROLES],
     );
-    const row = result.rows.length === 1 ? result.rows[0] : null;
-    const passwordValid = verifyPassword(password, row?.password_hash || DUMMY_PASSWORD_HASH);
+    // One account may work for several enterprises; the password is the user's, the
+    // enterprise is chosen after it is checked.
+    const first = result.rows[0] || null;
+    const passwordValid = verifyPassword(password, first?.password_hash || DUMMY_PASSWORD_HASH);
+    const row = !passwordValid ? null : result.rows.length === 1 && !tenantId ? first : result.rows.find((item) => item.tenant_id === tenantId) || null;
+    if (passwordValid && !tenantId && result.rows.length > 1) {
+      await client.query(`DELETE FROM portal_login_attempts WHERE email_hash = $1`, [emailHash]);
+      return { chooseTenant: true, tenants: result.rows.map((item) => ({ id: item.tenant_id, name: item.tenant_name, isDemo: item.is_demo })) };
+    }
     if (!row || !passwordValid) {
       await client.query(
         `INSERT INTO portal_login_attempts (email_hash, failures, window_started_at, locked_until)
@@ -264,6 +271,12 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
       [materialRequestId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"], Object.keys(DATA_ITEMS)],
     )).rows[0];
     if (!request) throw portalError("RESOURCE_NOT_FOUND", 404, "材料计划不存在或当前账号无权上传");
+    // The same file twice would be filed and read twice; a correction names the file it replaces.
+    if (!supersedesEvidenceId && (await client.query(
+      `SELECT 1 FROM portal_evidence e WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.sha256 = $3 AND e.status IN ('PENDING', 'STORED')
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') LIMIT 1`,
+      [session.tenantId, request.project_id, sha256],
+    )).rowCount) throw portalError("REVISION_CONFLICT", 409, "这份文件已经上传过");
     if (supersedesEvidenceId) {
       const previous = (await client.query(
         `SELECT id FROM portal_evidence WHERE id = $1 AND tenant_id = $2 AND material_request_id = $3
