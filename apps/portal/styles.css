@@ -7420,3 +7420,19 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .customer-portal__next form input:not([type="file"]):not([type="checkbox"]) { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }
 .customer-precursor-row .text-button { min-height: 44px; justify-self: start; }
 @media (max-width: 760px) { .customer-precursor-row, .customer-portal__next form { grid-template-columns: minmax(0, 1fr); } }
+
+/* Stage 03 · Agent scope candidates */
+.scope-agent { display: grid; gap: 16px; }
+.scope-upload { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; align-items: end; padding: 16px; border: 1px dashed var(--line); border-radius: var(--radius-md); }
+.scope-upload label, .scope-candidate__fields label { display: grid; gap: 6px; font-size: .8125rem; min-width: 0; }
+.scope-files { margin: 0; padding-left: 18px; color: var(--muted); font-size: .8125rem; line-height: 1.7; }
+.scope-candidates { display: grid; gap: 12px; }
+.scope-candidate { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-left: 3px solid var(--green); border-radius: var(--radius-md); background: var(--paper); min-width: 0; }
+.scope-candidate__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+.scope-candidate__head small { color: var(--muted); }
+.scope-candidate__source { display: grid; gap: 4px; color: var(--muted); font-size: .75rem; line-height: 1.55; overflow-wrap: anywhere; }
+.scope-candidate__flags { margin: 0; padding-left: 18px; color: #9a5b00; font-size: .75rem; line-height: 1.6; }
+.scope-candidate__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.scope-candidate .customer-portal__form-actions input { flex: 1 1 200px; min-width: 0; min-height: 44px; }
+.scope-candidate__feedback { margin: 0; color: #9a5b00; font-size: .8125rem; }
+.scope-upload input:not([type="file"]), .scope-upload select, .scope-candidate input, .scope-candidate select { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }

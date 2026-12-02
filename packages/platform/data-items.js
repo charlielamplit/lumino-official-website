@@ -30,10 +30,17 @@ const DATA_ITEMS = Object.freeze({
   OUTSOURCED_GAS_NM3: Object.freeze({ title: "外协工序用能资料", unit: "Nm3", units: Object.freeze({ Nm3: "1", "万Nm3": "10000" }), perStep: true, annual: true, gasVolume: true,
     perProduct: () => true, purpose: () => "OUTSOURCED_FUEL", evidenceError: "须以外协厂批次计量记录或年度数据确认函为依据",
     evidence: Object.freeze({ CONTRACTOR_BATCH_RECORD: Object.freeze(["BATCH_METERED"]), CONTRACTOR_CONFIRMATION: Object.freeze(["SHARE_ALLOCATED"]) }) }),
+  // What is exported and how it is made. Read into scope candidates, never into usage.
+  SCOPE_DOCUMENTS: Object.freeze({ title: "年度范围资料", annual: true, extract: true, scope: true, perProduct: () => false, purpose: () => "SCOPE",
+    evidence: Object.freeze({ CUSTOMS_EXPORT: Object.freeze(["SCOPE"]), SHIPMENT_LEDGER: Object.freeze(["SCOPE"]), PRODUCT_LIST: Object.freeze(["SCOPE"]),
+      BILL_OF_MATERIALS: Object.freeze(["SCOPE"]), PURCHASE_INVOICE: Object.freeze(["SCOPE"]), OUTSOURCING_ORDER: Object.freeze(["SCOPE"]) }) }),
 });
 const DOCUMENT_TYPES = Object.freeze(["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT",
-  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "CONTRACTOR_BATCH_RECORD", "CONTRACTOR_CONFIRMATION", "OTHER"]);
+  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "CONTRACTOR_BATCH_RECORD", "CONTRACTOR_CONFIRMATION",
+  "SHIPMENT_LEDGER", "PRODUCT_LIST", "BILL_OF_MATERIALS", "OUTSOURCING_ORDER", "OTHER"]);
 
+// Items whose documents carry quantities.
+const USAGE_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => !DATA_ITEMS[code].scope));
 const FUEL_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => DATA_ITEMS[code].purpose() === "FUEL_CONSUMPTION"));
 
 function dataItem(code) {
@@ -45,4 +52,4 @@ function allowedBases(code, documentType) {
   return evidence && Object.hasOwn(evidence, String(documentType)) ? evidence[documentType] : [];
 }
 
-module.exports = { FUEL_ITEMS, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };
+module.exports = { FUEL_ITEMS, USAGE_ITEMS, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };

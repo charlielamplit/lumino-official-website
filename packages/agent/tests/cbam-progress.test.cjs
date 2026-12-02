@@ -31,7 +31,7 @@ test("without a project the next step is to create one", () => {
 test("scope is open until every product has a facility, precursors and an outsourcing answer", () => {
   assert.equal(stage(base(), "03").state, "DONE");
   const titles = (records) => stage(base({ records: [facility, request("r1"), ...records] }), "03").tasks.map((item) => item.title);
-  assert.deepEqual(titles([]), ["登记出口欧盟的产品与 CN 编码"]);
+  assert.deepEqual(titles([]), ["上传报关单或产品清单"]);
   assert.deepEqual(titles([product("a"), product("b"), link("a")]), ["为 1 项产品关联生产设施"]);
   assert.deepEqual(titles([product("a", { precursors: [] }), link("a")]), ["说明 1 项产品的前体"]);
   // Resold goods have no precursors; an undeclared link is unknown, an empty list is "none".
@@ -80,4 +80,18 @@ test("people who cannot confirm see who will act instead of a button", () => {
 test("other projects' records do not leak into this project's progress", () => {
   const data = base({ records: [facility, product("a"), link("a"), request("r1"), { ...request("r2"), projectId: "other" }] });
   assert.equal(stage(data, "06").tasks.filter((item) => item.title.startsWith("上传")).length, 0);
+});
+
+test("open Agent candidates come first in scope", () => {
+  const scope = { candidates: [{ projectId: P, status: "READY_FOR_REVIEW" }, { projectId: P, status: "ACCEPTED" }, { projectId: "other", status: "READY_FOR_REVIEW" }] };
+  const result = cbamProgress(base({ scope }), P);
+  assert.equal(result.next.title, "处理 1 条 Agent 候选");
+  assert.equal(result.next.view, "products");
+  assert.equal(stage(base({ scope, records: [facility] }), "03").tasks[0].title, "处理 1 条 Agent 候选");
+});
+
+test("scope document plans do not count as quarterly material plans", () => {
+  const scopePlan = { ...request("s1", "SCOPE_DOCUMENTS") };
+  assert.equal(stage(base({ records: [facility, product("a"), link("a"), scopePlan], evidence: [] }), "06").tasks[0].title, "建立本年度的材料计划");
+  assert.ok(!stage(base({ records: [facility, product("a"), link("a"), request("r1"), scopePlan] }), "06").tasks.some((item) => item.title.startsWith("上传")));
 });

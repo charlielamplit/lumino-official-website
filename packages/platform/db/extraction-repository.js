@@ -1,7 +1,7 @@
 "use strict";
 
 const { withClient, withTransaction } = require("./pool");
-const { DATA_ITEMS, dataItem, allowedBases } = require("../data-items.js");
+const { DATA_ITEMS, USAGE_ITEMS, dataItem, allowedBases } = require("../data-items.js");
 const { namesCompany, normalizePrecursorChoice, declaredPrecursors } = require("../product-variants.js");
 const { normalizeAllocation, stepKey, stepStatus } = require("../outsourced-steps.js");
 const { normalizeDocumentRef } = require("../precursor-extraction.js");
@@ -67,6 +67,7 @@ async function enqueueExtractionJobs({ extractorVersion, provider, model, tenant
      SELECT d.tenant_id, d.evidence_id, d.id, $1, $2, $3 FROM evidence_derivatives d ${ELIGIBLE}
      WHERE t.slug = ANY($4::text[]) AND ${CURRENT}
        AND NOT EXISTS (SELECT 1 FROM extraction_candidates c WHERE c.evidence_id = e.id AND c.status = 'APPLIED')
+       AND NOT EXISTS (SELECT 1 FROM scope_candidates c WHERE c.evidence_id = e.id AND c.status IN ('ACCEPTED', 'REJECTED'))
      ON CONFLICT (derivative_id, extractor_version, provider, model) DO NOTHING`,
     [extractorVersion, provider, model, tenantSlugs],
   )).rowCount, options);
@@ -108,6 +109,10 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
       [job.tenant_id, job.project_id],
     )).rows;
     const scope = dataItem(job.item).perPrecursor ? await facilityScope(client, job.tenant_id, job.project_id, job.facility_id) : null;
+    // Scope documents are matched against every product of the project.
+    const projectProducts = dataItem(job.item).scope ? (await client.query(
+      `SELECT id, payload FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'product'`, [job.tenant_id, job.project_id],
+    )).rows.map((row) => ({ id: row.id, name: row.payload.name, variant: row.payload.variant || "", cnCode: row.payload.cnCode })) : null;
     const { attempts } = (await client.query(
       `UPDATE extraction_jobs SET status = 'RUNNING', attempts = attempts + 1,
          lease_until = now() + interval '5 minutes', error_code = NULL, updated_at = now()
@@ -116,7 +121,7 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
     await client.query("INSERT INTO extraction_executions (job_id, attempt) VALUES ($1, $2)", [job.id, attempts]);
     return { id: job.id, evidenceId: job.evidence_id, attempt: attempts, objectKey: job.object_key,
       derivativeSha256: job.derivative_sha256, requestedPeriod: job.requested_period,
-      dataItemCode: job.item, documentType: job.document_type, ...(scope || {}),
+      dataItemCode: job.item, documentType: job.document_type, ...(scope || {}), ...(projectProducts ? { projectProducts } : {}),
       facilityName: facilities.find((item) => item.id === job.facility_id)?.name || "",
       otherFacilityNames: facilities.filter((item) => item.id !== job.facility_id).map((item) => item.name) };
   }, options);
@@ -142,7 +147,21 @@ async function finishExtractionJob({ jobId, attempt, status, errorCode = null, r
        WHERE job_id = $1 AND attempt = $2 AND status = 'RUNNING' RETURNING id`,
       [jobId, attempt, status === "FAILED" ? "FAILED" : "SUCCEEDED", errorCode, usage ? JSON.stringify(usage) : null],
     )).rows[0];
-    if (status === "SUCCEEDED") {
+    if (status === "SUCCEEDED" && candidates[0].kind) {
+      await client.query(
+        `UPDATE scope_candidates SET status = 'SUPERSEDED', revision = revision + 1
+         WHERE tenant_id = $1 AND evidence_id = $2 AND status = 'READY_FOR_REVIEW'`,
+        [job.tenant_id, job.evidence_id],
+      );
+      for (const [index, item] of candidates.entries()) {
+        const inserted = await client.query(
+          `INSERT INTO scope_candidates (tenant_id, project_id, evidence_id, job_id, execution_id, ordinal, kind, proposal, source_locators, flags)
+           SELECT e.tenant_id, e.project_id, e.id, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::text[] FROM portal_evidence e WHERE e.id = $1 AND e.tenant_id = $9`,
+          [job.evidence_id, jobId, execution.id, index + 1, item.kind, JSON.stringify(item.proposal), JSON.stringify(item.sourceLocators), item.flags || [], job.tenant_id],
+        );
+        if (inserted.rowCount !== 1) throw fail("DEPENDENCY_UNAVAILABLE", 503, "候选无法登记");
+      }
+    } else if (status === "SUCCEEDED") {
       await client.query(
         `UPDATE extraction_candidates SET status = 'SUPERSEDED', revision = revision + 1
          WHERE tenant_id = $1 AND evidence_id = $2 AND status = 'READY_FOR_REVIEW' AND origin = 'MODEL'`,
@@ -333,7 +352,7 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
        WHERE e.id = $1 AND e.tenant_id = $2 AND e.status = 'STORED'
          AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
        FOR UPDATE OF e FOR SHARE OF m`,
-      [evidenceId, session.tenantId, session.userId, Object.keys(DATA_ITEMS)],
+      [evidenceId, session.tenantId, session.userId, USAGE_ITEMS],
     )).rows[0];
     if (!evidence) throw fail("RESOURCE_NOT_FOUND", 404, "资料不存在、未通过安全检查或已被更正");
     if (!evidence.roles.some((role) => REJECT_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能录入用量");

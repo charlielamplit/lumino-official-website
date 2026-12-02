@@ -6,9 +6,15 @@ const { fuelPlan } = require("./fuel-extraction.js");
 const { buildPrecursorPrompt, validatePrecursorItems, segmentsForBasis } = require("./precursor-extraction.js");
 const { buildSupplierPrompt, validateSupplierItems } = require("./supplier-emissions.js");
 const { allowedBases } = require("./data-items.js");
+const { buildScopePrompt, validateScopeItems } = require("./scope-extraction.js");
+const catalog = require("../../apps/site/calculator/data/cn-codes.json");
 
 // What to ask and how to check it. Documents that cannot prove the item are not sent.
 function plan(job) {
+  if (job.dataItemCode === "SCOPE_DOCUMENTS") {
+    if (!allowedBases(job.dataItemCode, job.documentType).length) throw review("DOCUMENT_TYPE_UNSUPPORTED");
+    return { prompt: buildScopePrompt, validate: (payload, context) => validateScopeItems(payload, { segments: context.segments, catalog, products: job.projectProducts || [] }) };
+  }
   if (job.dataItemCode === "NATURAL_GAS_NM3") return { prompt: buildPrompt, validate: validateItems };
   const fuel = fuelPlan(job.dataItemCode);
   if (fuel) return fuel;
