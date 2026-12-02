@@ -7452,3 +7452,17 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .customer-portal__next .filing-uses label { display: flex; gap: 8px; align-items: center; font-weight: 600; }
 .customer-portal__next form .filing-uses input[type="radio"][name] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: 0 0 auto; accent-color: var(--green); }
 .customer-portal__next .filing-uses > li { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+
+/* Agent dialog on real enterprise data */
+.tenant-agent-now { display: grid; gap: 10px; margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
+.tenant-agent-now h3 { margin: 0; font-size: .9375rem; }
+.tenant-agent-now p { margin: 0; color: var(--muted); font-size: .8125rem; }
+.tenant-agent-now > .button { justify-self: start; }
+.tenant-agent-tasks { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tenant-agent-tasks li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+.tenant-agent-tasks strong, .tenant-agent-tasks small { display: block; }
+.tenant-agent-tasks small { color: var(--muted); font-size: .75rem; }
+.tenant-agent-ask { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.tenant-agent-ask input { flex: 1; min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--wash, #f3f6f4); color: var(--muted); font: inherit; }
+.rt-chg-row small, .rt-src-row small { display: block; }
+.rt-art__head small { color: var(--muted); font-size: .75rem; }

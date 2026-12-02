@@ -668,7 +668,7 @@
         ? `<section class="panel prod-facilities"><div class="panel-head"><h2>生产设施与路线</h2></div>${facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
         : systemStatePanel({ title: "尚无导入与变更记录", reason: "产品与设施的变更记录会随正式导入和确认形成。", primary: { label: "查看项目范围", attrs: 'data-customer-view="setup"' } });
     document.querySelector('[data-customer-view-panel="products"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, "产品与设施", statusChip(`${year} · ${scopeLabel[0]}`, scopeLabel[1]))}
+      ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}${statusChip(`${year} · ${scopeLabel[0]}`, scopeLabel[1])}</div>`)}
       ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ["changes", "导入与变更记录"]], productTab, "产品与设施内部页面", "products")}
       <section class="prod-page" aria-label="产品与设施"><p class="prod-intro">本页只显示当前企业已保存的产品、设施和生产关系。</p>${productContent}${scopeAction}</section>`;
 
@@ -677,7 +677,7 @@
     const dataTitle = { data: "尚无已确认的季度数据", results: "尚无正式计算结果", cost: "尚无成本情景" }[dataTab];
     const inputs = dataTab === "data" ? customerCbamInputs(data, project, records) : "";
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, "数据与核算", statusChip(`${year} · 尚未核算`, "warn"))}
+      ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · 尚未核算`, "warn")}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
       <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "本企业尚未完成受控数据采集、计算与复核，因此不能显示正式结果或成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}`;
 
@@ -713,7 +713,7 @@
       <ol>${rows}</ol></section>`;
     $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({
       org: data.tenant.name,
-      aside: statusChip(`${project?.year || "待建立"} · ${next ? `${next.stageId} ${next.stageTitle}` : "系统内步骤已完成"}`, next ? "warn" : ""),
+      aside: `<div class="head-actions">${window.LuminoTenantAgent?.button(next?.stageId || "") || ""}${statusChip(`${project?.year || "待建立"} · ${next ? `${next.stageId} ${next.stageTitle}` : "系统内步骤已完成"}`, next ? "warn" : "")}</div>`,
       nextAction: cbamNext,
       board,
     });
