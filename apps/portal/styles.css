@@ -7483,3 +7483,14 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .expert-verification form { display: grid; gap: 8px; margin-top: 12px; }
 .expert-verification label { display: grid; gap: 4px; font-size: .8125rem; }
 .expert-verification h4 { margin: 8px 0 0; }
+.plan-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.plan-head small { color: var(--muted); }
+.plan-section { margin-top: 12px; }
+.plan-section h4 { margin: 0 0 6px; }
+.plan-section ul { margin: 0; padding-left: 18px; font-size: .875rem; line-height: 1.7; }
+.plan-table { overflow-x: auto; }
+.plan-table td small { display: block; color: var(--muted); }
+.plan-table textarea, .plan-table input, .plan-table select { width: 100%; min-width: 120px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.plan-comment, .plan-decide { display: grid; gap: 8px; margin-top: 12px; }
+.plan-comment label, .plan-decide label { display: grid; gap: 4px; font-size: .8125rem; }
+.plan-comment textarea, .plan-comment select, .plan-decide input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--white); }

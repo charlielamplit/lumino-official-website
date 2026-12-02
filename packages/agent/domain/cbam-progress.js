@@ -113,6 +113,22 @@
     return { tasks: [], summary: "内部测算已完成，等待 Lumino 专家复核" };
   }
 
+  // Lumino drafts and publishes the plan; the customer signs the published revision.
+  function planStage(data, project) {
+    const plan = (data.monitoringPlan || []).find((item) => item.projectId === project.id) || {};
+    const scope = (data.scope?.states || []).find((item) => item.projectId === project.id);
+    const latest = plan.published;
+    if (plan.signed?.current && latest?.status === "SIGNED") return { state: "DONE", summary: `第 ${plan.signed.revision} 版已由 ${plan.signed.decidedBy} 签收`, tasks: [] };
+    if (latest?.status === "PUBLISHED" && latest.current) {
+      return { state: "OPEN", summary: `审阅并签收监测计划（第 ${latest.revision} 版）`,
+        tasks: [task(`审阅并签收监测计划（第 ${latest.revision} 版）`, "确认计划中的材料、方法和负责人符合实际；签收后自动建立材料计划。", "cbam-deliverables")] };
+    }
+    if (latest?.status === "CHANGES_REQUESTED") return { state: "WAITING", summary: "已要求修改，Lumino 修订中", tasks: [] };
+    if (!scope?.confirmation?.current) return { state: "WAITING", summary: "年度范围确认后，Lumino 起草监测计划", tasks: [] };
+    if (latest) return { state: "WAITING", summary: "年度范围有改动，Lumino 修订监测计划中", tasks: [] };
+    return { state: "WAITING", summary: "Lumino 正在起草监测计划", tasks: [] };
+  }
+
   // Third-party verification: Lumino records what the verifier raises; the customer answers.
   const CONCLUSION = { VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "核查通过（附意见）", NOT_VERIFIED: "核查未通过" };
   function verificationStage(data, project) {
@@ -148,7 +164,7 @@
       "01": { state: "DONE", summary: "CBAM 服务已开通", tasks: [] },
       "02": project ? { state: "DONE", summary: `${project.year} 年度项目已建立`, tasks: [] } : open([task("建立 CBAM 年度项目", "确认年度、产品和生产设施后开始收集材料。", "setup")]),
       "03": project ? scopeStage(data, project, records) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
-      "04": offline("由 Lumino 编制；系统内审阅与签收尚未提供"),
+      "04": project ? planStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "05": offline("成员由管理员邀请；按监测计划生成邀请尚未提供"),
       "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },

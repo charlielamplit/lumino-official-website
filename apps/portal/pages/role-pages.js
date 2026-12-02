@@ -21,6 +21,23 @@
     expertReview.loading = false;
     if (state.page === "cbam-reviews") renderExpertReviews();
   }
+  // 04 on the expert side: draft from the confirmed scope, edit, publish, answer comments.
+  function expertPlan(d) {
+    const state = d.monitoringPlan;
+    const latest = state?.latest;
+    const scopeReady = d.scope.confirmation?.current;
+    const canDraft = scopeReady && (!latest || latest.status === "CHANGES_REQUESTED" || (latest.status !== "DRAFT" && !latest.current));
+    const draftButton = canDraft ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-draft="${safe(d.projectId)}">${latest ? "起草新版本" : "起草监测计划"}</button></div>` : "";
+    if (!latest) return `<div class="evidence-box expert-plan"><h3>监测计划</h3><p>${scopeReady ? "根据已确认的年度范围起草；起草后可逐项修改，再发布给客户签收。" : "客户确认年度范围后才能起草。"}</p>${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
+    const editable = latest.status === "DRAFT";
+    const shown = editable ? latest : state.published || latest;
+    return `<div class="evidence-box expert-plan"><h3>监测计划</h3>${monitoringPlanHtml(shown, { editable, projectId: d.projectId })}
+      ${editable ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}">发布给客户签收</button></div>` : ""}
+      ${shown.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment-expert="${safe(d.projectId)}"><label>回复批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label>
+        <div class="action-bar"><button class="button button--secondary button--sm" type="submit">提交</button></div></form>` : ""}
+      ${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
+  }
+
   // 09 on the expert side: open the case, record findings, closures and the conclusion.
   function expertVerification(d, cbam, facilities) {
     const current = d.verification;
@@ -73,6 +90,7 @@
         ${cbam.estimate ? customerEstimate(cbam, snapshot, false, facilities, "") : '<p class="workbench-quiet">最新快照还没有内部测算。</p>'}
         ${history ? `<div class="evidence-box"><h3>复核记录</h3><ul>${history}</ul></div>` : ""}
         ${cbam.review?.current && cbam.review.decision === "APPROVED" ? `<div class="action-bar"><button class="button button--secondary" type="button" data-expert-deliverable="${safe(d.projectId)}">下载交付包（Excel）</button></div>` : ""}
+        ${expertPlan(d)}
         ${expertVerification(d, cbam, facilities)}
         ${canDecide ? `<form class="expert-review-form" data-expert-review="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">
           <label>复核意见（退回时必填，客户可见）<textarea name="comment" rows="3" maxlength="2000"></textarea></label>
@@ -91,6 +109,10 @@
     catch (error) { if (feedback) feedback.textContent = error.message; form.querySelectorAll("button").forEach((item) => { item.disabled = false; }); }
   };
   document.addEventListener("submit", (event) => {
+    const comment = event.target.closest("[data-plan-comment-expert]");
+    if (comment) { event.preventDefault(); void expertSubmit(comment, { operation: "comment_plan", projectId: comment.dataset.planCommentExpert, section: "全文", text: comment.elements.text.value.trim() }); }
+  });
+  document.addEventListener("submit", (event) => {
     const form = event.target.closest(".expert-verify-open, .expert-finding-add, .expert-verify-close");
     if (!form) return;
     event.preventDefault();
@@ -101,6 +123,15 @@
     if (form.matches(".expert-verify-close")) void expertSubmit(form, { operation: "close_verification", projectId, conclusion: field("conclusion"), reportRef: field("reportRef"), reportDate: field("reportDate") }, "记录核查结论并结束本次核查？结束后不能再录入发现。");
   });
   document.addEventListener("click", async (event) => {
+    const planButton = event.target.closest("[data-plan-draft], [data-plan-publish], [data-plan-save]");
+    if (planButton) {
+      const box = planButton.closest(".expert-plan");
+      if (planButton.dataset.planDraft) return void expertSubmit(box, { operation: "draft_plan", projectId: planButton.dataset.planDraft });
+      if (planButton.dataset.planPublish) return void expertSubmit(box, { operation: "publish_plan", projectId: planButton.dataset.planPublish }, "把这一版监测计划发布给客户签收？发布后内容不能再改，修改需起草新版本。");
+      const row = planButton.closest("[data-plan-item]");
+      const field = (name) => row.querySelector(`[name="${name}"]`).value;
+      return void expertSubmit(box, { operation: "update_plan_item", projectId: planButton.dataset.planSave, key: row.dataset.planItem, method: field("method"), frequency: field("frequency"), owner: field("owner"), note: field("note") });
+    }
     const pack = event.target.closest("[data-expert-package]");
     if (pack) {
       try { await window.LuminoDownloadFile(`/api/portal-workspace?as=expert&export=verification&projectId=${encodeURIComponent(pack.dataset.expertPackage)}`,

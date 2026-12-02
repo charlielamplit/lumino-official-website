@@ -1416,6 +1416,36 @@
     } catch (error) { toast(error.message); } finally { button.disabled = false; }
   });
 
+  // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-comment]");
+    if (!form) return;
+    event.preventDefault();
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      form.querySelector("button").disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "comment_plan", projectId: form.dataset.planComment, section: form.elements.section.value, text: form.elements.text.value.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) { toast(error.message || "批注失败"); form.querySelector("button").disabled = false; }
+  });
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-customer-view-panel] [data-plan-decision]");
+    if (!button) return;
+    const form = button.closest("[data-plan-decide]");
+    const decision = button.dataset.planDecision;
+    const note = form.elements.note.value.trim();
+    const feedback = form.querySelector(".scope-candidate__feedback");
+    if (decision === "request_changes" && note.length < 2) { feedback.textContent = "要求修改时请写明原因。"; return; }
+    if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      form.querySelectorAll("button").forEach((item) => { item.disabled = true; });
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_plan", projectId: form.dataset.planDecide, decision, expectedSha256: form.dataset.sha, note: note || null } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      if (decision === "sign") toast(`已签收；新建 ${result.createdRequests} 项材料计划`);
+    } catch (error) { feedback.textContent = error.code === "CONFLICT" ? error.message : error.message || "操作失败"; form.querySelectorAll("button").forEach((item) => { item.disabled = false; }); }
+  });
+
   // 09: the customer answers the verifier's findings and downloads the package.
   $("#portal")?.addEventListener("click", async (event) => {
     const download = event.target.closest("[data-customer-view-panel] [data-verification-package]");

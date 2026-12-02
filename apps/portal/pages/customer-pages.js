@@ -700,8 +700,51 @@
       <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · ${deliverableRow ? "交付包可下载" : "尚无交付物"}`, deliverableRow ? "" : "warn"))}
         <section class="ds-table shared-list shared-list--deliverables cbam-reports__table" aria-label="CBAM 交付物"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead>
           <tbody>${deliverableRow || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无 CBAM 交付文件", reason: "最新测算经 Lumino 专家复核签字后，这里可以下载交付包（排放数据通报草稿与计算底稿）。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>
+        ${customerMonitoringPlanSection(data, project)}
         ${customerVerificationSection(data, project, records)}
       </div>`;
+  }
+
+  // 04: the monitoring plan. Shared by the customer's delivery page and the expert page.
+  const planStatus = { DRAFT: ["起草中", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
+  const planFrequency = { QUARTERLY: "每季度", ANNUAL: "每年" };
+  function monitoringPlanHtml(plan, { editable = false, projectId = "" } = {}) {
+    const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
+    const sections = plan.content.sections.map((section) => {
+      if (section.id !== "data") return `<section class="plan-section"><h4>${safe(section.title)}</h4><ul>${section.lines.map((line) => `<li>${safe(line)}</li>`).join("")}</ul></section>`;
+      const rows = section.items.map((item) => editable
+        ? `<tr data-plan-item="${safe(item.key)}"><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、"))}</small></td>
+            <td><textarea name="method" rows="2" maxlength="500">${safe(item.method)}</textarea></td>
+            <td><select name="frequency">${Object.entries(planFrequency).map(([key, label]) => `<option value="${key}" ${key === item.frequency ? "selected" : ""}>${label}</option>`).join("")}</select></td>
+            <td><input name="owner" maxlength="60" value="${safe(item.owner)}" placeholder="如：生产部"></td><td><input name="note" maxlength="300" value="${safe(item.note)}"></td>
+            <td><button class="text-button" type="button" data-plan-save="${safe(projectId)}">保存</button></td></tr>`
+        : `<tr><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、") || "—")}</small></td><td>${safe(item.method)}</td>
+            <td>${safe(planFrequency[item.frequency])}</td><td>${safe(item.owner || "待指定")}</td><td>${safe(item.note || "")}</td></tr>`).join("");
+      return `<section class="plan-section"><h4>${safe(section.title)}</h4><div class="plan-table"><table class="data-table"><thead><tr><th>设施</th><th>材料与单据</th><th>方法</th><th>频率</th><th>负责人</th><th>备注</th>${editable ? "<th></th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+    }).join("");
+    const comments = (plan.comments || []).map((item) => `<li><strong>${item.side === "LUMINO" ? "Lumino" : "企业"} · ${safe(item.author)} · ${safe(item.section)}</strong> <small>${safe(when(item.at))}</small><br>${safe(item.text)}</li>`).join("");
+    const [label, tone] = planStatus[plan.status];
+    return `<div class="plan-head">${statusChip(`第 ${plan.revision} 版 · ${label}`, tone)}<small>编制 ${safe(plan.preparedBy)}${plan.publishedAt ? ` · 发布 ${safe(when(plan.publishedAt))}` : ""}${plan.decidedAt ? ` · ${plan.status === "SIGNED" ? "签收" : "要求修改"} ${safe(plan.decidedBy)} ${safe(when(plan.decidedAt))}` : ""}${plan.current === false ? " · 年度范围已有改动" : ""}</small></div>
+      ${plan.decisionNote ? `<p class="estimate-review is-warn">修改要求：${safe(plan.decisionNote)}</p>` : ""}${sections}
+      ${comments ? `<section class="plan-section"><h4>批注</h4><ul class="verification-history">${comments}</ul></section>` : ""}`;
+  }
+
+  function customerMonitoringPlanSection(data, project) {
+    const state = (data.monitoringPlan || []).find((item) => item.projectId === project?.id);
+    const plan = state?.published;
+    if (!plan) return `<section class="panel verification-panel"><div class="panel-head"><h2>监测计划</h2></div><p class="workbench-quiet">${state?.drafting ? "Lumino 正在起草监测计划，发布后在这里审阅、批注和签收。" : "年度范围确认后，Lumino 会起草监测计划。"}</p></section>`;
+    const roles = data.user?.roles || [];
+    const canSign = roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
+    const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
+    return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
+        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立材料计划。</small></div></div>
+      ${monitoringPlanHtml(plan)}
+      ${plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
+        <label>批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交批注</button></div></form>` : ""}
+      ${canSign ? `<form class="plan-decide" data-plan-decide="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><label>说明（要求修改时必填）<input name="note" maxlength="1000"></label>
+        <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-plan-decision="sign">以我的名义签收第 ${safe(plan.revision)} 版</button><button class="button button--secondary" type="button" data-plan-decision="request_changes">要求修改</button></div>
+        <p class="scope-candidate__feedback" role="status"></p></form>` : ""}
+    </section>`;
   }
 
   // 09: third-party verification. Shared by the customer's delivery page and the expert page.
