@@ -212,3 +212,74 @@ test("the scope is confirmed by name, only when complete, and again after any ch
   assert.deepEqual(stored.map((row) => row.content.links[0].outsourced.length), [0, 1]);
   assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'portal.scope.confirm' AND tenant_id = $1", [who.session.tenantId]))[0].n, 2);
 });
+
+test("monitoring plan: drafted from the confirmed scope, published, signed by the customer, and signing creates material plans", async () => {
+  const who = await tenant("plan");
+  const product = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product",
+    record: { name: "热镀锌钢板", cnCode: "72104900", precursors: [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "贸易商甲", country: "中国" }] } });
+  const link = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: product.id, facilityId: who.facility.id } });
+  await db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: product.id, facilityId: who.facility.id,
+    outsourced: [{ step: "GALVANIZING", contractor: "丁镀锌厂", energy: "NATURAL_GAS" }] } });
+  const scopeNow = async () => (await db.portalScope(who.session)).find((item) => item.projectId === who.project.id);
+  const staffPassword = `Plan-${suffix}-2026!`;
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `plan-${suffix}@lumino.tech:${staffPassword}:expert:林一帆`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `plan-${suffix}@lumino.tech`, password: staffPassword })).token);
+  await db.assignExpert({ staffEmail: `plan-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  const projectId = who.project.id;
+  const customerView = async () => (await db.portalMonitoringPlan(who.session)).find((item) => item.projectId === projectId);
+
+  // No plan before the scope is confirmed.
+  await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED" });
+  await db.confirmScope(who.session, { projectId, expectedSha256: (await scopeNow()).sha256 });
+  assert.equal((await db.draftMonitoringPlan(expert, { projectId })).created, true);
+  assert.equal((await db.draftMonitoringPlan(expert, { projectId })).created, false);
+  let plan = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  const items = plan.content.sections.find((section) => section.id === "data").items;
+  assert.deepEqual(items.map((item) => item.dataItemCode), ["OUTSOURCED_GAS_NM3", "PRODUCTION_T", "PRECURSOR_T", "PRECURSOR_SEE", null]);
+  assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
+
+  await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 王工", frequency: "ANNUAL" });
+  await db.publishMonitoringPlan(expert, { projectId });
+  plan = (await customerView()).published;
+  assert.equal(plan.status, "PUBLISHED");
+  await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [plan.id]), /immutable/);
+
+  // Both sides comment; asking for changes needs a reason; the next draft keeps edits.
+  await db.commentMonitoringPlan(who.session, { projectId, section: "4 · 供应商与前体", text: "贸易商甲可能不提供排放数据，有没有备选？" });
+  await db.commentMonitoringPlan(expert, { projectId, section: "4 · 供应商与前体", text: "可以使用欧盟默认值，见第 5 节。", asExpert: true });
+  await assert.rejects(db.decideMonitoringPlan(who.session, { projectId, decision: "request_changes", expectedSha256: plan.contentSha256 }), { code: "VALIDATION_FAILED" });
+  await db.decideMonitoringPlan(who.session, { projectId, decision: "request_changes", expectedSha256: plan.contentSha256, note: "产量负责人改为生产部" });
+  await assert.rejects(db.commentMonitoringPlan(who.session, { projectId, text: "已决定后不能再批注" }), { code: "VALIDATION_FAILED" });
+  await db.draftMonitoringPlan(expert, { projectId });
+  const kept = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRODUCTION_T");
+  assert.deepEqual([kept.owner, kept.frequency], ["生产部 · 王工", "ANNUAL"]);
+  await db.publishMonitoringPlan(expert, { projectId });
+  plan = (await customerView()).published;
+  assert.equal(plan.revision, 2);
+
+  // Only an editor signs, and only what they saw; signing creates the plans it lists.
+  const email = `plan-contrib-${suffix}@example.com`;
+  const account = await db.provisionPortalAccount({ email, password, name: "资料员", tenantSlug: `tmp3-${suffix}`, tenantName: "临时" });
+  await query("INSERT INTO tenant_memberships (tenant_id, user_id, roles) VALUES ($1, $2, $3)", [who.session.tenantId, account.user.id, ["customer_contrib"]]);
+  await assert.rejects(db.decideMonitoringPlan({ ...who.session, userId: account.user.id, email }, { projectId, decision: "sign", expectedSha256: plan.contentSha256 }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
+  const signed = await db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: plan.contentSha256 });
+  const quarters = db.quartersSoFar(2026);
+  // Production annual by edit, precursor quarterly, supplier and contractor annual; fuel creates none.
+  assert.equal(signed.createdRequests, 1 + quarters + 1 + 1);
+  const requests = (await records(who, "material_request")).map((item) => item.dataItemCode).filter((code) => code !== "SCOPE_DOCUMENTS");
+  assert.deepEqual([...new Set(requests)].sort(), ["OUTSOURCED_GAS_NM3", "PRECURSOR_SEE", "PRECURSOR_T", "PRODUCTION_T"]);
+  const view = await customerView();
+  assert.deepEqual([view.signed.revision, view.signed.current, view.signed.decidedBy], [2, true, "协调人"]);
+  assert.deepEqual(view.published.comments.length, 0, "comments belong to their revision");
+
+  // A scope change makes the signed plan outdated.
+  await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product", record: { ...product, name: "热镀锌钢板（卷）" } });
+  assert.equal((await customerView()).signed.current, false);
+  const actions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.monitoring_plan.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.publish", "portal.monitoring_plan.comment", "portal.monitoring_plan.comment",
+    "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft", "portal.monitoring_plan.publish", "portal.monitoring_plan.sign"]);
+});

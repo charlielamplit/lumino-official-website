@@ -11,6 +11,7 @@ const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
 const review = require("./review-repository");
 const verification = require("./verification-repository");
+const monitoringPlan = require("./monitoring-plan-repository");
 const { portalMasters } = require("./enterprise-master-repository");
 const serviceBinding = require("./service-binding-repository");
 const leads = require("./leads-repository");
@@ -46,6 +47,7 @@ module.exports = {
   ...agentLog,
   ...review,
   ...verification,
+  ...monitoringPlan,
   portalMasters,
   ...serviceBinding,
   ...leads,

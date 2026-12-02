@@ -18,7 +18,7 @@ const stage = (data, id) => cbamProgress(data, P).stages.find((item) => item.id 
 
 test("the ten stages follow the agreed 00-09 flow", () => {
   assert.deepEqual(STAGES.map(([id]) => id), ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09"]);
-  assert.deepEqual(cbamProgress(base(), P).stages.filter((item) => item.state === "OFFLINE").map((item) => item.id), ["04", "05", "08"]);
+  assert.deepEqual(cbamProgress(base(), P).stages.filter((item) => item.state === "OFFLINE").map((item) => item.id), ["05", "08"]);
 });
 
 test("without a project the next step is to create one", () => {
@@ -138,4 +138,17 @@ test("verification follows the case: answers from the customer, closure and conc
   const done = stage(withCase({ status: "CLOSED", conclusion: "VERIFIED_WITH_COMMENTS", reportRef: "VR-1", findings: [] }), "09");
   assert.deepEqual([done.state, done.summary], ["DONE", "核查通过（附意见） · 报告 VR-1"]);
   assert.equal(stage(withCase({ status: "CLOSED", conclusion: "NOT_VERIFIED", reportRef: "VR-2", findings: [] }), "09").state, "OPEN");
+});
+
+test("the monitoring plan is the customer's to sign once Lumino publishes it", () => {
+  const scope = { candidates: [], states: [{ projectId: P, confirmation: { revision: 1, confirmedBy: "周岚", current: true } }] };
+  const plan = (value) => base({ scope, monitoringPlan: [{ projectId: P, ...value }] });
+  assert.equal(stage(base(), "04").summary, "年度范围确认后，Lumino 起草监测计划");
+  assert.equal(stage(plan({}), "04").summary, "Lumino 正在起草监测计划");
+  const open = stage(plan({ published: { revision: 2, status: "PUBLISHED", current: true } }), "04");
+  assert.deepEqual([open.state, open.tasks[0].title, open.tasks[0].view], ["OPEN", "审阅并签收监测计划（第 2 版）", "cbam-deliverables"]);
+  assert.equal(stage(plan({ published: { revision: 2, status: "CHANGES_REQUESTED", current: true } }), "04").summary, "已要求修改，Lumino 修订中");
+  const signed = { revision: 2, status: "SIGNED", decidedBy: "周岚", current: true };
+  assert.deepEqual([stage(plan({ published: signed, signed }), "04").state, stage(plan({ published: signed, signed }), "04").summary], ["DONE", "第 2 版已由 周岚 签收"]);
+  assert.equal(stage(plan({ published: { ...signed, current: false }, signed: { ...signed, current: false } }), "04").summary, "年度范围有改动，Lumino 修订监测计划中");
 });

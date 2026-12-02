@@ -42,7 +42,8 @@ export default async function handler(request, response) {
       }
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
-        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId), verification: await platformDb.projectVerification(staff, projectId) }
+        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
+          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
       if (request.method === "PATCH" && request.body?.operation === "review_estimate") {
@@ -58,7 +59,11 @@ export default async function handler(request, response) {
             : ["respond_finding", "close_finding"].includes(body.operation) ? await platformDb.recordFindingEvent(staff, { projectId, findingId: body.findingId,
               kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
               : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
-                : null;
+                : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, requestId })
+                    : body.operation === "publish_plan" ? await platformDb.publishMonitoringPlan(staff, { projectId, requestId })
+                      : body.operation === "comment_plan" ? await platformDb.commentMonitoringPlan(staff, { projectId, section: body.section, text: body.text, asExpert: true, requestId })
+                        : null;
         if (result) return sendSuccess(response, result, { requestId });
       }
       return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
@@ -193,6 +198,13 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      if (request.body?.operation === "comment_plan") {
+        return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
+      }
+      if (request.body?.operation === "decide_plan") {
+        return sendSuccess(response, await platformDb.decideMonitoringPlan(session, { projectId: request.body?.projectId, decision: request.body?.decision,
+          expectedSha256: request.body?.expectedSha256, note: request.body?.note ?? null, requestId }), { requestId });
+      }
       if (request.body?.operation === "respond_finding") {
         const result = await platformDb.recordFindingEvent(session, { projectId: request.body?.projectId, findingId: request.body?.findingId, kind: "RESPONSE", text: request.body?.text, requestId });
         return sendSuccess(response, result, { requestId });
@@ -257,6 +269,7 @@ export default async function handler(request, response) {
       filing: { candidates: await platformDb.listFilingCandidates(session) },
       agentLog: await platformDb.portalAgentLog(session),
       verification: await platformDb.portalVerification(session),
+      monitoringPlan: await platformDb.portalMonitoringPlan(session),
       capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {
