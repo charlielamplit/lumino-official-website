@@ -61,7 +61,7 @@ async function fileEvidence(session, { evidenceId, candidateId = null, dataItemC
     );
     await client.query(
       "UPDATE enterprise_assets SET material_request_id = $2, facility_record_id = $3, requested_period = $4 WHERE id = $1",
-      [evidence.asset_id, plan.id, facilityId, plan.period],
+      [evidence.asset_id, plan.id, dataItem(dataItemCode).projectLevel ? null : facilityId, plan.period],
     );
     await client.query(
       `INSERT INTO enterprise_asset_versions (tenant_id, asset_id, revision, parent_version_id, class_code, classification_status, classification_source, declared_document_type, created_by)

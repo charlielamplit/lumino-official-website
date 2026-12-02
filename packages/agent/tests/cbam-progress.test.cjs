@@ -43,9 +43,43 @@ test("data collection points at the most urgent open item first", () => {
   assert.equal(cbamProgress(data, P).next.title, "确认 1 条待确认数据");
   assert.equal(cbamProgress(data, P).next.view, "assets");
   assert.equal(cbamProgress(base({ records: [facility, product("a"), link("a")] }), P).next.title, "上传本年度的用量资料");
-  assert.equal(stage(base({ evidence: [] }), "06").tasks[0].title, "上传 1 项材料计划的文件");
+  // Work that can be done now comes before uploads for later quarters.
+  assert.deepEqual(stage(base({ evidence: [] }), "06").tasks.map((item) => item.title), ["说明 1 座设施的厂内燃料", "上传 1 项材料计划的文件"]);
   const scan = base({ evidence: [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "NEEDS_MANUAL_REVIEW" }] });
-  assert.equal(stage(scan, "06").tasks[0].title, "补录 1 份未能读出的文件");
+  assert.equal(stage(scan, "06").tasks[0].title, "补录 1 份文件的数值");
+});
+
+test("a read file the Agent took no values from waits for manual entry", () => {
+  const file = (extra) => ({ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED", ...extra });
+  const titles = (data) => stage(data, "06").tasks.map((item) => item.title);
+  // Production records are not read by the Agent: someone enters the values.
+  assert.ok(titles(base({ evidence: [file()] })).includes("补录 1 份文件的数值"));
+  // Still being read, already proposed, already confirmed, or replaced by a newer file: nothing to enter.
+  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [], facts: [], extractions: [{ evidenceId: "e1", status: "RUNNING" }] } })).includes("补录 1 份文件的数值"));
+  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [{ id: "c", projectId: P, evidenceId: "e1" }], facts: [] } })).includes("补录 1 份文件的数值"));
+  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [], facts: [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T" }] } })).includes("补录 1 份文件的数值"));
+  assert.ok(!titles(base({ evidence: [file(), file({ id: "e2", supersedesEvidenceId: "e1", scanStatus: "QUEUED" })] })).includes("补录 1 份文件的数值"));
+});
+
+test("the next step skips ongoing uploads and puts a verifier's or expert's wait first", () => {
+  const records = [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1"), request("r2")];
+  const evidence = [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }];
+  const facts = [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T" }];
+  const cbam = (extra) => [{ projectId: P, ready: true, bindings: [{ factId: "x" }], coverage: [], snapshots: [], estimate: null, ...extra }];
+  // r2 still has no file: 06 stays open, but the snapshot of what is there can be locked.
+  const lock = cbamProgress(base({ records, evidence, usage: { candidates: [], facts }, cbam: cbam() }), P);
+  assert.equal(stage(base({ records, evidence, usage: { candidates: [], facts }, cbam: cbam() }), "06").state, "OPEN");
+  assert.deepEqual([lock.next.stageId, lock.next.title], ["07", "锁定输入快照"]);
+  // A confirmation still owed in 06 comes before 07.
+  const owed = cbamProgress(base({ records, evidence, usage: { candidates: [{ id: "c", projectId: P, evidenceId: "e1" }], facts }, cbam: cbam() }), P);
+  assert.equal(owed.next.title, "确认 1 条待确认数据");
+  // An open verification finding is answered first, even with confirmations owed.
+  const verification = [{ projectId: P, case: { status: "OPEN", verifier: "某核查机构", findings: [{ id: "f", status: "OPEN" }] } }];
+  const reply = cbamProgress(base({ records, evidence, usage: { candidates: [{ id: "c", projectId: P, evidenceId: "e1" }], facts }, cbam: cbam(), verification }), P);
+  assert.deepEqual([reply.next.stageId, reply.next.title], ["09", "回复 1 条核查发现"]);
+  // So is an expert's return.
+  const returned = cbam({ snapshots: [{ id: "s1", revision: 1, current: true }], estimate: { products: [] }, review: { decision: "RETURNED", reviewer: "王晨", comment: "缺少依据", current: true } });
+  assert.equal(cbamProgress(base({ records, evidence, usage: { candidates: [{ id: "c", projectId: P, evidenceId: "e1" }], facts }, cbam: returned }), P).next.title, "处理专家退回意见");
 });
 
 test("fuel must be declared or recorded for each producing facility", () => {
@@ -114,7 +148,7 @@ test("unfiled documents are filed before anything else in data collection", () =
   const only = stage(base({ records: [facility, product("a"), link("a"), inbox], evidence: [file] }), "06");
   assert.deepEqual(only.tasks.map((item) => item.title), ["归类 1 份待归类资料"]);
   const mixed = stage(base({ records: [facility, product("a"), link("a"), request("r1"), inbox], evidence: [file], usage: { candidates: [{ id: "c", projectId: P }], facts: [] } }), "06");
-  assert.deepEqual(mixed.tasks.slice(0, 3).map((item) => item.title), ["归类 1 份待归类资料", "确认 1 条待确认数据", "上传 1 项材料计划的文件"]);
+  assert.deepEqual(mixed.tasks.map((item) => item.title), ["归类 1 份待归类资料", "确认 1 条待确认数据", "说明 1 座设施的厂内燃料", "上传 1 项材料计划的文件"]);
 });
 
 test("the expert's review decides whether calculation is done", () => {

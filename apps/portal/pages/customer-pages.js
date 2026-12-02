@@ -252,15 +252,24 @@
     </div>`;
   }
 
+  // The home page answers "what do I do now" for this person, from the same 00-09 progress.
+  function tenantNextStep(data, project) {
+    const roles = data.user?.roles || [];
+    if (!project) return { title: "启动 CBAM 年度项目", detail: "首次进入 CBAM 服务时，按步骤确认企业、年度、产品与设施。", view: "cbam", label: "进入 CBAM" };
+    if (!roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && roles.includes("customer_contrib")) {
+      return { title: "上传本季度的资料", detail: "账单、台账、发票、领料单、生产记录都可以直接上传，Agent 会判断属于哪个设施、季度和资料类型；数值由协调人确认。", view: "cbam", label: "去上传" };
+    }
+    const next = window.LuminoCbamProgress.cbamProgress(data, project.id).next;
+    if (!next) return { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
+    if (!next.canAct) return { title: `${next.stageId} ${next.stageTitle}：${next.title}`, detail: `由${next.owner}处理。你可以在 CBAM 当前工作查看全年进度。`, view: "cbam", label: "查看进度" };
+    return { title: next.title, detail: `${next.stageId} ${next.stageTitle} · ${next.detail}`, view: next.view, label: "去处理" };
+  }
+
   function renderTenantWorkbench(data, project, counts) {
-    const nextTitle = !project ? "启动 CBAM 年度项目"
-      : !counts.production_link ? "关联产品与实际生产设施" : "核对材料准备范围";
-    const nextDetail = !project ? "首次进入 CBAM 服务时，按步骤确认企业、年度、产品与设施。"
-      : !counts.production_link ? "生产关系明确后，材料需求才能指向正确的产品和设施。"
-        : "生产关系已建立；下一步结合工艺、能源与前体路径确认所需材料。";
+    const step = tenantNextStep(data, project);
     const nextAction = `<section class="next-action" aria-labelledby="workbenchFocusTitle">
-      <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(nextTitle)}</strong><span>${safe(nextDetail)}</span></div>
-      <button class="button button--primary" type="button" data-customer-view="cbam">进入 CBAM <span aria-hidden="true">→</span></button>
+      <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
+      <button class="button button--primary" type="button" data-customer-view="${safe(step.view)}">${safe(step.label)} <span aria-hidden="true">→</span></button>
     </section>`;
     const queuePreview = counts.material_request
       ? `<p class="workbench-quiet">${counts.material_request} 条材料请求草稿，尚未分配或发送。</p>`
@@ -465,8 +474,7 @@
           <input name="note" maxlength="500" placeholder="不采用的原因（可选）" aria-label="不采用的原因"><button class="button button--secondary" type="button" data-scope-reject>不采用</button></div>
         <p class="scope-candidate__feedback" role="status"></p>` : "<small>由企业管理员或项目协调人决定是否采用。</small>"}
       </form>`).join("");
-    const upload = canEdit && data.capabilities?.evidenceUpload && facilities.length ? `<form id="customerScopeUploadForm" class="scope-upload">
-        ${facilities.length > 1 ? `<label>资料所属设施<select name="facilityId" required>${facilities.map((record) => `<option value="${safe(record.id)}">${safe(record.name)}</option>`).join("")}</select></label>` : `<input type="hidden" name="facilityId" value="${safe(facilities[0].id)}">`}
+    const upload = canEdit && data.capabilities?.evidenceUpload ? `<form id="customerScopeUploadForm" class="scope-upload" data-scope-upload>
         <label>资料种类<select name="declaredDocumentType">${Object.entries(customerScopeDocuments).map(([key, label]) => `<option value="${key}">${safe(label)}</option>`).join("")}</select></label>
         <label>原文件（PDF、XLSX、TXT、CSV，最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
         <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传，由 Agent 识别</button></div>
@@ -556,6 +564,16 @@
         <div class="customer-portal__wide-field" data-step-rows></div><div class="customer-portal__form-actions"><button class="button button--secondary" type="button" data-step-add>添加外协工序</button><button class="button button--primary" type="submit">保存声明</button></div></form></section>`;
   }
 
+  // 03: the outsourcing statement belongs to the scope, on the products page.
+  function customerScopeOutsourced(data, project, records) {
+    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project?.status === "SETUP_DRAFT";
+    const links = records.filter((record) => record.kind === "production_link");
+    if (!canEdit || !links.length) return "";
+    const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
+    const products = new Map(records.filter((record) => record.kind === "product").map((record) => [record.id, customerProductLabel(record)]));
+    return customerOutsourcedForm(links, products, facilities);
+  }
+
   function customerEstimate(state, snapshot, canEdit, facilities, fuelRows) {
     const result = state.estimate;
     const button = canEdit && snapshot ? `<button class="button button--primary" type="button" data-cbam-estimate="${safe(snapshot.id)}" ${snapshot.current ? "" : "disabled"}>按最新快照测算</button>` : "";
@@ -622,10 +640,12 @@
       const action = !canEdit || project.status !== "SETUP_DRAFT" || (recorded && !none) ? "" : `<button class="text-button" type="button" data-cbam-nofuel="${safe(record.id)}" data-state="${none ? "withdraw" : "declare"}">${none ? "撤回声明" : "声明厂内无燃料燃烧"}</button>`;
       return `<li>${safe(record.name)}：${none ? "已声明本年度厂内无燃料燃烧" : recorded ? "已有燃料数据" : "未说明"} ${action}</li>`;
     }).join("");
-    const outsourcedForm = canEdit && project.status === "SETUP_DRAFT" && links.length ? customerOutsourcedForm(links, products, facilities) : "";
-    const estimateView = outsourcedForm + customerEstimate(state, current, canEdit, facilities, fuelRows);
+    const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
     const table = boundRows || freeRows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${boundRows}${freeRows}</tbody></table></section>` : "";
-    if (!table && !snapshots) return "";
+    // Fuel is declared per facility, before or without any confirmed data.
+    if (!table && !snapshots) return fuelRows ? `<p class="workbench-quiet">尚无已确认的季度数据。上传的资料由 Agent 读出数值，经具名确认后列在这里。</p>
+      <section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerFuelTitle"><h2 id="customerFuelTitle">厂内燃料</h2>
+      <p>有燃料燃烧（锅炉、烘干、发电机、火焰切割等）就上传账单或台账；没有的，由企业管理员具名声明。</p><ul>${fuelRows}</ul></section>` : "";
     return `${table}<section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerCbamSnapshotTitle"><div class="customer-master__head"><h2 id="customerCbamSnapshotTitle">输入快照</h2>${lock}</div>
       <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>只有附第三方核查报告的声明可用于核算；缺少时，测算采用欧盟默认值。</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
   }
@@ -641,26 +661,31 @@
     const scopeConfirmation = (data.scope?.states || []).find((item) => item.projectId === project?.id)?.confirmation;
     const scopeLabel = scopeConfirmation?.current ? [`第 ${scopeConfirmation.revision} 版已确认`, ""] : scopeConfirmation ? ["确认后有改动", "warn"] : ["范围草稿", "warn"];
 
+    // The year at a glance: where each stage stands and which version of each record counts.
+    const progress = project ? window.LuminoCbamProgress.cbamProgress(data, project.id) : null;
+    const when = (value) => (value ? new Date(value).toLocaleDateString("zh-CN") : "");
+    const scope = (data.scope?.states || []).find((item) => item.projectId === project?.id);
+    const plan = (data.monitoringPlan || []).find((item) => item.projectId === project?.id);
+    const cbam = (data.cbam || []).find((item) => item.projectId === project?.id);
+    const verification = (data.verification || []).find((item) => item.projectId === project?.id)?.case;
+    const versions = project ? [
+      ["年度范围", scope?.confirmation ? `第 ${scope.confirmation.revision} 版 · ${scope.confirmation.confirmedBy} ${when(scope.confirmation.confirmedAt)}${scope.confirmation.current ? "" : " · 已有改动，待重新确认"}` : "尚未确认", "products"],
+      ["监测计划", plan?.signed ? `第 ${plan.signed.revision} 版已签收 · ${plan.signed.decidedBy}${plan.signed.current ? "" : " · 范围有改动，修订中"}` : plan?.published ? `第 ${plan.published.revision} 版 · ${{ PUBLISHED: "待签收", CHANGES_REQUESTED: "已要求修改" }[plan.published.status] || plan.published.status}` : "Lumino 起草中", "cbam-deliverables"],
+      ["输入快照", cbam?.snapshots?.[0] ? `第 ${cbam.snapshots[0].revision} 版 · ${when(cbam.snapshots[0].createdAt)}${cbam.snapshots[0].current ? "" : " · 输入已变化"}` : "尚未锁定", "data-calculation"],
+      ["内部测算", cbam?.estimate ? `已完成 · ${when(cbam.estimate.createdAt)}` : "尚未测算", "data-calculation"],
+      ["专家复核", cbam?.review?.current ? `${cbam.review.decision === "APPROVED" ? "已签字" : "已退回"} · ${cbam.review.reviewer}` : cbam?.estimate ? "等待复核" : "—", "data-calculation"],
+      ["交付包", cbam?.review?.current && cbam.review.decision === "APPROVED" ? "可下载" : "专家签字后可下载", "cbam-deliverables"],
+      ["第三方核查", verification ? (verification.status === "CLOSED" ? `结论：${{ VERIFIED: "通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion]} · 报告 ${verification.reportRef}` : `进行中 · ${verification.verifier}`) : "尚未发起", "cbam-deliverables"],
+    ] : [];
+    const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, statusChip(project ? "项目范围草稿" : "待建立", "warn"))}
-      <section class="annual-project-shell annual-established">
-        <header class="annual-est-overview ds-card">
-          <div class="annual-est-overview__lead"><div><small>${project ? `CBAM ${year}` : "年度项目待建立"}</small></div>
-            <h2>${project ? "先确认产品与设施，再准备季度数据" : "尚未建立年度项目"}</h2>
-            <p>这里显示本企业已保存的范围。监测方法、季度数据和正式结论需在后续工作中确认。</p></div>
-          <div class="annual-est-overview__actions">${scopeAction}</div>
-          <dl class="annual-est-overview__facts"><div><dt>产品 CN 码</dt><dd>${counts.product} 项</dd></div>
-            <div><dt>生产设施</dt><dd>${counts.facility} 座</dd></div><div><dt>生产关系</dt><dd>${counts.production_link} 条</dd></div>
-            <div><dt>材料请求</dt><dd>${counts.material_request} 条草稿</dd></div></dl>
-        </header>
-        <section class="annual-parallel ds-card" aria-label="本年度并行工作">
-          <header><div><small>本年度工作</small><h2>按已确认的项目范围逐步收集事实</h2></div></header>
-          <div class="annual-parallel__rows">
-            <article><div><small>年度主档</small><strong>产品、CN 码与设施</strong><p>${counts.product} 项产品、${counts.facility} 座设施已登记。</p></div>${statusChip(counts.product && counts.facility ? "基础范围已保存" : "待补充", counts.product && counts.facility ? "" : "warn")}<button class="text-button" type="button" data-customer-view="products">查看范围 →</button></article>
-            <article><div><small>生产路线</small><strong>产品与设施关系</strong><p>${counts.production_link} 条关系已登记；工艺与前体仍可补充。</p></div>${statusChip(counts.production_link ? "已登记" : "待建立", counts.production_link ? "" : "warn")}<button class="text-button" type="button" data-customer-view="cbam">继续处理 →</button></article>
-            <article><div><small>季度数据</small><strong>材料与核算</strong><p>材料清单、活动数据和正式计算尚待确认。</p></div>${statusChip("未开始", "warn")}<button class="text-button" type="button" data-customer-view="data-calculation">查看状态 →</button></article>
-          </div>
-        </section>
+      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, statusChip(progress ? `${progress.stages.filter((stage) => stage.state === "DONE").length}/10 已完成` : "待建立", progress?.next ? "warn" : ""))}
+      <section class="annual-overview">
+        ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
+          <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
+        <section class="panel"><div class="panel-head"><div><h2>00–09 进度</h2><small>${progress.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : "系统内的步骤已完成"}</small></div>
+          <button class="text-button" type="button" data-customer-view="cbam">去当前工作 →</button></div><ul class="annual-stages">${stageRows}</ul></section>`
+          : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section>`;
 
     const productRows = products.map((record) => `<div class="prod-row"><div class="prod-row__name"><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small></div>
@@ -669,7 +694,8 @@
     const productContent = productTab === "products"
       ? `${customerScopeConfirmation(data, project, records)}${customerScopeSection(data, project, records)}<section class="panel prod-table"><div class="panel-head"><div><h2>出口欧盟的产品与 CN 编码</h2><small>报关归类仍需企业具名核对。</small></div></div>
           <div class="prod-table__head" aria-hidden="true"><span>产品</span><span>CN Code</span><span>生产配置</span><span>状态</span></div>
-          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerPrecursorForm(data, project, products)}`
+          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerPrecursorForm(data, project, products)}
+          <div data-customer-slot="links"></div>${customerScopeOutsourced(data, project, records)}`
       : productTab === "facilities"
         ? `<section class="panel prod-facilities"><div class="panel-head"><h2>生产设施与路线</h2></div>${facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
         : systemStatePanel({ title: "尚无导入与变更记录", reason: "产品与设施的变更记录会随正式导入和确认形成。", primary: { label: "查看项目范围", attrs: 'data-customer-view="setup"' } });
@@ -678,14 +704,15 @@
       ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ["changes", "导入与变更记录"]], productTab, "产品与设施内部页面", "products")}
       <section class="prod-page" aria-label="产品与设施"><p class="prod-intro">本页只显示当前企业已保存的产品、设施和生产关系。</p>${productContent}${scopeAction}</section>`;
 
-    const dataReason = !links.length ? "先在“当前工作”建立产品与实际生产设施的关系，再准备季度活动数据。"
-      : `已建立 ${links.length} 条生产关系。季度活动数据采集与正式核算尚未启动。`;
+    const dataReason = !links.length ? "先在“产品与设施”页建立产品与实际生产设施的关系，再准备季度活动数据。"
+      : `已建立 ${links.length} 条生产关系。上传的资料由 Agent 读出数值，经具名确认后列在这里。`;
     const dataTitle = { data: "尚无已确认的季度数据", results: "尚无正式计算结果", cost: "尚无成本情景" }[dataTab];
     const inputs = dataTab === "data" ? customerCbamInputs(data, project, records) : "";
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · 尚未核算`, "warn")}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "本企业尚未完成受控数据采集、计算与复核，因此不能显示正式结果或成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}`;
+      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "本企业尚未完成受控数据采集、计算与复核，因此不能显示正式结果或成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
     const signed = (data.cbam || []).find((item) => item.projectId === project?.id);
@@ -945,9 +972,7 @@
 
   function renderTenantGlobalPages(data, project, projectRecords, links) {
     const drafts = projectRecords.filter((record) => record.kind === "material_request");
-    const taskState = systemStatePanel({ title: "暂无已分配任务", reason: links.length
-      ? "已建立生产关系。材料需求仍需结合工艺、能源及前体情况确认，当前尚未分配任务。"
-      : "请先在 CBAM 项目中关联产品与实际生产设施，再确认材料用途、采集期间和具名责任人。",
+    const taskState = systemStatePanel({ title: "暂无按人分派的任务", reason: "按监测计划负责人分派任务的功能还在建设中。现在的待办都在 CBAM 当前工作里：页面顶部是唯一的下一步。",
       primary: { label: "查看 CBAM 当前工作", attrs: 'data-customer-view="cbam"' } });
     const draftNote = drafts.length ? `<section class="ds-card customer-portal__panel"><h2>材料计划草稿 · ${drafts.length}</h2><p>草稿仅记录收集范围；尚未分配责任人或发送材料请求。</p><ul>${drafts.map((record) => `<li>${safe(record.title)} · 尚未发送</li>`).join("")}</ul></section>` : "";
     document.querySelector('[data-customer-view-panel="tasks"]').innerHTML = listPageShell({
@@ -964,9 +989,11 @@
         ? `<button class="text-button" type="button" data-customer-evidence-retry="${safe(asset.evidenceId)}">重试检查</button>`
         : `<button class="text-button" type="button" data-customer-evidence-download="${safe(asset.evidenceId)}" ${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "" : "disabled"}>${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "下载" : "暂不可下载"}</button>`}</td></tr>`).join("");
     const assetRecords = projectRecords.filter((record) => ["product", "facility"].includes(record.kind));
+    const confirmation = (data.scope?.states || []).find((item) => item.projectId === project?.id)?.confirmation;
+    const scopeChip = confirmation?.current ? statusChip(`第 ${confirmation.revision} 版已确认`) : statusChip(confirmation ? "确认后有改动" : "范围草稿", "warn");
     const scopeRows = assetRecords.map((record) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">${record.kind === "product" ? "项目产品范围" : "项目设施范围"}</small><strong>${safe(record.name)}</strong><small>${safe(record.kind === "product" ? `CN ${record.cnCode}` : record.location)}</small></td>
       <td data-label="期间 · 责任"><strong>${safe(project?.year || "待建立")} 年度</strong><small>${safe(data.tenant.name)}</small></td>
-      <td data-label="服务使用"><span class="mono">CBAM</span></td><td data-label="状态">${statusChip("范围草稿", "warn")}</td>
+      <td data-label="服务使用"><span class="mono">CBAM</span></td><td data-label="状态">${scopeChip}</td>
       <td data-label="操作"><button class="text-button" type="button" data-customer-view="setup" data-customer-setup-step="${record.kind}">查看 →</button></td></tr>`).join("");
     const assetEmpty = `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "尚无资料或项目范围", reason: "进入 CBAM 项目设置后，可选择产品 CN 码并登记生产设施。上传资料后，原始证据会列在这里。", primary: { label: "前往项目设置", attrs: 'data-customer-view="setup"' } })}</td></tr>`;
     document.querySelector('[data-customer-view-panel="assets"]').innerHTML = listPageShell({

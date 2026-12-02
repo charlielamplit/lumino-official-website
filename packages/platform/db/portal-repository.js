@@ -631,7 +631,8 @@ async function createPortalMaterialRequest(session, args = {}, options = {}) {
 
 // Shared with filing, inside the caller's transaction.
 async function materialRequestWith(client, session, { projectId, facilityId, quarter, dataItemCode = "NATURAL_GAS_NM3", requestId = null } = {}) {
-  if (dataItem(dataItemCode)?.inbox) return inboxRequestWith(client, session, { projectId, requestId });
+  // Unfiled and scope documents belong to the project, not to a facility.
+  if (dataItem(dataItemCode)?.projectLevel) return inboxRequestWith(client, session, { projectId, dataItemCode, requestId });
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || !/^[0-9a-f-]{36}$/i.test(String(facilityId || ""))) {
     throw portalError("VALIDATION_FAILED", 400, "请选择当前项目的生产设施");
   }
@@ -690,8 +691,10 @@ async function materialRequestWith(client, session, { projectId, facilityId, qua
   }
 }
 
-// The year's single unfiled plan. Contributors upload into it too, so they may create it.
-async function inboxRequestWith(client, session, { projectId, requestId = null }) {
+// The year's single project-level plan of an item (unfiled or scope documents).
+// Contributors may upload unfiled documents, so they may create that plan.
+async function inboxRequestWith(client, session, { projectId, dataItemCode = "UNFILED_DOCUMENTS", requestId = null }) {
+  const roles = dataItem(dataItemCode).inbox ? ["customer_admin", "customer_owner", "customer_contrib"] : ["customer_admin", "customer_owner"];
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw portalError("VALIDATION_FAILED", 400, "项目标识不正确");
   const project = (await client.query(
     `SELECT p.service_year FROM portal_annual_projects p
@@ -701,24 +704,24 @@ async function inboxRequestWith(client, session, { projectId, requestId = null }
        AND NOT t.is_demo AND t.archived_at IS NULL
        AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
        AND m.roles && $4::text[] FOR UPDATE OF p`,
-    [projectId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"]],
+    [projectId, session.tenantId, session.userId, roles],
   )).rows[0];
   if (!project) throw portalError("RESOURCE_NOT_FOUND", 404, "项目不存在或不可编辑");
   const existing = (await client.query(
     `SELECT id, project_id, kind, payload, created_at FROM portal_project_records
-     WHERE tenant_id = $1 AND project_id = $2 AND kind = 'material_request' AND payload->>'dataItemCode' = 'UNFILED_DOCUMENTS'`,
-    [session.tenantId, projectId],
+     WHERE tenant_id = $1 AND project_id = $2 AND kind = 'material_request' AND payload->>'dataItemCode' = $3 AND payload->>'facilityId' IS NULL`,
+    [session.tenantId, projectId, dataItemCode],
   )).rows[0];
   const period = `${project.service_year}`;
   const row = existing || (await client.query(
     `INSERT INTO portal_project_records (tenant_id, project_id, kind, payload, created_by)
      VALUES ($1, $2, 'material_request', $3::jsonb, $4) RETURNING id, project_id, kind, payload, created_at`,
-    [session.tenantId, projectId, JSON.stringify({ facilityId: null, period, dataItemCode: "UNFILED_DOCUMENTS", status: "DRAFT", title: `${period} 待归类资料` }), session.userId],
+    [session.tenantId, projectId, JSON.stringify({ facilityId: null, period, dataItemCode, status: "DRAFT", title: `${period} ${dataItem(dataItemCode).title}` }), session.userId],
   )).rows[0];
   if (!existing) await client.query(
     `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
      VALUES ($1, $2, $3, 'portal.material_request.draft.create', 'portal_project_record', $4, $5::jsonb)`,
-    [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId, period, dataItemCode: "UNFILED_DOCUMENTS", requestId })],
+    [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId, period, dataItemCode, requestId })],
   );
   return { record: { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at }, created: !existing };
 }

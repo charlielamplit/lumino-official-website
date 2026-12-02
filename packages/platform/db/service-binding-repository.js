@@ -191,6 +191,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const series = [...new Map(of("material_request").flatMap((row) => {
     const { facilityId, dataItemCode } = row.payload;
     if (dataItem(dataItemCode)?.perPrecursor || dataItem(dataItemCode)?.perStep) return []; // documents, not days
+    if (!facilityId) return []; // scope and unfiled documents belong to the project, not a facility
     const products = !dataItem(dataItemCode)?.perProduct() ? [null]
       : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId).map((link) => link.payload.productId))].sort();
     return products.map((productRecordId) => [`${facilityId}|${dataItemCode}|${productRecordId}`, { facilityRecordId: facilityId, dataItemCode, productRecordId }]);
