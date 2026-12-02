@@ -9,6 +9,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import zlib from "node:zlib";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.argv[2] || process.env.PORT || 4174);
@@ -146,7 +147,7 @@ function resolvePublicFile(urlPath) {
   return filePath;
 }
 
-function serveStatic(response, urlPath) {
+function serveStatic(request, response, urlPath) {
   let filePath = resolvePublicFile(applyRewrite(urlPath));
   if (!filePath) {
     response.writeHead(403).end("Forbidden");
@@ -160,11 +161,47 @@ function serveStatic(response, urlPath) {
     return;
   }
   const extension = path.extname(filePath).toLowerCase();
-  response.writeHead(200, {
+  const headers = {
     "Cache-Control": "no-store",
     "Content-Type": mimeTypes[extension] || "application/octet-stream",
+  };
+  if (!COMPRESSIBLE.has(extension)) {
+    response.writeHead(200, headers);
+    fs.createReadStream(filePath).pipe(response);
+    return;
+  }
+  headers.Vary = "Accept-Encoding";
+  if (!acceptsGzip(request.headers["accept-encoding"])) {
+    response.writeHead(200, headers);
+    fs.createReadStream(filePath).pipe(response);
+    return;
+  }
+  const body = gzipped(filePath);
+  response.writeHead(200, { ...headers, "Content-Encoding": "gzip", "Content-Length": body.length });
+  response.end(body);
+}
+
+// Text files are sent gzipped: the calculator's default-value table is 2 MB as JSON and
+// about 0.1 MB gzipped. Results are kept per file version, so each is compressed once.
+const COMPRESSIBLE = new Set([".css", ".html", ".js", ".json", ".mjs", ".svg"]);
+const gzipCache = new Map();
+
+function acceptsGzip(header) {
+  return String(header || "").split(",").some((part) => {
+    const [name, ...params] = part.trim().toLowerCase().split(";");
+    const q = params.map((item) => item.trim()).find((item) => item.startsWith("q="));
+    return (name === "gzip" || name === "*") && !(q && Number(q.slice(2)) === 0);
   });
-  fs.createReadStream(filePath).pipe(response);
+}
+
+function gzipped(filePath) {
+  const stat = fs.statSync(filePath);
+  const version = `${stat.size}:${stat.mtimeMs}`;
+  const cached = gzipCache.get(filePath);
+  if (cached?.version === version) return cached.body;
+  const body = zlib.gzipSync(fs.readFileSync(filePath), { level: 9 });
+  gzipCache.set(filePath, { version, body });
+  return body;
 }
 
 const server = http.createServer(async (request, response) => {
@@ -189,7 +226,7 @@ const server = http.createServer(async (request, response) => {
       await handler(request, response);
       return;
     }
-    serveStatic(response, url.pathname);
+    serveStatic(request, response, url.pathname);
   } catch (error) {
     console.error("[local-site-server]", error);
     if (!response.headersSent) {
