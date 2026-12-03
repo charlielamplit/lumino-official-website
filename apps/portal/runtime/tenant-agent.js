@@ -25,7 +25,7 @@
     "candidate.confirm": "确认用量", "candidate.reject": "退回用量", "candidate.return": "退回用量", "cbam.snapshot.create": "锁定输入快照", "cbam.estimate.create": "内部测算",
   };
   const JOB_STATUS = { QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "完成", NEEDS_MANUAL_REVIEW: "无法可靠识别，交人工", FAILED: "失败" };
-  const ui = { open: false, stageId: null, tab: "chg" };
+  const ui = { open: false, stageId: null, tab: "chg", chat: [] };
 
   const data = () => (typeof customerPortalData === "undefined" ? null : customerPortalData);
   const project = () => (typeof customerProject === "function" ? customerProject() : null);
@@ -90,12 +90,15 @@
   function right(stageId) {
     const items = pending(stageId);
     const log = (data()?.agentLog || []).filter((entry) => !entry.projectId || entry.projectId === project()?.id);
-    const tabs = [["art", "产物", null], ["chg", "变更集", items.length || null], ["src", "依据", items.filter((item) => item.sources.length).length || null], ["log", "日志", null]];
+    const tabs = [["art", "产物", null], ["chg", "待确认明细", items.length || null], ["src", "依据", items.filter((item) => item.sources.length).length || null], ["log", "日志", null]];
     let body;
     if (ui.tab === "art") body = products(stageId);
     else if (ui.tab === "chg") {
-      body = `<p class="rt-right__hint">Agent 不直接写入。以下事项要由具名人员在页面上采用、归类或确认。</p>
-        <div class="rt-chg">${items.map((item) => `<span class="rt-chg-row"><span>${esc(item.label)}<small>${esc(item.file || "")}</small></span>
+      // The items behind "现在的情况", one by one; a long list is cut and handled on the page.
+      const shown = items.slice(0, 8);
+      body = `<p class="rt-right__hint">“现在的情况”中待确认事项的逐条明细。Agent 不直接写入，要由具名人员在页面上采用、归类或确认。</p>
+        ${items.length > shown.length ? `<p class="rt-right__hint">另有 ${items.length - shown.length} 条，可在页面上批量处理。<button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(items[0].view)}">去页面 →</button></p>` : ""}
+        <div class="rt-chg">${shown.map((item) => `<span class="rt-chg-row"><span>${esc(item.label)}<small>${esc(item.file || "")}</small></span>
           <button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(item.view)}">去确认 →</button></span>`).join("") || '<p class="rt-right__hint">这一阶段没有待确认的事项。</p>'}</div>`;
     } else if (ui.tab === "src") {
       body = `<div class="rt-src">${items.filter((item) => item.sources.length).map((item) => `<span class="rt-src-row"><span class="rt-src-row__icon" aria-hidden="true">▢</span>
@@ -128,7 +131,7 @@
       <button type="button" class="rt-pb-item${item.id === stage.id ? " is-on" : ""}${item.state === "DONE" ? " is-done" : ""}" data-tenant-agent="stage" data-stage="${item.id}">
         <span class="rt-pb-item__mark" aria-hidden="true">${item.state === "DONE" ? "✓" : esc(Number(item.id))}</span><strong>${esc(item.title)}</strong><small>${esc(STATE_CHIP[item.state][0])}</small></button>`).join("")}</div>`).join("");
     const tasks = stage.tasks.map((item) => `<li><span><strong>${esc(item.title)}</strong><small>${esc(item.detail)}</small></span>
-      ${progress.next?.canAct !== false ? `<button type="button" class="button button--secondary button--sm" data-tenant-agent="go" data-view="${esc(item.view)}">去处理</button>` : ""}</li>`).join("");
+      ${progress.next?.canAct !== false ? `<button type="button" class="button button--secondary button--sm" data-tenant-agent="go" data-view="${esc(item.view)}" data-focus="${esc(item.focus || "")}">去处理</button>` : ""}</li>`).join("");
     const center = `<div class="rt-pb-card"><small>阶段 ${esc(stage.id)} · ${esc(stage.owner)}</small><strong>${esc(stage.title)}</strong><span>${esc(guide.goal)}</span>
         <div class="rt-pb-facts"><div><small>需要的输入</small>${guide.inputs.map((t) => `<span>· ${esc(t)}</span>`).join("")}</div>
           <div><small>会产出</small>${guide.outputs.map((t) => `<span>· ${esc(t)}</span>`).join("")}</div>
@@ -137,7 +140,16 @@
         ${stage.state === "OFFLINE" ? "<p>这一阶段暂由 Lumino 在系统外完成，完成后会在这里更新。</p>" : tasks ? `<ul class="tenant-agent-tasks">${tasks}</ul>` : ""}
         <button type="button" class="button button--primary" data-tenant-agent="go" data-view="${esc(guide.view)}">在页面上处理</button></section>
 `;
-    const ask = `<div class="tenant-agent-ask"><input type="text" disabled placeholder="问答尚未开启：模型数据条款确认后接入" aria-label="向 Agent 提问"><button type="button" class="button button--secondary" disabled>发送</button></div>`;
+    // Questions answered from the enterprise's own data only; no model is asked.
+    const thread = ui.chat.map((turn) => `<div class="tenant-agent-turn"><p class="tenant-agent-q">${esc(turn.q)}</p><div class="tenant-agent-a">
+        ${turn.a.lines.map((line) => `<p>${esc(line)}</p>`).join("")}${turn.a.source ? `<small>${esc(turn.a.source)}</small>` : ""}
+        ${(turn.a.actions || []).length || (turn.a.suggestions || []).length ? `<div class="tenant-agent-actions">${(turn.a.actions || []).map((action) => `<button type="button" class="button button--secondary button--sm" data-tenant-agent="go" data-view="${esc(action.view)}">${esc(action.label)}</button>`).join("")}
+          ${(turn.a.suggestions || []).map((q) => `<button type="button" class="text-button" data-tenant-agent="ask" data-question="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : ""}</div></div>`).join("");
+    const chips = (window.LuminoCbamAnswers?.SUGGESTED || []).map((q) => `<button type="button" class="tenant-agent-chip" data-tenant-agent="ask" data-question="${esc(q)}">${esc(q)}</button>`).join("");
+    const ask = `<div class="tenant-agent-ask-box">${thread ? `<div class="tenant-agent-thread" aria-live="polite">${thread}</div>` : ""}<div class="tenant-agent-chips">${chips}</div>
+      <form class="tenant-agent-ask" data-tenant-agent-form><input type="text" name="q" maxlength="200" autocomplete="off" placeholder="问：下一步做什么？还缺什么？某产品为什么没有结果？" aria-label="向 Agent 提问">
+        <button type="submit" class="button button--secondary">发送</button></form>
+      <small class="tenant-agent-note">只根据本企业已保存的数据回答，不调用外部模型；开放问答在模型数据条款确认后开启。</small></div>`;
     layer.hidden = false;
     layer.className = "agent-runtime-layer is-modal";
     layer.innerHTML = `<button type="button" class="rt-backdrop" data-tenant-agent="close" aria-label="关闭 Agent"></button>
@@ -151,6 +163,19 @@
     layer.querySelector(".rt-close")?.focus();
   }
 
+  function ask(question) {
+    const q = String(question || "").trim();
+    if (!q || !window.LuminoCbamAnswers) return;
+    const d = data();
+    const p = project();
+    const a = window.LuminoCbamAnswers.answer(d, p.id, q, { progress: window.LuminoCbamProgress.cbamProgress(d, p.id),
+      issueLabel: (code) => (typeof customerEstimateIssues !== "undefined" && customerEstimateIssues[code]) || code, itemLabel });
+    ui.chat = [...ui.chat, { q, a }].slice(-6);
+    render();
+    document.querySelector(".tenant-agent-thread")?.lastElementChild?.scrollIntoView({ block: "nearest" });
+    document.querySelector("[data-tenant-agent-form] input")?.focus();
+  }
+
   function open(stageId = null) { ui.open = true; ui.stageId = stageId; ui.tab = "chg"; render(); }
   function close() { ui.open = false; render(); }
 
@@ -162,7 +187,14 @@
     if (action === "close") close();
     if (action === "stage") { ui.stageId = el.dataset.stage; render(); }
     if (action === "tab") { ui.tab = el.dataset.tab; render(); }
-    if (action === "go") { close(); if (typeof setCustomerPortalView === "function") setCustomerPortalView(el.dataset.view, true); }
+    if (action === "ask") ask(el.dataset.question);
+    if (action === "go") { close(); if (typeof setCustomerPortalView === "function") setCustomerPortalView(el.dataset.view, true); if (el.dataset.focus && typeof focusCustomerSection === "function") focusCustomerSection(el.dataset.focus); }
+  });
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-tenant-agent-form]");
+    if (!form) return;
+    event.preventDefault();
+    ask(form.elements.q.value);
   });
   document.addEventListener("keydown", (event) => { if (ui.open && event.key === "Escape") close(); });
 

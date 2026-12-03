@@ -1660,6 +1660,43 @@
     if (node) node.textContent = `已处理 ${done} 项${failed.length ? `；${failed.length} 项未完成（${[...new Set(failed)].slice(0, 2).join("；")}），请逐条处理` : ""}。`;
   });
 
+  // "去处理": after the page switch, bring the place where the task is done into view.
+  function focusCustomerSection(selector) {
+    window.setTimeout(() => {
+      const target = [...document.querySelectorAll(selector)].find((node) => node.offsetParent);
+      if (!target) return;
+      const details = target.closest("details") || (target.matches("form") && target.closest("details"));
+      if (details) details.open = true;
+      target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+      target.classList.add("is-focus-flash");
+      window.setTimeout(() => target.classList.remove("is-focus-flash"), 1600);
+    }, 60);
+  }
+  window.focusCustomerSection = focusCustomerSection;
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-customer-view][data-focus]");
+    if (button?.dataset.focus) focusCustomerSection(button.dataset.focus);
+  });
+
+  // Data page filters: facility, item, quarter, status; a group with nothing left is hidden.
+  document.addEventListener("change", (event) => {
+    const bar = event.target.closest("[data-usage-filters]");
+    if (!bar) return;
+    const want = Object.fromEntries([...bar.querySelectorAll("[data-usage-filter]")].map((select) => [select.dataset.usageFilter, select.value]));
+    const table = bar.parentElement.querySelector(".customer-usage tbody");
+    let header = null;
+    let shown = 0;
+    const close = () => { if (header) header.hidden = !shown; };
+    for (const row of table.rows) {
+      if (row.matches("[data-usage-group]")) { close(); header = row; shown = 0; continue; }
+      const match = (!want.facility || row.dataset.facility === want.facility) && (!want.item || row.dataset.item === want.item)
+        && (!want.quarter || row.dataset.quarters.split(" ").includes(want.quarter)) && (!want.status || row.dataset.status === want.status);
+      row.hidden = !match;
+      if (match) shown += 1;
+    }
+    close();
+  });
+
   // Manual entry from a scan: the original beside the form, and months typed in one go.
   document.addEventListener("input", (event) => {
     if (event.target.name !== "monthly" || !event.target.closest("#customerUsageForm")) return;
