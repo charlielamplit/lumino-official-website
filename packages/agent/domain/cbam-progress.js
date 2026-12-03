@@ -25,7 +25,11 @@
   const FUEL_ITEMS = new Set(["NATURAL_GAS_NM3", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]);
 
   // One open item: what to do, why, where, and whether this user can do it.
-  const task = (title, detail, view, roles = null) => ({ title, detail, view, ...(roles ? { roles } : {}) });
+  // Where on the page a task is done, so "去处理" lands there and not just on the page.
+  const FOCUS = [[/归类/, "#customerFilingPanel"], [/补录/, "#customerUsageForm"], [/确认 \d+ 条/, ".batch-bar, .customer-usage"], [/上传/, ".customer-evidence"],
+    [/燃料/, "#customerFuelTitle, .customer-cbam-snapshot"], [/选择|改用|选用/, ".customer-usage"], [/前体与产量/, ".period-mismatch"], [/锁定|测算/, "#customerCbamSnapshotTitle, .customer-cbam-snapshot"],
+    [/签收/, ".monitoring-plan, .plan-section"], [/核查/, ".verification-panel"], [/批准/, ".deliverable-approval"], [/候选|采用/, ".scope-agent"], [/确认 \d{4} 年度范围|重新确认/, ".scope-confirmation, [data-scope-confirm]"]];
+  const task = (title, detail, view, roles = null) => ({ title, detail, view, focus: (FOCUS.find(([pattern]) => pattern.test(title)) || [null, null])[1], ...(roles ? { roles } : {}) });
 
   function scopeTasks(records, candidates) {
     const products = records.filter((record) => record.kind === "product");
