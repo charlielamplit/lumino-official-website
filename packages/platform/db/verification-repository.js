@@ -65,7 +65,7 @@ async function caseState(client, tenantId, projectId) {
   return {
     id: found.id, verifier: found.verifier, status: found.status, openedBy: found.opened_by_name, openedAt: found.opened_at, snapshotId: found.snapshot_id,
     snapshotRevision: found.snapshot_revision, estimateSha256: found.estimate_sha256, conclusion: found.conclusion, reportRef: found.report_ref,
-    reportDate: found.report_day || null, closedBy: found.closed_by_name, closedAt: found.closed_at,
+    reportDate: found.report_day || null, closedBy: found.closed_by_name, closedAt: found.closed_at, packageFrozen: Boolean(found.package_sheets),
     findings: findings.map((row) => {
       const history = events.filter((event) => event.finding_id === row.id).map((event) => ({ kind: event.kind, text: event.text, author: event.author_name, side: event.author_side, at: event.created_at }));
       const status = history.some((event) => event.kind === "CLOSED") ? "CLOSED" : history.some((event) => event.kind === "RESPONSE") ? "ANSWERED" : "OPEN";
@@ -117,9 +117,11 @@ async function openVerification(expert, { projectId, verifier, requestId = null 
     // Verification is of the year: quarterly packs may go out earlier, the annual report may not.
     if (!(cbam.snapshots[0].coverage || []).every((line) => line.coveredDays >= line.daysInYear)) throw fail("VALIDATION_FAILED", 400, "全年数据尚未覆盖，不能发起年度核查");
     if ((await client.query("SELECT 1 FROM verification_cases WHERE project_id = $1 AND status = 'OPEN'", [projectId])).rowCount) throw fail("CONFLICT", 409, "已有进行中的核查");
+    // The sheets of the signed version are frozen with the case.
+    const sheets = deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content: (await scopeContent(client, found.tenant_id, projectId)).content, cbam });
     const row = (await client.query(
-      `INSERT INTO verification_cases (tenant_id, project_id, snapshot_id, estimate_sha256, verifier, opened_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [found.tenant_id, projectId, cbam.snapshots[0].id, cbam.estimate.sha256, name, expert.userId],
+      `INSERT INTO verification_cases (tenant_id, project_id, snapshot_id, estimate_sha256, verifier, opened_by, package_sheets) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) RETURNING id`,
+      [found.tenant_id, projectId, cbam.snapshots[0].id, cbam.estimate.sha256, name, expert.userId, JSON.stringify(sheets)],
     )).rows[0];
     await audit(client, found.tenant_id, expert, "portal.verification.open", row.id, { projectId, verifier: name, requestId });
     return { id: row.id };
@@ -197,11 +199,13 @@ async function verificationPackage(actor, { projectId, asExpert = false, request
     const found = await access(client, actor, projectId, { asExpert, roles: ["customer_admin", "customer_owner", "customer_approver"] });
     const state = await caseState(client, found.tenant_id, projectId);
     if (!state) throw fail("VALIDATION_FAILED", 400, "还没有核查");
-    const cbam = (await portalCbam({ userId: actor.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
-    if (!cbam?.snapshots?.[0] || cbam.snapshots[0].id !== state.snapshotId || cbam.estimate?.sha256 !== state.estimateSha256 || !cbam.review?.current) {
+    // The package as it went to the verifier; cases from before it was frozen need the current version.
+    const frozen = (await client.query("SELECT package_sheets FROM verification_cases WHERE id = $1", [state.id])).rows[0]?.package_sheets || null;
+    const cbam = frozen ? null : (await portalCbam({ userId: actor.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
+    if (!frozen && (!cbam?.snapshots?.[0] || cbam.snapshots[0].id !== state.snapshotId || cbam.estimate?.sha256 !== state.estimateSha256 || !cbam.review?.current)) {
       throw fail("CONFLICT", 409, "送核查的快照已不是最新版本，请重新签字并发起核查");
     }
-    const { content } = await scopeContent(client, found.tenant_id, projectId);
+    const content = frozen ? null : (await scopeContent(client, found.tenant_id, projectId)).content;
     const inputs = (await client.query(
       `SELECT i.binding_id, f.data_item_code, fac.payload->>'name' AS facility, v.raw_value, v.raw_unit, v.period_start::text AS period_start, v.period_end::text AS period_end, v.source_locators,
               e.filename, e.declared_document_type, v.evidence_sha256, u.name AS confirmed_by, v.confirmed_at, v.verifier, v.verification_ref, ve.filename AS report_file, v.verification_evidence_sha256
@@ -223,7 +227,7 @@ async function verificationPackage(actor, { projectId, asExpert = false, request
     const findings = [["编号", "类别", "内容", "状态", "往来记录"],
       ...state.findings.map((item) => [item.ref, SEVERITY_LABELS[item.severity], item.text, { OPEN: "待回复", ANSWERED: "已回复", CLOSED: "已关闭" }[item.status],
         item.history.map((event) => `${event.kind === "CLOSED" ? "核查机构关闭" : "回复"}（${event.author}）：${event.text}`).join("\n")])];
-    const sheets = deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content, cbam });
+    const sheets = frozen || deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content, cbam });
     sheets[0].rows.push(["核查机构", state.verifier], ["发起核查", `${state.openedBy} · ${new Date(state.openedAt).toISOString().slice(0, 10)}`]);
     const bytes = writeXlsx([...sheets, { name: "证据索引", rows: index, widths: [18, 10, 12, 8, 12, 12, 28, 14, 66, 40, 10, 18, 18, 16, 24, 66] },
       { name: "核查发现", rows: findings, widths: [10, 12, 60, 10, 80] }]);

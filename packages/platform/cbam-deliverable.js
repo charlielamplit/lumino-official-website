@@ -34,7 +34,10 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
     ["输入快照", `第 ${snapshot.revision} 版 · ${snapshot.createdBy} · ${day(snapshot.createdAt)}`], ["快照校验码", snapshot.sha256],
     ["内部测算", `${estimate.createdBy} · ${day(estimate.createdAt)}`], ["测算校验码", estimate.sha256], ["数据包", estimate.dataPack || ""],
     ["专家复核", `${review.reviewer} · 复核通过并签字 · ${time(review.createdAt)}`],
-    ...(estimate.notes || []).map((code, index) => [index ? "" : "说明", NOTES[code] || code])];
+    ...(estimate.notes || []).map((code, index) => [index ? "" : "说明", NOTES[code] || code]),
+    // Production and precursors over different quarters, locked with a stated reason.
+    ...(snapshot.periodException ? [["期间不一致", snapshot.periodException.mismatches.map((item) => `${facilities.get(item.facilityRecordId) || ""} · ${productName(item.productRecordId)}：产量 ${item.production.join("、") || "无"}，前体 ${item.precursor.join("、") || "无"}`).join("；")],
+      ["原因", `${snapshot.periodException.reason}（${snapshot.periodException.acceptedBy} 说明）`]] : [])];
 
   const summary = [["设施", "产品", "CN 编码", "产量（吨）", "单位直接排放（tCO₂e/t）", "前体嵌入排放（tCO₂e/t）", "单位隐含排放 SEE（tCO₂e/t）", "单位免费配额 SEFA（tCO₂e/t）", "每吨产品证书数", "未给出数值的原因"],
     ...estimate.products.map((item) => [facilities.get(item.facilityRecordId) || "", `${item.name}${item.variant ? ` · ${item.variant}` : ""}`, item.cnCode, num(item.output),

@@ -172,11 +172,11 @@ test("a mistaken upload is voided with a reason and kept for audit; a file with 
 
   // A file a confirmed value came from is corrected, not voided.
   const { evidence: used } = await drop(who, helper, `${BILL}\n备注 第二份`);
-  await processExtractionJob(db, store, extractor(who.slug));
+  // Two files wait to be filed; run until both are proposed.
+  while (await processExtractionJob(db, store, extractor(who.slug)));
   const [proposal] = (await db.listFilingCandidates(who.session)).filter((item) => item.evidenceId === used.id).sort((a, b) => a.ordinal - b.ordinal);
   await db.fileEvidence(who.session, { evidenceId: used.id, candidateId: proposal.id, dataItemCode: "NATURAL_GAS_NM3", documentType: "ENERGY_INVOICE", facilityId: who.one.id, quarter: 1 });
-  let read;
-  do { read = await processExtractionJob(db, store, extractor(who.slug)); } while (read && read.evidenceId !== used.id);
+  while (await processExtractionJob(db, store, extractor(who.slug)));
   const candidate = (await db.portalUsage(who.session)).candidates.find((item) => item.evidenceId === used.id);
   await db.decideExtractionCandidate(who.session, { candidateId: candidate.id, expectedRevision: candidate.revision, decision: "confirm" });
   await assert.rejects(db.voidPortalEvidence(who.session, { evidenceId: used.id, reason: "传错文件" }), { code: "REVISION_CONFLICT" });

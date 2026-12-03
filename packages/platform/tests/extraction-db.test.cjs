@@ -1355,6 +1355,8 @@ test("verification: Lumino records findings and closure, the customer answers, t
     quarters.push([(await db.createPortalMaterialRequest(who.session, { projectId, facilityId: who.site.id, quarter, dataItemCode: "PRODUCTION_T" })).record.id, `2026-${String(quarter * 3 - 2).padStart(2, "0")}-01`, end]);
   }
   for (const [requestId, periodStart, periodEnd] of quarters) await who.confirm(await uploadTo({ ...who, outputRequest: requestId }, requestId), output({ id: null }, who.steel, { value: "100", periodStart, periodEnd }));
+  // The precursor issue covers January only: locked with a stated reason.
+  await db.acceptPeriodMismatch(who.session, { projectId, reason: "全年领料汇总单待归档" });
   await snapshot(who);
   await calculate(who);
   await sign();
@@ -1398,6 +1400,42 @@ test("verification: Lumino records findings and closure, the customer answers, t
   await assert.rejects(db.addFinding(expert, { projectId, ref: "F-9", text: "结束后", severity: "RECOMMENDATION" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(query("UPDATE verification_findings SET text = 'x'"), /immutable/);
   await assert.rejects(db.portalVerification(other.session).then((list) => { if (list.some((item) => item.projectId === projectId)) throw new Error("leak"); throw Object.assign(new Error("ok"), { code: "NONE" }); }), { code: "NONE" });
+  // After the customer's data moves on, the package that went to the verifier can still be fetched as it was.
+  assert.equal(current.packageFrozen, true);
+  await who.state(false);
+  const again = parseXlsx((await db.verificationPackage(expert, { projectId, asExpert: true })).bytes);
+  const before = (name) => again.sheets.find((item) => item.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
+  assert.deepEqual(before("产品汇总"), sheet("产品汇总"));
+  assert.equal(before("证据索引").length - 1, signed.bindings.length);
+});
+
+test("the expert's list puts work first and a new year keeps last year's expert", async () => {
+  const who = await estimable("queue");
+  await who.state(true);
+  const staffPassword = `Queue-${suffix}-2026!`;
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `queue-${suffix}@lumino.tech:${staffPassword}:expert:周专`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `queue-${suffix}@lumino.tech`, password: staffPassword })).token);
+  await db.assignExpert({ staffEmail: `queue-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  const projectId = (await cbam(who)).project.id;
+  const mine = async () => (await db.listExpertProjects(expert)).find((item) => item.projectId === projectId);
+  assert.equal((await mine()).attention, "WAITING");
+  await snapshot(who);
+  await calculate(who);
+  assert.deepEqual([(await mine()).attention, (await mine()).attentionLabel], ["REVIEW", "待复核"]);
+  const latest = await cbam(who);
+  await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" });
+  assert.equal((await mine()).attention, "DONE");
+  await who.state(false);
+  assert.equal((await mine()).attention, "STALE");
+  // The customer's next year comes with the same expert, marked as carried over.
+  const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: (await db.portalWorkspace(who.session)).tenant.name });
+  assert.deepEqual(await db.carryOverExpert(who.session, { projectId: next.id }), { carried: 1 });
+  assert.deepEqual(await db.carryOverExpert(who.session, { projectId: next.id }), { carried: 0 });
+  const carried = (await db.listExpertProjects(expert)).find((item) => item.projectId === next.id);
+  assert.deepEqual([carried.year, carried.carriedOver], ["2027", true]);
 });
 
 test("the enterprise's approver releases the signed deliverable; a newer version needs a new approval", async () => {
@@ -1439,4 +1477,29 @@ test("the enterprise's approver releases the signed deliverable; a newer version
   await assert.rejects(approve(approver, reviewId), { code: "CONFLICT" });
   await approve(approver, newer);
   assert.equal((await cbam(who)).approval.current, true);
+});
+
+test("production and precursors over different quarters block the lock unless a reason is given", async () => {
+  const who = await estimable("period");
+  await who.state(true);
+  const projectId = (await cbam(who)).project.id;
+  // Production in Q1 and Q2; the precursor issue only in Q1.
+  const q2 = (await db.createPortalMaterialRequest(who.session, { projectId, facilityId: who.site.id, quarter: 2, dataItemCode: "PRODUCTION_T" })).record.id;
+  await who.confirm(await uploadTo({ ...who, outputRequest: q2 }, q2), output({ id: null }, who.steel, { value: "100", periodStart: "2026-04-01", periodEnd: "2026-06-30" }));
+  const state = await cbam(who);
+  assert.ok(state.blockers.includes("PERIOD_MISMATCH"));
+  assert.deepEqual(state.periodMismatches.map((item) => [item.productRecordId, item.production, item.precursor]), [[who.steel.id, ["Q1", "Q2"], ["Q1"]]]);
+  await assert.rejects(snapshot(who), { code: "VALIDATION_FAILED", message: /季度不一致/ });
+  // Only editors, only with a reason; then the lock goes through and carries the reason.
+  await assert.rejects(db.acceptPeriodMismatch((await member(who, "customer_contrib")).session, { projectId, reason: "先出季度包" }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.acceptPeriodMismatch(who.session, { projectId, reason: " " }), { code: "VALIDATION_FAILED" });
+  await db.acceptPeriodMismatch(who.session, { projectId, reason: "Q2 领料单尚未归档，先出季度包" });
+  assert.equal((await snapshot(who)).created, true);
+  const locked = (await cbam(who)).snapshots[0];
+  assert.deepEqual([locked.current, locked.periodException.reason], [true, "Q2 领料单尚未归档，先出季度包"]);
+  await assert.rejects(query("UPDATE cbam_period_exceptions SET reason = 'x' WHERE project_id = $1", [projectId]), /immutable/);
+  // A different mismatch needs its own reason.
+  const q3 = (await db.createPortalMaterialRequest(who.session, { projectId, facilityId: who.site.id, quarter: 3, dataItemCode: "PRODUCTION_T" })).record.id;
+  await who.confirm(await uploadTo({ ...who, outputRequest: q3 }, q3), output({ id: null }, who.steel, { value: "100", periodStart: "2026-07-01", periodEnd: "2026-09-30" }));
+  assert.ok((await cbam(who)).blockers.includes("PERIOD_MISMATCH"));
 });

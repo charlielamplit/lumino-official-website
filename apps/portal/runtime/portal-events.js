@@ -927,7 +927,7 @@
           const profile = await staffPasswordLogin(email, password);
           saveStaffSession(profile);
           login(profile.role, { demo: false });
-          toast(`已登录 ${profile.name || profile.email}，可查看线索收件箱`);
+          toast(profile.role === "expert" ? `已登录 ${profile.name || profile.email}，查看指派给你的 CBAM 项目` : `已登录 ${profile.name || profile.email}，可查看线索收件箱`);
         } catch (error) {
           clearStaffSession();
           toast(error.message || "员工登录失败");
@@ -1580,6 +1580,21 @@
     const button = event.target.closest("[data-customer-switch-project]");
     if (!button) return;
     selectCustomerProject(button.dataset.customerSwitchProject);
+  });
+
+  // Lock despite production and precursors covering different quarters, with a reason.
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-period-accept]");
+    if (!form) return;
+    event.preventDefault();
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 2 || !window.confirm("以你的名义说明原因并允许锁定？原因会写入快照和交付包。")) return;
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "accept_period_mismatch", projectId: form.dataset.periodAccept, reason } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      $("#customerCbamFeedback").textContent = "已记录原因，现在可以锁定快照。";
+    } catch (error) { form.querySelector("[role=status]").textContent = error.message || "记录失败，请重试。"; }
   });
 
   // 08: the approver releases the signed deliverable.
@@ -3013,7 +3028,8 @@
       });
       return;
     }
-    if (detailButton && detailButton.closest("#main")) {
+    // The placeholder drawer belongs to the demo; signed-in staff see only real data.
+    if (detailButton && detailButton.closest("#main") && state.demoWorkspace !== false) {
       openDrawer("record-detail", {
         title: detailButton.textContent.trim().replace(" ▾", "").replace(" →", "") || "查看详情",
         description: "此入口在原型中展示当前对象、角色权限和下一步。正式产品将根据筛选或所选记录加载对应数据。",

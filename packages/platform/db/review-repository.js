@@ -30,10 +30,33 @@ async function assignment(client, staff, projectId) {
   return row;
 }
 
+// What the expert must do on a project now, most urgent first; and what is only waiting.
+const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], REVIEW: [1, "待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
+async function attentionFor(client, staff, row) {
+  const cbam = (await portalCbam({ userId: staff.userId, tenantId: row.tenant_id, isDemo: false })).find((item) => item.projectId === row.project_id);
+  const answered = (await client.query("SELECT to_regclass('verification_findings') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+    `SELECT count(*)::int AS n FROM verification_cases c JOIN verification_findings f ON f.case_id = c.id
+     WHERE c.project_id = $1 AND c.status = 'OPEN' AND EXISTS (SELECT 1 FROM verification_events e WHERE e.finding_id = f.id AND e.kind = 'RESPONSE')
+       AND NOT EXISTS (SELECT 1 FROM verification_events e WHERE e.finding_id = f.id AND e.kind = 'CLOSED')`, [row.project_id],
+  )).rows[0].n : 0;
+  if (answered) return "FINDINGS";
+  if (cbam?.estimate && cbam.snapshots?.[0]?.current && !cbam.review?.current) return "REVIEW";
+  const scope = await scopeState(client, row.tenant_id, row.project_id);
+  if (scope.confirmation?.current && (await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) {
+    const plan = (await client.query("SELECT status, scope_sha256 FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [row.project_id])).rows[0];
+    if (!plan) return "PLAN";
+    if (plan.status === "CHANGES_REQUESTED" || (plan.scope_sha256 !== scope.sha256 && plan.status !== "DRAFT")) return "PLAN_REVISE";
+    if (plan.status === "DRAFT") return "PLAN";
+  }
+  if (cbam?.review?.current && cbam.review.decision === "APPROVED") return cbam.snapshots?.[0]?.current ? "DONE" : "STALE";
+  return "WAITING";
+}
+
 async function listExpertProjects(staff, options = {}) {
   if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
-  return withClient(async (client) => (await client.query(
-    `SELECT a.project_id, a.created_at AS assigned_at, p.service_year, t.name AS tenant_name,
+  return withClient(async (client) => {
+    const rows = (await client.query(
+    `SELECT a.project_id, a.tenant_id, a.assigned_by, a.created_at AS assigned_at, p.service_year, t.name AS tenant_name,
             (SELECT revision FROM service_input_snapshots s WHERE s.project_id = p.id ORDER BY revision DESC LIMIT 1) AS snapshot_revision,
             (SELECT decision FROM cbam_reviews r WHERE r.project_id = p.id ORDER BY created_at DESC, id DESC LIMIT 1) AS last_decision
      FROM service_assignments a
@@ -41,8 +64,45 @@ async function listExpertProjects(staff, options = {}) {
      JOIN tenants t ON t.id = a.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
      WHERE a.staff_user_id = $1 AND a.role = 'EXPERT' AND a.revoked_at IS NULL ORDER BY t.name, p.service_year DESC`,
     [staff.userId],
-  )).rows.map((row) => ({ projectId: row.project_id, tenantName: row.tenant_name, year: String(row.service_year), assignedAt: row.assigned_at,
-    snapshotRevision: row.snapshot_revision, lastDecision: row.last_decision })), options);
+    )).rows;
+    const items = [];
+    for (const row of rows) {
+      const attention = await attentionFor(client, staff, row);
+      items.push({ projectId: row.project_id, tenantName: row.tenant_name, year: String(row.service_year), assignedAt: row.assigned_at,
+        snapshotRevision: row.snapshot_revision, lastDecision: row.last_decision, attention, attentionLabel: ATTENTION[attention][1],
+        carriedOver: String(row.assigned_by || "").startsWith("沿用") });
+    }
+    // Work for the expert first; then by company and year as before.
+    return items.sort((a, b) => ATTENTION[a.attention][0] - ATTENTION[b.attention][0]);
+  }, options);
+}
+
+// A new year keeps the expert of the year before; operators may still reassign.
+async function carryOverExpert(session, { projectId } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const project = (await client.query("SELECT id, tenant_id, service_year FROM portal_annual_projects WHERE id = $1 AND tenant_id = $2", [projectId, session.tenantId])).rows[0];
+    if (!project) return { carried: 0 };
+    const previous = (await client.query(
+      `SELECT a.staff_user_id, p.service_year FROM service_assignments a JOIN portal_annual_projects p ON p.id = a.project_id
+       WHERE a.tenant_id = $1 AND a.role = 'EXPERT' AND a.revoked_at IS NULL AND p.service_year = (
+         SELECT max(service_year) FROM portal_annual_projects q JOIN service_assignments b ON b.project_id = q.id AND b.revoked_at IS NULL
+         WHERE q.tenant_id = $1 AND q.service_year < $2)`, [project.tenant_id, project.service_year],
+    )).rows;
+    let carried = 0;
+    for (const row of previous) {
+      const inserted = (await client.query(
+        `INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by) VALUES ($1, $2, $3, 'EXPERT', $4)
+         ON CONFLICT (project_id, staff_user_id, role) WHERE revoked_at IS NULL DO NOTHING RETURNING id`,
+        [project.tenant_id, project.id, row.staff_user_id, `沿用 ${row.service_year} 年度`],
+      )).rows[0];
+      if (inserted) {
+        carried += 1;
+        await client.query(`INSERT INTO audit_events (tenant_id, action, entity_type, entity_id, payload) VALUES ($1, 'portal.service.assign', 'service_assignment', $2, $3::jsonb)`,
+          [project.tenant_id, inserted.id, JSON.stringify({ projectId: project.id, role: "EXPERT", assignedBy: `沿用 ${row.service_year} 年度` })]);
+      }
+    }
+    return { carried };
+  }, options);
 }
 
 // What the expert needs to judge the estimate: the confirmed scope, the inputs and
@@ -194,4 +254,4 @@ async function cbamDeliverable(actor, { projectId, asExpert = false, requestId =
   return { bytes, filename: `CBAM交付包-${found.tenant_name}-${found.service_year}-快照第${cbam.snapshots[0].revision}版.xlsx` };
 }
 
-module.exports = { assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };
+module.exports = { carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };

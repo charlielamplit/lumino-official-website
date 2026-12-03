@@ -225,3 +225,10 @@ test("a correction after binding asks for the new version and withdraws the rele
   assert.deepEqual([stage(data, "07").state, stage(data, "07").summary], ["WAITING", "有数据已更正，改用新版本后重新锁定"]);
   assert.deepEqual([stage(data, "08").state, stage(data, "08").summary], ["WAITING", "已批准的交付包基于旧数据；重新测算并经专家签字后需重新批准"]);
 });
+
+test("production and precursors over different quarters are raised in data collection", () => {
+  const data = base({ records: [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1")],
+    cbam: [{ projectId: P, ready: false, blockers: ["PERIOD_MISMATCH"], bindings: [{ factId: "x" }], coverage: [], snapshots: [] }] });
+  const item = stage(data, "06").tasks.find((entry) => entry.title === "核对前体与产量的季度");
+  assert.equal(item.view, "data-calculation");
+});
