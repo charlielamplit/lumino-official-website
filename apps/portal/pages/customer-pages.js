@@ -269,6 +269,14 @@
     return { title: next.title, detail: `${next.stageId} ${next.stageTitle} · ${next.detail}`, view: next.view, label: "去处理" };
   }
 
+  // Other years with work still open, so a new year does not hide the old one.
+  function customerOtherYears(data, project) {
+    const items = (data.projects || []).filter((item) => item.id !== project?.id).map((item) => ({ project: item, next: window.LuminoCbamProgress.cbamProgress(data, item.id).next }))
+      .filter((item) => item.next);
+    return items.length ? `<div class="other-years">${items.map(({ project: other, next }) => `<p><strong>${safe(other.year)} 年度还有未完成的事：</strong>${safe(next.stageId)} ${safe(next.title)}
+      <button class="text-button" type="button" data-customer-switch-project="${safe(other.id)}">切换到 ${safe(other.year)} 年度 →</button></p>`).join("")}</div>` : "";
+  }
+
   // Material plans people collect for (not the scope or unfiled inboxes), with how many current files each has.
   function customerPlanFiles(data, project) {
     const replaced = new Set((data.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
@@ -282,7 +290,7 @@
     const nextAction = `<section class="next-action" aria-labelledby="workbenchFocusTitle">
       <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
       <button class="button button--primary" type="button" data-customer-view="${safe(step.view)}">${safe(step.label)} <span aria-hidden="true">→</span></button>
-    </section>`;
+    </section>${customerOtherYears(data, project)}`;
     const plans = customerPlanFiles(data, project);
     const queuePreview = plans.length
       ? `<p class="workbench-quiet">${plans.length} 项材料计划，${plans.filter((item) => item.files).length} 项已有文件。</p>`
@@ -356,17 +364,31 @@
     return customerFilingTypes(code).map((type) => `<option value="${type}" ${type === selected ? "selected" : ""}>${safe(customerFilingDocuments[type] || type)}</option>`).join("");
   }
 
+  // Editors may void a file no confirmed value or adopted scope item came from.
+  function customerCanVoid(data, evidence) {
+    const editor = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    return Boolean(editor && !(data.usage?.facts || []).some((fact) => fact.evidenceId === evidence.id)
+      && !(data.scope?.candidates || []).some((item) => item.evidenceId === evidence.id && item.status === "ACCEPTED"));
+  }
+
   function customerFilingSection(data, project, records) {
     if (!project) return "";
     const inbox = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "UNFILED_DOCUMENTS").map((record) => record.id));
-    const files = (data.evidence || []).filter((item) => inbox.has(item.materialRequestId));
-    if (!files.length) return "";
+    const all = (data.evidence || []).filter((item) => inbox.has(item.materialRequestId));
+    // Blocked by the security check: never filed or read, only voided.
+    const blocked = all.filter((item) => item.scanStatus === "REJECTED");
+    const files = all.filter((item) => item.scanStatus !== "REJECTED");
+    const blockedCards = blocked.map((item) => `<div class="scope-candidate"><div class="scope-candidate__head"><span class="status-chip warn">已拦截</span><strong>${safe(item.filename)}</strong>
+      <small>安全检查未通过，文件不会被读取或归类。</small></div>${customerCanVoid(data, item) ? `<div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-evidence-void="${safe(item.id)}" data-filename="${safe(item.filename)}">作为误传作废</button></div>` : ""}</div>`).join("");
+    if (!files.length) return blockedCards ? `<section class="customer-filing"><h3>未通过安全检查 · ${blocked.length} 份</h3>${blockedCards}</section>` : "";
     const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
     const facilities = records.filter((record) => record.kind === "facility");
     const extraction = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
     const agentOn = Boolean(data.capabilities?.agentExtraction);
     const proposals = (id) => (data.filing?.candidates || []).filter((item) => item.evidenceId === id).sort((a, b) => a.ordinal - b.ordinal);
     const state = (item) => {
+      // A file nothing can be read from is filed by hand first; its values are entered after that.
+      if (item.scanStatus === "CLEAN" && item.parseStatus === "NEEDS_MANUAL_REVIEW") return `${customerEvidenceStatusLabel(item).replace(/，请对照原件补录$/, "")}。先在下面手动归类，归类后到数据资产页对照原件补录数值`;
       if (item.scanStatus !== "CLEAN" || item.parseStatus !== "SUCCEEDED") return customerEvidenceStatusLabel(item);
       const job = extraction.get(item.id);
       if (!job) return agentOn ? "等待 Agent 判断" : "Agent 判断尚未开启，请手动归类";
@@ -390,7 +412,7 @@
           <label>单据种类<select name="documentType" required>${customerFilingTypeOptions(target, first.documentType)}</select></label>
           <label>生产设施<select name="facilityId" required><option value="">请选择</option>${facilities.map((record) => `<option value="${safe(record.id)}" ${record.id === first.facilityRecordId ? "selected" : ""}>${safe(record.name)}</option>`).join("")}</select></label>
           <label data-filing-quarter ${annual ? "hidden" : ""}>季度<select name="quarter" ${annual ? "" : "required"}><option value="">请选择</option>${[1, 2, 3, 4].map((quarter) => `<option value="${quarter}" ${quarter === (first.quarter || 0) ? "selected" : ""}>Q${quarter}</option>`).join("")}</select></label></fieldset>
-          <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">确认归类</button></div><p class="scope-candidate__feedback" role="status"></p>`
+          <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">确认归类</button>${customerCanVoid(data, item) ? `<button class="button button--secondary" type="button" data-evidence-void="${safe(item.id)}" data-filename="${safe(item.filename)}">作为误传作废</button>` : ""}</div><p class="scope-candidate__feedback" role="status"></p>`
         : "<small>由企业管理员或项目协调人确认归类。</small>";
       return `<form class="scope-candidate" data-filing-evidence="${safe(item.id)}">
         <div class="scope-candidate__head"><span class="status-chip warn">待归类</span><strong>${safe(item.filename)}</strong><small>${safe(state(item))}</small></div>
@@ -401,7 +423,7 @@
     return `<section class="customer-filing" aria-labelledby="customerFilingTitle"${pending ? " data-scope-pending" : ""}>
       <h3 id="customerFilingTitle">待归类资料 · ${files.length} 份</h3>
       <p>这些文件上传时没有指定材料计划。Agent 会判断资料类型、设施和季度并引用原文；确认归类后，按所归入的材料计划识别用量。</p>
-      <div class="scope-candidates">${cards}</div></section>`;
+      <div class="scope-candidates">${cards}</div>${blockedCards ? `<h3>未通过安全检查 · ${blocked.length} 份</h3>${blockedCards}` : ""}</section>`;
   }
 
   function customerScopeSource(item) {
@@ -740,7 +762,7 @@
         <td data-label="服务"><span class="mono">CBAM</span></td>
         <td data-label="交付物"><strong>CBAM 交付包</strong><small>排放数据通报草稿与计算底稿 · 快照第 ${safe(signed.snapshots[0].revision)} 版</small></td>
         <td data-label="接收方 · 更新"><small>Lumino 专家 ${safe(signed.review.reviewer)} 签字 · ${safe(new Date(signed.review.createdAt).toLocaleString("zh-CN", { hour12: false }))}</small></td>
-        <td data-label="状态">${signed.approval?.current ? statusChip(`已由 ${signed.approval.approvedBy} 批准`) : statusChip("待审批人批准", "warn")}</td>
+        <td data-label="状态">${!signed.snapshots[0].current ? statusChip("数据已更正，待重新签字", "warn") : signed.approval?.current ? statusChip(`已由 ${signed.approval.approvedBy} 批准`) : statusChip("待审批人批准", "warn")}</td>
         <td>${canDownload ? `<button class="text-button" type="button" data-cbam-deliverable="${safe(project.id)}">下载 Excel</button>` : "<small>由管理员、协调人或审批人下载</small>"}</td></tr>` : "";
     document.querySelector('[data-customer-view-panel="cbam-deliverables"]').innerHTML = `
       <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · ${deliverableRow ? "交付包可下载" : "尚无交付物"}`, deliverableRow ? "" : "warn"))}
@@ -818,6 +840,8 @@
   // 08: a named approver releases the signed version to the importer; sending is still done outside.
   function customerDeliverableApproval(data, project, cbam) {
     const when = (value) => new Date(value).toLocaleString("zh-CN", { hour12: false });
+    if (!cbam.snapshots[0].current) return `<section class="panel deliverable-approval"><div class="panel-head"><h2>批准发给进口商</h2>${statusChip("数据已变化", "warn")}</div>
+      <p>快照第 ${safe(cbam.snapshots[0].revision)} 版之后数据有更正${cbam.approval?.current ? `，${safe(cbam.approval.approvedBy)} 批准的这一版不再是最新数据` : ""}。请重新锁定快照、测算并经 Lumino 专家签字后再批准；在此之前不要把这一版发给进口商。</p></section>`;
     if (cbam.approval?.current) return `<section class="panel deliverable-approval"><div class="panel-head"><h2>批准发给进口商</h2>${statusChip("已批准")}</div>
       <p>快照第 ${safe(cbam.snapshots[0].revision)} 版交付包已由 ${safe(cbam.approval.approvedBy)} 于 ${safe(when(cbam.approval.createdAt))} 批准${cbam.approval.note ? `：${safe(cbam.approval.note)}` : ""}。发给进口商与回执暂在系统外进行。</p></section>`;
     const canApprove = (data.user?.roles || []).some((role) => (cbam.approvalRoles || []).includes(role));
@@ -860,6 +884,7 @@
       ${next.canAct ? go(next.view, "去处理") : ""}
     </section>` : `<section class="next-action" aria-labelledby="customerCbamNextTitle"><div class="next-action__copy"><small class="next-action__kicker">下一步</small>
         <strong id="customerCbamNextTitle">系统内的步骤已完成</strong><span>后续阶段由 Lumino 在线下推进，完成后会在这里更新。</span></div></section>`;
+    const otherYears = customerOtherYears(data, project);
     const rows = progress.stages.map((stage) => {
       const [label, tone] = labels[stage.state];
       const more = stage.tasks.slice(1).map((item) => `<small>· ${safe(item.title)}</small>`).join("");
@@ -874,7 +899,7 @@
     $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({
       org: data.tenant.name,
       aside: `<div class="head-actions">${window.LuminoTenantAgent?.button(next?.stageId || "") || ""}${statusChip(`${project?.year || "待建立"} · ${next ? `${next.stageId} ${next.stageTitle}` : "系统内步骤已完成"}`, next ? "warn" : "")}</div>`,
-      nextAction: cbamNext,
+      nextAction: cbamNext + otherYears,
       board,
     });
   }
@@ -1021,6 +1046,9 @@
 
     const evidenceAssets = data.assets || [];
     const documentLabels = { UNCLASSIFIED: "文件种类待确认", ENERGY_INVOICE: "上传者声明：能源账单", METER_RECORD: "上传者声明：仪表读数", USAGE_LEDGER: "上传者声明：用量台账", PRODUCTION_RECORD: "上传者声明：排产或生产记录", CUSTOMS_EXPORT: "上传者声明：海关出口单据", PURCHASE_INVOICE: "上传者声明：采购发票", GOODS_RECEIPT: "上传者声明：入库单", MATERIAL_ISSUE: "上传者声明：生产领料单", CONTRACTOR_BATCH_RECORD: "上传者声明：外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "上传者声明：外协厂年度数据确认函", SUPPLIER_DECLARATION: "上传者声明：供应商排放声明", VERIFICATION_REPORT: "上传者声明：第三方核查报告", SHIPMENT_LEDGER: "上传者声明：发运台账", PRODUCT_LIST: "上传者声明：产品清单", BILL_OF_MATERIALS: "上传者声明：物料清单", OUTSOURCING_ORDER: "上传者声明：外发加工单", OTHER: "上传者声明：其他资料" };
+    // Voided uploads: kept for audit, not used.
+    const voided = (data.voidedEvidence || []).filter((item) => item.projectId === project?.id);
+    const voidedNote = voided.length ? `<details class="customer-portal__panel voided-evidence"><summary>已作废的文件 · ${voided.length}</summary><ul>${voided.map((item) => `<li>${safe(item.filename)} · ${safe(item.voidedBy)} 于 ${safe(new Date(item.voidedAt).toLocaleString("zh-CN", { hour12: false }))} 作废：${safe(item.reason)}</li>`).join("")}</ul></details>` : "";
     const evidenceRows = evidenceAssets.map((asset) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">原始证据 · ${safe(asset.classLabel)}</small><strong>${safe(asset.filename)}</strong><small>${safe(documentLabels[asset.declaredDocumentType] || documentLabels.UNCLASSIFIED)}</small></td>
       <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资期间 ${safe(asset.requestedPeriod)}</strong><small>文件实际覆盖期仍待核验</small></td>
       <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset, data.usage), customerEvidenceStatusTone(asset))}</td>
@@ -1037,7 +1065,7 @@
     const assetEmpty = `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "尚无资料或项目范围", reason: "进入 CBAM 项目设置后，可选择产品 CN 码并登记生产设施。上传资料后，原始证据会列在这里。", primary: { label: "前往项目设置", attrs: 'data-customer-view="setup"' } })}</td></tr>`;
     document.querySelector('[data-customer-view-panel="assets"]').innerHTML = listPageShell({
       meta: `${safe(data.tenant.name)} / 数据资产`, title: "数据资产", aside: statusChip(`${evidenceAssets.length} 份原始证据 · ${assetRecords.length} 项项目范围`),
-      body: `<p id="customerAssetsFeedback" role="status"></p>${customerMasterSection(data, project)}${customerUsageSection(data)}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>`,
+      body: `<p id="customerAssetsFeedback" role="status"></p>${customerMasterSection(data, project)}${customerUsageSection(data)}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>${voidedNote}`,
     });
 
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = listPageShell({

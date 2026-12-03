@@ -7532,3 +7532,8 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .deliverable-approval__form { display: grid; gap: 12px; margin-top: 12px; }
 .deliverable-approval__form label { display: grid; gap: 8px; font-weight: 600; }
 .deliverable-approval__form textarea { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); font: inherit; }
+
+/* A note about another year with open work, under the next step. */
+.other-years { margin-top: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper, #fafaf7); font-size: 14px; }
+.other-years p { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.other-years p + p { margin-top: 6px; }

@@ -228,7 +228,9 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
   const text = note === null || note === undefined ? null : String(note).trim().slice(0, 500) || null;
   if (!UUID.test(String(candidateId || "")) || !Number.isInteger(expectedRevision) || !["confirm", "reject"].includes(decision)
     || ((precursor !== null || productRecordId !== null || verification !== null || volumeReference !== null) && decision !== "confirm") || (productRecordId !== null && !UUID.test(String(productRecordId)))
-    || (replacesFactId !== null && (decision !== "confirm" || !UUID.test(String(replacesFactId))))) throw fail("VALIDATION_FAILED", 400, "候选操作不正确");
+    || (replacesFactId !== null && (decision !== "confirm" || !UUID.test(String(replacesFactId))))
+    // A rejected value says why, for whoever enters it again.
+    || (decision === "reject" && (!text || text.length < 2))) throw fail("VALIDATION_FAILED", 400, "候选操作不正确");
   return withTransaction(async (client) => {
     const member = (await client.query(
       `SELECT m.roles FROM tenant_memberships m JOIN tenants t ON t.id = m.tenant_id JOIN users u ON u.id = m.user_id

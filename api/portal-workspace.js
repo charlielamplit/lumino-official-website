@@ -86,7 +86,9 @@ export default async function handler(request, response) {
         confirmedTenantName: request.body?.confirmedTenantName,
         requestId,
       });
-      return sendSuccess(response, { project }, { requestId, httpStatus: project.created ? 201 : 200 });
+      // A later year starts from the scope of the year before, as a draft to confirm.
+      const carried = project.created ? await platformDb.carryOverScope(session, { projectId: project.id, requestId }) : null;
+      return sendSuccess(response, { project, carried }, { requestId, httpStatus: project.created ? 201 : 200 });
     }
     if (request.method === "PUT") {
       if (request.body?.operation === "create_material_request") {
@@ -200,6 +202,9 @@ export default async function handler(request, response) {
       }
       if (request.body?.operation === "comment_plan") {
         return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
+      }
+      if (request.body?.operation === "void_evidence") {
+        return sendSuccess(response, await platformDb.voidPortalEvidence(session, { evidenceId: request.body?.evidenceId, reason: request.body?.reason, requestId }), { requestId });
       }
       if (request.body?.operation === "approve_deliverable") {
         return sendSuccess(response, await platformDb.approveDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,

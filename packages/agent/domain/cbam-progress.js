@@ -64,7 +64,8 @@
     const requests = records.filter((record) => record.kind === "material_request" && !["SCOPE_DOCUMENTS", "UNFILED_DOCUMENTS"].includes(record.dataItemCode));
     const inbox = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "UNFILED_DOCUMENTS").map((record) => record.id));
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id);
-    const unfiled = evidence.filter((item) => inbox.has(item.materialRequestId));
+    // A file blocked by the security check is never filed; it can only be voided.
+    const unfiled = evidence.filter((item) => inbox.has(item.materialRequestId) && item.scanStatus !== "REJECTED");
     const filing = unfiled.length ? [task(`归类 ${unfiled.length} 份待归类资料`, "Agent 会判断资料类型、设施和季度；确认归类后才识别用量。", "cbam")] : [];
     if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "cbam")];
     const facilities = new Set(records.filter((record) => record.kind === "facility").map((record) => record.id));
@@ -88,12 +89,15 @@
     const fuelUnknown = records.filter((record) => record.kind === "facility" && linked.has(record.id) && record.noFuelYear !== project.year
       && !facts.some((fact) => fact.facilityRecordId === record.id && FUEL_ITEMS.has(fact.dataItemCode)));
     const gaps = state.coverage.filter((item) => item.coveredDays < item.daysInYear);
+    // A confirmed value was corrected after it was chosen for the year.
+    const corrected = state.bindings.filter((item) => item.latestRevision && item.revision !== item.latestRevision);
     // What can be done now comes first; uploads for later quarters and coverage are
     // ongoing and give way to later stages (see cbamProgress).
     return [
       ...filing,
       ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
       ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在数据资产页对照原件补录。", "assets")] : []),
+      ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
       ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam"), ongoing: true }] : []),
@@ -108,7 +112,7 @@
     if (!snapshot?.current) {
       return state.ready
         ? { tasks: [task("锁定输入快照", "快照固定本次核算使用的数据版本。", "data-calculation")], summary: "数据已可锁定" }
-        : { tasks: [], summary: "数据尚未齐全" };
+        : { tasks: [], summary: state.bindings.some((item) => item.latestRevision && item.revision !== item.latestRevision) ? "有数据已更正，改用新版本后重新锁定" : "选用的数据还有问题，处理后才能锁定" };
     }
     // The estimate shown is always for the latest snapshot.
     if (!state.estimate) {
@@ -169,6 +173,8 @@
   function deliveryStage(data, project) {
     const state = (data.cbam || []).find((item) => item.projectId === project.id);
     if (!byStageSigned(data, project)) return { state: "OFFLINE", summary: "专家签字后可下载交付包；发给进口商暂在系统外进行", tasks: [] };
+    // The inputs changed after the signed snapshot: what was approved is no longer the data.
+    if (!state.snapshots?.[0]?.current) return { state: "WAITING", summary: state.approval?.current ? "已批准的交付包基于旧数据；重新测算并经专家签字后需重新批准" : "数据已变化，重新测算并经专家签字后再批准", tasks: [] };
     if (state.approval?.current) return { state: "DONE", summary: `已由 ${state.approval.approvedBy} 批准；发给进口商与回执在系统外进行`, tasks: [] };
     const item = task("批准交付包发给进口商", "审阅 Lumino 专家签字的交付包；批准后由项目协调人发给进口商。", "cbam-deliverables", state.approvalRoles || ["customer_approver", "customer_owner"]);
     return { state: "OPEN", summary: item.title, tasks: [item] };

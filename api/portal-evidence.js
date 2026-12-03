@@ -21,7 +21,10 @@ function parseUpload(body) {
   }
   const bytes = Buffer.from(encoded, "base64");
   if (bytes.length < 1 || bytes.length > evidenceFormats.MAX_EVIDENCE_BYTES || bytes.toString("base64") !== encoded) throw invalid("文件大小须为 1 字节至 3 MiB");
-  return { filename, bytes, mediaType: evidenceFormats.checkEvidenceFile(filename, bytes),
+  const mediaType = evidenceFormats.checkEvidenceFile(filename, bytes);
+  // A text file with nothing but blanks has nothing to read.
+  if (mediaType.startsWith("text/") && !bytes.toString("utf8").replace(/^\uFEFF/, "").trim()) throw invalid("文件没有内容");
+  return { filename, bytes, mediaType,
     sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
 }
 

@@ -140,7 +140,9 @@ test("a candidate becomes a fact only through a named confirmer", async () => {
 test("contributors may reject, and a rejected candidate never becomes a fact", async () => {
   const who = await tenant("reject");
   const [candidate] = await propose(who);
-  assert.equal((await decide(await member(who, "customer_contrib"), candidate, "reject")).status, "REJECTED");
+  // A rejection says why.
+  await assert.rejects(decide(who, candidate, "reject"), { code: "VALIDATION_FAILED" });
+  assert.equal((await decide(await member(who, "customer_contrib"), candidate, "reject", { note: "数值与原件不符" })).status, "REJECTED");
   await assert.rejects(decide(who, { ...candidate, revision: candidate.revision + 1 }, "confirm"), { code: "REVISION_CONFLICT" });
   assert.deepEqual(await usage(who).then((view) => [view.candidates, view.facts]), [[], []]);
 });
@@ -339,7 +341,7 @@ test("duplicate manual entries are refused, parallel ones create one candidate",
   assert.ok(results.filter((result) => result.status === "rejected").every((result) => result.reason.code === "REVISION_CONFLICT"));
   await assert.rejects(db.enterManualUsage(who.session, entry(file, { value: "1234.50" })), { code: "REVISION_CONFLICT" });
   const [candidate] = (await usage(who)).candidates;
-  await decide(who, candidate, "reject");
+  await decide(who, candidate, "reject", { note: "数值与原件不符" });
   assert.equal((await db.enterManualUsage(who.session, entry(file))).status, "READY_FOR_REVIEW");
 });
 
@@ -424,7 +426,7 @@ test("a kind of coal is collected on its own and has no gas temperature", async 
   const kind = (await usage(who)).candidates[0];
   assert.deepEqual([kind.dataItemCode, kind.unit], ["ANTHRACITE_T", "t"]);
   await assert.rejects(decide(who, kind, "confirm", { volumeReference: "C0" }), { code: "VALIDATION_FAILED" });
-  await decide(who, kind, "reject");
+  await decide(who, kind, "reject", { note: "数值与原件不符" });
 });
 
 test("a binding keeps its fact version and a correction must be adopted explicitly", async () => {
