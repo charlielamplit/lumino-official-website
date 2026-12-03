@@ -7562,3 +7562,6 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .usage-preview { border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: auto; max-height: 70vh; background: #fff; }
 .usage-preview img { display: block; max-width: 100%; height: auto; }
 .usage-preview object { display: block; width: 100%; height: 70vh; }
+
+/* ICP record number on the login page (icp.js). */
+.login-footer .footer-icp a{color:inherit;text-decoration:none}
