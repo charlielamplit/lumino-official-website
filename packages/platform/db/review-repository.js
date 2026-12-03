@@ -5,6 +5,7 @@ const { resolveSession } = require("./identity-repository");
 const { portalCbam } = require("./service-binding-repository");
 const { scopeState, scopeContent } = require("./scope-repository");
 const { buildDeliverable } = require("../cbam-deliverable.js");
+const { REFERENCE, FACTOR_ITEMS } = require("../fuel-factors.js");
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
@@ -31,7 +32,7 @@ async function assignment(client, staff, projectId) {
 }
 
 // What the expert must do on a project now, most urgent first; and what is only waiting.
-const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], REVIEW: [1, "待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
+const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], FACTORS: [1, "待确定排放因子"], REVIEW: [1, "待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
 async function attentionFor(client, staff, row) {
   const cbam = (await portalCbam({ userId: staff.userId, tenantId: row.tenant_id, isDemo: false })).find((item) => item.projectId === row.project_id);
   const answered = (await client.query("SELECT to_regclass('verification_findings') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
@@ -40,6 +41,7 @@ async function attentionFor(client, staff, row) {
        AND NOT EXISTS (SELECT 1 FROM verification_events e WHERE e.finding_id = f.id AND e.kind = 'CLOSED')`, [row.project_id],
   )).rows[0].n : 0;
   if (answered) return "FINDINGS";
+  if (cbam?.missingFactors?.length) return "FACTORS";
   if (cbam?.estimate && cbam.snapshots?.[0]?.current && !cbam.review?.current) return "REVIEW";
   const scope = await scopeState(client, row.tenant_id, row.project_id);
   if (scope.confirmation?.current && (await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) {
@@ -117,7 +119,7 @@ async function expertProject(staff, projectId, options = {}) {
     `SELECT decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 20`,
     [found.tenant_id, projectId],
   )).rows.map((row) => ({ decision: row.decision, comment: row.comment, reviewer: row.reviewer_name, createdAt: row.created_at, snapshotId: row.snapshot_id })), options);
-  return { projectId, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews };
+  return { projectId, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews, fuelReference: REFERENCE };
 }
 
 // Signs or returns the estimate of the latest snapshot. The expert must have seen
@@ -133,13 +135,18 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
     const found = await assignment(client, staff, projectId);
     await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
     const latest = (await client.query(
-      `SELECT s.id, e.content_sha256 FROM service_input_snapshots s
-       LEFT JOIN LATERAL (SELECT content_sha256 FROM cbam_estimates WHERE snapshot_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) e ON true
+      `SELECT s.id, e.content_sha256, e.content FROM service_input_snapshots s
+       LEFT JOIN LATERAL (SELECT content_sha256, content FROM cbam_estimates WHERE snapshot_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) e ON true
        WHERE s.tenant_id = $1 AND s.project_id = $2 ORDER BY s.revision DESC LIMIT 1`,
       [found.tenant_id, projectId],
     )).rows[0];
     if (!latest?.content_sha256) throw fail("VALIDATION_FAILED", 400, "最新快照还没有内部测算");
     if (latest.id !== snapshotId || latest.content_sha256 !== estimateSha256) throw fail("CONFLICT", 409, "客户已更新快照或测算，请刷新后重新复核");
+    // A signature covers numbers: a product that should have one and has none is returned, not signed.
+    const NOT_CALCULABLE = new Set(["RESALE_PRODUCT", "SECTOR_NOT_SUPPORTED"]);
+    if (decision === "APPROVED" && JSON.parse(latest.content).products.some((item) => item.see === null && !item.issues.some((issue) => NOT_CALCULABLE.has(issue.code)))) {
+      throw fail("VALIDATION_FAILED", 400, "仍有产品没有算出数值，不能签字；请确定排放因子或退回给客户");
+    }
     const reviewed = (await client.query(
       "SELECT 1 FROM cbam_reviews WHERE snapshot_id = $1 AND estimate_sha256 = $2", [snapshotId, estimateSha256],
     )).rowCount;
@@ -193,6 +200,28 @@ async function approveDeliverable(session, { projectId, reviewId, note = null, r
       [member.tenant_id, session.userId, member.email, row.id, JSON.stringify({ projectId, reviewId, requestId })],
     );
     return { id: row.id, createdAt: row.created_at };
+  }, options);
+}
+
+// The assigned expert sets the factor of a fuel or of outsourced gas, with its source.
+async function approveFuelFactor(staff, { projectId, dataItemCode, ncv, ef, source, requestId = null } = {}, options = {}) {
+  if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  const number = (value) => (/^\d+(?:\.\d+)?$/.test(String(value ?? "").trim()) ? String(value).trim() : null);
+  const why = String(source ?? "").replace(/\s+/g, " ").trim();
+  if (!FACTOR_ITEMS.includes(dataItemCode) || !number(ncv) || !number(ef) || Number(ncv) <= 0 || Number(ef) <= 0 || Number(ef) >= 1 || why.length < 4 || why.length > 500) {
+    throw fail("VALIDATION_FAILED", 400, "请填写低位发热量、排放因子与出处");
+  }
+  return withTransaction(async (client) => {
+    const found = await assignment(client, staff, projectId);
+    const row = (await client.query(
+      `INSERT INTO cbam_fuel_factors (tenant_id, project_id, data_item_code, ncv_gj, ef_t_per_gj, source, approved_by, approver_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [found.tenant_id, projectId, dataItemCode, number(ncv), number(ef), why, staff.userId, staff.name || staff.email],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1, $2, $3, 'portal.cbam.fuel_factor.approve', 'cbam_fuel_factor', $4, $5::jsonb)`,
+      [found.tenant_id, staff.userId, staff.email, row.id, JSON.stringify({ projectId, dataItemCode, ncv: number(ncv), ef: number(ef), source: why, requestId })],
+    );
+    return { id: row.id };
   }, options);
 }
 
@@ -254,4 +283,4 @@ async function cbamDeliverable(actor, { projectId, asExpert = false, requestId =
   return { bytes, filename: `CBAM交付包-${found.tenant_name}-${found.service_year}-快照第${cbam.snapshots[0].revision}版.xlsx` };
 }
 
-module.exports = { carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };
+module.exports = { approveFuelFactor, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };

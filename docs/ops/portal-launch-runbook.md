@@ -54,6 +54,8 @@ DATABASE_URL=… PORTAL_CUSTOMER_EMAIL=… PORTAL_CUSTOMER_PASSWORD=… PORTAL_C
 DATABASE_URL=… node scripts/db/assign-expert.mjs --expert … --tenant … --year 2026 --by …
 ```
 
+每日检查待指派专家的项目（通知接入企业微信之前）：`DATABASE_URL=… node scripts/db/unassigned-projects.mjs`。客户新建下一年度时会自动沿用上一年度的专家。
+
 ## 5. 文件上传与扫描【需同意】
 
 1. 配置第 2 节的 COS 与扫描变量。

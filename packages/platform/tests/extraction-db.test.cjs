@@ -1469,7 +1469,7 @@ test("the enterprise's approver releases the signed deliverable; a newer version
   assert.deepEqual([approved.current, approved.note], [true, "已核对出口数量"]);
   await assert.rejects(query("UPDATE deliverable_approvals SET note = 'x' WHERE tenant_id = $1", [who.session.tenantId]), /immutable/);
   // A new snapshot and signature: the old approval no longer counts.
-  await who.state(false);
+  await who.confirm(await uploadTo(who, who.outputRequest), output({ id: null }, who.steel, { value: "50", periodStart: "2026-02-01", periodEnd: "2026-02-28" }));
   await snapshot(who);
   await calculate(who);
   const newer = await sign();
@@ -1502,4 +1502,45 @@ test("production and precursors over different quarters block the lock unless a 
   const q3 = (await db.createPortalMaterialRequest(who.session, { projectId, facilityId: who.site.id, quarter: 3, dataItemCode: "PRODUCTION_T" })).record.id;
   await who.confirm(await uploadTo({ ...who, outputRequest: q3 }, q3), output({ id: null }, who.steel, { value: "100", periodStart: "2026-07-01", periodEnd: "2026-09-30" }));
   assert.ok((await cbam(who)).blockers.includes("PERIOD_MISMATCH"));
+});
+
+test("fuel counts once the expert sets its factor, and an estimate without numbers cannot be signed", async () => {
+  const who = await estimable("factor");
+  // The facility burns natural gas in January.
+  await bind(who, await confirmed(who, "1000", "01"));
+  const staffPassword = `Factor-${suffix}-2026!`;
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `factor-${suffix}@lumino.tech:${staffPassword}:expert:王工`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `factor-${suffix}@lumino.tech`, password: staffPassword })).token);
+  await db.assignExpert({ staffEmail: `factor-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  const projectId = (await cbam(who)).project.id;
+  assert.deepEqual((await cbam(who)).missingFactors, ["NATURAL_GAS_NM3"]);
+  assert.equal((await db.listExpertProjects(expert)).find((item) => item.projectId === projectId).attention, "FACTORS");
+  await snapshot(who);
+  await calculate(who);
+  const before = await cbam(who);
+  assert.deepEqual([before.estimate.products[0].see, before.estimate.products[0].issues.map((issue) => issue.code)], [null, ["FUEL_FACTOR_NOT_APPROVED"]]);
+  await assert.rejects(db.reviewEstimate(expert, { projectId, snapshotId: before.snapshots[0].id, estimateSha256: before.estimate.sha256, decision: "APPROVED" }), { code: "VALIDATION_FAILED", message: /没有算出数值/ });
+  // Only the assigned expert, with a source.
+  await assert.rejects(db.approveFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "" }), { code: "VALIDATION_FAILED" });
+  await db.approveFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "供气方热值；IPCC 2006 表 1.4" });
+  await assert.rejects(query("UPDATE cbam_fuel_factors SET ncv_gj = 1 WHERE project_id = $1", [projectId]), /immutable/);
+  // The factor is locked with the inputs: the old snapshot is no longer current.
+  const after = await cbam(who);
+  assert.deepEqual([after.missingFactors, after.snapshots[0].current], [[], false]);
+  await snapshot(who);
+  await calculate(who);
+  const [row] = (await cbam(who)).estimate.products;
+  const fuel = 1000 * 0.038931 * 0.0561 / 100;
+  assert.equal(row.ownDirect, Number(fuel.toFixed(6)));
+  assert.equal(row.see, Number((row.precursors[0].quantity * row.precursors[0].value / 100 + fuel).toFixed(6)));
+  assert.deepEqual((await cbam(who)).estimate.fuelFactors.NATURAL_GAS_NM3.approvedBy, "王工");
+  const latest = await cbam(who);
+  await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" });
+  // The deliverable names the factor and its source.
+  const { parseXlsx } = require("../evidence-xlsx.js");
+  const book = parseXlsx((await db.cbamDeliverable(who.session, { projectId })).bytes);
+  assert.ok(book.sheets.find((item) => item.name === "说明").rows.some((r) => r.cells.some((cell) => /低位发热量 0.038931/.test(cell.text))));
 });

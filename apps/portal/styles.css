@@ -7544,3 +7544,15 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .period-mismatch__form { display: grid; gap: 10px; margin-top: 10px; }
 .period-mismatch__form label { display: grid; gap: 6px; font-weight: 600; }
 .period-mismatch__form textarea { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+
+/* Expert: emission factors of fuels and outsourced gas. */
+.expert-factor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.expert-factor h4 { grid-column: 1 / -1; margin: 0; }
+.expert-factor label { display: grid; gap: 6px; font-weight: 600; }
+.expert-factor input, .expert-factor textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.expert-factor__source, .expert-factor .action-bar, .expert-factor .expert-review-feedback { grid-column: 1 / -1; }
+@media (max-width: 760px) { .expert-factor { grid-template-columns: minmax(0, 1fr); } }
+
+/* One named confirmation for clean Agent suggestions. */
+.batch-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 12px 0; }
+.batch-bar small { color: var(--muted, #5b6762); }

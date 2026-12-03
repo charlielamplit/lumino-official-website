@@ -63,7 +63,8 @@ export default async function handler(request, response) {
                   : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, requestId })
                     : body.operation === "publish_plan" ? await platformDb.publishMonitoringPlan(staff, { projectId, requestId })
                       : body.operation === "comment_plan" ? await platformDb.commentMonitoringPlan(staff, { projectId, section: body.section, text: body.text, asExpert: true, requestId })
-                        : null;
+                        : body.operation === "approve_fuel_factor" ? await platformDb.approveFuelFactor(staff, { projectId, dataItemCode: body.dataItemCode, ncv: body.ncv, ef: body.ef, source: body.source, requestId })
+                          : null;
         if (result) return sendSuccess(response, result, { requestId });
       }
       return sendError(response, "METHOD_NOT_ALLOWED", { requestId });

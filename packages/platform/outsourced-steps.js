@@ -5,7 +5,7 @@
 // 3.16.2 lists coating and galvanizing (hot-dip) and excludes plating (electrolytic).
 const STEPS = Object.freeze({ COATING: "IN", HEAT_TREATMENT: "IN", BLASTING: "IN", GALVANIZING: "IN", PLATING: "OUT", OTHER: "REVIEW" });
 const ENERGY = new Set(["ELECTRIC", "NATURAL_GAS", "OTHER_FUEL", "UNKNOWN"]);
-const BASE_UNITS = new Set(["PIECES", "KG", "M2"]);
+const BASE_UNITS = new Set(["PIECES", "KG", "T", "M2"]);
 
 function invalid(message) {
   return Object.assign(new Error(message), { code: "VALIDATION_FAILED", httpStatus: 400 });
