@@ -7537,3 +7537,10 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .other-years { margin-top: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper, #fafaf7); font-size: 14px; }
 .other-years p { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .other-years p + p { margin-top: 6px; }
+
+/* Production and precursors over different quarters. */
+.period-mismatch { margin-top: 12px; padding: 12px 16px; border: 1px solid var(--warn-line, #e6c98a); border-radius: var(--radius-sm); background: var(--warn-soft, #fff8ea); }
+.period-mismatch h3 { margin: 0 0 6px; font-size: 15px; }
+.period-mismatch__form { display: grid; gap: 10px; margin-top: 10px; }
+.period-mismatch__form label { display: grid; gap: 6px; font-weight: 600; }
+.period-mismatch__form textarea { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }

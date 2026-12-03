@@ -97,6 +97,7 @@
       ...filing,
       ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
       ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在数据资产页对照原件补录。", "assets")] : []),
+      ...(state.blockers?.includes("PERIOD_MISMATCH") ? [task("核对前体与产量的季度", "两者覆盖的季度不一致，单位排放会算错；补齐缺少的季度，或写明原因后锁定。", "data-calculation")] : []),
       ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),

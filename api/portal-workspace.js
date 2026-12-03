@@ -88,6 +88,7 @@ export default async function handler(request, response) {
       });
       // A later year starts from the scope of the year before, as a draft to confirm.
       const carried = project.created ? await platformDb.carryOverScope(session, { projectId: project.id, requestId }) : null;
+      if (project.created) await platformDb.carryOverExpert(session, { projectId: project.id });
       return sendSuccess(response, { project, carried }, { requestId, httpStatus: project.created ? 201 : 200 });
     }
     if (request.method === "PUT") {
@@ -127,6 +128,9 @@ export default async function handler(request, response) {
       if (request.body?.operation === "create_cbam_snapshot") {
         const result = await platformDb.createCbamSnapshot(session, { projectId: request.body?.projectId, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
+      }
+      if (request.body?.operation === "accept_period_mismatch") {
+        return sendSuccess(response, await platformDb.acceptPeriodMismatch(session, { projectId: request.body?.projectId, reason: request.body?.reason, requestId }), { requestId });
       }
       if (request.body?.operation === "create_cbam_estimate") {
         const result = await platformDb.createCbamEstimate(session, { snapshotId: request.body?.snapshotId, lookup: await getCalculatorLookup(), requestId });

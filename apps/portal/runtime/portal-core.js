@@ -811,6 +811,8 @@
   function syncShell() {
     const config = roleConfig[state.role];
     if ($("#demoWorkspaceLabel")) $("#demoWorkspaceLabel").hidden = !state.demoWorkspace;
+    // Search and notifications are demo placeholders; signed-in staff do not see them.
+    for (const id of ["#cmdkTrigger", "#notifButton"]) if ($(id)) $(id).hidden = state.demoWorkspace === false;
     const agentSlot = $("#agentTopbarSlot");
     if (agentSlot) {
       agentSlot.innerHTML = (isCustomer() && state.loggedIn && window.LuminoAgentRuntime?.agentBtnHtml)
