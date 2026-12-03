@@ -1,7 +1,7 @@
 "use strict";
 
 const { withClient, withTransaction } = require("./pool");
-const { materialRequestWith } = require("./portal-repository");
+const { materialRequestWith, yearRequestWith } = require("./portal-repository");
 const { dataItem, FILING_TARGETS, filingDocumentTypes } = require("../data-items.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
@@ -29,12 +29,15 @@ async function listFilingCandidates(session, options = {}) {
 // A named editor files an unfiled document into a material plan, creating the plan if
 // needed. The file keeps its identity and history; its classification gains a confirmed
 // revision, and from then on it is read like any document of that plan.
-async function fileEvidence(session, { evidenceId, candidateId = null, dataItemCode, documentType, facilityId, quarter, requestId = null } = {}, options = {}) {
+// span "YEAR": the document covers several quarters (and, with facilityId "ALL", several
+// facilities); its values are placed by their own facility and period when read.
+async function fileEvidence(session, { evidenceId, candidateId = null, dataItemCode, documentType, facilityId, quarter, span = "QUARTER", requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (!UUID.test(String(evidenceId || "")) || (candidateId !== null && !UUID.test(String(candidateId)))) throw fail("VALIDATION_FAILED", 400, "资料标识不正确");
   if (!FILING_TARGETS.includes(dataItemCode) || !filingDocumentTypes(dataItemCode).includes(documentType)) throw fail("VALIDATION_FAILED", 400, "请选择有效的资料类型");
-  if (!UUID.test(String(facilityId || ""))) throw fail("VALIDATION_FAILED", 400, "请选择生产设施");
-  const periodQuarter = dataItem(dataItemCode).annual ? 1 : Number(quarter);
+  const year = span === "YEAR";
+  if (!["QUARTER", "YEAR"].includes(span) || !(UUID.test(String(facilityId || "")) || (year && facilityId === "ALL"))) throw fail("VALIDATION_FAILED", 400, "请选择生产设施");
+  const periodQuarter = dataItem(dataItemCode).annual || year ? 1 : Number(quarter);
   if (!Number.isInteger(periodQuarter) || periodQuarter < 1 || periodQuarter > 4) throw fail("VALIDATION_FAILED", 400, "请选择 Q1 至 Q4");
   return withTransaction(async (client) => {
     const evidence = (await client.query(
@@ -51,7 +54,9 @@ async function fileEvidence(session, { evidenceId, candidateId = null, dataItemC
       "SELECT 1 FROM filing_candidates WHERE id = $1 AND tenant_id = $2 AND evidence_id = $3 AND status = 'READY_FOR_REVIEW'", [candidateId, session.tenantId, evidenceId],
     )).rowCount) throw fail("CONFLICT", 409, "归类建议已更新，请刷新");
     // Also checks role, project, facility and, for usage items, the production link.
-    const { record: plan } = await materialRequestWith(client, session, { projectId: evidence.project_id, facilityId, quarter: periodQuarter, dataItemCode, requestId });
+    const { record: plan } = year
+      ? await yearRequestWith(client, session, { projectId: evidence.project_id, facilityId: facilityId === "ALL" ? null : facilityId, dataItemCode, requestId })
+      : await materialRequestWith(client, session, { projectId: evidence.project_id, facilityId, quarter: periodQuarter, dataItemCode, requestId });
     const version = (await client.query(
       "SELECT coalesce(max(version), 0) + 1 AS next FROM portal_evidence WHERE material_request_id = $1", [plan.id],
     )).rows[0].next;
@@ -61,7 +66,7 @@ async function fileEvidence(session, { evidenceId, candidateId = null, dataItemC
     );
     await client.query(
       "UPDATE enterprise_assets SET material_request_id = $2, facility_record_id = $3, requested_period = $4 WHERE id = $1",
-      [evidence.asset_id, plan.id, dataItem(dataItemCode).projectLevel ? null : facilityId, plan.period],
+      [evidence.asset_id, plan.id, dataItem(dataItemCode).projectLevel || facilityId === "ALL" ? null : facilityId, plan.period],
     );
     await client.query(
       `INSERT INTO enterprise_asset_versions (tenant_id, asset_id, revision, parent_version_id, class_code, classification_status, classification_source, declared_document_type, created_by)

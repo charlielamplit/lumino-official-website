@@ -1544,3 +1544,50 @@ test("fuel counts once the expert sets its factor, and an estimate without numbe
   const book = parseXlsx((await db.cbamDeliverable(who.session, { projectId })).bytes);
   assert.ok(book.sheets.find((item) => item.name === "说明").rows.some((r) => r.cells.some((cell) => /低位发热量 0.038931/.test(cell.text))));
 });
+
+test("a ledger for the year with a sheet per facility is read sheet by sheet into each facility and quarter", async () => {
+  const { writeXlsx } = require("../xlsx-writer.js");
+  const who = await producer("ledger");
+  const two = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "facility", record: { name: "二厂", location: "清远" } });
+  await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: who.wire.id, facilityId: two.id } });
+  const sheet = (name, product, values) => ({ name, rows: [[`2026 年度产量台账 ${name}`], ["单位：吨"], ["月份", `${product}合格品产量`], ...values.map((value, index) => [`2026-0${index + 1}`, value]), ["合计", values.reduce((a, b) => a + b, 0)]] });
+  const bytes = writeXlsx([sheet("一厂", "热轧钢板", [100, 110, 120, 130]), sheet("二厂", "线材", [50, 60, 70, 80]), { name: "汇总", rows: [["一厂与二厂合计"], ["单位：吨"], ["2026-01", 150]] }]);
+  // Uploaded unfiled, then filed for the year and several facilities.
+  const inbox = (await db.createPortalMaterialRequest(who.session, { projectId: who.project.id, dataItemCode: "UNFILED_DOCUMENTS" })).record;
+  const reserved = await db.reservePortalEvidence(who.session, { materialRequestId: inbox.id, filename: "产量台账.xlsx",
+    mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", byteLength: bytes.length, sha256: sha(bytes) });
+  objects.set(reserved.objectKey, bytes);
+  await db.setPortalEvidenceStatus(who.session, reserved.id, "STORED");
+  const scan = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempt, status: "CLEAN" });
+  assert.equal((await processParseJob(db, store)).status, "SUCCEEDED");
+  await assert.rejects(db.fileEvidence(who.session, { evidenceId: reserved.id, dataItemCode: "PRODUCTION_T", documentType: "PRODUCTION_RECORD", facilityId: "ALL", quarter: 1 }), { code: "VALIDATION_FAILED" });
+  await db.fileEvidence(who.session, { evidenceId: reserved.id, dataItemCode: "PRODUCTION_T", documentType: "PRODUCTION_RECORD", facilityId: "ALL", quarter: 1, span: "YEAR" });
+  // A model answer quoting every month row of every sheet, and one row of the summary sheet.
+  const answer = (segments) => {
+    const items = [];
+    for (const row of segments.filter((item) => /^2026-0\d \|/.test(item.text))) {
+      const head = segments.find((item) => item.scope === row.scope && /合格品产量/.test(item.text)) || segments.find((item) => item.scope === row.scope && item.locator.line === 1);
+      const unit = segments.find((item) => item.scope === row.scope && /单位/.test(item.text));
+      const [month, value] = row.text.split(" | ");
+      const product = /热轧钢板/.test(head.text) ? "热轧钢板" : /线材/.test(head.text) ? "线材" : "热轧钢板";
+      items.push({ quantity: value, quantityRef: row.ref, quantityQuote: value, unitRef: unit.ref, unitQuote: "吨", periodRef: row.ref, periodQuote: month,
+        productRef: head.ref, productQuote: product === "热轧钢板" && !/热轧钢板/.test(head.text) ? head.text.slice(0, 2) : product, basisRef: head.ref, basisQuote: /合格品产量/.test(head.text) ? "合格品产量" : head.text.slice(0, 4) });
+    }
+    return { items };
+  };
+  const result = await processExtractionJob(db, store, extractor(answer, { tenants: [who.slug] }));
+  assert.equal(result.status, "SUCCEEDED");
+  const read = (await usage(who)).candidates.filter((item) => item.evidenceId === reserved.id);
+  const byFacility = (id) => read.filter((item) => item.facilityRecordId === id).map((item) => [item.value, item.periodStart]).sort();
+  assert.deepEqual(byFacility(who.site.id), [["100", "2026-01-01"], ["110", "2026-02-01"], ["120", "2026-03-01"], ["130", "2026-04-01"]]);
+  assert.deepEqual(byFacility(two.id), [["50", "2026-01-01"], ["60", "2026-02-01"], ["70", "2026-03-01"], ["80", "2026-04-01"]]);
+  assert.ok(read.filter((item) => item.facilityRecordId === two.id).every((item) => item.productRecordId === who.wire.id));
+  // The summary sheet names both facilities and is left out, said so on the job.
+  assert.equal((await usage(who)).extractions.find((item) => item.evidenceId === reserved.id).errorCode, "PARTIAL_FACILITY_UNRESOLVED");
+  // A value of a file for several facilities, entered by hand, says whose it is.
+  const by = (facilityId) => db.enterManualUsage(who.session, { evidenceId: reserved.id, value: "90", unit: "t", periodStart: "2026-05-01", periodEnd: "2026-05-31", sourceNote: "一厂 第 9 行",
+    productRecordId: who.steel.id, outputBasis: "QUALIFIED_OUTPUT", facilityId });
+  await assert.rejects(by(null), { code: "VALIDATION_FAILED" });
+  await by(who.site.id);
+});

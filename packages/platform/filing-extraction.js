@@ -1,7 +1,20 @@
 "use strict";
 
 const { review, squash, citer, resolvePeriod, isoDate } = require("./energy-extraction.js");
-const { DATA_ITEMS, FILING_TARGETS, filingDocumentTypes } = require("./data-items.js");
+const { DATA_ITEMS, FILING_TARGETS, FUEL_ITEMS, filingDocumentTypes } = require("./data-items.js");
+
+// Items one document may report for the year and several facilities (a ledger, a half-year bill).
+const YEAR_SPAN_ITEMS = new Set(["PRODUCTION_T", "PRECURSOR_T", ...FUEL_ITEMS]);
+// Quarters of the dates and months written anywhere in the document.
+function documentQuarters(segments, year) {
+  const found = new Set();
+  for (const segment of segments) {
+    for (const match of String(segment.text).matchAll(/(?<!\d)(\d{4})[-/.年]\s*(\d{1,2})(?!\d)/g)) {
+      if (match[1] === String(year) && Number(match[2]) >= 1 && Number(match[2]) <= 12) found.add(Math.ceil(Number(match[2]) / 3));
+    }
+  }
+  return found;
+}
 
 // Proposes where an unfiled document belongs: which data item, as which document type,
 // for which facility and quarter. Every reason is quoted from the document; a person
@@ -54,6 +67,10 @@ function validateFilingItems(payload, { segments, facilities = [], year }) {
   const optional = (item, key) => (item[`${key}Ref`] || item[`${key}Quote`] ? cite(item, key) : null);
   const seen = new Set();
   const out = [];
+  // What the whole document covers, beyond the lines quoted.
+  const everything = segments.map((item) => `${item.locator?.sheet || ""} ${item.text}`).join("\n");
+  const facilitiesNamed = facilities.filter((item) => everything.includes(item.name));
+  const quarters = documentQuarters(segments, year);
   for (const use of uses) {
     const dataItemCode = String(use?.dataItem ?? "");
     const documentType = String(use?.documentType ?? "");
@@ -92,12 +109,20 @@ function validateFilingItems(payload, { segments, facilities = [], year }) {
         }
       }
     }
-    if (!quarter) flags.push("PERIOD_UNCLEAR");
+    // A ledger or bill for several quarters or facilities is filed for the year; its values
+    // are placed by their own facility and period when read.
+    let span = "QUARTER";
+    if (YEAR_SPAN_ITEMS.has(dataItemCode)) {
+      if (facilitiesNamed.length > 1) { span = "YEAR"; facilityRecordId = "ALL"; flags.push("MULTI_FACILITY"); }
+      if (quarters.size > 1 || flags.includes("PERIOD_SPANS_QUARTERS")) { span = "YEAR"; if (!flags.includes("PERIOD_SPANS_QUARTERS")) flags.push("PERIOD_SPANS_QUARTERS"); }
+      if (span === "YEAR") { const unresolved = flags.indexOf("FACILITY_UNRESOLVED"); if (facilityRecordId && unresolved >= 0) flags.splice(unresolved, 1); }
+    }
+    if (!quarter && span !== "YEAR") flags.push("PERIOD_UNCLEAR");
 
     const key = `${dataItemCode}|${documentType}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ filing: true, proposal: { dataItemCode, documentType, facilityRecordId, quarter, periodStart, periodEnd }, sourceLocators, flags });
+    out.push({ filing: true, proposal: { dataItemCode, documentType, facilityRecordId, quarter, periodStart, periodEnd, span }, sourceLocators, flags });
   }
   return out;
 }

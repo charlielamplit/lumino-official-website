@@ -98,7 +98,7 @@ test("an unfiled bill gets quoted filing proposals, is filed by name, and is the
   assert.deepEqual([triage.status, triage.candidates], ["SUCCEEDED", 2]);
   const [first, second] = (await db.listFilingCandidates(who.session)).sort((a, b) => a.ordinal - b.ordinal);
   assert.deepEqual(first.proposal, { dataItemCode: "NATURAL_GAS_NM3", documentType: "ENERGY_INVOICE", facilityRecordId: who.one.id, quarter: 1,
-    periodStart: "2026-02-01", periodEnd: "2026-02-28" });
+    periodStart: "2026-02-01", periodEnd: "2026-02-28", span: "QUARTER" });
   assert.deepEqual(first.flags, []);
   assert.equal(first.sourceLocators.facility.quote, "用户 一厂");
   // Two facilities and none named: the person chooses.
