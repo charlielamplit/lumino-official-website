@@ -47,14 +47,16 @@ DATABASE_URL=… node scripts/db/migrate.mjs             # 执行；重复执行
 ```bash
 # Lumino 员工（含专家），只在服务器上设置 STAFF_USERS 一次性执行
 DATABASE_URL=… STAFF_USERS='邮箱:密码:expert:姓名' node scripts/db/provision-staff.mjs
-# 客户企业管理员
-DATABASE_URL=… PORTAL_CUSTOMER_EMAIL=… PORTAL_CUSTOMER_PASSWORD=… PORTAL_CUSTOMER_NAME=… \
-  PORTAL_TENANT_SLUG=… PORTAL_TENANT_NAME=… node scripts/db/provision-portal-account.mjs
-# 指派专家
+# 客户企业管理员（不设密码：输出一次性设置密码链接，72 小时有效，由运营转发）
+DATABASE_URL=… PORTAL_CUSTOMER_EMAIL=… PORTAL_CUSTOMER_NAME=… PORTAL_TENANT_NAME=… \
+  PORTAL_PUBLIC_URL=https://luminoyou.cn/portal/ node scripts/db/provision-portal-account.mjs
+# 指派专家（也可在 Portal“客户与项目”页操作）
 DATABASE_URL=… node scripts/db/assign-expert.mjs --expert … --tenant … --year 2026 --by …
 ```
 
-每日检查待指派专家的项目（通知接入企业微信之前）：`DATABASE_URL=… node scripts/db/unassigned-projects.mjs`。客户新建下一年度时会自动沿用上一年度的专家。
+日常操作在 Portal 中完成：运营（ops/admin 角色）登录后进入“客户与项目”，可开通新客户（生成管理员设置密码链接）、为管理员重新生成链接、指派/改派/撤销专家；Lumino 管理员还可停用专家账号。客户企业管理员或负责人在“成员与权限”邀请成员、重新生成链接（忘记密码）、停用成员。系统不发邮件，链接由操作人转发。
+
+每日检查待指派专家的项目（通知接入企业微信之前）：`DATABASE_URL=… node scripts/db/unassigned-projects.mjs`，或看“客户与项目”页的“未指派专家”。客户新建下一年度时会自动沿用上一年度的专家。
 
 ## 5. 文件上传与扫描【需同意】
 

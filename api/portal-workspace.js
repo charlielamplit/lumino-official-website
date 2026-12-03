@@ -69,8 +69,33 @@ export default async function handler(request, response) {
       }
       return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
     }
+    // Lumino operations: every customer and project, onboarding and expert assignment.
+    if (request.query?.as === "ops") {
+      const staff = await platformDb.resolveOpsSession(token);
+      if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
+      if (request.method === "GET") return sendSuccess(response, await platformDb.listCustomers(staff), { requestId });
+      const body = request.body || {};
+      const result = request.method !== "PATCH" ? null
+        : body.operation === "create_customer" ? await platformDb.createCustomer(staff, { tenantName: body.tenantName, adminEmail: body.adminEmail, adminName: body.adminName, requestId })
+          : body.operation === "reissue_admin_link" ? await platformDb.reissueAdminLink(staff, { tenantId: body.tenantId, userId: body.userId, requestId })
+            : body.operation === "set_project_expert" ? await platformDb.setProjectExpert(staff, { projectId: body.projectId, expertUserId: body.expertUserId || null, requestId })
+              : body.operation === "set_expert_active" ? await platformDb.setExpertActive(staff, { userId: body.userId, active: body.active, requestId })
+                : null;
+      if (result) return sendSuccess(response, result, { requestId });
+      return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
+    }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    if (request.method === "GET" && request.query?.view === "members") {
+      return sendSuccess(response, { members: await platformDb.listMembers(session) }, { requestId });
+    }
+    if (request.method === "PATCH" && ["invite_member", "reissue_member_link", "set_member_active"].includes(request.body?.operation)) {
+      const body = request.body;
+      const result = body.operation === "invite_member" ? await platformDb.inviteMember(session, { email: body.email, name: body.name, role: body.role, requestId })
+        : body.operation === "reissue_member_link" ? await platformDb.reissueMemberLink(session, { userId: body.userId, requestId })
+          : await platformDb.setMemberActive(session, { userId: body.userId, active: body.active, requestId });
+      return sendSuccess(response, result, { requestId, httpStatus: body.operation === "invite_member" ? 201 : 200 });
+    }
     if (request.method === "GET" && request.query?.export === "deliverable") {
       return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
     }

@@ -10,6 +10,8 @@ const scope = require("./scope-repository");
 const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
 const review = require("./review-repository");
+const members = require("./members-repository");
+const ops = require("./ops-repository");
 const verification = require("./verification-repository");
 const monitoringPlan = require("./monitoring-plan-repository");
 const { portalMasters } = require("./enterprise-master-repository");
@@ -46,6 +48,8 @@ module.exports = {
   ...filing,
   ...agentLog,
   ...review,
+  ...members,
+  ...ops,
   ...verification,
   ...monitoringPlan,
   portalMasters,
