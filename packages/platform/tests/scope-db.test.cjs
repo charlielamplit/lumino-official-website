@@ -286,3 +286,26 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.publish", "portal.monitoring_plan.comment", "portal.monitoring_plan.comment",
     "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft", "portal.monitoring_plan.publish", "portal.monitoring_plan.sign"]);
 });
+
+test("a new year starts from last year's scope as a draft to confirm again", async () => {
+  const account = await db.provisionPortalAccount({ email: `carry-${suffix}@example.com`, password, name: "协调人", tenantSlug: `carry-${suffix}`, tenantName: "沿用企业" });
+  const session = await db.resolvePortalSession((await db.authenticatePortal({ email: account.user.email, password })).token);
+  const first = await db.createPortalAnnualProject(session, { serviceYear: 2026, confirmedTenantName: "沿用企业" });
+  // The first year has nothing to carry.
+  assert.deepEqual(await db.carryOverScope(session, { projectId: first.id }), { carried: false });
+  const product = await db.createPortalProjectRecord(session, { projectId: first.id, kind: "product", record: { name: "热镀锌钢板", cnCode: "72104900" } });
+  const facility = await db.createPortalProjectRecord(session, { projectId: first.id, kind: "facility", record: { name: "一厂", location: "佛山" } });
+  await db.createPortalProjectRecord(session, { projectId: first.id, kind: "production_link", record: { productId: product.id, facilityId: facility.id, processSummary: "本厂镀锌" } });
+  const next = await db.createPortalAnnualProject(session, { serviceYear: 2027, confirmedTenantName: "沿用企业" });
+  assert.deepEqual(await db.carryOverScope(session, { projectId: next.id }), { carried: true, fromYear: 2026, records: 2, links: 1 });
+  const records = (await db.portalWorkspace(session)).records.filter((item) => item.projectId === next.id);
+  const copied = (kind) => records.filter((item) => item.kind === kind);
+  assert.deepEqual([copied("product").map((item) => item.name), copied("facility").map((item) => item.name)], [["热镀锌钢板"], ["一厂"]]);
+  const [link] = copied("production_link");
+  assert.deepEqual([link.productId, link.facilityId, link.processSummary], [copied("product")[0].id, copied("facility")[0].id, "本厂镀锌"]);
+  // Not again once the year has its own scope; and not confirmed until someone confirms it.
+  assert.deepEqual(await db.carryOverScope(session, { projectId: next.id }), { carried: false });
+  assert.equal((await db.portalScope(session)).find((item) => item.projectId === next.id)?.confirmation || null, null);
+  // No usage or plans come along.
+  assert.equal(records.filter((item) => item.kind === "material_request").length, 0);
+});

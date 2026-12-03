@@ -148,3 +148,36 @@ test("filing without a proposal works, and follows the plan rules", async () => 
   assert.equal(filed.period, "2026");
   assert.equal((await asset(who, evidence.id)).dataItemCode, "SCOPE_DOCUMENTS");
 });
+
+test("a mistaken upload is voided with a reason and kept for audit; a file with confirmed values is not", async () => {
+  const who = await tenant("void");
+  const helper = await contributor(who);
+  const { evidence } = await drop(who, helper);
+  await processExtractionJob(db, store, extractor(who.slug));
+  assert.equal((await db.listFilingCandidates(who.session)).length, 2);
+  // Only editors, only with a reason.
+  await assert.rejects(db.voidPortalEvidence(helper, { evidenceId: evidence.id, reason: "传错文件" }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.voidPortalEvidence(who.session, { evidenceId: evidence.id, reason: " " }), { code: "VALIDATION_FAILED" });
+  assert.deepEqual(await db.voidPortalEvidence(who.session, { evidenceId: evidence.id, reason: "传错文件" }), { evidenceId: evidence.id, status: "VOIDED" });
+  // Gone from the work lists, its proposals withdrawn; listed as voided; never read again.
+  assert.equal(await asset(who, evidence.id), undefined);
+  assert.deepEqual(await db.listFilingCandidates(who.session), []);
+  const workspace = await db.portalWorkspace(who.session, { includeEvidence: true });
+  assert.deepEqual(workspace.voidedEvidence.map((item) => [item.id, item.reason, item.voidedBy]), [[evidence.id, "传错文件", "协调人"]]);
+  assert.equal(await processExtractionJob(db, store, extractor(who.slug)), null);
+  await assert.rejects(db.voidPortalEvidence(who.session, { evidenceId: evidence.id, reason: "再次" }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(query("DELETE FROM evidence_voids WHERE evidence_id = $1", [evidence.id]), /immutable/);
+  // The same content may now be uploaded again.
+  await drop(who, helper);
+
+  // A file a confirmed value came from is corrected, not voided.
+  const { evidence: used } = await drop(who, helper, `${BILL}\n备注 第二份`);
+  await processExtractionJob(db, store, extractor(who.slug));
+  const [proposal] = (await db.listFilingCandidates(who.session)).filter((item) => item.evidenceId === used.id).sort((a, b) => a.ordinal - b.ordinal);
+  await db.fileEvidence(who.session, { evidenceId: used.id, candidateId: proposal.id, dataItemCode: "NATURAL_GAS_NM3", documentType: "ENERGY_INVOICE", facilityId: who.one.id, quarter: 1 });
+  let read;
+  do { read = await processExtractionJob(db, store, extractor(who.slug)); } while (read && read.evidenceId !== used.id);
+  const candidate = (await db.portalUsage(who.session)).candidates.find((item) => item.evidenceId === used.id);
+  await db.decideExtractionCandidate(who.session, { candidateId: candidate.id, expectedRevision: candidate.revision, decision: "confirm" });
+  await assert.rejects(db.voidPortalEvidence(who.session, { evidenceId: used.id, reason: "传错文件" }), { code: "REVISION_CONFLICT" });
+});

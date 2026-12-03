@@ -527,7 +527,8 @@
       const item = document.createElement("li");
       const label = document.createElement("span");
       const replaced = (data.evidence || []).find((item) => item.id === evidence.supersedesEvidenceId);
-      label.textContent = `${request.title} · ${evidence.filename} · 第 ${evidence.version} 次上传${replaced ? `（更正 ${replaced.filename}）` : ""} · ${customerEvidenceStatusLabel(evidence, customerPortalData?.usage)}`;
+      const replacement = (data.evidence || []).find((item) => item.supersedesEvidenceId === evidence.id);
+      label.textContent = `${request.title} · ${evidence.filename} · 第 ${evidence.version} 次上传${replaced ? `（更正 ${replaced.filename}）` : ""} · ${replacement ? `已被 ${replacement.filename} 更正` : evidence.scanStatus === "REJECTED" ? "安全检查未通过 · 已拦截，不会被读取" : customerEvidenceStatusLabel(evidence, customerPortalData?.usage)}`;
       const download = document.createElement("button");
       download.type = "button";
       download.className = "text-button";
@@ -535,6 +536,16 @@
       download.disabled = !uploadEnabled || evidence.scanStatus !== "CLEAN";
       download.addEventListener("click", () => downloadCustomerEvidence(evidence, download));
       item.append(label, download);
+      // A mistaken upload can be voided while no confirmed value comes from it.
+      if (customerCanVoid(data, evidence) && !replacement) {
+        const discard = document.createElement("button");
+        discard.type = "button";
+        discard.className = "text-button";
+        discard.textContent = "作为误传作废";
+        discard.dataset.evidenceVoid = evidence.id;
+        discard.dataset.filename = evidence.filename;
+        item.append(discard);
+      }
       if (uploadEnabled && evidence.scanStatus === "FAILED" && evidence.scanErrorCode !== "OBJECT_INTEGRITY_MISMATCH") {
         const retry = document.createElement("button");
         retry.type = "button";
@@ -664,9 +675,9 @@
     if (reuse) void runCustomerMasterAction({ method: "PUT", body: { operation: "reuse_masters", projectId: project.id, masterIds: reuse.dataset.masterReuse.split(",") } }, (result) => `已加入 ${result.created.length} 项；用量与材料未复制。${result.conflicts.length ? `另有 ${result.conflicts.length} 项与已有同 CN 产品无法区分，请先补充区分名称和前体。` : ""}`);
     else if (adopt && window.confirm(`将 ${project.year} 年度的这项信息更新为主档最新版？已确认的用量不受影响。`)) {
       void runCustomerMasterAction({ method: "PATCH", body: { operation: "adopt_master", recordId: adopt.dataset.masterAdopt, versionId: adopt.dataset.masterVersion } }, "已采用主档最新版。");
-    } else if (newYear && window.confirm(`创建 ${newYear.dataset.customerNewYear} 年度项目？产品与设施可从企业主档加入。`)) {
+    } else if (newYear && window.confirm(`创建 ${newYear.dataset.customerNewYear} 年度项目？上一年度的产品、设施、生产关系、前体和外协会带入，作为草稿由你核对后重新确认；用量数据不带入。`)) {
       void runCustomerMasterAction({ method: "POST", body: { serviceYear: Number(newYear.dataset.customerNewYear), confirmedTenantName: customerPortalData.tenant.name } },
-        `已切换到 ${newYear.dataset.customerNewYear} 年度项目。`, (result) => {
+        (result) => `已切换到 ${newYear.dataset.customerNewYear} 年度项目。${result.carried?.carried ? `已带入 ${result.carried.fromYear} 年度的 ${result.carried.records} 项产品与设施、${result.carried.links} 条生产关系；请到“产品与设施”核对后确认年度范围。` : ""}`, (result) => {
           try { window.sessionStorage.setItem("lumino-portal-customer-project", result.project.id); } catch { /* optional */ }
           customerWorkspaceStep = null;
         });
@@ -1424,7 +1435,13 @@
       note = note.trim();
       if (note.length < 2) { $("#customerAssetsFeedback").textContent = "供应商与原文不一致时须说明原因。"; return; }
     }
-    if (!window.confirm(report && !report.value ? `没有第三方核查报告，只存档，不能用于核算。${question}` : question)) return;
+    if (candidateDecision === "reject") {
+      // A rejected value says why, for whoever enters it again.
+      note = window.prompt("退回这条数据？请写明原因，例如：数值与原件不符、期间不对、不是本厂的单据。");
+      if (note === null) return;
+      note = note.trim();
+      if (note.length < 2) { $("#customerAssetsFeedback").textContent = "退回时请写明原因。"; return; }
+    } else if (!window.confirm(report && !report.value ? `没有第三方核查报告，只存档，不能用于核算。${question}` : question)) return;
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
     let message = candidateDecision === "reject" ? "已退回。" : "已确认。";
@@ -1446,7 +1463,17 @@
       $(feedback.id === "customerAssetsFeedback" ? "#customerAssetsFeedback" : "#customerEvidenceFeedback").textContent = "已重新排队检查，请稍后刷新查看结果。";
     } catch (error) { feedback.textContent = error.message || "重试失败，请稍后再试。"; button.disabled = false; }
   }
-  $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", (event) => { renderCustomerEvidenceReplacementOptions(); syncCustomerEvidenceFields(event.target.form); });
+  // The document type follows what the plan accepts, or the file being replaced.
+  function defaultCustomerEvidenceType(form) {
+    const replaced = (customerPortalData?.evidence || []).find((item) => item.id === form.elements.supersedesEvidenceId.value);
+    const plan = (customerPortalData?.records || []).find((record) => record.id === form.elements.materialRequestId.value);
+    const accepted = customerFilingTypes(plan?.dataItemCode || "");
+    // Several accepted types: the uploader says which one; guessing would mislead the Agent.
+    const type = replaced?.declaredDocumentType && replaced.declaredDocumentType !== "UNCLASSIFIED" ? replaced.declaredDocumentType : accepted.length === 1 ? accepted[0] : null;
+    if (type && [...form.elements.declaredDocumentType.options].some((option) => option.value === type)) form.elements.declaredDocumentType.value = type;
+  }
+  $("#customerEvidenceForm")?.elements.materialRequestId.addEventListener("change", (event) => { renderCustomerEvidenceReplacementOptions(); syncCustomerEvidenceFields(event.target.form); defaultCustomerEvidenceType(event.target.form); });
+  $("#customerEvidenceForm")?.elements.supersedesEvidenceId.addEventListener("change", (event) => defaultCustomerEvidenceType(event.target.form));
   // 08: download the signed estimate's deliverable as a file.
   async function downloadFile(url, token, fallbackName) {
     const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
@@ -1526,6 +1553,33 @@
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "respond_finding", projectId: finding.dataset.project, findingId: finding.dataset.finding, text } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) { feedback.textContent = error.message || "回复失败，请重试。"; button.disabled = false; }
+  });
+
+  // A mistaken upload is voided with a reason; the original is kept for audit.
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-evidence-void]");
+    if (!button) return;
+    const reason = window.prompt(`作废「${button.dataset.filename}」？原件会保留备查，但不再被读取或使用。请写明原因，例如：传错文件、空白文件。`);
+    if (reason === null) return;
+    const feedback = $("#customerEvidenceFeedback");
+    if (reason.trim().length < 2) { feedback.textContent = "请写明作废原因。"; return; }
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "void_evidence", evidenceId: button.dataset.evidenceVoid, reason: reason.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      $("#customerEvidenceFeedback").textContent = `已作废 ${button.dataset.filename}。`;
+    } catch (error) {
+      feedback.textContent = error.code === "REVISION_CONFLICT" ? "已有确认的数据来自这份文件，不能作废；请上传更正文件。" : error.message || "作废失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
+  // Switch to another year that still has open work.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-customer-switch-project]");
+    if (!button) return;
+    selectCustomerProject(button.dataset.customerSwitchProject);
   });
 
   // 08: the approver releases the signed deliverable.
@@ -1678,6 +1732,11 @@
     const file = form.elements.evidenceFile.files?.[0];
     if (!file || file.size < 1 || file.size > 3145728 || !/\.(pdf|xlsx|jpe?g|png|txt|csv)$/i.test(file.name)) {
       feedback.textContent = "请选择不超过 3 MiB 的 PDF、XLSX、JPG、PNG、TXT 或 CSV 文件。旧版 .xls 请另存为 .xlsx。";
+      return;
+    }
+    // A text file with nothing but blanks has nothing to read.
+    if (/\.(txt|csv)$/i.test(file.name) && !(await file.text()).replace(/^\uFEFF/, "").trim()) {
+      feedback.textContent = "这个文件没有内容（只有空白），请检查是否选错了文件。";
       return;
     }
     // The same content already in this project is not uploaded again.

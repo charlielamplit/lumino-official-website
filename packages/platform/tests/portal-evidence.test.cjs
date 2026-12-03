@@ -78,6 +78,8 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
   assert.equal(unauthorized.statusCode, 401);
   const crossTenant = await call("POST", otherToken, payload);
   assert.equal(crossTenant.statusCode, 404);
+  // A text file with nothing but blanks is refused.
+  assert.equal((await call("POST", ownerToken, { ...payload, filename: "blank.txt", base64: Buffer.from("  \n\n", "utf8").toString("base64") })).statusCode, 400);
   const first = await call("POST", ownerToken, payload);
   assert.equal(first.statusCode, 201);
   const firstRecord = JSON.parse(first.body).data.evidence;

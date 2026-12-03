@@ -212,3 +212,16 @@ test("the signed deliverable waits for the enterprise's approver", () => {
   // A newer signed version needs a new approval.
   assert.equal(stage(signed({ approval: { approvedBy: "钱审批", current: false } }), "08").state, "OPEN");
 });
+
+test("a correction after binding asks for the new version and withdraws the release", () => {
+  const records = [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1")];
+  const evidence = [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }];
+  const facts = [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T" }];
+  const state = (current) => ({ projectId: P, ready: false, bindings: [{ factId: "x", revision: 1, latestRevision: 2 }], coverage: [], estimate: { products: [] },
+    snapshots: [{ id: "s1", revision: 1, current, coverage: [] }], review: { id: "r", decision: "APPROVED", reviewer: "王晨", current: true },
+    approval: { approvedBy: "钱审批", current: true }, approvalRoles: ["customer_approver"] });
+  const data = base({ records, evidence, usage: { candidates: [], facts }, cbam: [state(false)] });
+  assert.ok(stage(data, "06").tasks.some((item) => item.title === "改用 1 条数据的更正版本"));
+  assert.deepEqual([stage(data, "07").state, stage(data, "07").summary], ["WAITING", "有数据已更正，改用新版本后重新锁定"]);
+  assert.deepEqual([stage(data, "08").state, stage(data, "08").summary], ["WAITING", "已批准的交付包基于旧数据；重新测算并经专家签字后需重新批准"]);
+});
