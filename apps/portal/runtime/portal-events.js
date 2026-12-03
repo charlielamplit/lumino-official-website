@@ -409,6 +409,12 @@
 
   function setCustomerPortalView(view, focus = false) {
     const cbamViews = new Set(["cbam", "annual", "products", "data-calculation", "cbam-deliverables"]);
+    // Only the administrator or coordinator creates the year; others wait on the workbench.
+    if ((cbamViews.has(view) || view === "setup") && !customerPortalData?.projects?.length
+      && !(customerPortalData?.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role))) {
+      toast(`年度项目由${(customerPortalData?.team || []).filter((member) => member.roles.some((role) => ["customer_admin", "customer_owner"].includes(role))).map((member) => member.name).join("或") || "企业管理员"}建立，建好后就能进入 CBAM。`);
+      view = "home";
+    }
     if (cbamViews.has(view) && !customerPortalData?.projects?.length) {
       customerWorkspaceStep = "identity";
       setCustomerWorkspaceStep("identity");
@@ -493,7 +499,9 @@
     planForm.elements.facilityId.replaceChildren(new Option("请选择设施", ""), ...linkedFacilities.map((facility) => new Option(facility.name, facility.id)));
     if (linkedFacilityIds.has(previousFacility)) planForm.elements.facilityId.value = previousFacility;
     planForm.elements.quarter.value = previousQuarter;
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode]);
+    // Facility, then period, then item: the order people look for them in.
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode])
+      .sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-CN", { numeric: true }));
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
       : !linkedFacilities.length
@@ -513,6 +521,8 @@
       && data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     // Without a plan a file can still go in unfiled; the Agent proposes where it belongs.
     evidenceForm.hidden = !uploadEnabled || !project || !canUploadEvidence;
+    // Approvers do not upload: the whole section stays out of their way.
+    document.querySelector(".customer-evidence").hidden = Boolean(project) && !data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择材料计划", ""),
       new Option("不确定 · 交给 Agent 判断设施、季度和资料类型", "UNFILED"),
       ...materialRequests.map((request) => new Option(request.title, request.id)));
@@ -1055,6 +1065,20 @@
     panel.innerHTML = listPageShell({ meta: `${safe(customerPortalData.tenant.name)} / 成员与权限`, title: "成员与权限",
       aside: rows ? statusChip(`${rows.filter((row) => row.active).length} 位在用`) : "", body });
   }
+  // From the material checklist straight to the upload form, with that plan chosen.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-customer-plan-upload]");
+    if (!button) return;
+    setCustomerPortalView("cbam");
+    const form = $("#customerEvidenceForm");
+    if (!form || form.hidden) { toast("现在不能上传文件，请稍后再试或联系企业管理员。"); return; }
+    form.elements.materialRequestId.value = button.dataset.customerPlanUpload;
+    form.elements.materialRequestId.dispatchEvent(new Event("change", { bubbles: true }));
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+    form.classList.add("is-focus-flash");
+    window.setTimeout(() => form.classList.remove("is-focus-flash"), 1600);
+    form.elements.evidenceFile.focus({ preventScroll: true });
+  });
   document.addEventListener("click", async (event) => {
     const copy = event.target.closest("[data-member-copy]");
     if (copy) {

@@ -210,7 +210,13 @@ async function portalWorkspace(session, options = {}) {
       `SELECT e.id, e.project_id, e.filename, v.reason, v.voider_name, v.created_at FROM evidence_voids v JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
        WHERE v.tenant_id = $1 ORDER BY v.created_at DESC LIMIT 100`, [session.tenantId],
     )).rows : [];
+    // Who works in this enterprise, so the page can say who does a step: names and roles only.
+    const team = (await client.query(
+      `SELECT u.id, u.name, m.roles FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+       WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && $2::text[] ORDER BY m.created_at`, [session.tenantId, CUSTOMER_ROLES],
+    )).rows.map((row) => ({ name: row.name, roles: row.roles, self: row.id === session.userId }));
     return {
+      team,
       voidedEvidence: voided.map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
       user: { name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },

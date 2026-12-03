@@ -253,20 +253,25 @@
   }
 
   // The home page answers "what do I do now" for this person, from the same 00-09 progress.
-  function tenantNextStep(data, project) {
-    const roles = data.user?.roles || [];
-    if (!project) return { title: "启动 CBAM 年度项目", detail: "首次进入 CBAM 服务时，按步骤确认企业、年度、产品与设施。", view: "cbam", label: "进入 CBAM" };
-    if (!roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && roles.includes("customer_contrib")) {
-      return { title: "上传本季度的资料", detail: "账单、台账、发票、领料单、生产记录都可以直接上传，Agent 会判断属于哪个设施、季度和资料类型；数值由协调人确认。", view: "cbam", label: "去上传" };
-    }
-    const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+  const customerCanCreateProject = (data) => (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+  // Who creates the year, by name, for those who cannot.
+  const customerProjectCreators = (data) => (data.team || []).filter((member) => member.roles.some((role) => ["customer_admin", "customer_owner"].includes(role))).map((member) => member.name).join("或") || "企业管理员";
+  // This person's next step: the enterprise's, if it is theirs; else the first open step
+  // that is theirs; else the enterprise's, saying who does it.
+  function customerPersonalNext(progress) {
     const next = progress.next;
-    // Someone who cannot act on the overall next step sees an open step that is theirs, if any.
-    const mine = next && !next.canAct ? progress.stages.find((stage) => stage.state === "OPEN" && stage.tasks[0]?.roles?.some((role) => roles.includes(role))) : null;
-    if (mine) return { title: mine.tasks[0].title, detail: `${mine.id} ${mine.title} · ${mine.tasks[0].detail}`, view: mine.tasks[0].view, label: "去处理" };
-    if (!next) return { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
-    if (!next.canAct) return { title: `${next.stageId} ${next.stageTitle}：${next.title}`, detail: `由${next.owner}处理。你可以在 CBAM 当前工作查看全年进度。`, view: "cbam", label: "查看进度" };
-    return { title: next.title, detail: `${next.stageId} ${next.stageTitle} · ${next.detail}`, view: next.view, label: "去处理" };
+    if (!next || next.canAct) return { task: next, company: null };
+    return { task: progress.mine?.[0] || null, company: next };
+  }
+  function tenantNextStep(data, project) {
+    if (!project) return customerCanCreateProject(data)
+      ? { title: "启动 CBAM 年度项目", detail: "首次进入 CBAM 服务时，按步骤确认企业、年度、产品与设施。", view: "cbam", label: "进入 CBAM" }
+      : { title: "等待建立年度项目", detail: `由${customerProjectCreators(data)}建立 CBAM 年度项目；建好后这里会显示你要做的事。`, view: "cbam", label: "查看 CBAM" };
+    const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+    const { task, company } = customerPersonalNext(progress);
+    if (!task && !company) return { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
+    if (task) return { title: task.title, detail: `${task.stageId} ${task.stageTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
+    return { title: `${company.stageId} ${company.stageTitle}：${company.title}`, detail: `由${company.who}处理，现在没有需要你做的事。`, view: "cbam", label: "查看进度" };
   }
 
   // Other years with work still open, so a new year does not hide the old one.
@@ -286,17 +291,34 @@
       .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
   }
   const customerPlanLine = ({ record, files }) => `${record.title} · ${files ? `已上传 ${files} 个文件` : "待上传"}`;
+  // Where a material plan stands for the people who upload: nothing yet, read and waiting
+  // for a named confirmation, or confirmed.
+  function customerPlanStatus(data, { record, files }) {
+    const ids = new Set((data.evidence || []).filter((item) => item.materialRequestId === record.id).map((item) => item.id));
+    const facts = (data.usage?.facts || []).filter((fact) => ids.has(fact.evidenceId));
+    const candidates = (data.usage?.candidates || []).filter((item) => ids.has(item.evidenceId));
+    if (!files) return record.dataItemCode === "PRECURSOR_SEE" ? ["可选 · 待上传", "muted"] : ["待上传", "warn"];
+    if (facts.length && !candidates.length) return ["已确认", "ok"];
+    if (candidates.length) return [`已读出 ${candidates.length} 条，待确认`, "warn"];
+    return [`已上传 ${files} 个文件，读取中或待补录`, "warn"];
+  }
+  // What this person can do, as a short list on the workbench and the task page.
+  function customerMineList(progress, limit = 6) {
+    const items = (progress?.mine || []).slice(0, limit);
+    return items.length ? `<ul class="workbench-queue">${items.map((item) => `<li data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}" role="button" tabindex="0">
+        <span class="workbench-queue__code">${safe(item.stageId)}</span>
+        <div class="workbench-queue__body"><strong>${safe(item.title)}</strong><small>${safe(item.stageTitle)} · ${safe(item.detail)}</small></div>
+        <span class="workbench-queue__go">去处理</span></li>`).join("")}</ul>` : "";
+  }
 
   function renderTenantWorkbench(data, project, counts) {
     const step = tenantNextStep(data, project);
     const nextAction = `<section class="next-action" aria-labelledby="workbenchFocusTitle">
       <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
-      <button class="button button--primary" type="button" data-customer-view="${safe(step.view)}">${safe(step.label)} <span aria-hidden="true">→</span></button>
+      <button class="button button--primary" type="button" data-customer-view="${safe(step.view)}" data-focus="${safe(step.focus || "")}">${safe(step.label)} <span aria-hidden="true">→</span></button>
     </section>${customerOtherYears(data, project)}`;
-    const plans = customerPlanFiles(data, project);
-    const queuePreview = plans.length
-      ? `<p class="workbench-quiet">${plans.length} 项材料计划，${plans.filter((item) => item.files).length} 项已有文件。</p>`
-      : '<p class="workbench-quiet">暂无已分配任务。</p>';
+    const progress = project ? window.LuminoCbamProgress.cbamProgress(data, project.id) : null;
+    const queuePreview = customerMineList(progress) || `<p class="workbench-quiet">${project ? "现在没有需要你做的事。轮到你时会列在这里。" : step.detail}</p>`;
     const meta = project ? `${project.year} · ${counts.product} 项产品 · ${counts.facility} 座设施` : "待建立年度项目";
     const serviceCards = `<button class="workbench-service-card" type="button" data-customer-view="cbam">
       <span class="workbench-service-card__top"><span class="mono workbench-service-card__code">CBAM · 已开通</span><span class="workbench-service-card__meta">${safe(meta)}</span></span>
@@ -306,7 +328,7 @@
     document.querySelector('[data-customer-view-panel="home"]').innerHTML = workbenchMarkup({
       crumb: orgShortName(data.tenant.name), actor: data.user.name, nextAction, queuePreview, serviceCards,
       consultLink: '<button class="workbench-consult-link" type="button" data-customer-view="services"><span>其他企业服务</span><span>查看全部服务 →</span></button>',
-      taskAction: 'data-customer-view="tasks"',
+      taskAction: 'data-customer-view="tasks"', queueTitle: "等你处理的",
     });
   }
 
@@ -941,10 +963,13 @@
     const next = progress.next;
     const labels = { DONE: ["已完成", "pass"], OPEN: ["待处理", "fail"], WAITING: ["等待前一步", "blocked"], OFFLINE: ["线下进行", "blocked"] };
     const go = (view, label, focus = "") => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}" data-focus="${safe(focus || "")}">${safe(label)} <span aria-hidden="true">→</span></button>`;
-    const cbamNext = next ? `<section class="next-action" aria-labelledby="customerCbamNextTitle">
-      <div class="next-action__copy"><small class="next-action__kicker">下一步 · ${safe(next.stageId)} ${safe(next.stageTitle)}</small>
-        <strong id="customerCbamNextTitle">${safe(next.title)}</strong><span>${safe(next.detail)}${next.canAct ? "" : ` 由${safe(next.owner)}处理。`}</span></div>
-      ${next.canAct ? go(next.view, "去处理", next.focus) : ""}
+    const personal = customerPersonalNext(progress);
+    const shown = personal.task || personal.company;
+    const companyLine = personal.task && personal.company ? `<small class="next-action__company">企业整体：${safe(personal.company.stageId)} ${safe(personal.company.title)}，由${safe(personal.company.who)}处理。</small>` : "";
+    const cbamNext = shown ? `<section class="next-action" aria-labelledby="customerCbamNextTitle">
+      <div class="next-action__copy"><small class="next-action__kicker">${personal.task && personal.company ? "你的下一步" : "下一步"} · ${safe(shown.stageId)} ${safe(shown.stageTitle)}</small>
+        <strong id="customerCbamNextTitle">${safe(shown.title)}</strong><span>${safe(shown.detail)}${personal.task ? "" : ` 由${safe(shown.who)}处理。`}</span>${companyLine}</div>
+      ${personal.task ? go(shown.view, "去处理", shown.focus) : ""}
     </section>` : `<section class="next-action" aria-labelledby="customerCbamNextTitle"><div class="next-action__copy"><small class="next-action__kicker">下一步</small>
         <strong id="customerCbamNextTitle">系统内的步骤已完成</strong><span>后续阶段由 Lumino 在线下推进，完成后会在这里更新。</span></div></section>`;
     const otherYears = customerOtherYears(data, project);
@@ -952,7 +977,7 @@
       const [label, tone] = labels[stage.state];
       const more = stage.tasks.slice(1).map((item) => `<small>· ${safe(item.title)}</small>`).join("");
       return `<li class="stage-gate-row stage-gate-row--${tone}" data-cbam-stage="${safe(stage.id)}"><span>${safe(stage.id)}</span>
-        <div><strong>${safe(stage.title)}</strong><small>${safe(stage.summary)} · ${safe(stage.owner)}</small>${more}</div><em>${label}</em></li>`;
+        <div><strong>${safe(stage.title)}</strong><small>${safe(stage.summary)} · ${safe(stage.state === "OPEN" && stage.tasks[0]?.who ? `由${stage.tasks[0].who}处理` : stage.owner)}</small>${more}</div><em>${label}</em></li>`;
     }).join("");
     const done = progress.stages.filter((stage) => stage.state === "DONE").length;
     const board = `<section class="stage-gate-panel" aria-label="CBAM 服务流程">
@@ -1129,13 +1154,22 @@
   }
 
   function renderTenantGlobalPages(data, project, projectRecords, links) {
+    // This person's work, then the material checklist for everyone who uploads.
     const plans = customerPlanFiles(data, project);
-    const taskState = systemStatePanel({ title: "暂无按人分派的任务", reason: "按监测计划负责人分派任务的功能还在建设中。现在的待办都在 CBAM 当前工作里：页面顶部是唯一的下一步。",
-      primary: { label: "查看 CBAM 当前工作", attrs: 'data-customer-view="cbam"' } });
-    const draftNote = plans.length ? `<section class="ds-card customer-portal__panel"><h2>材料计划 · ${plans.length}</h2><p>按监测计划要收集的资料。可以直接在 CBAM 当前工作上传；按负责人分派的功能还在建设中。</p><ul>${plans.map((item) => `<li>${safe(customerPlanLine(item))}</li>`).join("")}</ul></section>` : "";
+    const progress = project ? window.LuminoCbamProgress.cbamProgress(data, project.id) : null;
+    const canUpload = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
+    const mine = customerMineList(progress, 20);
+    const mineCount = progress?.mine?.length || 0;
+    const waiting = progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.stageId} ${progress.next.title}，由${progress.next.who}处理。` : "";
+    const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>`;
+    const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
+      <td data-label="状态">${statusChip(label, tone)}</td>
+      <td data-label="操作">${canUpload ? `<button class="text-button" type="button" data-customer-plan-upload="${safe(item.record.id)}">${item.files ? "再传一份" : "去上传"}</button>` : ""}</td></tr>`; }).join("");
+    const planSection = plans.length ? `<section class="ds-table shared-list account-list plan-checklist" aria-label="材料清单"><table><thead><tr><th>材料清单 · ${plans.length} 项（按监测计划）</th><th>状态</th><th></th></tr></thead><tbody>${planRows}</tbody></table></section>
+      <p class="muted">${canUpload ? "不知道属于哪一项时，也可以在 CBAM 当前工作直接上传，交给 Agent 判断。" : "资料由企业管理员、负责人或资料员上传。"}</p>` : "";
     document.querySelector('[data-customer-view-panel="tasks"]').innerHTML = listPageShell({
-      meta: `${safe(data.tenant.name)} / 我的任务`, title: "待处理", aside: statusChip("0 项已分配"),
-      body: `<section class="ds-table shared-list shared-list--tasks" aria-label="已授权任务"><table><thead><tr><th>服务</th><th>任务</th><th>截止</th><th>状态</th><th></th></tr></thead><tbody><tr class="shared-empty-row"><td colspan="5">${taskState}</td></tr></tbody></table></section>${draftNote}`,
+      meta: `${safe(data.tenant.name)} / 我的任务`, title: "我的任务", aside: statusChip(`${mineCount} 项等你处理`, mineCount ? "warn" : ""),
+      body: `${mineSection}${planSection}`,
     });
 
     const evidenceAssets = data.assets || [];

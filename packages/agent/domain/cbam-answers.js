@@ -37,9 +37,14 @@
     const from = "依据：本企业已保存的进度与测算数据。";
 
     if (intent === "NEXT") {
-      const next = progress?.next;
+      // The person's own next step comes first; the enterprise's is said alongside.
+      const company = progress?.next;
+      const own = company && company.canAct === false ? progress?.mine?.[0] : null;
+      if (own) return { lines: [`你的下一步：${own.stageId} ${own.stageTitle} · ${own.title}`, own.detail, `企业整体的下一步：${company.stageId} ${company.title}，由${company.who || company.owner}处理。`],
+        actions: [{ label: "去处理", view: own.view }], source: from };
+      const next = company;
       if (!next) return { lines: ["系统内的步骤都已完成；后续由 Lumino 在线下推进，完成后会在“当前工作”更新。"], actions: [], source: from };
-      return { lines: [`下一步：${next.stageId} ${next.stageTitle} · ${next.title}`, next.detail, next.canAct === false ? `这一步由${next.owner}处理。` : ""].filter(Boolean),
+      return { lines: [`下一步：${next.stageId} ${next.stageTitle} · ${next.title}`, next.detail, next.canAct === false ? `这一步由${next.who || next.owner}处理。` : ""].filter(Boolean),
         actions: next.canAct === false ? [] : [{ label: "去处理", view: next.view }], source: from };
     }
     if (intent === "PROGRESS") {

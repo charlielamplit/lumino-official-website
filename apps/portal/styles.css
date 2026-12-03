@@ -7629,3 +7629,4 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
   .account-list td strong, .account-list td small { white-space: normal; }
   .account-list .shared-empty-row { display: table-row; }
 }
+.next-action__company { display: block; margin-top: 6px; color: var(--muted); }
