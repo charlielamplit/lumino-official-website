@@ -1196,7 +1196,20 @@
   }
 
   function syncCustomerUsageForm(form) {
-    const { item, facility, project, document: documentType } = form.elements.evidenceId.selectedOptions[0]?.dataset || {};
+    const { item, facility: filedFacility, project, document: documentType } = form.elements.evidenceId.selectedOptions[0]?.dataset || {};
+    // A file filed for several facilities: the person says whose value this is.
+    const pickFacility = form.querySelector("[data-usage-facility]");
+    const linked = [...new Set((customerPortalData?.records || []).filter((record) => record.kind === "production_link" && record.projectId === project).map((record) => record.facilityId))];
+    if (pickFacility) {
+      pickFacility.hidden = Boolean(filedFacility) || !item;
+      const select = form.elements.facilityId;
+      if (!filedFacility && select.dataset.project !== project) {
+        select.replaceChildren(new Option("请选择设施", ""), ...linked.map((id) => new Option((customerPortalData.records || []).find((record) => record.id === id)?.name || "设施", id)));
+        select.dataset.project = project || "";
+      }
+      select.required = !filedFacility;
+    }
+    const facility = filedFacility || form.elements.facilityId?.value || "";
     const config = customerDataItems[item];
     if (!config) return;
     form.elements.unit.replaceChildren(...config.units.map(([value, label]) => new Option(label, value)));
@@ -1369,7 +1382,7 @@
 
   function limitCustomerUsageDates(event) {
     const form = event.target.closest("#customerUsageForm");
-    if (form && (event.target.name === "evidenceId" || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
+    if (form && (["evidenceId", "facilityId"].includes(event.target.name) || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
     const period = form?.elements.evidenceId.selectedOptions[0]?.dataset.period || "";
     if (/^\d{4}$/.test(period)) {
       for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: `${Number(period) - (customerDataItems[form.elements.evidenceId.selectedOptions[0].dataset.item]?.yearsBack || 0)}-01-01`, max: `${period}-12-31` });
@@ -1394,7 +1407,7 @@
     event.preventDefault();
     const button = form.querySelector('[type="submit"]');
     const feedback = $("#customerUsageFeedback");
-    const { precursorChoice, stepChoice, totalBase, ownBase, baseUnit, supportEvidence, ...values } = Object.fromEntries(new FormData(form));
+    const { precursorChoice, stepChoice, totalBase, ownBase, baseUnit, supportEvidence, monthly, ...values } = Object.fromEntries(new FormData(form));
     if (stepChoice) {
       const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
       const [stepBasis] = customerDataItems[item].evidence[documentType];
@@ -1404,19 +1417,35 @@
       const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
       Object.assign(values, JSON.parse(precursorChoice), { outputBasis: values.outputBasis || customerDataItems[item].evidence[documentType][0] });
     }
-    if (values.periodStart > values.periodEnd) { feedback.textContent = "截止日期不能早于起始日期。"; return; }
+    // Several months from one original: one entry per line, each for its own month.
+    const lines = String(monthly || "").split(/\n+/).map((line) => line.trim()).filter(Boolean);
+    const entries = lines.length ? lines.map((line) => {
+      const match = /^(\d{4})-(\d{1,2})\s+([\d,]+(?:\.\d+)?)$/.exec(line);
+      if (!match) return { error: line };
+      const month = String(Number(match[2])).padStart(2, "0");
+      const last = new Date(Date.UTC(Number(match[1]), Number(match[2]), 0)).getUTCDate();
+      return { ...values, value: match[3], periodStart: `${match[1]}-${month}-01`, periodEnd: `${match[1]}-${month}-${String(last).padStart(2, "0")}`, sourceNote: `${values.sourceNote}（${match[1]}-${month}）` };
+    }) : [values];
+    const wrong = entries.filter((entry) => entry.error);
+    if (wrong.length) { feedback.textContent = `看不懂这些行：${wrong.map((entry) => entry.error).join("、")}。格式：2026-07 13,300`; return; }
+    if (entries.some((entry) => entry.periodStart > entry.periodEnd)) { feedback.textContent = "截止日期不能早于起始日期。"; return; }
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
-    try {
-      await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "enter_usage", ...values } });
-    } catch (error) {
-      feedback.textContent = error.code === "REVISION_CONFLICT" ? "相同的数据已在等待确认。"
-        : error.code === "VALIDATION_FAILED" ? "请检查数值格式、产品或前体、外协工序与分摊、单据号、日期和原文位置；日期须在该资料的收资期间内。" : error.message || "提交失败，请稍后再试。";
-      button.disabled = false;
-      return;
+    let done = 0;
+    for (const entry of entries) {
+      try {
+        await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "enter_usage", ...entry } });
+        done += 1;
+      } catch (error) {
+        feedback.textContent = `${done ? `已提交 ${done} 条；` : ""}${entry.periodStart.slice(0, 7)}：${error.code === "REVISION_CONFLICT" ? "相同的数据已在等待确认。"
+          : error.code === "VALIDATION_FAILED" ? "请检查数值格式、设施、产品或前体、外协工序与分摊、单据号、日期和原文位置；日期须在该资料的收资期间内。" : error.message || "提交失败，请稍后再试。"}`;
+        button.disabled = false;
+        if (!done) return;
+        break;
+      }
     }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { form.reset(); button.disabled = false; }
-    $("#customerAssetsFeedback").textContent = "已提交，等待具名确认。";
+    $("#customerAssetsFeedback").textContent = `已提交 ${done} 条，等待具名确认。`;
   });
 
   async function decideCustomerCandidate(button) {
@@ -1631,6 +1660,34 @@
     if (node) node.textContent = `已处理 ${done} 项${failed.length ? `；${failed.length} 项未完成（${[...new Set(failed)].slice(0, 2).join("；")}），请逐条处理` : ""}。`;
   });
 
+  // Manual entry from a scan: the original beside the form, and months typed in one go.
+  document.addEventListener("input", (event) => {
+    if (event.target.name !== "monthly" || !event.target.closest("#customerUsageForm")) return;
+    const form = event.target.form;
+    const several = Boolean(event.target.value.trim());
+    for (const name of ["value", "periodStart", "periodEnd"]) form.elements[name].required = !several;
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-usage-preview]");
+    if (!button) return;
+    const form = button.closest("#customerUsageForm");
+    const box = $("#customerUsagePreview");
+    const evidence = (customerPortalData?.evidence || []).find((item) => item.id === form.elements.evidenceId.value);
+    if (!evidence) return;
+    if (!box.hidden && box.dataset.evidence === evidence.id) { box.hidden = true; return; }
+    try {
+      button.disabled = true;
+      const response = await fetch(`/api/portal-evidence?evidenceId=${encodeURIComponent(evidence.id)}`, { headers: { Authorization: `Bearer ${window.sessionStorage.getItem(portalCustomerTokenKey)}` }, cache: "no-store" });
+      if (!response.ok) throw new Error("原件打不开，请稍后再试。");
+      const url = URL.createObjectURL(await response.blob());
+      box.innerHTML = /\.pdf$/i.test(evidence.filename) ? `<object data="${url}" type="application/pdf" aria-label="${safe(evidence.filename)}"></object>`
+        : /\.(jpe?g|png)$/i.test(evidence.filename) ? `<img src="${url}" alt="${safe(evidence.filename)}">` : `<p>这类文件不能在页面上预览，请下载后查看。</p>`;
+      box.dataset.evidence = evidence.id;
+      box.hidden = false;
+    } catch (error) { $("#customerUsageFeedback").textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+
   // 08: the approver releases the signed deliverable.
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-deliverable-approve]");
@@ -1654,18 +1711,32 @@
   $("#portal")?.addEventListener("change", (event) => {
     const form = event.target.closest("[data-filing-evidence]");
     if (!form || !form.elements.dataItemCode) return;
-    const setType = (code, selected) => {
-      form.elements.documentType.innerHTML = customerFilingTypeOptions(code, selected);
-      // Annual items have no quarter to choose.
-      const annual = Boolean(customerDataItems[code]?.annual || code === "SCOPE_DOCUMENTS");
+    // Annual items, and documents filed for the whole year, have no quarter to choose.
+    const syncSpan = () => {
+      const code = form.elements.dataItemCode.value;
+      const spanLabel = form.querySelector("[data-filing-span]");
+      spanLabel.hidden = !customerYearSpanItems(code);
+      if (spanLabel.hidden) form.elements.span.value = "QUARTER";
+      const year = form.elements.span.value === "YEAR";
+      const annual = Boolean(customerDataItems[code]?.annual || code === "SCOPE_DOCUMENTS") || year;
       form.querySelector("[data-filing-quarter]").hidden = annual;
       form.elements.quarter.required = !annual;
+      const all = form.elements.facilityId.querySelector('option[value="ALL"]');
+      all.disabled = !year;
+      if (!year && form.elements.facilityId.value === "ALL") form.elements.facilityId.value = "";
     };
+    const setType = (code, selected) => {
+      form.elements.documentType.innerHTML = customerFilingTypeOptions(code, selected);
+      syncSpan();
+    };
+    if (event.target.name === "span") syncSpan();
     if (event.target.matches("[data-filing-item]")) setType(event.target.value);
     if (event.target.name === "candidateId" && event.target.dataset.filingUse) {
       const proposal = JSON.parse(event.target.dataset.filingUse);
       form.elements.dataItemCode.value = proposal.dataItemCode;
       setType(proposal.dataItemCode, proposal.documentType);
+      form.elements.span.value = proposal.span === "YEAR" ? "YEAR" : "QUARTER";
+      syncSpan();
       form.elements.facilityId.value = proposal.facilityRecordId || "";
       form.elements.quarter.value = String(proposal.quarter || 1);
     }
@@ -1683,7 +1754,7 @@
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "file_evidence", evidenceId: form.dataset.filingEvidence,
         candidateId: chosen?.value || null, dataItemCode: form.elements.dataItemCode.value, documentType: form.elements.documentType.value,
-        facilityId: form.elements.facilityId.value, quarter: Number(form.elements.quarter.value) || 1 } });
+        facilityId: form.elements.facilityId.value, quarter: Number(form.elements.quarter.value) || 1, span: form.elements.span?.value || "QUARTER" } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) {
       feedback.textContent = error.code === "CONFLICT" ? "归类建议已更新，请刷新页面。" : error.message || "归类失败，请重试。";

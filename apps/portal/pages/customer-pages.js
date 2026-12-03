@@ -351,7 +351,10 @@
     VERIFICATION_REPORT: "第三方核查报告", CONTRACTOR_BATCH_RECORD: "外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "外协厂年度数据确认函",
     SHIPMENT_LEDGER: "发运台账", PRODUCT_LIST: "产品清单", BILL_OF_MATERIALS: "物料清单（BOM）", OUTSOURCING_ORDER: "外发加工单" };
   const customerFilingFlags = { FACILITY_UNRESOLVED: "资料未写明属于哪个设施，请选择", FACILITY_ONLY_ONE: "资料未写设施，按唯一的设施预选",
-    PERIOD_UNCLEAR: "资料期间不清楚，请选择季度", PERIOD_SPANS_QUARTERS: "资料期间跨季度，请确认季度", PERIOD_OUTSIDE_YEAR: "资料期间不在本年度，请核对" };
+    PERIOD_UNCLEAR: "资料期间不清楚，请选择季度", PERIOD_SPANS_QUARTERS: "资料覆盖多个季度：按全年归类，读取时每个数值按自己的月份分到各季度", PERIOD_OUTSIDE_YEAR: "资料期间不在本年度，请核对",
+    MULTI_FACILITY: "资料包含多个设施：按“多个设施”归类，读取时按工作表名称或标题判断每个数值属于哪个设施" };
+  // Items one document may report for the year and several facilities.
+  const customerYearSpanItems = (code) => code === "PRODUCTION_T" || code === "PRECURSOR_T" || Boolean(customerDataItems[code]?.fuel);
   function customerFilingTypes(code) {
     if (code === "SCOPE_DOCUMENTS") return Object.keys(customerScopeDocuments);
     const item = customerDataItems[code];
@@ -400,8 +403,9 @@
       return { QUEUED: "Agent 判断中", RUNNING: "Agent 判断中", SUCCEEDED: "Agent 已给出建议", NEEDS_MANUAL_REVIEW: "Agent 无法可靠判断，请手动归类", FAILED: "判断失败，请手动归类" }[job.status] || "等待 Agent 判断";
     };
     const where = (locator) => [locator.sheet, locator.page ? `第 ${locator.page} 页` : "", locator.line ? `第 ${locator.line} 行` : ""].filter(Boolean).join(" ");
-    const label = (proposal) => [customerFilingLabel(proposal.dataItemCode), customerFilingDocuments[proposal.documentType], facilities.find((record) => record.id === proposal.facilityRecordId)?.name || "设施待选",
-      customerDataItems[proposal.dataItemCode]?.annual || proposal.dataItemCode === "SCOPE_DOCUMENTS" ? "全年" : proposal.quarter ? `Q${proposal.quarter}` : "季度待选"].join(" · ");
+    const label = (proposal) => [customerFilingLabel(proposal.dataItemCode), customerFilingDocuments[proposal.documentType],
+      proposal.facilityRecordId === "ALL" ? "多个设施" : facilities.find((record) => record.id === proposal.facilityRecordId)?.name || "设施待选",
+      customerDataItems[proposal.dataItemCode]?.annual || proposal.dataItemCode === "SCOPE_DOCUMENTS" || proposal.span === "YEAR" ? "全年" : proposal.quarter ? `Q${proposal.quarter}` : "季度待选"].join(" · ");
     const cards = files.map((item) => {
       const options = proposals(item.id);
       const first = options[0]?.proposal || {};
@@ -415,8 +419,9 @@
       const fields = canEdit ? `<fieldset class="scope-candidate__fields"><legend class="sr-only">归入的材料计划</legend>
           <label>资料类型<select name="dataItemCode" data-filing-item required><option value="">请选择</option>${customerFilingTargets().map((code) => `<option value="${code}" ${code === target ? "selected" : ""}>${safe(customerFilingLabel(code))}</option>`).join("")}</select></label>
           <label>单据种类<select name="documentType" required>${customerFilingTypeOptions(target, first.documentType)}</select></label>
-          <label>生产设施<select name="facilityId" required><option value="">请选择</option>${facilities.map((record) => `<option value="${safe(record.id)}" ${record.id === first.facilityRecordId ? "selected" : ""}>${safe(record.name)}</option>`).join("")}</select></label>
-          <label data-filing-quarter ${annual ? "hidden" : ""}>季度<select name="quarter" ${annual ? "" : "required"}><option value="">请选择</option>${[1, 2, 3, 4].map((quarter) => `<option value="${quarter}" ${quarter === (first.quarter || 0) ? "selected" : ""}>Q${quarter}</option>`).join("")}</select></label></fieldset>
+          <label data-filing-span ${customerYearSpanItems(target) ? "" : "hidden"}>覆盖期间<select name="span"><option value="QUARTER" ${first.span === "YEAR" ? "" : "selected"}>单个季度</option><option value="YEAR" ${first.span === "YEAR" ? "selected" : ""}>全年（多个季度）</option></select></label>
+          <label>生产设施<select name="facilityId" required><option value="">请选择</option>${facilities.map((record) => `<option value="${safe(record.id)}" ${record.id === first.facilityRecordId ? "selected" : ""}>${safe(record.name)}</option>`).join("")}<option value="ALL" ${first.facilityRecordId === "ALL" ? "selected" : ""} ${first.span === "YEAR" ? "" : "disabled"}>多个设施（按工作表判断）</option></select></label>
+          <label data-filing-quarter ${annual || first.span === "YEAR" ? "hidden" : ""}>季度<select name="quarter" ${annual || first.span === "YEAR" ? "" : "required"}><option value="">请选择</option>${[1, 2, 3, 4].map((quarter) => `<option value="${quarter}" ${quarter === (first.quarter || 0) ? "selected" : ""}>Q${quarter}</option>`).join("")}</select></label></fieldset>
           <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">确认归类</button>${customerCanVoid(data, item) ? `<button class="button button--secondary" type="button" data-evidence-void="${safe(item.id)}" data-filename="${safe(item.filename)}">作为误传作废</button>` : ""}</div><p class="scope-candidate__feedback" role="status"></p>`
         : "<small>由企业管理员或项目协调人确认归类。</small>";
       return `<form class="scope-candidate" data-filing-evidence="${safe(item.id)}">
@@ -427,7 +432,7 @@
     const ready = canEdit ? files.map((item) => ({ item, first: proposals(item.id)[0] })).filter(({ first }) => first && !first.flags.length && first.proposal.facilityRecordId
       && (first.proposal.quarter || customerDataItems[first.proposal.dataItemCode]?.annual || first.proposal.dataItemCode === "SCOPE_DOCUMENTS")) : [];
     const filingBatch = ready.length > 1 ? `<div class="batch-bar"><button class="button button--primary" type="button" data-filing-all="${safe(JSON.stringify(ready.map(({ item, first }) => ({ evidenceId: item.id, candidateId: first.id,
-      dataItemCode: first.proposal.dataItemCode, documentType: first.proposal.documentType, facilityId: first.proposal.facilityRecordId, quarter: first.proposal.quarter || 1 }))))}">按 Agent 建议全部归类（${ready.length} 份）</button>
+      dataItemCode: first.proposal.dataItemCode, documentType: first.proposal.documentType, facilityId: first.proposal.facilityRecordId, quarter: first.proposal.quarter || 1, span: first.proposal.span || "QUARTER" }))))}">按 Agent 建议全部归类（${ready.length} 份）</button>
       <small>${files.length - ready.length ? `另有 ${files.length - ready.length} 份建议不完整或有提示，需逐份确认。` : "每份都有原文出处，可在下方核对。"}</small></div>` : "";
     const pending = files.some((item) => ["QUEUED", "RUNNING"].includes(item.scanStatus) || (item.scanStatus === "CLEAN" && ["QUEUED", "RUNNING"].includes(item.parseStatus))
       || (agentOn && item.parseStatus === "SUCCEEDED" && (!extraction.get(item.id) || ["QUEUED", "RUNNING"].includes(extraction.get(item.id).status))));
@@ -929,12 +934,26 @@
 
   // Shared by the upload panel and the asset list. "Parsed" means readable with
   // source locations; values still need a named person to confirm them.
+  // Why the Agent did not read a file, or part of one, in the words of the person who must act.
+  const customerReadReasons = { FACILITY_CONFLICT: "文件里出现了其他设施", FACILITY_UNRESOLVED: "有工作表看不出属于哪个设施", PERIOD_OUTSIDE_REQUEST: "有数值超出这项材料计划的期间",
+    NO_USAGE_FOUND: "没有找到用量", SOURCE_MISMATCH: "读出的数值与原文对不上", BASIS_NOT_STATED: "没写明是合格品、总产量还是出口量（或领用、入库、采购）", PRODUCT_UNRESOLVED: "对不上已登记的产品",
+    DOCUMENT_NO_UNPROVEN: "缺少单据号", TOTAL_ROW: "只有合计或小计行", UNIT_UNSUPPORTED: "单位不明确", UNIT_SCALED: "单位带有倍数（如万吨），请核对", UNIT_ROW_MISMATCH: "数值与单位不在同一行",
+    PERIOD_UNCLEAR: "期间不清楚", PERIOD_ROW_MISMATCH: "数值与期间不在同一行", METRIC_NOT_PROVEN: "看不出是哪种能源", RETURN_OR_VOID_DOCUMENT: "含退货、冲红或作废单据",
+    DOCUMENT_TYPE_UNSUPPORTED: "这类单据不能证明这项数据", DUPLICATE_DOCUMENT_LINE: "同一单据行重复", MODEL_OUTPUT_INVALID: "读取结果无效", SHEET_MISMATCH: "引用跨了工作表", NUMBER_FORMAT_UNSUPPORTED: "数字格式无法识别" };
+  const customerReadReason = (code) => {
+    const plain = String(code || "").replace(/^PARTIAL_/, "");
+    return `${customerReadReasons[plain] || "无法可靠读取"}${["FACILITY_CONFLICT", "PERIOD_OUTSIDE_REQUEST"].includes(plain) ? "；如果这份资料覆盖多个设施或季度，请作废后重新上传并按“全年 / 多个设施”归类" : ""}`;
+  };
+
   // usage (optional): once values are read from the file, say where they stand.
   function customerEvidenceStatusLabel(item, usage = null) {
     const evidenceId = item.evidenceId || item.id;
     const confirmed = (usage?.facts || []).filter((fact) => fact.evidenceId === evidenceId).length;
     const pending = (usage?.candidates || []).filter((candidate) => candidate.evidenceId === evidenceId).length;
-    if (item.scanStatus === "CLEAN" && (confirmed || pending)) return [confirmed ? `已确认 ${confirmed} 条数值` : "", pending ? `${pending} 条数值待确认` : ""].filter(Boolean).join(" · ");
+    const reading = (usage?.extractions || []).find((job) => job.evidenceId === evidenceId);
+    const partial = reading?.status === "SUCCEEDED" && String(reading.errorCode || "").startsWith("PARTIAL_") ? `部分工作表未读：${customerReadReason(reading.errorCode)}` : "";
+    if (item.scanStatus === "CLEAN" && (confirmed || pending)) return [confirmed ? `已确认 ${confirmed} 条数值` : "", pending ? `${pending} 条数值待确认` : "", partial].filter(Boolean).join(" · ");
+    if (item.scanStatus === "CLEAN" && reading?.status === "NEEDS_MANUAL_REVIEW" && reading.errorCode) return `Agent 未能读出数值：${customerReadReason(reading.errorCode)}`;
     if (item.scanErrorCode === "OBJECT_INTEGRITY_MISMATCH" || item.parseErrorCode === "OBJECT_INTEGRITY_MISMATCH") return "文件校验失败，请重新上传";
     const scan = { QUEUED: "等待安全检查", RUNNING: "安全检查中", REJECTED: "安全检查未通过", FAILED: "安全检查失败" };
     if (item.scanStatus !== "CLEAN") return scan[item.scanStatus] || scan.QUEUED;
@@ -1044,6 +1063,7 @@
       <p>数据以上传的原文件为准，由系统识别后交企业核对。只有系统未能识别时，才对照原文件补录；补录后仍需企业管理员或负责人确认。</p>
       <form id="customerUsageForm">
         <label class="customer-portal__wide-field">依据的资料<select name="evidenceId" required>${options}</select></label>
+        <label class="customer-portal__wide-field" data-usage-facility hidden>这个数值属于哪个设施<select name="facilityId"></select></label>
         <label class="customer-portal__wide-field" data-usage-product hidden>产品<select name="productRecordId"></select></label>
         <label class="customer-portal__wide-field" data-usage-basis hidden>口径（由企业声明）<select name="outputBasis"></select></label>
         <label class="customer-portal__wide-field" data-usage-step hidden>外协工序<select name="stepChoice"></select></label>
@@ -1054,6 +1074,9 @@
         <label class="customer-portal__wide-field" data-usage-precursor hidden>对应前体<select name="precursorChoice"></select></label>
         <label class="customer-portal__wide-field" data-usage-precursor hidden>单据号<input name="documentRef" maxlength="60" autocomplete="off"></label>
         <p class="customer-portal__wide-field" id="customerUsageEvidenceHint" role="status" hidden></p>
+        <div class="customer-portal__wide-field usage-preview-bar"><button class="text-button" type="button" data-usage-preview>查看原件 →</button><small>扫描件、照片对照原件录入</small></div>
+        <div class="customer-portal__wide-field usage-preview" id="customerUsagePreview" hidden></div>
+        <label class="customer-portal__wide-field">按月录入（可选，每行“月份 数值”，如 2026-07 13,300）<textarea name="monthly" rows="3" placeholder="2026-07 13,300&#10;2026-08 13,200"></textarea></label>
         <label>数值<input name="value" inputmode="decimal" autocomplete="off" required placeholder="例如 1,234.50"></label>
         <label>单位<select name="unit" required></select></label>
         <label>起始日期<input name="periodStart" type="date" required></label>

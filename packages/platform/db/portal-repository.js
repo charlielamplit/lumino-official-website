@@ -754,6 +754,45 @@ async function materialRequestWith(client, session, { projectId, facilityId, qua
 
 // The year's single project-level plan of an item (unfiled or scope documents).
 // Contributors may upload unfiled documents, so they may create that plan.
+// Items one document may report for the whole year and for several facilities at once:
+// a ledger with a sheet per facility, a bill for half a year.
+const YEAR_SPAN_ITEMS = new Set(["PRODUCTION_T", "PRECURSOR_T", ...FUEL_ITEMS]);
+
+// The plan of such documents: the year, one facility or several (facilityId null).
+async function yearRequestWith(client, session, { projectId, facilityId = null, dataItemCode, requestId = null }) {
+  if (!YEAR_SPAN_ITEMS.has(dataItemCode)) throw portalError("VALIDATION_FAILED", 400, "这类资料须按季度归类");
+  if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || (facilityId !== null && !/^[0-9a-f-]{36}$/i.test(String(facilityId)))) throw portalError("VALIDATION_FAILED", 400, "项目或设施不正确");
+  const project = (await client.query(
+    `SELECT p.service_year FROM portal_annual_projects p
+     JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
+     JOIN tenants t ON t.id = p.tenant_id JOIN users u ON u.id = m.user_id
+     WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT' AND NOT t.is_demo AND t.archived_at IS NULL
+       AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL AND m.roles && $4::text[] FOR UPDATE OF p`,
+    [projectId, session.tenantId, session.userId, ["customer_admin", "customer_owner"]],
+  )).rows[0];
+  if (!project) throw portalError("RESOURCE_NOT_FOUND", 404, "项目不存在或不可编辑");
+  const facility = facilityId ? (await client.query(
+    "SELECT payload->>'name' AS name FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND project_id = $3 AND kind = 'facility'", [facilityId, session.tenantId, projectId],
+  )).rows[0] : null;
+  if (facilityId && !facility) throw portalError("RESOURCE_NOT_FOUND", 404, "设施不属于当前项目");
+  const existing = (await client.query(
+    `SELECT id, project_id, kind, payload, created_at FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'material_request'
+       AND payload->>'span' = 'YEAR' AND payload->>'dataItemCode' = $3 AND payload->>'facilityId' IS NOT DISTINCT FROM $4`,
+    [session.tenantId, projectId, dataItemCode, facilityId],
+  )).rows[0];
+  const period = `${project.service_year}`;
+  const row = existing || (await client.query(
+    `INSERT INTO portal_project_records (tenant_id, project_id, kind, payload, created_by) VALUES ($1, $2, 'material_request', $3::jsonb, $4) RETURNING id, project_id, kind, payload, created_at`,
+    [session.tenantId, projectId, JSON.stringify({ facilityId, period, span: "YEAR", dataItemCode, status: "DRAFT", title: `${facility?.name || "多个设施"} · ${period} 全年${dataItem(dataItemCode).title}` }), session.userId],
+  )).rows[0];
+  if (!existing) await client.query(
+    `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+     VALUES ($1, $2, $3, 'portal.material_request.draft.create', 'portal_project_record', $4, $5::jsonb)`,
+    [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId, period, span: "YEAR", facilityId, dataItemCode, requestId })],
+  );
+  return { record: { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at }, created: !existing };
+}
+
 async function inboxRequestWith(client, session, { projectId, dataItemCode = "UNFILED_DOCUMENTS", requestId = null }) {
   const roles = dataItem(dataItemCode).inbox ? ["customer_admin", "customer_owner", "customer_contrib"] : ["customer_admin", "customer_owner"];
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw portalError("VALIDATION_FAILED", 400, "项目标识不正确");
@@ -1100,4 +1139,4 @@ async function reservePrecursorSuggestion(session, { recordId, allowedTenants, r
   }, options);
 }
 
-module.exports = { carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };
+module.exports = { yearRequestWith, YEAR_SPAN_ITEMS, carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };

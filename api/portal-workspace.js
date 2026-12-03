@@ -153,6 +153,7 @@ export default async function handler(request, response) {
           periodStart: request.body?.periodStart,
           periodEnd: request.body?.periodEnd,
           sourceNote: request.body?.sourceNote,
+          facilityId: request.body?.facilityId || null,
           productRecordId: request.body?.productRecordId || null,
           outputBasis: request.body?.outputBasis || null,
           precursor: request.body?.precursor ?? null,
@@ -231,6 +232,7 @@ export default async function handler(request, response) {
           documentType: request.body?.documentType,
           facilityId: request.body?.facilityId,
           quarter: request.body?.quarter,
+          span: request.body?.span === "YEAR" ? "YEAR" : "QUARTER",
           requestId,
         });
         return sendSuccess(response, result, { requestId });

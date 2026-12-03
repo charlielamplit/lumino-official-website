@@ -98,7 +98,7 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
     const job = (await client.query(
       `SELECT j.id, j.tenant_id, j.evidence_id, d.object_key, d.sha256 AS derivative_sha256,
               r.payload->>'period' AS requested_period, r.payload->>'facilityId' AS facility_id, e.project_id,
-              r.payload->>'dataItemCode' AS item, e.declared_document_type AS document_type
+              r.payload->>'dataItemCode' AS item, e.declared_document_type AS document_type, r.payload->>'span' AS span
        FROM extraction_jobs j
        JOIN evidence_derivatives d ON d.id = j.derivative_id AND d.tenant_id = j.tenant_id ${ELIGIBLE}
        WHERE j.extractor_version = ${JOB_VERSION} AND j.provider = $2 AND j.model = $3 AND t.slug = ANY($4::text[])
@@ -113,7 +113,9 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
       [job.tenant_id, job.project_id],
     )).rows;
     // Precursors and production are matched against the products made at this facility.
-    const scope = dataItem(job.item).perPrecursor || job.item === "PRODUCTION_T" ? await facilityScope(client, job.tenant_id, job.project_id, job.facility_id) : null;
+    const scope = job.span !== "YEAR" && (dataItem(job.item).perPrecursor || job.item === "PRODUCTION_T") ? await facilityScope(client, job.tenant_id, job.project_id, job.facility_id) : null;
+    // A year document is read sheet by sheet against every facility and what it makes.
+    const facilityScopes = job.span === "YEAR" ? await Promise.all(facilities.map(async (item) => ({ id: item.id, name: item.name, ...(await facilityScope(client, job.tenant_id, job.project_id, item.id)) }))) : null;
     // Scope documents are matched against every product of the project.
     const projectProducts = dataItem(job.item).scope ? (await client.query(
       `SELECT id, payload FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'product'`, [job.tenant_id, job.project_id],
@@ -128,14 +130,16 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
       derivativeSha256: job.derivative_sha256, requestedPeriod: job.requested_period,
       dataItemCode: job.item, documentType: job.document_type, ...(scope || {}), ...(projectProducts ? { projectProducts } : {}),
       ...(dataItem(job.item).inbox ? { projectFacilities: facilities.map(({ id, name, location }) => ({ id, name, location })) } : {}),
+      ...(facilityScopes ? { span: "YEAR", facilityId: job.facility_id, facilityScopes } : {}),
       facilityName: facilities.find((item) => item.id === job.facility_id)?.name || "",
       otherFacilityNames: facilities.filter((item) => item.id !== job.facility_id).map((item) => item.name) };
   }, options);
 }
 
 async function finishExtractionJob({ jobId, attempt, status, errorCode = null, retryable = false, candidates = [], usage = null }, options = {}) {
+  // A year document may succeed for some sheets and say why others were not read (PARTIAL_…).
   if (!["SUCCEEDED", "NEEDS_MANUAL_REVIEW", "FAILED"].includes(status)
-    || (status === "SUCCEEDED") !== (candidates.length > 0) || (status === "SUCCEEDED") === Boolean(errorCode)
+    || (status === "SUCCEEDED") !== (candidates.length > 0) || (status === "SUCCEEDED") === Boolean(errorCode && !String(errorCode).startsWith("PARTIAL_"))
     || (errorCode !== null && !/^[A-Z0-9_]{1,64}$/.test(errorCode))) throw fail("VALIDATION_FAILED", 400, "提取结果不正确");
   const next = status === "FAILED" && retryable && attempt < MAX_ATTEMPTS ? "QUEUED" : status;
   return withTransaction(async (client) => {
@@ -192,13 +196,13 @@ async function finishExtractionJob({ jobId, attempt, status, errorCode = null, r
           `INSERT INTO extraction_candidates (tenant_id, evidence_id, job_id, execution_id, ordinal, project_id,
              material_request_id, facility_record_id, data_item_code, raw_value, raw_unit, value, unit,
              period_start, period_end, source_locators, flags, output_basis, document_ref, product_record_id, precursor, precursor_key)
-           SELECT e.tenant_id, e.id, $2, $3, $4, e.project_id, r.id, (r.payload->>'facilityId')::uuid,
+           SELECT e.tenant_id, e.id, $2, $3, $4, e.project_id, r.id, coalesce($19::uuid, (r.payload->>'facilityId')::uuid),
                   r.payload->>'dataItemCode', $5, $6, $7::numeric, $8, $9::date, $10::date, $11::jsonb, $12::text[], $14, $15, $16::uuid, $17::jsonb, $18
            FROM portal_evidence e JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id
            WHERE e.id = $1 AND e.tenant_id = $13`,
           [job.evidence_id, jobId, execution.id, index + 1, item.rawValue, item.rawUnit, item.value, item.unit,
             item.periodStart, item.periodEnd, JSON.stringify(item.sourceLocators), item.flags || [], job.tenant_id, item.outputBasis || null, item.documentRef || null,
-            item.productRecordId || null, item.precursor ? JSON.stringify(item.precursor) : null, item.precursorKey || null],
+            item.productRecordId || null, item.precursor ? JSON.stringify(item.precursor) : null, item.precursorKey || null, item.facilityRecordId || null],
         );
         if (inserted.rowCount !== 1) throw fail("DEPENDENCY_UNAVAILABLE", 503, "候选无法登记");
       }
@@ -344,7 +348,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
   }, options);
 }
 
-async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, precursor = null, documentRef = null, outsourcedStep = null, allocation = null, requestId = null } = {}, options = {}) {
+async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, precursor = null, documentRef = null, outsourcedStep = null, allocation = null, facilityId = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const note = String(sourceNote ?? "").replace(/\s+/g, " ").trim();
   const day = (text) => {
@@ -377,6 +381,17 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
       [evidenceId, session.tenantId, session.userId, USAGE_ITEMS],
     )).rows[0];
     if (!evidence) throw fail("RESOURCE_NOT_FOUND", 404, "资料不存在、未通过安全检查或已被更正");
+    // A document filed for several facilities: the person entering a value says whose it is.
+    if (!evidence.facility_id) {
+      if (!UUID.test(String(facilityId || ""))) throw fail("VALIDATION_FAILED", 400, "请选择这个数值所属的设施");
+      const linked = (await client.query(
+        `SELECT 1 FROM portal_project_records f WHERE f.id = $1 AND f.tenant_id = $2 AND f.project_id = $3 AND f.kind = 'facility'
+           AND EXISTS (SELECT 1 FROM portal_project_records l WHERE l.tenant_id = f.tenant_id AND l.project_id = f.project_id AND l.kind = 'production_link' AND l.payload->>'facilityId' = f.id::text)`,
+        [String(facilityId).toLowerCase(), session.tenantId, evidence.project_id],
+      )).rowCount;
+      if (!linked) throw fail("VALIDATION_FAILED", 400, "该设施不在本项目或没有生产关系");
+      evidence.facility_id = String(facilityId).toLowerCase();
+    } else if (facilityId !== null && String(facilityId).toLowerCase() !== evidence.facility_id) throw fail("VALIDATION_FAILED", 400, "资料已归入其他设施");
     if (!evidence.roles.some((role) => REJECT_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能录入用量");
     const item = dataItem(evidence.item);
     const factor = Object.hasOwn(item.units, String(unit)) ? item.units[unit] : null;

@@ -75,7 +75,17 @@
     const bound = new Set(state.bindings.map((item) => item.factId));
     const linked = new Set(records.filter((record) => record.kind === "production_link").map((link) => link.facilityId));
     // Supplier declarations are optional: without one the EU default value is used.
-    const empty = requests.filter((request) => request.dataItemCode !== "PRECURSOR_SEE" && !evidence.some((item) => item.materialRequestId === request.id));
+    // A quarter is covered by its own file, or by values of a year document for that facility and quarter.
+    const quarterOf = (period) => /^(\d{4})-Q([1-4])$/.exec(String(period || ""));
+    const covered = (request) => {
+      const match = quarterOf(request.period);
+      if (!match) return false;
+      const from = `${match[1]}-${String(match[2] * 3 - 2).padStart(2, "0")}-01`;
+      const to = `${match[1]}-${String(match[2] * 3).padStart(2, "0")}-31`;
+      return [...candidates, ...facts].some((item) => item.dataItemCode === request.dataItemCode && (item.facilityRecordId || item.facilityId) === request.facilityId
+        && item.periodStart <= to && item.periodEnd >= from);
+    };
+    const empty = requests.filter((request) => request.dataItemCode !== "PRECURSOR_SEE" && !evidence.some((item) => item.materialRequestId === request.id) && !covered(request));
     const noDeclaration = requests.filter((request) => request.dataItemCode === "PRECURSOR_SEE" && !evidence.some((item) => item.materialRequestId === request.id));
     // Files the Agent could not read, or did not read values from (production records are
     // not read yet), wait for a person to enter the values from the original.
