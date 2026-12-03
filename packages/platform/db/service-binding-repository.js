@@ -1,5 +1,7 @@
 "use strict";
 
+const { FACTOR_ITEMS } = require("../fuel-factors.js");
+
 const crypto = require("node:crypto");
 const { FUEL_ITEMS, dataItem } = require("../data-items.js");
 const { allocationProblems, stepKey, stepStatus } = require("../outsourced-steps.js");
@@ -191,6 +193,9 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const series = [...new Map(of("material_request").flatMap((row) => {
     const { facilityId, dataItemCode } = row.payload;
     if (dataItem(dataItemCode)?.perPrecursor || dataItem(dataItemCode)?.perStep) return []; // documents, not days
+    if (!facilityId) return []; // scope and unfiled documents belong to the project, not a facility
+    // A facility that declared no fuel this year has no fuel days to cover.
+    if (dataItem(dataItemCode)?.purpose() === "FUEL_CONSUMPTION" && of("facility").some((row) => row.id === facilityId && String(row.payload.noFuelYear) === String(project.service_year))) return [];
     const products = !dataItem(dataItemCode)?.perProduct() ? [null]
       : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId).map((link) => link.payload.productId))].sort();
     return products.map((productRecordId) => [`${facilityId}|${dataItemCode}|${productRecordId}`, { facilityRecordId: facilityId, dataItemCode, productRecordId }]);
@@ -234,8 +239,42 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   for (const item of content.scope.products) perCn.set(item.cnCode, (perCn.get(item.cnCode) || 0) + 1);
   const used = new Set(inputs.map((row) => row.product_record_id).filter(Boolean));
   if (content.scope.products.some((item) => used.has(item.recordId) && perCn.get(item.cnCode) > 1 && !item.precursors.length)) blockers.push("VARIANT_WITHOUT_PRECURSORS");
+  // Production and precursor data of a product should cover the same quarters; otherwise
+  // the embedded emissions per tonne divide one period's precursors by another's output.
+  const year = String(project.service_year);
+  const quartersOf = (rows) => [...new Set(rows.flatMap((row) => {
+    const start = row.period_start < `${year}-01-01` ? `${year}-01-01` : row.period_start;
+    const end = row.period_end > `${year}-12-31` ? `${year}-12-31` : row.period_end;
+    const found = [];
+    for (let quarter = Math.ceil(Number(start.slice(5, 7)) / 3); quarter <= Math.ceil(Number(end.slice(5, 7)) / 3); quarter += 1) found.push(`Q${quarter}`);
+    return found;
+  }))].sort();
+  const periodMismatches = [];
+  for (const key of new Set(inputs.filter((row) => row.data_item_code === "PRODUCTION_T").map((row) => `${row.facility_record_id}|${row.product_record_id}`))) {
+    const [facilityRecordId, productRecordId] = key.split("|");
+    if (!(of("product").find((row) => row.id === productRecordId)?.payload.precursors || []).length) continue;
+    const production = quartersOf(inputs.filter((row) => row.data_item_code === "PRODUCTION_T" && row.facility_record_id === facilityRecordId && row.product_record_id === productRecordId));
+    const precursor = quartersOf(inputs.filter((row) => row.data_item_code === "PRECURSOR_T" && row.facility_record_id === facilityRecordId && (!row.product_record_id || row.product_record_id === productRecordId)));
+    // No precursor data at all is reported as missing by the estimate; a partial overlap is not.
+    if (precursor.length && production.join() !== precursor.join()) periodMismatches.push({ facilityRecordId, productRecordId, production, precursor });
+  }
+  const mismatchSha256 = periodMismatches.length ? crypto.createHash("sha256").update(JSON.stringify(periodMismatches)).digest("hex") : null;
+  const exception = mismatchSha256 && (await client.query("SELECT to_regclass('cbam_period_exceptions') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+    "SELECT reason, creator_name FROM cbam_period_exceptions WHERE project_id = $1 AND mismatch_sha256 = $2", [project.id, mismatchSha256],
+  )).rows[0] : null;
+  // An accepted mismatch is locked with its reason; otherwise it blocks.
+  if (exception) content.periodException = { mismatches: periodMismatches, reason: exception.reason, acceptedBy: exception.creator_name };
+  else if (periodMismatches.length) blockers.push("PERIOD_MISMATCH");
+  // Emission factors of the fuels and outsourced gas used, as set by the Lumino expert.
+  const factorItems = [...new Set(inputs.map((row) => row.data_item_code).filter((code) => FACTOR_ITEMS.includes(code)))].sort();
+  const factorRows = factorItems.length && (await client.query("SELECT to_regclass('cbam_fuel_factors') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+    `SELECT DISTINCT ON (data_item_code) data_item_code, trim_scale(ncv_gj)::text AS ncv, trim_scale(ef_t_per_gj)::text AS ef, source, approver_name
+     FROM cbam_fuel_factors WHERE project_id = $1 AND data_item_code = ANY($2::text[]) ORDER BY data_item_code, created_at DESC, id DESC`, [project.id, factorItems],
+  )).rows : [];
+  if (factorItems.length) content.fuelFactors = Object.fromEntries(factorRows.map((row) => [row.data_item_code, { ncv: row.ncv, ef: row.ef, source: row.source, approvedBy: row.approver_name }]));
+  const missingFactors = factorItems.filter((code) => !content.fuelFactors?.[code]);
   const text = JSON.stringify(content);
-  return { inputs, content, text, blockers, sha256: crypto.createHash("sha256").update(text).digest("hex"),
+  return { inputs, content, text, blockers, periodMismatches, mismatchSha256, missingFactors, sha256: crypto.createHash("sha256").update(text).digest("hex"),
     stale: inputs.some((row) => row.revision !== row.latest_revision), unlinked: inputs.some((row) => !row.linked) };
 }
 
@@ -254,6 +293,7 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     if (built.blockers.includes("OUTSOURCED_TOTALS_DIFFER")) throw fail("VALIDATION_FAILED", 400, "同一外协账单的期间、总量或分摊依据不一致，请核对");
     if (built.blockers.includes("OUTSOURCED_OVER_ALLOCATED")) throw fail("VALIDATION_FAILED", 400, "各产品分摊量合计超过外协厂总量，请核对");
     if (built.blockers.includes("OVERLAPPING_SUPPLIER_VALUES")) throw fail("VALIDATION_FAILED", 400, "同一前体有多个期间重叠的供应商数值，请只保留一个");
+    if (built.blockers.includes("PERIOD_MISMATCH")) throw fail("VALIDATION_FAILED", 400, "前体与产量覆盖的季度不一致，请补齐或写明原因后再锁定");
     if (built.blockers.length) throw fail("VALIDATION_FAILED", 400, "同 CN 码的产品须分别列出前体");
     if (built.stale) throw fail("REVISION_CONFLICT", 409, "有用量已更正，请先改用新版本或移除");
     const latest = (await client.query(
@@ -273,6 +313,26 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     await audit(client, session, "portal.cbam.snapshot.create", "service_input_snapshot", snapshot.id,
       { projectId: project.id, revision: snapshot.revision, sha256: built.sha256, inputs: built.inputs.length, requestId });
     return { snapshotId: snapshot.id, revision: snapshot.revision, created: true };
+  }, options);
+}
+
+// A named editor accepts the current period mismatch with a reason; any change to the
+// data makes a new mismatch that needs its own reason.
+async function acceptPeriodMismatch(session, { projectId, reason, requestId = null } = {}, options = {}) {
+  requireInput(session, [projectId]);
+  const why = String(reason ?? "").replace(/\s+/g, " ").trim();
+  if (why.length < 2 || why.length > 500) throw fail("VALIDATION_FAILED", 400, "请写明原因");
+  return withTransaction(async (client) => {
+    const project = await lockProject(client, session, projectId);
+    const built = await buildInputs(client, session.tenantId, project);
+    if (!built.mismatchSha256) throw fail("VALIDATION_FAILED", 400, "前体与产量的期间一致，无需说明");
+    const name = (await client.query("SELECT coalesce(name, email) AS name FROM users WHERE id = $1", [session.userId])).rows[0].name;
+    await client.query(
+      `INSERT INTO cbam_period_exceptions (tenant_id, project_id, mismatch_sha256, reason, created_by, creator_name) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (project_id, mismatch_sha256) DO NOTHING`,
+      [session.tenantId, project.id, built.mismatchSha256, why, session.userId, name],
+    );
+    await audit(client, session, "portal.cbam.period_mismatch.accept", "portal_annual_project", project.id, { mismatches: built.periodMismatches, reason: why, requestId });
+    return { accepted: true };
   }, options);
 }
 
@@ -319,11 +379,38 @@ async function portalCbam(session, options = {}) {
         `SELECT e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
          WHERE e.tenant_id = $1 AND e.snapshot_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, [session.tenantId, snapshots[0].id],
       )).rows : [];
+      // The latest expert review, and whether it still covers the latest snapshot and estimate.
+      const review = (await client.query("SELECT to_regclass('cbam_reviews') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        `SELECT id, decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews
+         WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1`, [session.tenantId, project.id],
+      )).rows[0] : null;
+      // The enterprise approver's release of the signed version to the importer.
+      const approval = review && (await client.query("SELECT to_regclass('deliverable_approvals') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        "SELECT review_id, approver_name, note, created_at FROM deliverable_approvals WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [session.tenantId, project.id],
+      )).rows[0] : null;
+      // Who may approve: approvers and owners, or the administrator where there are none.
+      const approvers = (await client.query(
+        `SELECT count(*)::int AS n FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+         WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && ARRAY['customer_approver', 'customer_owner']::text[]`, [session.tenantId],
+      )).rows[0].n;
+      // Whether a Lumino expert has been assigned to the project.
+      const expert = (await client.query("SELECT to_regclass('service_assignments') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        `SELECT u.name FROM service_assignments a JOIN users u ON u.id = a.staff_user_id WHERE a.project_id = $1 AND a.role = 'EXPERT' AND a.revoked_at IS NULL ORDER BY a.created_at LIMIT 1`, [project.id],
+      )).rows[0]?.name || null : null;
       result.push({
+        expert,
+        approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
+        approval: approval ? { approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id } : null,
+        review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
+          current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
         estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
         blockers: built.blockers,
+        periodMismatches: built.periodMismatches,
+        fuelFactors: built.content.fuelFactors || {},
+        missingFactors: built.missingFactors,
+        periodException: built.content.periodException || null,
         precursorUse: built.content.precursorUse,
         precursorQuantity: built.content.precursorQuantity,
         supplierEmissions: built.content.supplierEmissions,
@@ -334,7 +421,7 @@ async function portalCbam(session, options = {}) {
         snapshots: snapshots.map((row) => {
           const content = JSON.parse(row.content);
           return { id: row.id, revision: row.revision, sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by,
-            current: row.content_sha256 === built.sha256 && !built.stale, inputs: content.inputs, coverage: content.coverage };
+            current: row.content_sha256 === built.sha256 && !built.stale, inputs: content.inputs, coverage: content.coverage, periodException: content.periodException || null };
         }),
       });
     }
@@ -342,4 +429,4 @@ async function portalCbam(session, options = {}) {
   }, options);
 }
 
-module.exports = { createCbamEstimate, bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam };
+module.exports = { createCbamEstimate, bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam, acceptPeriodMismatch };

@@ -78,6 +78,8 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
   assert.equal(unauthorized.statusCode, 401);
   const crossTenant = await call("POST", otherToken, payload);
   assert.equal(crossTenant.statusCode, 404);
+  // A text file with nothing but blanks is refused.
+  assert.equal((await call("POST", ownerToken, { ...payload, filename: "blank.txt", base64: Buffer.from("  \n\n", "utf8").toString("base64") })).statusCode, 400);
   const first = await call("POST", ownerToken, payload);
   assert.equal(first.statusCode, 201);
   const firstRecord = JSON.parse(first.body).data.evidence;
@@ -101,7 +103,9 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
     "SELECT count(*)::int AS count FROM enterprise_assets WHERE source_evidence_id = $1", [firstRecord.id],
   ))).rows[0].count, 1);
   assert.equal("objectKey" in firstRecord, false);
-  const second = await call("POST", ownerToken, payload);
+  // The same content again is refused; a different file becomes version 2.
+  assert.equal((await call("POST", ownerToken, payload)).statusCode, 409);
+  const second = await call("POST", ownerToken, { ...payload, base64: Buffer.from("date,gas_nm3\n2026-02-01,200\n", "utf8").toString("base64") });
   const secondRecord = JSON.parse(second.body).data.evidence;
   assert.equal(secondRecord.version, 2);
   assert.notEqual(secondRecord.assetId, firstRecord.assetId);

@@ -81,6 +81,9 @@ test("outsourced steps are settled by declaration, or stop the number", () => {
   check([], []);
   check([step("PLATING", "NATURAL_GAS"), step("HEAT_TREATMENT", "ELECTRIC"), step("BLASTING", "ELECTRIC")], []);
   check([step("COATING", "NATURAL_GAS")], ["OUTSOURCED_GAP"]);
+  // Hot-dip galvanizing counts; electroplating does not, whatever it burns.
+  check([step("GALVANIZING", "NATURAL_GAS")], ["OUTSOURCED_GAP"]);
+  check([step("GALVANIZING", "ELECTRIC")], []);
   check([step("COATING", "UNKNOWN")], ["OUTSOURCED_ENERGY_UNKNOWN"]);
   check([step("COATING", "OTHER_FUEL")], ["OUTSOURCED_FUEL_NOT_SUPPORTED"]);
   check([step("OTHER", "ELECTRIC")], ["OUTSOURCED_REVIEW"]);

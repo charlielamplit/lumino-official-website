@@ -3,6 +3,20 @@ import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib
 import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
 import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
+import energyExtraction from "../packages/platform/energy-extraction.js";
+
+// Whether the Agent reads this tenant's documents; the page says so when it does not.
+function agentExtraction(session) {
+  try { return !session.isDemo && energyExtraction.modelConfig().tenants.includes(session.tenantSlug); } catch { return false; }
+}
+
+function sendFile(response, { bytes, filename }) {
+  response.statusCode = 200;
+  response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  response.setHeader("Content-Disposition", `attachment; filename="cbam-deliverable.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  response.setHeader("Cache-Control", "no-store");
+  response.end(bytes);
+}
 
 function bearerToken(request) {
   const header = String(request.headers?.authorization || "");
@@ -16,8 +30,53 @@ export default async function handler(request, response) {
   try {
     platformDb.assertPostgresMode();
     const token = bearerToken(request);
+    // Lumino experts: only projects assigned to them, read-only apart from the review.
+    if (request.query?.as === "expert") {
+      const staff = await platformDb.resolveExpertSession(token);
+      if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
+      if (request.method === "GET" && request.query?.export === "deliverable") {
+        return sendFile(response, await platformDb.cbamDeliverable(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
+      }
+      if (request.method === "GET" && request.query?.export === "verification") {
+        return sendFile(response, await platformDb.verificationPackage(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
+      }
+      if (request.method === "GET") {
+        const projectId = request.query?.projectId;
+        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
+          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
+          : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
+      }
+      if (request.method === "PATCH" && request.body?.operation === "review_estimate") {
+        const result = await platformDb.reviewEstimate(staff, { projectId: request.body?.projectId, snapshotId: request.body?.snapshotId,
+          estimateSha256: request.body?.estimateSha256, decision: request.body?.decision, comment: request.body?.comment ?? null, requestId });
+        return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
+      if (request.method === "PATCH") {
+        const body = request.body || {};
+        const projectId = body.projectId;
+        const result = body.operation === "open_verification" ? await platformDb.openVerification(staff, { projectId, verifier: body.verifier, requestId })
+          : body.operation === "add_finding" ? await platformDb.addFinding(staff, { projectId, ref: body.ref, text: body.text, severity: body.severity, bindingId: body.bindingId || null, requestId })
+            : ["respond_finding", "close_finding"].includes(body.operation) ? await platformDb.recordFindingEvent(staff, { projectId, findingId: body.findingId,
+              kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
+              : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
+                : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, requestId })
+                    : body.operation === "publish_plan" ? await platformDb.publishMonitoringPlan(staff, { projectId, requestId })
+                      : body.operation === "comment_plan" ? await platformDb.commentMonitoringPlan(staff, { projectId, section: body.section, text: body.text, asExpert: true, requestId })
+                        : body.operation === "approve_fuel_factor" ? await platformDb.approveFuelFactor(staff, { projectId, dataItemCode: body.dataItemCode, ncv: body.ncv, ef: body.ef, source: body.source, requestId })
+                          : null;
+        if (result) return sendSuccess(response, result, { requestId });
+      }
+      return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
+    }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    if (request.method === "GET" && request.query?.export === "deliverable") {
+      return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
+    }
+    if (request.method === "GET" && request.query?.export === "verification") {
+      return sendFile(response, await platformDb.verificationPackage(session, { projectId: request.query?.projectId, requestId }));
+    }
     if (request.method === "DELETE") {
       await platformDb.revokePortalSession(token);
       return sendSuccess(response, { revoked: true }, { requestId });
@@ -28,7 +87,10 @@ export default async function handler(request, response) {
         confirmedTenantName: request.body?.confirmedTenantName,
         requestId,
       });
-      return sendSuccess(response, { project }, { requestId, httpStatus: project.created ? 201 : 200 });
+      // A later year starts from the scope of the year before, as a draft to confirm.
+      const carried = project.created ? await platformDb.carryOverScope(session, { projectId: project.id, requestId }) : null;
+      if (project.created) await platformDb.carryOverExpert(session, { projectId: project.id });
+      return sendSuccess(response, { project, carried }, { requestId, httpStatus: project.created ? 201 : 200 });
     }
     if (request.method === "PUT") {
       if (request.body?.operation === "create_material_request") {
@@ -68,6 +130,9 @@ export default async function handler(request, response) {
         const result = await platformDb.createCbamSnapshot(session, { projectId: request.body?.projectId, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
       }
+      if (request.body?.operation === "accept_period_mismatch") {
+        return sendSuccess(response, await platformDb.acceptPeriodMismatch(session, { projectId: request.body?.projectId, reason: request.body?.reason, requestId }), { requestId });
+      }
       if (request.body?.operation === "create_cbam_estimate") {
         const result = await platformDb.createCbamEstimate(session, { snapshotId: request.body?.snapshotId, lookup: await getCalculatorLookup(), requestId });
         return sendSuccess(response, result, { requestId, httpStatus: result.created ? 201 : 200 });
@@ -88,6 +153,7 @@ export default async function handler(request, response) {
           periodStart: request.body?.periodStart,
           periodEnd: request.body?.periodEnd,
           sourceNote: request.body?.sourceNote,
+          facilityId: request.body?.facilityId || null,
           productRecordId: request.body?.productRecordId || null,
           outputBasis: request.body?.outputBasis || null,
           precursor: request.body?.precursor ?? null,
@@ -140,6 +206,57 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      if (request.body?.operation === "comment_plan") {
+        return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
+      }
+      if (request.body?.operation === "void_evidence") {
+        return sendSuccess(response, await platformDb.voidPortalEvidence(session, { evidenceId: request.body?.evidenceId, reason: request.body?.reason, requestId }), { requestId });
+      }
+      if (request.body?.operation === "approve_deliverable") {
+        return sendSuccess(response, await platformDb.approveDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,
+          note: request.body?.note ?? null, requestId }), { requestId });
+      }
+      if (request.body?.operation === "decide_plan") {
+        return sendSuccess(response, await platformDb.decideMonitoringPlan(session, { projectId: request.body?.projectId, decision: request.body?.decision,
+          expectedSha256: request.body?.expectedSha256, note: request.body?.note ?? null, requestId }), { requestId });
+      }
+      if (request.body?.operation === "respond_finding") {
+        const result = await platformDb.recordFindingEvent(session, { projectId: request.body?.projectId, findingId: request.body?.findingId, kind: "RESPONSE", text: request.body?.text, requestId });
+        return sendSuccess(response, result, { requestId });
+      }
+      if (request.body?.operation === "file_evidence") {
+        const result = await platformDb.fileEvidence(session, {
+          evidenceId: request.body?.evidenceId,
+          candidateId: request.body?.candidateId || null,
+          dataItemCode: request.body?.dataItemCode,
+          documentType: request.body?.documentType,
+          facilityId: request.body?.facilityId,
+          quarter: request.body?.quarter,
+          span: request.body?.span === "YEAR" ? "YEAR" : "QUARTER",
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId });
+      }
+      if (request.body?.operation === "confirm_scope") {
+        const result = await platformDb.confirmScope(session, {
+          projectId: request.body?.projectId,
+          expectedSha256: request.body?.expectedSha256,
+          note: request.body?.note ?? null,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "decide_scope_candidate") {
+        const result = await platformDb.decideScopeCandidate(session, {
+          candidateId: request.body?.candidateId,
+          expectedRevision: request.body?.expectedRevision,
+          decision: request.body?.decision,
+          note: request.body?.note ?? null,
+          choice: request.body?.choice ?? null,
+          requestId,
+        });
+        return sendSuccess(response, result, { requestId });
+      }
       if (request.body?.operation === "decide_candidate") {
         const result = await platformDb.decideExtractionCandidate(session, {
           candidateId: request.body?.candidateId,
@@ -164,7 +281,12 @@ export default async function handler(request, response) {
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
       cbam: await platformDb.portalCbam(session),
-      capabilities: { evidenceUpload, precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
+      scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
+      filing: { candidates: await platformDb.listFilingCandidates(session) },
+      agentLog: await platformDb.portalAgentLog(session),
+      verification: await platformDb.portalVerification(session),
+      monitoringPlan: await platformDb.portalMonitoringPlan(session),
+      capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
     }, { requestId });
   } catch (error) {
     return sendDomainError(response, error, { requestId });

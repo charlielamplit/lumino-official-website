@@ -3,10 +3,11 @@
 const { FUEL_ITEMS } = require("./data-items.js");
 const { allocationProblems, stepKey, stepStatus } = require("./outsourced-steps.js");
 const { precursorKey } = require("./product-variants.js");
+const { perUnit } = require("./fuel-factors.js");
 
 // Specific embedded emissions of steel and aluminium goods, from one locked snapshot.
 // A missing input is a stated reason and no number; it is never read as zero.
-const ENGINE_VERSION = "see-direct-5";
+const ENGINE_VERSION = "see-direct-6";
 const SECTORS = new Set(["Iron and Steel", "Aluminium"]);
 const FUELS = new Set(FUEL_ITEMS);
 const COUNTRY_ALIASES = new Map(Object.entries({ 中国: "China", 中华人民共和国: "China", 中国大陆: "China", prc: "China", cn: "China", 日本: "Japan", 印度: "India", 越南: "Viet Nam", 印度尼西亚: "Indonesia", 印尼: "Indonesia",
@@ -128,6 +129,15 @@ function estimate(content, lookup) {
     outputs.set(`${link.facilityId}|${link.productId}`, { rows, qualified, quantity: rows.length && qualified ? sum(rows, (item) => Number(item.value)) : null, spans: spans(rows) });
   }
   const problems = allocationProblems(content.inputs);
+  // Fuel burned at a facility, in t CO2 with the expert's factors, shared over its products by output.
+  const factors = content.fuelFactors || {};
+  const facilityFuel = (facilityId) => {
+    const rows = content.inputs.filter((item) => item.facilityRecordId === facilityId && FUELS.has(item.dataItemCode));
+    const missing = [...new Set(rows.filter((item) => !factors[item.dataItemCode]).map((item) => item.dataItemCode))];
+    const made = content.scope.productionLinks.filter((link) => link.facilityId === facilityId).map((link) => outputs.get(`${link.facilityId}|${link.productId}`).quantity);
+    return { rows, missing, emissions: missing.length ? null : sum(rows, (item) => Number(item.value) * perUnit(factors[item.dataItemCode])),
+      output: made.every((quantity) => quantity !== null) ? sum(made, (quantity) => quantity) : null };
+  };
   const results = content.scope.productionLinks.map((link) => {
     const product = content.scope.products.find((item) => item.recordId === link.productId);
     const info = lookup.getCnCodeInfo(product.cnCode);
@@ -143,8 +153,15 @@ function estimate(content, lookup) {
     // The statement is made for one year and does not follow the facility into the next.
     const declaredNone = facility?.noFuelYear === year;
     if ((fuels.length || facility?.fuelRecorded) && declaredNone) add("FUEL_CONTRADICTION");
-    else if (fuels.length || facility?.fuelRecorded) add("FUEL_FACTOR_NOT_APPROVED");
+    let ownFuel = 0;
+    if (!declaredNone && fuels.length) {
+      const fuel = facilityFuel(link.facilityId);
+      if (fuel.missing.length) add("FUEL_FACTOR_NOT_APPROVED");
+      else if (!fuel.output) add("FUEL_ALLOCATION_OUTPUT_MISSING");
+      else if (output.quantity !== null) ownFuel = fuel.emissions * output.quantity / fuel.output;
+    } else if (!declaredNone && facility?.fuelRecorded) add("FUEL_NOT_SELECTED");
     else if (!declaredNone) add("FUEL_STATUS_UNKNOWN");
+    let outsourcedEmissions = 0;
     if (!link.outsourced) add("OUTSOURCED_STATUS_UNKNOWN");
     for (const row of link.outsourced || []) {
       const status = stepStatus(row);
@@ -161,7 +178,8 @@ function estimate(content, lookup) {
         const covered = spans(used);
         // Batches are dated by delivery and need not touch every day.
         if (used[0].outputBasis === "SHARE_ALLOCATED" && output.spans.some(([from, to]) => !covered.some(([start, end]) => start <= from && end >= to))) add("OUTSOURCED_PERIOD_GAP", row);
-        add("OUTSOURCED_FACTOR_NOT_APPROVED", row);
+        if (!factors.OUTSOURCED_GAS_NM3) add("OUTSOURCED_FACTOR_NOT_APPROVED", row);
+        else outsourcedEmissions += sum(used, (item) => Number(item.value)) * perUnit(factors.OUTSOURCED_GAS_NM3);
       }
     }
     if (!product.precursors.length) add("PRECURSORS_NOT_LISTED");
@@ -185,11 +203,12 @@ function estimate(content, lookup) {
       return { ...label, quantity: amount.quantity === undefined ? null : round(amount.quantity), basis: amount.basis || null, allocated: amount.allocated || false, share: amount.share ?? null,
         value: value.value ?? null, source: value.source || null, sourceCountry: value.country || null, ...(value.source === "VERIFIED_SUPPLIER" ? { declared: declared[0], allocations: supplier.allocations } : {}), factVersionId: value.factVersionId || null };
     });
-    const see = issues.length ? null : round(sum(lines, (line) => line.quantity * line.value) / output.quantity);
+    const direct = ownFuel + outsourcedEmissions;
+    const see = issues.length ? null : round((sum(lines, (line) => line.quantity * line.value) + direct) / output.quantity);
     const allocation = see === null ? { sefa: null, issues: [] } : freeAllocation(product, lines, output.quantity, year, lookup);
     return { allocation, ...certificates(see, allocation.sefa, lookup), facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
       fullYear: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) && output.spans[0][1] === day(`${year}-12-31`),
-      ownDirect: declaredNone && !fuels.length ? 0 : null, outsourced: (link.outsourced || []).map((row) => ({ ...row, status: stepStatus(row) })), precursors: lines, see, issues };
+      ownDirect: see === null ? null : round(direct / output.quantity), outsourced: (link.outsourced || []).map((row) => ({ ...row, status: stepStatus(row) })), precursors: lines, see, issues };
   });
   // One CN code of one facility is reported as the output-weighted average of its products.
   const groups = new Map();
@@ -203,7 +222,8 @@ function estimate(content, lookup) {
   }).map((row) => ({ ...row, ...certificates(row.see, row.sefa, lookup) }));
   const bought = results.some((row) => row.precursors.some((line) => line.basis && line.basis !== "ISSUED_QUANTITY"));
   return { engineVersion: ENGINE_VERSION, serviceYear: year, unit: "tCO2e/t", costBasis: { cbamFactor: lookup.cbamFactor(year), cscf: lookup.cscf, currency: "EUR" }, products: results, byCn,
-    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_AS_DECLARED", ...(results.some((row) => row.certificates !== null) ? ["COST_PER_TONNE", "LISTED_PRECURSORS_ONLY"] : []), ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : [])] };
+    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_AS_DECLARED", ...(results.some((row) => row.certificates !== null) ? ["COST_PER_TONNE", "LISTED_PRECURSORS_ONLY"] : []), ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : []),
+      ...(content.inputs.some((item) => FUELS.has(item.dataItemCode)) && Object.keys(factors).length ? ["FUEL_BY_OUTPUT"] : [])], fuelFactors: factors };
 }
 
 module.exports = { ENGINE_VERSION, estimate, originCountry };

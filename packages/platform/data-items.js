@@ -12,7 +12,7 @@ const DATA_ITEMS = Object.freeze({
   COKE_T: fuel("焦炭用量资料", "t", MASS),
   DIESEL_L: fuel("柴油用量资料", "L", { L: "1", kL: "1000" }),
   LPG_T: fuel("液化石油气用量资料", "t", MASS),
-  PRODUCTION_T: Object.freeze({ title: "产量资料", unit: "t", units: Object.freeze({ t: "1", kg: "0.001", "万t": "10000" }), purpose: () => "PRODUCTION_OUTPUT", perProduct: () => true,
+  PRODUCTION_T: Object.freeze({ title: "产量资料", unit: "t", units: Object.freeze({ t: "1", kg: "0.001", "万t": "10000" }), purpose: () => "PRODUCTION_OUTPUT", perProduct: () => true, extract: true,
     evidenceError: "产量须以排产或生产记录、海关出口单据为依据",
     // What each supporting document can prove. Exports are not production.
     evidence: Object.freeze({ PRODUCTION_RECORD: Object.freeze(["QUALIFIED_OUTPUT", "TOTAL_OUTPUT"]), CUSTOMS_EXPORT: Object.freeze(["EXPORTED_QUANTITY"]) }) }),
@@ -30,10 +30,30 @@ const DATA_ITEMS = Object.freeze({
   OUTSOURCED_GAS_NM3: Object.freeze({ title: "外协工序用能资料", unit: "Nm3", units: Object.freeze({ Nm3: "1", "万Nm3": "10000" }), perStep: true, annual: true, gasVolume: true,
     perProduct: () => true, purpose: () => "OUTSOURCED_FUEL", evidenceError: "须以外协厂批次计量记录或年度数据确认函为依据",
     evidence: Object.freeze({ CONTRACTOR_BATCH_RECORD: Object.freeze(["BATCH_METERED"]), CONTRACTOR_CONFIRMATION: Object.freeze(["SHARE_ALLOCATED"]) }) }),
+  // What is exported and how it is made. Read into scope candidates, never into usage.
+  SCOPE_DOCUMENTS: Object.freeze({ title: "年度范围资料", annual: true, extract: true, scope: true, projectLevel: true, perProduct: () => false, purpose: () => "SCOPE",
+    evidence: Object.freeze({ CUSTOMS_EXPORT: Object.freeze(["SCOPE"]), SHIPMENT_LEDGER: Object.freeze(["SCOPE"]), PRODUCT_LIST: Object.freeze(["SCOPE"]),
+      BILL_OF_MATERIALS: Object.freeze(["SCOPE"]), PURCHASE_INVOICE: Object.freeze(["SCOPE"]), OUTSOURCING_ORDER: Object.freeze(["SCOPE"]) }) }),
+  // Uploaded without saying what it is; never read for quantities until filed.
+  UNFILED_DOCUMENTS: Object.freeze({ title: "待归类资料", annual: true, extract: true, inbox: true, projectLevel: true, perProduct: () => false, purpose: () => "INBOX" }),
 });
 const DOCUMENT_TYPES = Object.freeze(["UNCLASSIFIED", "ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER", "PRODUCTION_RECORD", "CUSTOMS_EXPORT",
-  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "CONTRACTOR_BATCH_RECORD", "CONTRACTOR_CONFIRMATION", "OTHER"]);
+  "PURCHASE_INVOICE", "GOODS_RECEIPT", "MATERIAL_ISSUE", "SUPPLIER_DECLARATION", "VERIFICATION_REPORT", "CONTRACTOR_BATCH_RECORD", "CONTRACTOR_CONFIRMATION",
+  "SHIPMENT_LEDGER", "PRODUCT_LIST", "BILL_OF_MATERIALS", "OUTSOURCING_ORDER", "OTHER"]);
 
+// Items whose documents carry quantities.
+const USAGE_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => !DATA_ITEMS[code].scope && !DATA_ITEMS[code].inbox));
+// Where an unfiled document may be filed, and what it may be declared as there.
+const FILING_TARGETS = Object.freeze([...USAGE_ITEMS, "SCOPE_DOCUMENTS"]);
+const FUEL_DOCUMENTS = Object.freeze(["ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER"]);
+function filingDocumentTypes(code) {
+  const item = dataItem(code);
+  if (!item || !FILING_TARGETS.includes(code)) return [];
+  // Supporting documents filed beside the main ones: a verification report next to a
+  // supplier declaration, the contractor's gas bill next to its allocation letter.
+  const support = { PRECURSOR_SEE: ["VERIFICATION_REPORT"], OUTSOURCED_GAS_NM3: ["ENERGY_INVOICE"] }[code] || [];
+  return item.evidence ? [...Object.keys(item.evidence), ...support] : FUEL_DOCUMENTS;
+}
 const FUEL_ITEMS = Object.freeze(Object.keys(DATA_ITEMS).filter((code) => DATA_ITEMS[code].purpose() === "FUEL_CONSUMPTION"));
 
 function dataItem(code) {
@@ -45,4 +65,4 @@ function allowedBases(code, documentType) {
   return evidence && Object.hasOwn(evidence, String(documentType)) ? evidence[documentType] : [];
 }
 
-module.exports = { FUEL_ITEMS, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };
+module.exports = { FUEL_ITEMS, USAGE_ITEMS, FILING_TARGETS, filingDocumentTypes, DATA_ITEMS, DOCUMENT_TYPES, dataItem, allowedBases };

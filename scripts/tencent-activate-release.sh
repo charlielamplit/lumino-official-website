@@ -13,6 +13,15 @@ restart_service() {
   systemctl is-active --quiet "$service_name"
 }
 
+# Workers follow the site to the new release. Only workers someone enabled are
+# touched; a worker that fails to start is reported but does not undo the release.
+restart_workers() {
+  local unit
+  for unit in $(systemctl list-unit-files 'lumino-worker@*.service' --state=enabled --no-legend 2>/dev/null | awk '{print $1}'); do
+    sudo systemctl restart "$unit" || echo "Worker restart failed: $unit" >&2
+  done
+}
+
 link_target() {
   local target="$1"
   local temporary="${deploy_dir}.next.$$"
@@ -67,7 +76,7 @@ case "$action" in
 
     printf '%s\n' "$previous_target" > "$previous_file"
     link_target "$release_dir"
-    if ! restart_service; then
+    if restart_service; then restart_workers; else
       sudo rm -f "$deploy_dir"
       if [[ -n "$previous_target" && -d "$previous_target" ]]; then
         link_target "$previous_target"
@@ -87,6 +96,7 @@ case "$action" in
     sudo rm -f "$deploy_dir"
     link_target "$previous_target"
     restart_service
+    restart_workers
     ;;
   *)
     echo "Unknown action: $action" >&2

@@ -6,6 +6,12 @@ const identity = require("./identity-repository");
 const portal = require("./portal-repository");
 const evidenceParse = require("./evidence-parse-repository");
 const extraction = require("./extraction-repository");
+const scope = require("./scope-repository");
+const filing = require("./filing-repository");
+const agentLog = require("./agent-log-repository");
+const review = require("./review-repository");
+const verification = require("./verification-repository");
+const monitoringPlan = require("./monitoring-plan-repository");
 const { portalMasters } = require("./enterprise-master-repository");
 const serviceBinding = require("./service-binding-repository");
 const leads = require("./leads-repository");
@@ -36,6 +42,12 @@ module.exports = {
   ...portal,
   ...evidenceParse,
   ...extraction,
+  ...scope,
+  ...filing,
+  ...agentLog,
+  ...review,
+  ...verification,
+  ...monitoringPlan,
   portalMasters,
   ...serviceBinding,
   ...leads,

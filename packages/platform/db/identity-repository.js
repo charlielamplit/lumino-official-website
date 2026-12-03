@@ -277,7 +277,7 @@ async function provisionStaffFromEnv({
       const parts = entry.split(":").map((part) => part.trim());
       if (parts.length < 3) continue;
       const [email, password, role, ...nameParts] = parts;
-      if (!email || !password || !["sales", "ops", "admin"].includes(role)) continue;
+      if (!email || !password || !["sales", "ops", "admin", "expert"].includes(role)) continue;
       const name = nameParts.join(":") || email.split("@")[0];
       const result = await upsertUserWithMembership(client, {
         email,
@@ -329,7 +329,7 @@ async function countActiveStaffUsers(options = {}) {
          AND u.archived_at IS NULL
          AND m.is_active = true
          AND m.archived_at IS NULL
-         AND m.roles && ARRAY['sales','ops','admin']::text[]`,
+         AND m.roles && ARRAY['sales','ops','admin','expert']::text[]`,
     );
     return result.rows[0].c;
   }, options);
@@ -360,7 +360,7 @@ async function authenticateStaff({ email, password, requestId = null }, options 
          AND m.is_active = true
          AND m.archived_at IS NULL
          AND t.archived_at IS NULL
-         AND m.roles && ARRAY['sales','ops','admin']::text[]
+         AND m.roles && ARRAY['sales','ops','admin','expert']::text[]
        ORDER BY m.created_at ASC
        LIMIT 1`,
       [user.id],

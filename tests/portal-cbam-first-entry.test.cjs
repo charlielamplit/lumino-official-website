@@ -59,3 +59,23 @@ test("first-entry, annual project and consolidated views remain wired", () => {
   assert.match(agent, /state\.page === "data-calculation"/);
   assert.match(agent, /state\.cbamDataView === "data" \? "p06" : "p07"/);
 });
+
+test("the portal offers every outsourced step the platform knows, and gas bills only for counted ones", () => {
+  const { stepStatus } = require("../packages/platform/outsourced-steps.js");
+  const labels = read("pages/customer-pages.js").match(/customerStepLabels = (\{[^}]*\})/)[1];
+  const offered = Object.keys(Function(`return ${labels}`)());
+  assert.deepEqual(offered, ["COATING", "HEAT_TREATMENT", "BLASTING", "GALVANIZING", "PLATING", "OTHER"]);
+  const counted = offered.filter((step) => stepStatus({ step, energy: "NATURAL_GAS" }) === "COUNTED");
+  const gasSteps = JSON.parse(read("runtime/portal-events.js").match(/(\["COATING"[^\]]*\])\.includes\(row\.step\)/)[1]);
+  assert.deepEqual(gasSteps, counted);
+  assert.equal(stepStatus({ step: "GALVANIZING", energy: "NATURAL_GAS" }), "COUNTED");
+  assert.equal(stepStatus({ step: "PLATING", energy: "NATURAL_GAS" }), "EXCLUDED");
+});
+
+test("the enterprise Agent dialog reads saved data and never writes", () => {
+  const source = read("runtime/tenant-agent.js");
+  assert.doesNotMatch(source, /portalCustomerApi|fetch\(|method:/);
+  assert.match(source, /LuminoCbamProgress\.cbamProgress/);
+  assert.match(source, /问答尚未开启/);
+  assert.match(read("index.html"), /runtime\/tenant-agent\.js\?v=/);
+});

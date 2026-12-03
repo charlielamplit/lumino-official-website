@@ -135,10 +135,19 @@
           ${col("公司", "Company", company)}
         </nav>
         <div class="copyright">
-          <span>© 2026 Lumino</span>
+          <span>© 2026 上海铄垣环保科技有限公司 · Lumino</span>
+          <span class="footer-icp" data-icp hidden></span>
         </div>
       </div></footer>`;
       i18n.applyDataI18n(this);
+      // The ICP record number lives in icp.js only; load it once and fill this footer.
+      if (window.LuminoIcp) window.LuminoIcp.fill(this);
+      else if (!document.querySelector('script[data-lumino-icp]')) {
+        const script = document.createElement("script");
+        script.src = "/apps/site/site/icp.js";
+        script.dataset.luminoIcp = "1";
+        document.head.append(script);
+      }
     }
   }
 

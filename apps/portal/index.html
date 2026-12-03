@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261112-agent1">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261203-r7">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -99,13 +99,23 @@
             <p class="login-email-hint is-error" id="loginPasswordError" role="alert" hidden></p>
             <button class="button button--primary button--large login-continue" type="submit">登录</button>
           </div>
+          <div class="login-step" data-step-panel="tenant" hidden>
+            <p class="login-email-chip"><span id="tenantEmailLabel"></span> <button class="link-button" type="button" data-login-back>更换</button></p>
+            <h2>选择企业</h2>
+            <p class="login-email-hint login-email-hint--muted">这个账号属于多家企业。每家企业的数据相互独立，进入后可以退出再选另一家。</p>
+            <fieldset class="login-tenants" id="loginTenants"></fieldset>
+            <p class="login-email-hint is-error" id="loginTenantError" role="alert" hidden></p>
+            <button class="button button--primary button--large login-continue" type="submit">进入</button>
+          </div>
         </form>
       </div>
     </section>
     <footer class="login-footer">
       <span>演示工作区使用固定样例数据 · 企业账号使用独立项目数据</span>
       <span>隐私政策 · 服务条款 · 安全说明</span>
+      <span class="footer-icp" data-icp hidden></span>
     </footer>
+    <script src="/apps/site/site/icp.js" defer></script>
   </main>
 
   <div id="customerPages" hidden>
@@ -113,8 +123,23 @@
         <section class="customer-portal__page" data-customer-view-panel="services" aria-label="服务目录" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="cbam" aria-label="CBAM 当前工作" hidden>
           <div id="customerCbamWorkFrame"></div>
-          <section class="customer-portal__panel customer-portal__next" aria-labelledby="customerProductionLinksTitle">
-            <div><small>下一步 · 生产关系</small><h2 id="customerProductionLinksTitle">哪些设施生产哪些产品？</h2><p>先把已选产品与实际生产设施对应起来，并补充主要工艺或外购前体。后续材料准备才能指向正确对象。</p></div>
+          <section class="customer-portal__panel customer-evidence" aria-labelledby="customerEvidenceTitle">
+              <h2 id="customerEvidenceTitle">上传资料</h2>
+              <p id="customerEvidenceHint">先建立材料计划草稿。文件只与所选设施和季度关联，不会自动确认为申报数据。</p>
+              <form id="customerEvidenceForm" hidden>
+                <label>对应材料计划<select name="materialRequestId" required></select></label>
+                <label>原文件，可一次选多个（PDF、XLSX、JPG、PNG、TXT、CSV，每个最多 3 MiB）<input name="evidenceFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" multiple required></label>
+                <label>资料种类（由上传者声明，仍需核验）<select name="declaredDocumentType"><option value="UNCLASSIFIED">暂不确定</option><option value="ENERGY_INVOICE">能源账单</option><option value="METER_RECORD">仪表读数</option><option value="USAGE_LEDGER">用量台账</option><option value="PRODUCTION_RECORD">排产或生产记录</option><option value="CUSTOMS_EXPORT">海关出口单据</option><option value="PURCHASE_INVOICE">采购发票</option><option value="GOODS_RECEIPT">入库单</option><option value="MATERIAL_ISSUE">生产领料单</option><option value="CONTRACTOR_BATCH_RECORD">外协厂批次计量记录</option><option value="CONTRACTOR_CONFIRMATION">外协厂年度数据确认函</option><option value="SUPPLIER_DECLARATION">供应商排放声明</option><option value="VERIFICATION_REPORT">第三方核查报告</option><option value="OTHER">其他资料</option></select></label>
+                <label>文件关系<select name="supersedesEvidenceId"><option value="">新增资料，不替代已有文件</option></select></label>
+                <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传文件</button></div>
+              </form>
+              <p id="customerEvidenceFeedback" role="status"></p>
+              <ul id="customerEvidenceList"></ul>
+              <div id="customerFilingPanel"></div>
+            </section>
+          <div id="customerSectionHolder" hidden>
+          <section class="customer-portal__panel customer-portal__next" id="customerProductionLinksSection" aria-labelledby="customerProductionLinksTitle">
+            <div><small>03 年度范围 · 生产关系</small><h2 id="customerProductionLinksTitle">哪些设施生产哪些产品？</h2><p>先把已选产品与实际生产设施对应起来，并补充主要工艺或外购前体。后续材料准备才能指向正确对象。</p></div>
             <p id="customerProductionLinksHint"></p>
             <form id="customerProductionLinkForm" hidden>
               <label>产品 / CN 码<select name="productId" required></select></label>
@@ -126,8 +151,8 @@
             <ul id="customerProductionLinksList"></ul>
             <button type="button" class="text-button" id="customerProductionLinksSetup" data-customer-view="setup" hidden>先补充产品与设施 →</button>
           </section>
-          <section class="customer-portal__panel customer-portal__next" aria-labelledby="customerMaterialPlanTitle">
-            <div><small>下一步 · 材料计划</small><h2 id="customerMaterialPlanTitle">确定要收集哪一季度的资料</h2><p>按设施和季度建立天然气用量、产量或前体的资料草稿。草稿不会发送通知；确认后可上传对应季度的文件。</p></div>
+          <section class="customer-portal__panel customer-portal__next" id="customerMaterialPlanSection" aria-labelledby="customerMaterialPlanTitle">
+            <div><small>06 季度数据 · 补建材料计划</small><h2 id="customerMaterialPlanTitle">手工建立材料计划</h2><p>签收监测计划后，系统会按计划自动建立材料计划。这里只用于补建计划中没有的资料。</p></div>
             <p id="customerMaterialPlanHint"></p>
             <form id="customerMaterialPlanForm" hidden>
               <label>生产设施<select name="facilityId" required></select></label>
@@ -137,20 +162,8 @@
             </form>
             <p id="customerMaterialPlanFeedback" role="status"></p>
             <ul id="customerMaterialPlanList"></ul>
-            <section class="customer-evidence" aria-labelledby="customerEvidenceTitle">
-              <h3 id="customerEvidenceTitle">上传用量文件</h3>
-              <p id="customerEvidenceHint">先建立材料计划草稿。文件只与所选设施和季度关联，不会自动确认为申报数据。</p>
-              <form id="customerEvidenceForm" hidden>
-                <label>对应材料计划<select name="materialRequestId" required></select></label>
-                <label>原文件（PDF、XLSX、JPG、PNG、TXT、CSV，最多 3 MiB）<input name="evidenceFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
-                <label>资料种类（由上传者声明，仍需核验）<select name="declaredDocumentType"><option value="UNCLASSIFIED">暂不确定</option><option value="ENERGY_INVOICE">能源账单</option><option value="METER_RECORD">仪表读数</option><option value="USAGE_LEDGER">用量台账</option><option value="PRODUCTION_RECORD">排产或生产记录</option><option value="CUSTOMS_EXPORT">海关出口单据</option><option value="PURCHASE_INVOICE">采购发票</option><option value="GOODS_RECEIPT">入库单</option><option value="MATERIAL_ISSUE">生产领料单</option><option value="CONTRACTOR_BATCH_RECORD">外协厂批次计量记录</option><option value="CONTRACTOR_CONFIRMATION">外协厂年度数据确认函</option><option value="SUPPLIER_DECLARATION">供应商排放声明</option><option value="VERIFICATION_REPORT">第三方核查报告</option><option value="OTHER">其他资料</option></select></label>
-                <label>文件关系<select name="supersedesEvidenceId"><option value="">新增资料，不替代已有文件</option></select></label>
-                <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传文件</button></div>
-              </form>
-              <p id="customerEvidenceFeedback" role="status"></p>
-              <ul id="customerEvidenceList"></ul>
-            </section>
           </section>
+          </div>
         </section>
         <section class="customer-portal__page" data-customer-view-panel="annual" aria-label="CBAM 年度项目" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="products" aria-label="CBAM 产品与设施" hidden></section>
@@ -194,7 +207,14 @@
           </section>
           <section class="customer-workspace__step" id="customerProductStep" data-customer-step-panel="product" aria-labelledby="customerProductTitle">
             <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span id="customerProductCount"></span></h3><p>产品范围决定后续要收集哪些工厂和材料数据。企业内部产品名称可以稍后补充。</p></div>
-            <p class="customer-cn__guide">搜索并连续选择多个 CN 码，或批量粘贴已有清单。最终归类请按企业报关资料核对。</p>
+            <form class="scope-upload customer-setup-upload" data-scope-upload>
+              <p><strong>有出口报关单、发运台账或产品清单？</strong>上传后由 Agent 读出出口欧盟的产品和 CN 编码候选，在“产品与设施”页逐条采用，不用从零查找。</p>
+              <label>资料种类<select name="declaredDocumentType"><option value="CUSTOMS_EXPORT">出口报关单</option><option value="SHIPMENT_LEDGER">发运台账</option><option value="PRODUCT_LIST">产品清单</option><option value="BILL_OF_MATERIALS">物料清单（BOM）</option></select></label>
+              <label>原文件（PDF、XLSX、TXT、CSV，最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
+              <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">上传，由 Agent 识别</button></div>
+              <p role="status"></p>
+            </form>
+            <p class="customer-cn__guide">也可以直接搜索并连续选择多个 CN 码，或批量粘贴已有清单。最终归类请按企业报关资料核对。</p>
             <div id="customerCnPicker" class="customer-cn">
               <label class="customer-cn__search">搜索 CN 目录<input id="customerCnSearch" type="search" autocomplete="off" placeholder="输入 CN 码、中文或英文品名" aria-controls="customerCnResults"></label>
               <p id="customerCnSearchStatus" role="status">正在加载 CN 目录…</p>
@@ -362,6 +382,7 @@
   <script src="../../packages/agent/domain/cbam-golden-path.js?v=20261112-1" defer></script>
   <script src="../../packages/agent/domain/data-asset-engine.js?v=20261027-5" defer></script>
   <script src="../../packages/agent/domain/stage-gates.js?v=20261028-4" defer></script>
+  <script src="../../packages/agent/domain/cbam-progress.js?v=20261203-r7" defer></script>
   <script src="../../packages/agent/domain/pcf-declaration.js?v=20261028-4" defer></script>
   <script src="../../packages/agent/domain/pcf-boundary.js?v=20261028-4" defer></script>
   <script src="../../packages/agent/domain/pcf-template.js?v=20261028-4" defer></script>
@@ -378,16 +399,17 @@
   <script src="../../packages/shared/leads-client.js?v=20261118-api1" defer></script>
   <script src="../../packages/shared/knowledge-client.js?v=20261030-1" defer></script>
   <script src="/apps/portal/runtime/portal-permissions.js?v=20261028-9" defer></script>
-  <script src="/apps/portal/runtime/portal-config.js?v=20261112-agent1" defer></script>
+  <script src="/apps/portal/runtime/portal-config.js?v=20261202-review1" defer></script>
   <script src="/apps/portal/runtime/asset-view-model.js?v=20261109-shared1" defer></script>
   <script src="/apps/portal/runtime/shared-center-view-model.js?v=20261109-shared1" defer></script>
-  <script src="/apps/portal/runtime/portal-core.js?v=20261126-agent2" defer></script>
+  <script src="/apps/portal/runtime/portal-core.js?v=20261202-review1" defer></script>
   <script src="/apps/portal/runtime/agent-catalog.js?v=20261112-agent1" defer></script>
   <script src="/apps/portal/runtime/agent-runtime.js?v=20261112-agent2" defer></script>
   <script src="/apps/portal/pages/multi-service-pages.js?v=20261110-pcfval1" defer></script>
-  <script src="/apps/portal/pages/customer-pages.js?v=20261126-agent1" defer></script>
-  <script src="/apps/portal/pages/role-pages.js?v=20261109-fw5" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261126-agent2" defer></script>
+  <script src="/apps/portal/pages/customer-pages.js?v=20261203-r7" defer></script>
+  <script src="/apps/portal/pages/role-pages.js?v=20261202-plan1" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261203-r7" defer></script>
+  <script src="/apps/portal/runtime/tenant-agent.js?v=20261202-agent1" defer></script>
   <script src="/apps/portal/app.js?v=20261027-4" defer></script>
 </body>
 </html>
