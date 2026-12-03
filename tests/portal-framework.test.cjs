@@ -51,7 +51,7 @@ test("customer entry authenticates separately and never grants a sample workspac
   assert.match(events, /setLoginStep\("password", true\)/);
   assert.match(events, /portalCustomerPasswordLogin\(email, password\)/);
   assert.match(events, /showCustomerWorkspace\(data\)/);
-  assert.match(events, /login\(profile\.role, \{ demo: false \}\)/);
+  assert.match(events, /login\(staffRole, \{ demo: false \}\)/);
   assert.match(events, /login\(role, \{ demo: true \}\)/);
   assert.match(core, /lumino-portal-session-mode/);
   assert.match(config, /portalDemoBootstrap \? window\.localStorage/);

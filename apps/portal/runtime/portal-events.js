@@ -243,7 +243,8 @@
     $("#shellRail").innerHTML = railItems.map(customerRailButton).join("")
       + '<span class="rail-divider" aria-hidden="true"></span>'
       + customerRailButton(["cbam", "CBAM", "欧盟碳边境合规", "CBAM"])
-      + customerRailButton(["services", customerRailExtras.services[1], "服务目录", "服务"]);
+      + customerRailButton(["services", customerRailExtras.services[1], "服务目录", "服务"])
+      + (canManageMembers() ? `<span class="rail-spacer" aria-hidden="true"></span>${customerRailButton(["members", "settings", "成员与权限", "成员"])}` : "");
     alignCustomerRail();
     const showSecondary = Boolean(project && inCbam);
     $("#sidebar").hidden = !showSecondary;
@@ -257,7 +258,7 @@
         return serviceNavButton(demoPage, icon, label, { customerView: target, active: target === view || (view === "setup" && target === "annual") });
       }).join("");
     } else $("#roleNav").replaceChildren();
-    document.title = `${inCbam ? "CBAM" : "企业工作台"} · Lumino`;
+    document.title = `${inCbam ? "CBAM" : view === "members" ? "成员与权限" : "企业工作台"} · Lumino`;
   }
 
   async function loadCustomerCnCatalog() {
@@ -413,8 +414,10 @@
       setCustomerWorkspaceStep("identity");
       view = "setup";
     }
-    if (!["home", "services", "cbam", "annual", "products", "data-calculation", "cbam-deliverables", "tasks", "assets", "deliverables", "setup"].includes(view)) return;
+    if (!["home", "services", "cbam", "annual", "products", "data-calculation", "cbam-deliverables", "tasks", "assets", "deliverables", "setup", "members"].includes(view)) return;
+    if (view === "members" && !canManageMembers()) view = "home";
     customerPortalView = view;
+    if (view === "members") void loadMembers();
     document.querySelectorAll("[data-customer-view-panel]").forEach((panel) => { panel.hidden = panel.dataset.customerViewPanel !== view; });
     const project = customerProject();
     syncRealCustomerShell(view, project);
@@ -933,8 +936,10 @@
           if (submit) { submit.disabled = true; submit.textContent = "登录中…"; }
           const profile = await staffPasswordLogin(email, password);
           saveStaffSession(profile);
-          login(profile.role, { demo: false });
-          toast(profile.role === "expert" ? `已登录 ${profile.name || profile.email}，查看指派给你的 CBAM 项目` : `已登录 ${profile.name || profile.email}，可查看线索收件箱`);
+          // Lumino administrators work in the operations view.
+          const staffRole = profile.role === "admin" ? "ops" : profile.role;
+          login(staffRole, { demo: false });
+          toast(`已登录 ${profile.name || profile.email}，${{ expert: "查看指派给你的 CBAM 项目", ops: "查看客户与项目" }[staffRole] || "可查看线索收件箱"}`);
         } catch (error) {
           clearStaffSession();
           toast(error.message || "员工登录失败");
@@ -992,7 +997,7 @@
     login(role, { demo: true });
   });
   const sendResetToast = () => {
-    toast("密码重置尚未开放，请联系企业管理员或 Lumino 服务人员。");
+    toast("请企业管理员在“成员与权限”为你重新生成设置密码链接；企业管理员忘记密码请联系 Lumino 服务人员。");
   };
   $("#forgotPassword")?.addEventListener("click", sendResetToast);
   $("#forgotPasswordInline")?.addEventListener("click", sendResetToast);
@@ -1000,6 +1005,137 @@
     setLoginStep("setup", true);
   });
   setLoginStep("email");
+
+  // Members: the administrator or owner invites people with one role each; the system
+  // makes a one-time link to set a password (72 hours), shown here to pass on. No e-mail
+  // is sent. A new link also serves a forgotten password; disabling ends their sessions.
+  const memberRoleLabels = { customer_contrib: "资料员", customer_approver: "审批人", customer_owner: "负责人", customer_admin: "企业管理员" };
+  const memberRoleHelp = { customer_contrib: "上传资料、查看分配给自己的材料", customer_approver: "批准交付包", customer_owner: "确认范围、锁定快照、管理成员", customer_admin: "企业主档与全部权限" };
+  let membersState = { rows: null, error: "", link: null };
+  function canManageMembers() {
+    return Boolean(customerPortalData && !customerPortalData.tenant?.isDemo && (customerPortalData.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role)));
+  }
+  // The API answers with codes only; each action says what the code means for it.
+  const memberError = (error, meanings) => meanings[error.code] || error.message;
+  const LINK_GONE = "链接已失效（已使用、已过期或已重新生成）。请联系企业管理员重新生成；企业管理员请联系 Lumino。";
+  const setupLinkUrl = (token) => `${window.location.origin}${window.location.pathname}?setup=${encodeURIComponent(token)}`;
+  async function loadMembers() {
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try { membersState.rows = (await portalCustomerApi("/api/portal-workspace?view=members", { token })).members; membersState.error = ""; }
+    catch (error) { membersState.error = error.message; }
+    renderMembers();
+  }
+  function memberLinkBox(link) {
+    if (!link) return "";
+    const expires = new Date(link.expiresAt).toLocaleString("zh-CN", { hour12: false });
+    return `<div class="member-link" role="status"><strong>${safe(link.title)}</strong><p>把下面的链接发给 ${safe(link.email)}（微信、企业邮箱均可）。链接只能用一次，${safe(expires)} 前有效；系统不会代发邮件。</p>
+      <div class="member-link__row"><input readonly value="${safe(setupLinkUrl(link.token))}" aria-label="设置密码链接" data-member-link-input><button class="button button--secondary button--sm" type="button" data-member-copy>复制链接</button></div></div>`;
+  }
+  function renderMembers() {
+    const panel = document.querySelector('[data-customer-view-panel="members"]');
+    if (!panel || !customerPortalData) return;
+    const rows = membersState.rows;
+    const statusOf = (row) => !row.active ? ["已停用", "muted"] : row.pending ? [row.linkExpiresAt ? "待设置密码" : "链接已失效", "warn"] : ["正常", "ok"];
+    const body = rows === null ? `<p class="muted">${safe(membersState.error || "正在读取成员…")}</p>` : `
+      ${memberLinkBox(membersState.link)}
+      <section class="ds-table shared-list account-list account-list--actions" aria-label="成员"><table><thead><tr><th>成员</th><th>角色</th><th>状态</th><th>最近登录</th><th></th></tr></thead><tbody>
+      ${rows.map((row) => { const [label, tone] = statusOf(row); return `<tr class="shared-row"><td data-label="成员"><strong>${safe(row.name)}${row.self ? "（你）" : ""}</strong><small>${safe(row.email)}</small></td>
+        <td data-label="角色">${safe(row.roles.map((role) => memberRoleLabels[role] || role).join("、"))}</td><td data-label="状态">${statusChip(label, tone)}</td>
+        <td data-label="最近登录">${row.lastLogin ? safe(new Date(row.lastLogin).toLocaleDateString("zh-CN")) : "从未登录"}</td>
+        <td data-label="操作">${row.self ? "" : `${row.active ? `<button class="text-button" type="button" data-member-link="${safe(row.userId)}" data-member-email="${safe(row.email)}">${row.pending ? "重新生成链接" : "重置密码"}</button>` : ""}
+          <button class="text-button" type="button" data-member-active="${safe(row.userId)}" data-active="${row.active ? "0" : "1"}" data-member-name="${safe(row.name)}">${row.active ? "停用" : "恢复"}</button>`}</td></tr>`; }).join("")}
+      </tbody></table></section>
+      <section class="ds-card customer-portal__panel"><h2>邀请成员</h2>
+        <form class="account-form member-invite" data-member-invite>
+          <label>姓名<input name="name" maxlength="60" required></label>
+          <label>工作邮箱<input name="email" type="email" maxlength="254" required></label>
+          <label>角色<select name="role" required>${["customer_contrib", "customer_approver", "customer_owner"].map((role) => `<option value="${role}">${memberRoleLabels[role]} · ${memberRoleHelp[role]}</option>`).join("")}</select></label>
+          <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">生成邀请链接</button></div>
+        </form><p class="member-feedback" role="status"></p></section>`;
+    panel.innerHTML = listPageShell({ meta: `${safe(customerPortalData.tenant.name)} / 成员与权限`, title: "成员与权限",
+      aside: rows ? statusChip(`${rows.filter((row) => row.active).length} 位在用`) : "", body });
+  }
+  document.addEventListener("click", async (event) => {
+    const copy = event.target.closest("[data-member-copy]");
+    if (copy) {
+      const input = document.querySelector("[data-member-link-input]");
+      try { await navigator.clipboard.writeText(input.value); toast("已复制链接"); } catch (_) { input.select(); toast("请手动复制选中的链接"); }
+      return;
+    }
+    const reissue = event.target.closest("[data-member-link]");
+    const toggle = event.target.closest("[data-member-active]");
+    if (!reissue && !toggle) return;
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      if (reissue) {
+        const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "reissue_member_link", userId: reissue.dataset.memberLink } });
+        membersState.link = { ...result.link, email: reissue.dataset.memberEmail, title: "新的设置密码链接已生成，之前的链接作废" };
+      } else {
+        const active = toggle.dataset.active === "1";
+        if (!active && !window.confirm(`停用 ${toggle.dataset.memberName}？停用后对方立即退出、不能再登录，已提交的资料保留。`)) return;
+        await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "set_member_active", userId: toggle.dataset.memberActive, active } });
+        toast(active ? "已恢复" : "已停用");
+      }
+      await loadMembers();
+    } catch (error) { toast(memberError(error, { VALIDATION_FAILED: toggle ? "不能停用自己" : "成员已停用，请先恢复", CAPABILITY_FORBIDDEN: "只有企业管理员或负责人可以管理成员", RESOURCE_NOT_FOUND: "成员不存在，请刷新" })); }
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-member-invite]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.parentElement.querySelector(".member-feedback");
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const values = Object.fromEntries(new FormData(form));
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: window.sessionStorage.getItem(portalCustomerTokenKey), body: { operation: "invite_member", ...values } });
+      membersState.link = result.link ? { ...result.link, email: values.email, title: `已邀请 ${values.name}（${memberRoleLabels[values.role]}）` } : null;
+      if (!result.link) toast(`${values.name} 已有 Lumino 账号，用原密码登录后即可选择本企业`);
+      form.reset();
+      await loadMembers();
+    } catch (error) {
+      feedback.textContent = memberError(error, { REVISION_CONFLICT: "该邮箱已是本企业成员", VALIDATION_FAILED: "请检查姓名和邮箱；Lumino 员工的邮箱不能加入企业", CAPABILITY_FORBIDDEN: "只有企业管理员或负责人可以邀请成员" });
+    }
+    button.disabled = false;
+  });
+
+  // A one-time link opens the login page on "set password"; then straight into the portal.
+  const setupLinkToken = incoming.get("setup");
+  if (setupLinkToken) {
+    try { window.sessionStorage.removeItem(portalCustomerTokenKey); window.sessionStorage.removeItem("lumino-portal-session-role"); } catch (_) {}
+    $("#loginForm").hidden = true;
+    $("#setupPasswordForm").hidden = false;
+    portalCustomerApi("/api/portal-login", { method: "POST", body: { setupToken: setupLinkToken } })
+      .then((who) => { $("#setupPasswordWho").textContent = `${who.tenantName} · ${who.email}${who.purpose === "RESET" ? " · 重置密码" : ""}`; $("#setupPassword").focus(); })
+      .catch((error) => {
+        $("#setupPasswordWho").textContent = memberError(error, { RESOURCE_NOT_FOUND: LINK_GONE });
+        $("#setupPasswordForm").querySelectorAll("input, button").forEach((item) => { item.disabled = true; });
+      });
+  }
+  $("#setupPasswordForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = $("#setupPasswordError");
+    const password = $("#setupPassword").value;
+    error.hidden = true;
+    if (password !== $("#setupPasswordAgain").value) { error.textContent = "两次输入的密码不一致"; error.hidden = false; return; }
+    const button = event.target.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const session = await portalCustomerApi("/api/portal-login", { method: "POST", body: { setupToken: setupLinkToken, password } });
+      const url = new URL(window.location.href);
+      url.searchParams.delete("setup");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      window.sessionStorage.setItem(portalCustomerTokenKey, session.token);
+      $("#setupPasswordForm").hidden = true;
+      $("#loginForm").hidden = false;
+      customerPortalView = "home";
+      if (!await restorePortalCustomerSession({ focus: true })) throw new Error("密码已设置，请用新密码登录");
+      toast("密码已设置。以后用邮箱和这个密码登录。");
+    } catch (failure) {
+      error.textContent = memberError(failure, { RESOURCE_NOT_FOUND: LINK_GONE, VALIDATION_FAILED: "密码至少 10 位，须同时包含字母和数字" });
+      error.hidden = false; button.disabled = false;
+    }
+  });
 
   $("#customerSetupForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
