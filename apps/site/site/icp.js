@@ -3,7 +3,7 @@
 // 公安联网备案通过后，在 PUBLIC_SECURITY 中填写备案号与公安备案系统给出的链接。
 (function () {
   "use strict";
-  const ICP = ""; // 例如 "沪ICP备2026000000号-1"，以备案系统显示为准
+  const ICP = "沪ICP备2026065304号-1";
   const PUBLIC_SECURITY = { number: "", href: "" }; // 例如 { number: "沪公网安备31010000000000号", href: "https://beian.mps.gov.cn/#/query/webSearch?code=31010000000000" }
 
   function fill(root = document) {
