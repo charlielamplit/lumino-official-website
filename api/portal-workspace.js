@@ -201,6 +201,10 @@ export default async function handler(request, response) {
       if (request.body?.operation === "comment_plan") {
         return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
       }
+      if (request.body?.operation === "approve_deliverable") {
+        return sendSuccess(response, await platformDb.approveDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,
+          note: request.body?.note ?? null, requestId }), { requestId });
+      }
       if (request.body?.operation === "decide_plan") {
         return sendSuccess(response, await platformDb.decideMonitoringPlan(session, { projectId: request.body?.projectId, decision: request.body?.decision,
           expectedSha256: request.body?.expectedSha256, note: request.body?.note ?? null, requestId }), { requestId });

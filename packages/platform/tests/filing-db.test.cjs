@@ -54,10 +54,12 @@ async function contributor(who) {
   return { ...who.session, userId: account.user.id, email, roles: ["customer_contrib"] };
 }
 
+// Each upload is a distinct file: the same content twice is refused (trailing newlines are ignored when read).
+let uploads = 0;
 // Uploaded straight into the year's unfiled plan, as a contributor may.
 async function drop(who, session, content = BILL) {
   const inbox = (await db.createPortalMaterialRequest(session, { projectId: who.project.id, dataItemCode: "UNFILED_DOCUMENTS" })).record;
-  const bytes = Buffer.from(content);
+  const bytes = Buffer.from(`${content}${"\n".repeat(++uploads)}`);
   const reserved = await db.reservePortalEvidence(session, { materialRequestId: inbox.id, filename: "bill.txt", mediaType: "text/plain; charset=utf-8",
     byteLength: bytes.length, sha256: sha(bytes) });
   objects.set(reserved.objectKey, bytes);

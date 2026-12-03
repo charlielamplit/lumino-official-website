@@ -196,3 +196,19 @@ test("the monitoring plan is the customer's to sign once Lumino publishes it", (
   assert.deepEqual([stage(plan({ published: signed, signed }), "04").state, stage(plan({ published: signed, signed }), "04").summary], ["DONE", "第 2 版已由 周岚 签收"]);
   assert.equal(stage(plan({ published: { ...signed, current: false }, signed: { ...signed, current: false } }), "04").summary, "年度范围有改动，Lumino 修订监测计划中");
 });
+
+test("the signed deliverable waits for the enterprise's approver", () => {
+  const signed = (extra = {}) => base({ user: { roles: ["customer_admin"] }, cbam: [{ projectId: P, ready: true, bindings: [{ factId: "x" }], coverage: [], estimate: { products: [] },
+    snapshots: [{ id: "s1", revision: 1, current: true, coverage: [] }], review: { id: "r1", decision: "APPROVED", reviewer: "王晨", current: true },
+    approvalRoles: ["customer_approver", "customer_owner"], ...extra }] });
+  assert.equal(stage(base(), "08").state, "OFFLINE");
+  const waiting = stage(signed(), "08");
+  assert.deepEqual([waiting.state, waiting.tasks[0].title, waiting.tasks[0].roles], ["OPEN", "批准交付包发给进口商", ["customer_approver", "customer_owner"]]);
+  // The coordinator prepares; approving is for the approver or owner (or the administrator where there is neither).
+  assert.ok(!waiting.tasks[0].roles.includes("customer_admin"));
+  assert.ok(stage(signed({ approvalRoles: ["customer_approver", "customer_owner", "customer_admin"] }), "08").tasks[0].roles.includes("customer_admin"));
+  const done = stage(signed({ approval: { approvedBy: "钱审批", current: true } }), "08");
+  assert.deepEqual([done.state, done.summary], ["DONE", "已由 钱审批 批准；发给进口商与回执在系统外进行"]);
+  // A newer signed version needs a new approval.
+  assert.equal(stage(signed({ approval: { approvedBy: "钱审批", current: false } }), "08").state, "OPEN");
+});

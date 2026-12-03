@@ -52,8 +52,11 @@ const extractor = (respond, extra = {}) => ({ version: "test-1", provider: "stub
   locate: async (segments) => { calls.push(segments); return { payload: await respond(segments), usage: { inputTokens: 1, outputTokens: 1 } }; }, ...extra });
 const decide = (who, candidate, decision, extra = {}) => db.decideExtractionCandidate(who.session, { candidateId: candidate.id, expectedRevision: candidate.revision, decision, ...extra });
 
+// Each upload is a distinct file: the same content twice is refused (trailing newlines are ignored when read).
+let uploads = 0;
+const unique = (content) => (typeof content === "string" ? `${content}${"\n".repeat(++uploads)}` : content);
 async function upload(who, content, { supersedes = null, parse = true, declared = "UNCLASSIFIED" } = {}) {
-  const bytes = Buffer.from(content);
+  const bytes = Buffer.from(unique(content));
   const reserved = await db.reservePortalEvidence(who.session, { materialRequestId: who.materialRequestId, filename: "gas.txt",
     mediaType: "text/plain; charset=utf-8", byteLength: bytes.length, sha256: sha(bytes), supersedesEvidenceId: supersedes, declaredDocumentType: declared });
   objects.set(reserved.objectKey, bytes);
@@ -1393,4 +1396,45 @@ test("verification: Lumino records findings and closure, the customer answers, t
   await assert.rejects(db.addFinding(expert, { projectId, ref: "F-9", text: "结束后", severity: "RECOMMENDATION" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(query("UPDATE verification_findings SET text = 'x'"), /immutable/);
   await assert.rejects(db.portalVerification(other.session).then((list) => { if (list.some((item) => item.projectId === projectId)) throw new Error("leak"); throw Object.assign(new Error("ok"), { code: "NONE" }); }), { code: "NONE" });
+});
+
+test("the enterprise's approver releases the signed deliverable; a newer version needs a new approval", async () => {
+  const who = await estimable("approve");
+  await who.state(true);
+  await snapshot(who);
+  await calculate(who);
+  const staffPassword = `Approve-${suffix}-2026!`;
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `approve-${suffix}@lumino.tech:${staffPassword}:expert:李娜`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `approve-${suffix}@lumino.tech`, password: staffPassword })).token);
+  await db.assignExpert({ staffEmail: `approve-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  const projectId = (await cbam(who)).project.id;
+  const sign = async () => { const latest = await cbam(who); await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" }); return (await cbam(who)).review.id; };
+  const approve = (actor, reviewId) => db.approveDeliverable(actor.session, { projectId, reviewId, note: "已核对出口数量" });
+  // Nothing to approve before the expert signs.
+  await assert.rejects(approve(who, "00000000-0000-0000-0000-000000000000"), { code: "VALIDATION_FAILED" });
+  const reviewId = await sign();
+  // Without an approver or owner the administrator may approve; with one, only they may.
+  assert.deepEqual((await cbam(who)).approvalRoles, ["customer_approver", "customer_owner", "customer_admin"]);
+  const approver = await member(who, "customer_approver");
+  assert.deepEqual((await cbam(who)).approvalRoles, ["customer_approver", "customer_owner"]);
+  await assert.rejects(approve(who, reviewId), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(approve(await member(who, "customer_contrib"), reviewId), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(approve(other, reviewId), { code: "CAPABILITY_FORBIDDEN" });
+  await approve(approver, reviewId);
+  await assert.rejects(approve(approver, reviewId), { code: "CONFLICT" });
+  const approved = (await cbam(who)).approval;
+  assert.deepEqual([approved.current, approved.note], [true, "已核对出口数量"]);
+  await assert.rejects(query("UPDATE deliverable_approvals SET note = 'x' WHERE tenant_id = $1", [who.session.tenantId]), /immutable/);
+  // A new snapshot and signature: the old approval no longer counts.
+  await who.state(false);
+  await snapshot(who);
+  await calculate(who);
+  const newer = await sign();
+  assert.equal((await cbam(who)).approval.current, false);
+  await assert.rejects(approve(approver, reviewId), { code: "CONFLICT" });
+  await approve(approver, newer);
+  assert.equal((await cbam(who)).approval.current, true);
 });

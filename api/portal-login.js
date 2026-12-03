@@ -10,7 +10,9 @@ export default async function handler(request, response) {
     const email = String(request.body?.email || "").trim();
     const password = String(request.body?.password || "");
     if (!email || !password) return sendError(response, "VALIDATION_FAILED", { requestId });
-    const session = await platformDb.authenticatePortal({ email, password, requestId });
+    const tenantId = request.body?.tenantId ? String(request.body.tenantId) : null;
+    const session = await platformDb.authenticatePortal({ email, password, tenantId, requestId });
+    if (session.chooseTenant) return sendSuccess(response, { chooseTenant: true, tenants: session.tenants }, { requestId });
     return sendSuccess(response, {
       token: session.token,
       expiresAt: session.expiresAt,

@@ -52,8 +52,11 @@ async function tenant(slug) {
   return { session, project, facility, requestId, slug: account.tenant.slug };
 }
 
+// Each upload is a distinct file: the same content twice is refused (trailing newlines are ignored when read).
+let uploads = 0;
+const unique = (content) => (typeof content === "string" ? `${content}${"\n".repeat(++uploads)}` : content);
 async function upload(who, content = DOC, declared = "CUSTOMS_EXPORT") {
-  const bytes = Buffer.from(content);
+  const bytes = Buffer.from(unique(content));
   const reserved = await db.reservePortalEvidence(who.session, { materialRequestId: who.requestId, filename: "scope.txt",
     mediaType: "text/plain; charset=utf-8", byteLength: bytes.length, sha256: sha(bytes), declaredDocumentType: declared });
   objects.set(reserved.objectKey, bytes);

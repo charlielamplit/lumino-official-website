@@ -198,3 +198,20 @@ test("customer authentication is rate limited and archived membership invalidate
   ));
   assert.equal(await db.resolvePortalSession(session.token), null);
 });
+
+test("an account in several enterprises chooses one after its password is checked", async () => {
+  const member = await db.provisionPortalAccount({ email: `multi-${suffix}@example.com`, password, name: "两家顾问", tenantSlug: `multi-${suffix}`, tenantName: "第一家企业" });
+  await db.withClient((client) => client.query("INSERT INTO tenant_memberships (tenant_id, user_id, roles) VALUES ($1, $2, $3)", [other.tenant.id, member.user.id, ["customer_contrib"]]));
+  // A wrong password says nothing about the enterprises.
+  await assert.rejects(db.authenticatePortal({ email: member.user.email, password: "wrong-password-1" }), { code: "AUTH_INVALID" });
+  const choice = await db.authenticatePortal({ email: member.user.email, password });
+  assert.equal(choice.token, undefined);
+  assert.deepEqual(choice.tenants.map((item) => item.id).sort(), [member.tenant.id, other.tenant.id].sort());
+  const session = await db.resolvePortalSession((await db.authenticatePortal({ email: member.user.email, password, tenantId: other.tenant.id })).token);
+  assert.deepEqual([session.tenantId, session.roles], [other.tenant.id, ["customer_contrib"]]);
+  // An enterprise the account is not in is refused like a wrong password.
+  await assert.rejects(db.authenticatePortal({ email: member.user.email, password, tenantId: demo.tenant.id }), { code: "AUTH_INVALID" });
+  // Choosing does not count as a failed attempt.
+  for (let i = 0; i < 5; i++) await db.authenticatePortal({ email: member.user.email, password });
+  assert.ok((await db.authenticatePortal({ email: member.user.email, password, tenantId: member.tenant.id })).token);
+});
