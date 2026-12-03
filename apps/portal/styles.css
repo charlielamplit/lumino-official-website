@@ -7556,3 +7556,6 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 /* One named confirmation for clean Agent suggestions. */
 .batch-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 12px 0; }
 .batch-bar small { color: var(--muted, #5b6762); }
+
+/* ICP record number on the login page (icp.js). */
+.login-footer .footer-icp a{color:inherit;text-decoration:none}
