@@ -142,7 +142,8 @@
       i18n.applyDataI18n(this);
       // The ICP record number lives in icp.js only; load it once and fill this footer.
       if (window.LuminoIcp) window.LuminoIcp.fill(this);
-      else if (!document.querySelector('script[data-lumino-icp]')) {
+      // Pages load icp.js themselves (it fills the footer when it runs); this is only a fallback.
+      else if (!document.querySelector('script[src*="/site/icp.js"]')) {
         const script = document.createElement("script");
         script.src = "/apps/site/site/icp.js";
         script.dataset.luminoIcp = "1";
