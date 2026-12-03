@@ -281,7 +281,9 @@
   function customerPlanFiles(data, project) {
     const replaced = new Set((data.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
     return (data.records || []).filter((record) => record.kind === "material_request" && record.projectId === project?.id && !["SCOPE_DOCUMENTS", "UNFILED_DOCUMENTS"].includes(record.dataItemCode))
-      .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id)).length }));
+      .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id)).length }))
+      // Facility, then period, then item: the order people look for them in.
+      .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
   }
   const customerPlanLine = ({ record, files }) => `${record.title} · ${files ? `已上传 ${files} 个文件` : "待上传"}`;
 
@@ -328,7 +330,7 @@
   const customerVolumeReferences = { C0: "0 ℃", C20: "20 ℃" };
   const customerStepLabels = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", GALVANIZING: "热浸镀锌", PLATING: "电镀（电解镀锌、镀镍、镀铬等）", OTHER: "其他" };
   const customerEnergyLabels = { ELECTRIC: "用电", NATURAL_GAS: "天然气", OTHER_FUEL: "其他燃料", UNKNOWN: "不清楚" };
-  const customerBaseUnits = { PIECES: "件", KG: "千克", M2: "平方米" };
+  const customerBaseUnits = { PIECES: "件", KG: "千克", T: "吨", M2: "平方米" };
   const customerStepLabel = (row) => `${customerStepLabels[row.step] || row.step} · ${row.contractor}`;
   const customerPrecursorLabel = (item) => `前体 CN ${item.cnCode} · ${item.sourcing === "OWN" ? "自产" : [item.supplier, item.producer ? `产：${item.producer}` : "", item.country].filter(Boolean).join(" · ")}`;
   // Purchases and receipts belong to the facility; an issue belongs to one product.
@@ -385,7 +387,10 @@
     const facilities = records.filter((record) => record.kind === "facility");
     const extraction = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
     const agentOn = Boolean(data.capabilities?.agentExtraction);
-    const proposals = (id) => (data.filing?.candidates || []).filter((item) => item.evidenceId === id).sort((a, b) => a.ordinal - b.ordinal);
+    // A contractor's documents name the contractor, not our facility: the one facility with a counted gas step is meant.
+    const gasFacilities = [...new Set(records.filter((record) => record.kind === "production_link" && (record.outsourced || []).some((row) => row.energy === "NATURAL_GAS")).map((record) => record.facilityId))];
+    const proposals = (id) => (data.filing?.candidates || []).filter((item) => item.evidenceId === id).sort((a, b) => a.ordinal - b.ordinal)
+      .map((item) => item.proposal.dataItemCode === "OUTSOURCED_GAS_NM3" && !item.proposal.facilityRecordId && gasFacilities.length === 1 ? { ...item, proposal: { ...item.proposal, facilityRecordId: gasFacilities[0] } } : item);
     const state = (item) => {
       // A file nothing can be read from is filed by hand first; its values are entered after that.
       if (item.scanStatus === "CLEAN" && item.parseStatus === "NEEDS_MANUAL_REVIEW") return `${customerEvidenceStatusLabel(item).replace(/，请对照原件补录$/, "")}。先在下面手动归类，归类后到数据资产页对照原件补录数值`;
@@ -418,10 +423,16 @@
         <div class="scope-candidate__head"><span class="status-chip warn">待归类</span><strong>${safe(item.filename)}</strong><small>${safe(state(item))}</small></div>
         ${uses ? `<ul class="filing-uses">${uses}<li><label><input type="radio" name="candidateId" value=""> 都不对，手动选择</label></li></ul>` : ""}${fields}</form>`;
     }).join("");
+    // Files whose first proposal is complete and has no flag may be filed together, by name.
+    const ready = canEdit ? files.map((item) => ({ item, first: proposals(item.id)[0] })).filter(({ first }) => first && !first.flags.length && first.proposal.facilityRecordId
+      && (first.proposal.quarter || customerDataItems[first.proposal.dataItemCode]?.annual || first.proposal.dataItemCode === "SCOPE_DOCUMENTS")) : [];
+    const filingBatch = ready.length > 1 ? `<div class="batch-bar"><button class="button button--primary" type="button" data-filing-all="${safe(JSON.stringify(ready.map(({ item, first }) => ({ evidenceId: item.id, candidateId: first.id,
+      dataItemCode: first.proposal.dataItemCode, documentType: first.proposal.documentType, facilityId: first.proposal.facilityRecordId, quarter: first.proposal.quarter || 1 }))))}">按 Agent 建议全部归类（${ready.length} 份）</button>
+      <small>${files.length - ready.length ? `另有 ${files.length - ready.length} 份建议不完整或有提示，需逐份确认。` : "每份都有原文出处，可在下方核对。"}</small></div>` : "";
     const pending = files.some((item) => ["QUEUED", "RUNNING"].includes(item.scanStatus) || (item.scanStatus === "CLEAN" && ["QUEUED", "RUNNING"].includes(item.parseStatus))
       || (agentOn && item.parseStatus === "SUCCEEDED" && (!extraction.get(item.id) || ["QUEUED", "RUNNING"].includes(extraction.get(item.id).status))));
     return `<section class="customer-filing" aria-labelledby="customerFilingTitle"${pending ? " data-scope-pending" : ""}>
-      <h3 id="customerFilingTitle">待归类资料 · ${files.length} 份</h3>
+      <h3 id="customerFilingTitle">待归类资料 · ${files.length} 份</h3>${filingBatch}
       <p>这些文件上传时没有指定材料计划。Agent 会判断资料类型、设施和季度并引用原文；确认归类后，按所归入的材料计划识别用量。</p>
       <div class="scope-candidates">${cards}</div>${blockedCards ? `<h3>未通过安全检查 · ${blocked.length} 份</h3>${blockedCards}` : ""}</section>`;
   }
@@ -439,23 +450,26 @@
       ? `<label>${label}<select name="cnCode" required>${options.length > 1 && !suggested ? '<option value="">请选择</option>' : ""}${options.map((code) => `<option value="${safe(code)}" ${code === suggested ? "selected" : ""}>${safe(code)}</option>`).join("")}</select></label>`
       : `<label>${label}<input name="cnCode" inputmode="numeric" pattern="\\d{8}" maxlength="8" required placeholder="8 位 CN 编码"></label>`;
     const p = item.proposal;
+    // Products adopted after the Agent read the document: the quoted name may now point at exactly one.
+    const named = products.filter((record) => p.productName && [record.name, record.variant].filter(Boolean).every((label) => p.productName.includes(label)));
+    const productId = p.productRecordId || (named.length === 1 ? named[0].id : "");
     if (item.kind === "PRODUCT") {
       return `<label>产品名称<input name="name" maxlength="120" required value="${safe(p.name)}"></label>${cn(p.cnOptions || [], p.suggestedCn, "CN 编码")}
         <label>区分名称（同一 CN 已有产品时必填）<input name="variant" maxlength="60"></label>
         <label>产品性质<select name="origin"><option value="OWN">本企业生产</option><option value="RESALE">外购转售</option></select></label>`;
     }
     if (item.kind === "PRECURSOR") {
-      return `<label>用于哪个产品<select name="productRecordId" required>${productOptions(p.productRecordId)}</select></label>${cn(p.cnOptions || [], p.suggestedCn, "前体 CN 编码")}
+      return `<label>用于哪个产品<select name="productRecordId" required>${productOptions(productId)}</select></label>${cn(p.cnOptions || [], p.suggestedCn, "前体 CN 编码")}
         <label>供应商<input name="supplier" maxlength="120" required value="${safe(p.supplier || "")}"></label>
         <label>供应商所在国<input name="country" maxlength="60" value="中国"></label><label>实际生产厂（可选）<input name="producer" maxlength="120"></label>`;
     }
     const links = records.filter((record) => record.kind === "production_link");
     const linkLabel = (link) => `${customerProductLabel(products.find((record) => record.id === link.productId) || { name: "产品待核对", cnCode: "" })} · ${facilities.get(link.facilityId) || "设施待核对"}`;
-    const preferred = links.filter((link) => link.productId === p.productRecordId);
+    const preferred = links.filter((link) => link.productId === productId);
     return `<label>外协所属的产品与设施<select name="linkId" required><option value="">请选择</option>${links.map((link) => `<option value="${safe(link.id)}" ${preferred.length === 1 && preferred[0].id === link.id ? "selected" : ""}>${safe(linkLabel(link))}</option>`).join("")}</select></label>
       <label>工序<select name="step" required>${p.step ? "" : '<option value="">请选择</option>'}${Object.entries(customerStepLabels).map(([key, label]) => `<option value="${key}" ${key === p.step ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>
       <label>外协厂<input name="contractor" minlength="2" maxlength="120" required value="${safe(p.contractor || "")}"></label>
-      <label>主要用能<select name="energy">${Object.entries(customerEnergyLabels).map(([key, label]) => `<option value="${key}" ${key === "UNKNOWN" ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>`;
+      <label>主要用能<select name="energy">${Object.entries(customerEnergyLabels).map(([key, label]) => `<option value="${key}" ${key === (p.energy || "UNKNOWN") ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>`;
   }
 
   // The named confirmation that closes stage 03; outdated as soon as the scope changes.
@@ -577,14 +591,14 @@
   }
 
   const customerEstimateIssues = { RESALE_PRODUCT: "外购转售品", SECTOR_NOT_SUPPORTED: "目前只支持钢铁和铝", OUTPUT_MISSING: "缺少产量", OUTPUT_NOT_QUALIFIED: "产量不是合格品产量", FUEL_STATUS_UNKNOWN: "未说明厂内是否有燃料燃烧",
-    FUEL_CONTRADICTION: "已声明无燃料，但有燃料数据", FUEL_FACTOR_NOT_APPROVED: "有燃料数据，但排放因子尚未由专业人员确定", PRECURSORS_NOT_LISTED: "未列出前体", OWN_PRECURSOR_NOT_SUPPORTED: "自产前体暂不支持",
+    FUEL_CONTRADICTION: "已声明无燃料，但有燃料数据", FUEL_FACTOR_NOT_APPROVED: "有燃料数据，但排放因子尚未由 Lumino 专家确定", PRECURSORS_NOT_LISTED: "未列出前体", OWN_PRECURSOR_NOT_SUPPORTED: "自产前体暂不支持",
     PRECURSOR_QUANTITY_MISSING: "缺少前体数量", PRECURSOR_ISSUE_MISSING: "该产品缺少领用量", ALLOCATION_NOT_POSSIBLE: "前体用于多个产品，缺少产量或单耗，无法分摊", PRECURSOR_OUTSIDE_OUTPUT_PERIOD: "前体单据日期不在产量期间内",
     SEVERAL_DECLARATIONS: "有多份供应商声明", DECLARATION_PERIOD: "供应商声明没有覆盖产量期间", ORIGIN_UNKNOWN: "前体原产国未填写或无法识别", DEFAULT_NOT_AVAILABLE: "默认值表没有该原产国与编码", OUTSOURCED_STATUS_UNKNOWN: "未说明是否有外协工序",
     OUTSOURCED_REVIEW: "其他外协工序是否计入须由专业人员判断", OUTSOURCED_FUEL_NOT_SUPPORTED: "外协工序使用天然气以外的燃料，暂不支持", OUTSOURCED_ENERGY_UNKNOWN: "外协工序用能方式不清楚", OUTSOURCED_GAP: "外协工序缺少用气数据，登记为缺口（不按零处理）",
-    OUTSOURCED_MIXED_BASIS: "同一外协工序混用了批次计量与比例分摊", OUTSOURCED_FACTOR_NOT_APPROVED: "已有外协用气数据，但排放因子尚未由专业人员确定",
+    OUTSOURCED_MIXED_BASIS: "同一外协工序混用了批次计量与比例分摊", OUTSOURCED_FACTOR_NOT_APPROVED: "已有外协用气数据，但排放因子尚未由 Lumino 专家确定",
     OUTSOURCED_TOTALS_DIFFER: "同一外协账单的期间、总量或分摊依据不一致", OUTSOURCED_OVER_ALLOCATED: "各产品分摊量合计超过外协厂总量", OUTSOURCED_OUTSIDE_OUTPUT_PERIOD: "外协用气期间不在产量期间内", OUTSOURCED_PERIOD_GAP: "外协用气没有覆盖全部产量期间",
-    COST_YEAR_NOT_SUPPORTED: "目前只提供 2026 年的免费配额与证书成本", BENCHMARK_MISSING: "法规基准表没有该编码", PRODUCTION_ROUTE_NEEDED: "该编码的基准取决于本厂工艺路线，暂不支持", SUPPLIER_ALLOCATION_MISSING: "供应商声明没有经核查的免费配额数值", SUPPLIER_ALLOCATION_MISMATCH: "供应商的排放与免费配额不是同一声明、核查报告或期间", PRECURSOR_ROUTE_UNKNOWN: "无法确定前体的默认工艺路线" };
-  const customerEstimateNotes = { INTERNAL_ONLY: "内部测算，不是经核查的排放结果，不能用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_NOT_INCLUDED: "不含外协工序（如喷涂）的排放，可能偏低。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准：热浸镀锌计入，电镀不计入，用电工序只计间接排放故不计入。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算，未扣除库存变化。", PARTIAL_YEAR: "产量未覆盖全年。",
+    COST_YEAR_NOT_SUPPORTED: "目前只提供 2026 年的免费配额与证书成本", BENCHMARK_MISSING: "法规基准表没有该编码", PRODUCTION_ROUTE_NEEDED: "该编码的基准取决于本厂工艺路线，暂不支持", SUPPLIER_ALLOCATION_MISSING: "供应商声明没有经核查的免费配额数值", SUPPLIER_ALLOCATION_MISMATCH: "供应商的排放与免费配额不是同一声明、核查报告或期间", PRECURSOR_ROUTE_UNKNOWN: "无法确定前体的默认工艺路线", FUEL_ALLOCATION_OUTPUT_MISSING: "同一设施有产品缺少产量，燃料排放无法按产量分摊", FUEL_NOT_SELECTED: "有燃料数据但没有选用于本年度", };
+  const customerEstimateNotes = { FUEL_BY_OUTPUT: "设施的燃料排放按产量分摊到该设施的各产品；排放因子由 Lumino 专家确定并注明出处。", INTERNAL_ONLY: "内部测算，不是经核查的排放结果，不能用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_NOT_INCLUDED: "不含外协工序（如喷涂）的排放，可能偏低。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准：热浸镀锌计入，电镀不计入，用电工序只计间接排放故不计入。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算，未扣除库存变化。", PARTIAL_YEAR: "产量未覆盖全年。",
     COST_PER_TONNE: "证书成本按每吨产品、各季度已公布价格分别列出，适用哪一季取决于进口时间；未扣除原产国已付碳价，未考虑进口商 50 吨豁免。", LISTED_PRECURSORS_ONLY: "免费配额只含已列出的前体，厂内中间产品未单独计入，可能偏低。" };
 
   function customerStepRow(item = {}) {
@@ -686,7 +700,9 @@
       return `<li>${safe(record.name)}：${none ? "已声明本年度厂内无燃料燃烧" : recorded ? "已有燃料数据" : "未说明"} ${action}</li>`;
     }).join("");
     const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
-    const table = boundRows || freeRows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${boundRows}${freeRows}</tbody></table></section>` : "";
+    const bindable = canEdit ? facts.filter((fact) => !bound.has(fact.id) && isLinked(fact) && !customerUnverified(fact)) : [];
+    const bindBatch = bindable.length > 1 ? `<div class="batch-bar"><button class="button button--primary" type="button" data-cbam-bind-all="${safe(JSON.stringify(bindable.map((fact) => [fact.id, fact.versionId])))}">全部用于 ${safe(project.year)} CBAM（${bindable.length} 条已确认数据）</button></div>` : "";
+    const table = boundRows || freeRows ? `${bindBatch}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${boundRows}${freeRows}</tbody></table></section>` : "";
     // Fuel is declared per facility, before or without any confirmed data.
     if (!table && !snapshots) return fuelRows ? `<p class="workbench-quiet">尚无已确认的季度数据。上传的资料由 Agent 读出数值，经具名确认后列在这里。</p>
       <section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerFuelTitle"><h2 id="customerFuelTitle">厂内燃料</h2>
@@ -789,11 +805,11 @@
     const sections = plan.content.sections.map((section) => {
       if (section.id !== "data") return `<section class="plan-section"><h4>${safe(section.title)}</h4><ul>${section.lines.map((line) => `<li>${safe(line)}</li>`).join("")}</ul></section>`;
       const rows = section.items.map((item) => editable
-        ? `<tr data-plan-item="${safe(item.key)}"><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、"))}</small></td>
+        ? `<tr data-plan-item="${safe(item.key)}" data-original="${safe(JSON.stringify({ method: item.method, frequency: item.frequency, owner: item.owner || "", note: item.note || "" }))}"><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、"))}</small></td>
             <td><textarea name="method" rows="2" maxlength="500">${safe(item.method)}</textarea></td>
             <td><select name="frequency">${Object.entries(planFrequency).map(([key, label]) => `<option value="${key}" ${key === item.frequency ? "selected" : ""}>${label}</option>`).join("")}</select></td>
             <td><input name="owner" maxlength="60" value="${safe(item.owner)}" placeholder="如：生产部"></td><td><input name="note" maxlength="300" value="${safe(item.note)}"></td>
-            <td><button class="text-button" type="button" data-plan-save="${safe(projectId)}">保存</button></td></tr>`
+            <td><button class="text-button" type="button" data-plan-save="${safe(projectId)}">保存修改</button></td></tr>`
         : `<tr><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、") || "—")}</small></td><td>${safe(item.method)}</td>
             <td>${safe(planFrequency[item.frequency])}</td><td>${safe(item.owner || "待指定")}</td><td>${safe(item.note || "")}</td></tr>`).join("");
       return `<section class="plan-section"><h4>${safe(section.title)}</h4><div class="plan-table"><table class="data-table"><thead><tr><th>设施</th><th>材料与单据</th><th>方法</th><th>频率</th><th>负责人</th><th>备注</th>${editable ? "<th></th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
@@ -1008,7 +1024,13 @@
       <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(customerProductLabel({ name: item.productName, variant: item.productVariant, cnCode: item.productCn }))}${item.outputBasis && !item.documentRef ? ` · ${safe(customerBasisLabels[item.outputBasis])}` : ""}</small>` : ""}${customerPrecursorLines(item)}<small>${safe(item.filename)}</small></td>
       <td data-label="原文"><small>${source(item)}</small></td>
       <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip("已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small></td></tr>`).join("");
-    const list = !candidateRows && !factRows ? "" : `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="已收集数据"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}${factRows}</tbody></table></section>`;
+    // Values the Agent read with nothing to warn about may be confirmed together, by name.
+    const clean = canConfirm ? usage.candidates.filter((item) => item.origin === "MODEL" && !item.outdated && !(item.conflictingFactIds || []).length && !customerDataItems[item.dataItemCode]?.verified
+      && (item.flags || []).every((flag) => flag === "PRECURSOR_MATCHED")
+      && (!item.flags?.includes("PRECURSOR_MATCHED") || [item.precursor?.supplier, item.precursor?.producer].some((name) => name && (item.sourceLocators?.supplier?.quote || "").includes(name)))) : [];
+    const batch = clean.length > 1 ? `<div class="batch-bar"><button class="button button--primary" type="button" data-candidate-all="${safe(JSON.stringify(clean.map((item) => [item.id, item.revision])))}">全部确认（${clean.length} 条无警示的 Agent 读数）</button>
+      <small>${usage.candidates.length - clean.length ? `另有 ${usage.candidates.length - clean.length} 条有提示或为补录，需逐条核对。` : "每条都有原文出处，可在下表核对。"}</small></div>` : "";
+    const list = !candidateRows && !factRows ? "" : `${batch}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="已收集数据"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}${factRows}</tbody></table></section>`;
     return list + (canReject ? customerUsageForm(data) : "");
   }
 
@@ -1027,7 +1049,7 @@
         <label class="customer-portal__wide-field" data-usage-step hidden>外协工序<select name="stepChoice"></select></label>
         <label data-usage-share hidden>外协厂加工总量<input name="totalBase" inputmode="decimal" autocomplete="off"></label>
         <label data-usage-share hidden>其中本企业该产品<input name="ownBase" inputmode="decimal" autocomplete="off"></label>
-        <label data-usage-share hidden>分摊依据<select name="baseUnit"><option value="PIECES">件数</option><option value="KG">重量（千克）</option><option value="M2">喷涂面积（平方米）</option></select></label>
+        <label data-usage-share hidden>分摊依据<select name="baseUnit"><option value="PIECES">件数</option><option value="T">重量（吨）</option><option value="KG">重量（千克）</option><option value="M2">喷涂面积（平方米）</option></select></label>
         <label data-usage-share hidden>用能原始记录或账单<select name="supportEvidence"></select></label>
         <label class="customer-portal__wide-field" data-usage-precursor hidden>对应前体<select name="precursorChoice"></select></label>
         <label class="customer-portal__wide-field" data-usage-precursor hidden>单据号<input name="documentRef" maxlength="60" autocomplete="off"></label>

@@ -188,7 +188,9 @@ test("the monitoring plan is the customer's to sign once Lumino publishes it", (
   const scope = { candidates: [], states: [{ projectId: P, confirmation: { revision: 1, confirmedBy: "周岚", current: true } }] };
   const plan = (value) => base({ scope, monitoringPlan: [{ projectId: P, ...value }] });
   assert.equal(stage(base(), "04").summary, "年度范围确认后，Lumino 起草监测计划");
-  assert.equal(stage(plan({}), "04").summary, "Lumino 正在起草监测计划");
+  // Without an expert the customer is told so, and whom to ask.
+  assert.equal(stage(plan({}), "04").summary, "等待 Lumino 指派专家起草监测计划；超过 1 个工作日未开始请联系客户成功");
+  assert.equal(stage({ ...plan({}), cbam: [{ projectId: P, expert: "王晨", bindings: [], coverage: [], snapshots: [] }] }, "04").summary, "Lumino 专家 王晨 正在起草监测计划");
   const open = stage(plan({ published: { revision: 2, status: "PUBLISHED", current: true } }), "04");
   assert.deepEqual([open.state, open.tasks[0].title, open.tasks[0].view], ["OPEN", "审阅并签收监测计划（第 2 版）", "cbam-deliverables"]);
   assert.equal(stage(plan({ published: { revision: 2, status: "CHANGES_REQUESTED", current: true } }), "04").summary, "已要求修改，Lumino 修订中");
@@ -231,4 +233,20 @@ test("production and precursors over different quarters are raised in data colle
     cbam: [{ projectId: P, ready: false, blockers: ["PERIOD_MISMATCH"], bindings: [{ factId: "x" }], coverage: [], snapshots: [] }] });
   const item = stage(data, "06").tasks.find((entry) => entry.title === "核对前体与产量的季度");
   assert.equal(item.view, "data-calculation");
+});
+
+test("a supporting file is not asked for values of its own", () => {
+  const records = [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1", "OUTSOURCED_GAS_NM3")];
+  const evidence = [{ id: "bill", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" },
+    { id: "letter", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }];
+  const facts = [{ id: "x", facilityRecordId: "f1", evidenceId: "letter", dataItemCode: "OUTSOURCED_GAS_NM3", sourceLocators: { allocation: { evidenceId: "bill" } } }];
+  assert.ok(!stage(base({ records, evidence, usage: { candidates: [], facts } }), "06").tasks.some((item) => /补录/.test(item.title)));
+});
+
+test("a missing supplier declaration is optional and never blocks the year", () => {
+  const records = [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("see", "PRECURSOR_SEE")];
+  // Only the option is left: the stage is done and says what could still be added.
+  const done = stage(base({ records }), "06");
+  assert.deepEqual([done.state, done.tasks], ["DONE", []]);
+  assert.match(done.summary, /可选：上传 1 项供应商排放声明/);
 });

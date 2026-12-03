@@ -50,3 +50,13 @@ test("the prompt treats the document as data and asks for verbatim quotes", () =
   assert.match(prompt, /逐字复制/);
   assert.match(prompt, /\[L1\] 商品名称 紧固件/);
 });
+
+test("the energy of an outsourced step is proposed only from the document's own words", () => {
+  const lines = [{ ref: "L1", locator: { line: 1 }, text: "工序 热浸镀锌 外协厂 丁镀锌厂 用能 天然气" }, { ref: "L2", locator: { line: 2 }, text: "工序 喷涂 外协厂 己厂" }];
+  const step = (ref, extra) => ({ kind: "OUTSOURCED", name: ref === "L1" ? "热浸镀锌" : "喷涂", nameRef: ref, nameQuote: ref === "L1" ? "工序 热浸镀锌" : "工序 喷涂", contractorRef: ref, contractorQuote: ref === "L1" ? "丁镀锌厂" : "己厂", ...extra });
+  const [gas, none] = validateScopeItems({ items: [step("L1", { energyRef: "L1", energyQuote: "用能 天然气" }), step("L2")] }, { segments: lines, catalog });
+  assert.deepEqual([gas.proposal.energy, gas.sourceLocators.energy.quote], ["NATURAL_GAS", "用能 天然气"]);
+  assert.equal(none.proposal.energy, null);
+  assert.throws(() => validateScopeItems({ items: [step("L2", { energyRef: "L2", energyQuote: "天然气" })] }, { segments: lines, catalog }), { code: "SOURCE_MISMATCH" });
+  assert.match(buildScopePrompt(lines), /energy/);
+});

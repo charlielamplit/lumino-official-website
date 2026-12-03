@@ -74,13 +74,18 @@
     const state = (data.cbam || []).find((item) => item.projectId === project.id) || { bindings: [], coverage: [] };
     const bound = new Set(state.bindings.map((item) => item.factId));
     const linked = new Set(records.filter((record) => record.kind === "production_link").map((link) => link.facilityId));
-    const empty = requests.filter((request) => !evidence.some((item) => item.materialRequestId === request.id));
+    // Supplier declarations are optional: without one the EU default value is used.
+    const empty = requests.filter((request) => request.dataItemCode !== "PRECURSOR_SEE" && !evidence.some((item) => item.materialRequestId === request.id));
+    const noDeclaration = requests.filter((request) => request.dataItemCode === "PRECURSOR_SEE" && !evidence.some((item) => item.materialRequestId === request.id));
     // Files the Agent could not read, or did not read values from (production records are
     // not read yet), wait for a person to enter the values from the original.
     const reading = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item.status]));
     const replaced = new Set(evidence.map((item) => item.supersedesEvidenceId).filter(Boolean));
     const planned = new Set(requests.map((request) => request.id));
+    // Supporting files (the contractor's bill behind a share, a verification report) carry no values of their own.
+    const support = new Set([...candidates, ...facts].flatMap((item) => [item.sourceLocators?.allocation?.evidenceId, item.verification?.evidenceId]).filter(Boolean));
     const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN"
+      && !support.has(item.id) && item.declaredDocumentType !== "VERIFICATION_REPORT"
       && (item.parseStatus === "NEEDS_MANUAL_REVIEW" || (item.parseStatus === "SUCCEEDED" && !["QUEUED", "RUNNING"].includes(reading.get(item.id))))
       && !candidates.some((candidate) => candidate.evidenceId === item.id) && !facts.some((fact) => fact.evidenceId === item.id));
     // Supplier declarations without a current verification report cannot be used.
@@ -102,6 +107,7 @@
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
       ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam"), ongoing: true }] : []),
+      ...(noDeclaration.length ? [{ ...task(`可选：上传 ${noDeclaration.length} 项供应商排放声明`, "没有经核查的供应商声明时，按欧盟默认值（含加价）计算，结果通常偏高。", "cbam"), ongoing: true, optional: true }] : []),
       ...(gaps.length ? [{ ...task(`补齐 ${gaps.length} 项数据的覆盖期间`, "已选用的数据还没有覆盖全年。", "data-calculation"), ongoing: true }] : []),
     ];
   }
@@ -123,7 +129,7 @@
     const review = state.review?.current ? state.review : null;
     if (review?.decision === "APPROVED") return { tasks: [], summary: `快照第 ${snapshot.revision} 版已由 ${review.reviewer} 复核签字`, done: true };
     if (review?.decision === "RETURNED") return { tasks: [{ ...task("处理专家退回意见", `${review.reviewer}：${review.comment}`, "data-calculation"), returned: true }], summary: "专家已退回" };
-    return { tasks: [], summary: "内部测算已完成，等待 Lumino 专家复核" };
+    return { tasks: [], summary: state.missingFactors?.length ? "等待 Lumino 专家确定燃料排放因子，之后重新锁定快照并测算" : "内部测算已完成，等待 Lumino 专家复核" };
   }
 
   // Lumino drafts and publishes the plan; the customer signs the published revision.
@@ -139,7 +145,8 @@
     if (latest?.status === "CHANGES_REQUESTED") return { state: "WAITING", summary: "已要求修改，Lumino 修订中", tasks: [] };
     if (!scope?.confirmation?.current) return { state: "WAITING", summary: "年度范围确认后，Lumino 起草监测计划", tasks: [] };
     if (latest) return { state: "WAITING", summary: "年度范围有改动，Lumino 修订监测计划中", tasks: [] };
-    return { state: "WAITING", summary: "Lumino 正在起草监测计划", tasks: [] };
+    const expert = (data.cbam || []).find((item) => item.projectId === project.id)?.expert;
+    return { state: "WAITING", summary: expert ? `Lumino 专家 ${expert} 正在起草监测计划` : "等待 Lumino 指派专家起草监测计划；超过 1 个工作日未开始请联系客户成功", tasks: [] };
   }
 
   // Third-party verification: Lumino records what the verifier raises; the customer answers.
@@ -192,7 +199,10 @@
     const canEdit = (data?.user?.roles || []).some((role) => EDITORS.includes(role));
     const facilities = (data?.masters || []).some((item) => item.kind === "facility") || records.some((record) => record.kind === "facility");
     const offline = (summary) => ({ state: "OFFLINE", summary, tasks: [] });
-    const open = (tasks, summary) => ({ state: tasks.length ? "OPEN" : "DONE", summary: tasks.length ? tasks[0].title : summary, tasks });
+    // Only optional work left: the stage is done, and the option stays listed.
+    const open = (tasks, summary) => (tasks.every((item) => item.optional)
+      ? { state: "DONE", summary: tasks.length ? `${summary}（${tasks[0].title}）` : summary, tasks: [] }
+      : { state: "OPEN", summary: tasks[0].title, tasks });
 
     const byStage = {
       "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([task("登记生产设施", "法定主体之外，至少要有一个生产设施。", "setup")]),

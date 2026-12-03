@@ -1,5 +1,7 @@
 "use strict";
 
+const { FACTOR_ITEMS } = require("../fuel-factors.js");
+
 const crypto = require("node:crypto");
 const { FUEL_ITEMS, dataItem } = require("../data-items.js");
 const { allocationProblems, stepKey, stepStatus } = require("../outsourced-steps.js");
@@ -263,8 +265,16 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   // An accepted mismatch is locked with its reason; otherwise it blocks.
   if (exception) content.periodException = { mismatches: periodMismatches, reason: exception.reason, acceptedBy: exception.creator_name };
   else if (periodMismatches.length) blockers.push("PERIOD_MISMATCH");
+  // Emission factors of the fuels and outsourced gas used, as set by the Lumino expert.
+  const factorItems = [...new Set(inputs.map((row) => row.data_item_code).filter((code) => FACTOR_ITEMS.includes(code)))].sort();
+  const factorRows = factorItems.length && (await client.query("SELECT to_regclass('cbam_fuel_factors') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+    `SELECT DISTINCT ON (data_item_code) data_item_code, trim_scale(ncv_gj)::text AS ncv, trim_scale(ef_t_per_gj)::text AS ef, source, approver_name
+     FROM cbam_fuel_factors WHERE project_id = $1 AND data_item_code = ANY($2::text[]) ORDER BY data_item_code, created_at DESC, id DESC`, [project.id, factorItems],
+  )).rows : [];
+  if (factorItems.length) content.fuelFactors = Object.fromEntries(factorRows.map((row) => [row.data_item_code, { ncv: row.ncv, ef: row.ef, source: row.source, approvedBy: row.approver_name }]));
+  const missingFactors = factorItems.filter((code) => !content.fuelFactors?.[code]);
   const text = JSON.stringify(content);
-  return { inputs, content, text, blockers, periodMismatches, mismatchSha256, sha256: crypto.createHash("sha256").update(text).digest("hex"),
+  return { inputs, content, text, blockers, periodMismatches, mismatchSha256, missingFactors, sha256: crypto.createHash("sha256").update(text).digest("hex"),
     stale: inputs.some((row) => row.revision !== row.latest_revision), unlinked: inputs.some((row) => !row.linked) };
 }
 
@@ -383,7 +393,12 @@ async function portalCbam(session, options = {}) {
         `SELECT count(*)::int AS n FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
          WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && ARRAY['customer_approver', 'customer_owner']::text[]`, [session.tenantId],
       )).rows[0].n;
+      // Whether a Lumino expert has been assigned to the project.
+      const expert = (await client.query("SELECT to_regclass('service_assignments') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        `SELECT u.name FROM service_assignments a JOIN users u ON u.id = a.staff_user_id WHERE a.project_id = $1 AND a.role = 'EXPERT' AND a.revoked_at IS NULL ORDER BY a.created_at LIMIT 1`, [project.id],
+      )).rows[0]?.name || null : null;
       result.push({
+        expert,
         approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
         approval: approval ? { approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id } : null,
         review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
@@ -393,6 +408,8 @@ async function portalCbam(session, options = {}) {
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
         blockers: built.blockers,
         periodMismatches: built.periodMismatches,
+        fuelFactors: built.content.fuelFactors || {},
+        missingFactors: built.missingFactors,
         periodException: built.content.periodException || null,
         precursorUse: built.content.precursorUse,
         precursorQuantity: built.content.precursorQuantity,

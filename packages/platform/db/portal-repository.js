@@ -303,7 +303,7 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
   }
   return withTransaction(async (client) => {
     const request = (await client.query(
-      `SELECT r.project_id FROM portal_project_records r
+      `SELECT r.project_id, r.payload->>'dataItemCode' AS item FROM portal_project_records r
        JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.data_item_code = r.payload->>'dataItemCode'
        JOIN portal_annual_projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id
        JOIN tenants t ON t.id = r.tenant_id
@@ -344,8 +344,10 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
        FROM portal_evidence WHERE material_request_id = $1`,
       [materialRequestId],
     )).rows[0];
-    if (usage.stored_count >= 20) throw portalError("VALIDATION_FAILED", 400, "同一材料计划最多保存 20 个文件版本");
-    if (usage.recent_count >= 40) throw portalError("RATE_LIMITED", 429, "今日上传尝试过多，请稍后再试");
+    // The unfiled inbox takes a year's documents at once; files leave it when they are filed.
+    const inbox = Boolean(dataItem(request.item)?.inbox);
+    if (usage.stored_count >= (inbox ? 200 : 20)) throw portalError("VALIDATION_FAILED", 400, inbox ? "待归类资料最多 200 份，请先归类" : "同一材料计划最多保存 20 个文件版本");
+    if (usage.recent_count >= (inbox ? 200 : 40)) throw portalError("RATE_LIMITED", 429, "今日上传尝试过多，请稍后再试");
     const version = Number(usage.next_version);
     const objectKey = `portal-evidence/${session.tenantId}/${request.project_id}/${materialRequestId}/${evidenceId}`;
     const row = (await client.query(

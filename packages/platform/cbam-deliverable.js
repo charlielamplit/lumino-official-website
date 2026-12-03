@@ -14,7 +14,10 @@ const STEPS = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷�
 const ENERGY = { ELECTRIC: "用电", NATURAL_GAS: "天然气", OTHER_FUEL: "其他燃料", UNKNOWN: "不清楚" };
 const STEP_STATUS = { COUNTED: "计入", EXCLUDED: "不计入（法规排除）", INDIRECT_ONLY: "不计入（仅间接排放）", REVIEW: "待专业判断", FUEL_NOT_SUPPORTED: "燃料暂不支持", ENERGY_UNKNOWN: "用能不明" };
 const NOTES = { INTERNAL_ONLY: "内部测算，不是经第三方核查的排放结果，不能直接用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准。",
-  COST_PER_TONNE: "证书数按每吨产品计。", LISTED_PRECURSORS_ONLY: "只计已列出的前体。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算的，未扣除库存变化。", PARTIAL_YEAR: "有产品的产量未覆盖全年。" };
+  COST_PER_TONNE: "证书数按每吨产品计。", LISTED_PRECURSORS_ONLY: "只计已列出的前体。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算的，未扣除库存变化。", PARTIAL_YEAR: "有产品的产量未覆盖全年。",
+  FUEL_BY_OUTPUT: "设施的燃料排放按产量分摊到该设施的各产品。" };
+const { ISSUE_LABELS } = require("./estimate-labels.js");
+const FACTOR_NAMES = { NATURAL_GAS_NM3: "天然气（Nm³）", OUTSOURCED_GAS_NM3: "外协工序用气（Nm³）", ANTHRACITE_T: "无烟煤（t）", BITUMINOUS_T: "烟煤（t）", COAL_T: "煤（t）", COKE_T: "焦炭（t）", DIESEL_L: "柴油（L）", LPG_T: "液化石油气（t）" };
 
 const day = (value) => (value ? new Date(value).toISOString().slice(0, 10) : "");
 const time = (value) => (value ? new Date(value).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
@@ -37,12 +40,14 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
     ...(estimate.notes || []).map((code, index) => [index ? "" : "说明", NOTES[code] || code]),
     // Production and precursors over different quarters, locked with a stated reason.
     ...(snapshot.periodException ? [["期间不一致", snapshot.periodException.mismatches.map((item) => `${facilities.get(item.facilityRecordId) || ""} · ${productName(item.productRecordId)}：产量 ${item.production.join("、") || "无"}，前体 ${item.precursor.join("、") || "无"}`).join("；")],
-      ["原因", `${snapshot.periodException.reason}（${snapshot.periodException.acceptedBy} 说明）`]] : [])];
+      ["原因", `${snapshot.periodException.reason}（${snapshot.periodException.acceptedBy} 说明）`]] : []),
+    // The factors the estimate used, as the expert set them.
+    ...Object.entries(estimate.fuelFactors || {}).map(([code, factor], index) => [index ? "" : "排放因子", `${FACTOR_NAMES[code] || code}：低位发热量 ${factor.ncv} GJ/单位 × 排放因子 ${factor.ef} t CO₂/GJ；出处：${factor.source}（${factor.approvedBy} 确定）`])];
 
   const summary = [["设施", "产品", "CN 编码", "产量（吨）", "单位直接排放（tCO₂e/t）", "前体嵌入排放（tCO₂e/t）", "单位隐含排放 SEE（tCO₂e/t）", "单位免费配额 SEFA（tCO₂e/t）", "每吨产品证书数", "未给出数值的原因"],
     ...estimate.products.map((item) => [facilities.get(item.facilityRecordId) || "", `${item.name}${item.variant ? ` · ${item.variant}` : ""}`, item.cnCode, num(item.output),
       num(item.ownDirect), item.see === null ? "" : Number((item.see - (item.ownDirect || 0)).toFixed(6)), num(item.see), num(item.allocation?.sefa), num(item.certificates),
-      (item.issues || []).map((issue) => issue.code).join("、")])];
+      (item.issues || []).map((issue) => ISSUE_LABELS[issue.code] || issue.code).join("；")])];
 
   const precursors = [["产品", "前体 CN 编码", "来源", "供应商", "实际生产厂", "原产国", "用量（吨）", "用量口径", "单位嵌入排放（tCO₂e/t）", "数值来源"],
     ...estimate.products.flatMap((item) => (item.precursors || []).map((line) => [`${item.name}${item.variant ? ` · ${item.variant}` : ""}`, line.cnCode, line.sourcing === "OWN" ? "自产" : "外购",
