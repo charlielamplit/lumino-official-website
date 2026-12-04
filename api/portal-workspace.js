@@ -73,6 +73,7 @@ export default async function handler(request, response) {
     if (request.query?.as === "ops") {
       const staff = await platformDb.resolveOpsSession(token);
       if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
+      if (request.method === "GET" && request.query?.view === "advisor") return sendSuccess(response, await platformDb.advisorSummary(staff), { requestId });
       if (request.method === "GET") return sendSuccess(response, await platformDb.listCustomers(staff), { requestId });
       const body = request.body || {};
       const result = request.method !== "PATCH" ? null

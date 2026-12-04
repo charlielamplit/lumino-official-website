@@ -33,7 +33,7 @@ test("outbox worker sends wecom successfully without logging contact PII", async
     note: "worker success",
     consent: true,
     source: "outbox-worker-test",
-    isDemo: true,
+    isDemo: false,
   }, { tenantId: boot.tenant.id });
 
   let postedBody = null;
@@ -81,7 +81,7 @@ test("outbox worker marks failed for webhook errors and can retry", async () => 
     note: "worker fail",
     consent: true,
     source: "outbox-worker-test",
-    isDemo: true,
+    isDemo: false,
   }, { tenantId: boot.tenant.id });
 
   const first = await db.drainOutboxBatch({
@@ -139,7 +139,7 @@ test("outbox worker reclaims stale processing lease after interrupt", async () =
     note: "lease reclaim",
     consent: true,
     source: "outbox-worker-test",
-    isDemo: true,
+    isDemo: false,
   }, { tenantId: boot.tenant.id });
 
   const claimed = await db.claimPendingOutbox({ limit: 1, leadPublicId: created.lead.id });
@@ -180,7 +180,7 @@ test("outbox worker dead-letters after max attempts", async () => {
     note: "dead letter",
     consent: true,
     source: "outbox-worker-test",
-    isDemo: true,
+    isDemo: false,
   }, { tenantId: boot.tenant.id });
 
   await db.withClient(async (client) => {
@@ -225,7 +225,7 @@ test("unsupported channel leaves processing and goes dead", async () => {
     note: "unsupported channel",
     consent: true,
     source: "outbox-worker-test",
-    isDemo: true,
+    isDemo: false,
   }, { tenantId: boot.tenant.id });
 
   await db.withClient(async (client) => {
@@ -259,4 +259,19 @@ test("unsupported channel leaves processing and goes dead", async () => {
   assert.equal(row.status, "dead");
   assert.equal(row.last_error_code, "unsupported_channel");
   assert.equal(row.processing_started_at, null);
+});
+
+test("demo leads never reach the group; the message says where a lead came from", async () => {
+  const boot = await db.bootstrapStaffFromEnv();
+  const suffix = crypto.randomBytes(3).toString("hex");
+  const posted = [];
+  const fetchImpl = mockFetch(async (_url, init) => { posted.push(JSON.parse(init.body)); return { ok: true, status: 200, text: async () => JSON.stringify({ errcode: 0 }) }; });
+  const wecomUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test";
+  const demo = await db.createLead({ company: `DemoCo-${suffix}`, name: "演示", email: `demo-${suffix}@example.com`, note: "demo", consent: true, source: "demo-test", isDemo: true }, { tenantId: boot.tenant.id });
+  const skipped = await db.drainOutboxBatch({ limit: 5, leadPublicId: demo.lead.id, wecomUrl, fetchImpl });
+  assert.deepEqual([skipped.sent, skipped.skipped, posted.length], [0, 1, 0]);
+  const real = await db.createLead({ company: `TrialCo-${suffix}`, name: "试算", email: `trial-${suffix}@example.com`, note: "申请开通", consent: true,
+    source: "advisor:cbam_scope:abc12345", context: { cnCode: "72104900", quantity: 1200 }, isDemo: false }, { tenantId: boot.tenant.id });
+  await db.drainOutboxBatch({ limit: 5, leadPublicId: real.lead.id, wecomUrl, fetchImpl });
+  assert.match(posted[0].markdown.content, /来源：<font color="comment">问答顾问 · 话题：产品是否涉及 CBAM · 试算 CN 72104900 · 1,200 吨<\/font>/);
 });

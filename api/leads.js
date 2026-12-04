@@ -91,97 +91,13 @@ function normalizeServices(body) {
   return raw.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
 }
 
-function isWecomWebhook(url) {
-  try {
-    const host = new URL(url).host;
-    return host === "qyapi.weixin.qq.com" || host.endsWith(".weixin.qq.com");
-  } catch {
-    return false;
-  }
-}
 
-function buildWecomMarkdown(lead) {
-  const portalBase = String(process.env.PUBLIC_SITE_URL || "").replace(/\/$/, "") || "https://www.luminoyou.com";
-  const services = (lead.services || []).join("、") || "—";
-  return [
-    `## 新线索 <font color="warning">${lead.id}</font>`,
-    `>公司：<font color="comment">${lead.company}</font>`,
-    `>联系人：<font color="comment">${lead.name}</font>`,
-    `>电话：<font color="comment">${lead.phone || "—"}</font>`,
-    `>邮箱：<font color="comment">${lead.email || "—"}</font>`,
-    `>服务：<font color="comment">${services}</font>`,
-    `>来源：<font color="comment">${lead.source || "—"}</font>`,
-    `>说明：${String(lead.note || "—").slice(0, 400)}`,
-    `[打开线索收件箱](${portalBase}/portal/)`,
-  ].join("\n");
-}
-
-async function postWebhook(url, body) {
-  const upstream = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
-  });
-  const text = await upstream.text();
-  let parsed = null;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    parsed = null;
-  }
-  const wecomFail = parsed && typeof parsed.errcode === "number" && parsed.errcode !== 0;
-  if (!upstream.ok || wecomFail) {
-    const detail = wecomFail ? `errcode_${parsed.errcode}` : `status_${upstream.status}`;
-    return { ok: false, detail };
-  }
-  return { ok: true, detail: "ok" };
-}
-
+// Right after saving, one attempt to tell the team; the outbox worker retries the rest.
+// Shares the worker's message and its rules (demo and test leads are not sent).
 async function drainOutboxOnce(leadPublicId) {
-  const wecomUrl = String(process.env.WECOM_WEBHOOK_URL || process.env.LEAD_WEBHOOK_URL || "").trim();
-  if (!wecomUrl || !isWecomWebhook(wecomUrl)) {
-    return { notified: false, notifyStatus: "queued", results: { wecom: "not_configured" } };
-  }
-
-  const claimed = await platformDb.claimPendingOutbox({ limit: 1, leadPublicId });
-  let notified = false;
-  const results = { wecom: null, webhook: null, email: null };
-
-  for (const row of claimed) {
-    if (row.channel !== "wecom") continue;
-    try {
-      const lead = await platformDb.getLeadByPublicId({
-        tenantId: row.tenant_id,
-        publicId: row.payload?.publicId || leadPublicId,
-      });
-      if (!lead) {
-        await platformDb.markOutboxFailed(row.id, "lead_missing", { attempts: row.attempts });
-        continue;
-      }
-      const sent = await postWebhook(wecomUrl, {
-        msgtype: "markdown",
-        markdown: { content: buildWecomMarkdown(lead) },
-      });
-      if (sent.ok) {
-        await platformDb.markOutboxSent(row.id);
-        notified = true;
-        results.wecom = "ok";
-      } else {
-        await platformDb.markOutboxFailed(row.id, sent.detail, { attempts: row.attempts });
-        results.wecom = sent.detail;
-      }
-    } catch (error) {
-      await platformDb.markOutboxFailed(row.id, error.code || "error", { attempts: row.attempts });
-      results.wecom = "error";
-    }
-  }
-
-  return {
-    notified,
-    notifyStatus: notified ? "sent" : "queued",
-    results,
-  };
+  const result = await platformDb.drainOutboxBatch({ limit: 1, leadPublicId });
+  if (result.reason === "webhook_not_configured") return { notified: false, notifyStatus: "queued", results: { wecom: "not_configured" } };
+  return { notified: result.sent > 0, notifyStatus: result.sent > 0 ? "sent" : "queued", results: { wecom: result.sent > 0 ? "ok" : result.skipped ? "skipped" : "queued" } };
 }
 
 function validationError(fieldErrors) {

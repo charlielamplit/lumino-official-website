@@ -1,4 +1,7 @@
 const test = require("node:test");
+// Tests never post to the real WeCom group, whatever .env holds.
+delete process.env.WECOM_WEBHOOK_URL;
+delete process.env.LEAD_WEBHOOK_URL;
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const path = require("node:path");

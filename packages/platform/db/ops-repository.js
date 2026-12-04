@@ -196,4 +196,32 @@ async function setExpertActive(staff, { userId, active, requestId = null } = {},
   }, options);
 }
 
-module.exports = { resolveOpsSession, listCustomers, createCustomer, reissueAdminLink, setProjectExpert, setExpertActive, OPS_STAGES: STAGES };
+// What the public advisor brings in: questions, clicks to the contact page, topics, and
+// the leads it produced (and how many became customers). Counts only.
+async function advisorSummary(staff, options = {}) {
+  if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  return withClient(async (client) => {
+    const ready = (await client.query("SELECT to_regclass('advisor_events') IS NOT NULL AS ready")).rows[0].ready;
+    const windows = {};
+    for (const days of [7, 30]) {
+      const events = ready ? (await client.query(
+        `SELECT count(*) FILTER (WHERE kind = 'request')::int AS questions,
+                count(*) FILTER (WHERE kind = 'cta' AND cta_type = 'contact')::int AS contact_clicks,
+                count(*) FILTER (WHERE kind = 'request' AND (NOT ok OR model_failed))::int AS failures
+         FROM advisor_events WHERE created_at > now() - make_interval(days => $1)`, [days],
+      )).rows[0] : { questions: 0, contact_clicks: 0, failures: 0 };
+      const leads = (await client.query(
+        `SELECT count(*)::int AS leads, count(converted_tenant_id)::int AS converted FROM leads
+         WHERE NOT is_demo AND deleted_at IS NULL AND (source LIKE 'advisor%' OR source LIKE 'homepage-advisor%') AND created_at > now() - make_interval(days => $1)`, [days],
+      )).rows[0];
+      windows[days] = { ...events, ...leads };
+    }
+    const topics = ready ? (await client.query(
+      `SELECT topic_id, count(*)::int AS n FROM advisor_events WHERE kind = 'client' AND topic_id IS NOT NULL AND created_at > now() - interval '30 days'
+       GROUP BY topic_id ORDER BY n DESC LIMIT 6`,
+    )).rows : [];
+    return { last7: windows[7], last30: windows[30], topics: topics.map((row) => ({ topicId: row.topic_id, count: row.n })), recording: ready };
+  }, options);
+}
+
+module.exports = { advisorSummary, resolveOpsSession, listCustomers, createCustomer, reissueAdminLink, setProjectExpert, setExpertActive, OPS_STAGES: STAGES };

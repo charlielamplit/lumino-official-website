@@ -35,6 +35,10 @@
     sector: String(params.get("sector") || "").replace(/[<>]/g, "").slice(0, 60),
   } : null;
   const noteField = form.elements.namedItem("note");
+  // From the advisor: what the visitor asked there, to edit rather than retype.
+  const asked = /^advisor/.test(source || "") ? String(params.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  const topicLabel = /^advisor/.test(source || "") ? String(params.get("tl") || "").replace(/[<>]/g, "").slice(0, 60) : "";
+  if (asked && noteField && !noteField.value) noteField.value = `在问答顾问里问过：${asked}${topicLabel ? `（话题：${topicLabel}）` : ""}\n补充：`;
   if (trial && noteField && !noteField.value) {
     noteField.value = `申请开通 CBAM 服务。试算：${trial.year || ""} 年 CN ${trial.cnCode}${trial.quantity ? ` · ${trial.quantity.toLocaleString("zh-CN")} 吨` : ""}${trial.estimatedCostCny !== null ? ` · 估算 ¥${Math.round(trial.estimatedCostCny).toLocaleString("zh-CN")}` : ""}`;
   }

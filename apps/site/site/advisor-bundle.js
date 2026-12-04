@@ -404,15 +404,17 @@
     return response;
   }
 
-  function buildToolRoute(record, lang) {
-    const links = record.links.map((item) => ({ type: item.type, label: text(item.label, lang), url: item.url }));
+  function buildToolRoute(record, lang, cnCode = null) {
+    // A code the visitor wrote opens the calculator on that code.
+    const links = record.links.map((item) => ({ type: item.type, label: text(item.label, lang),
+      url: cnCode && item.type === "tool" && item.url === "/calculator" ? `/calculator?cnCode=${cnCode}` : item.url }));
     const response = {
       schema_version: catalog.schemaVersion,
       content_version: catalog.contentVersion,
       intent: record.intent,
       answer_mode: "tool_route",
       outcome_type: "tool",
-      answer: text(record.answer, lang),
+      answer: cnCode ? `${lang === "en" ? `CN ${cnCode} recognised. Open the calculator on this code to see whether it is on the CBAM list and estimate the cost. ` : `已识别编码 ${cnCode}。点“进入 CBAM 试算器”会直接打开这个编码，可以看它是否在 CBAM 编码清单内，并试算成本。`}${text(record.answer, lang)}` : text(record.answer, lang),
       confidence: "high",
       service_matches: [serviceMatch("cbam", lang, 1)],
       next_question: null,
@@ -473,6 +475,10 @@
       if ((record.topicIds || []).includes(topicId)) return true;
       return inputText && record.keywords.some((keyword) => inputText.includes(normalize(keyword)));
     });
+    // A CN code written out (8 digits, spaces allowed) goes to the code tools directly.
+    const written = /(?:^|\D)(\d{4})\s?(\d{2})\s?(\d{2})(?!\d)/.exec(String(request.text || ""));
+    const codeRoute = written && !request.topicId ? catalog.toolRoutes.find((record) => record.id === "tool-cn-code" && isPublished(record, asOf)) : null;
+    if (codeRoute) return buildToolRoute(codeRoute, lang, written.slice(1).join(""));
     if (toolRoute) return buildToolRoute(toolRoute, lang);
 
     const answer = catalog.fixedAnswers.find((record) => isPublished(record, asOf) && record.topicId === topicId);
@@ -623,6 +629,12 @@
     url.searchParams.set("topic", topic);
     url.searchParams.set("interactionId", interactionId);
     if (serviceId) url.searchParams.set("serviceId", serviceId);
+    // What the visitor asked, so the contact form starts from it (inputs with contact or
+    // identity details never reach here; the visitor can still edit it there).
+    const asked = String(lastUserLabel || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (asked) url.searchParams.set("q", asked);
+    const topicLabel = root.LuminoAdvisor?.getTopics?.(lang())?.find((item) => item.id === topic)?.label;
+    if (topicLabel) url.searchParams.set("tl", String(topicLabel).slice(0, 60));
     return `${url.pathname}${url.search}${url.hash}`;
   }
 

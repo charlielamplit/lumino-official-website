@@ -2,6 +2,7 @@
 
 const leads = require("./leads-repository");
 const pool = require("./pool");
+const { describe: describeSource } = require("../../shared/lead-source.js");
 
 function isWecomWebhook(url) {
   try {
@@ -22,7 +23,7 @@ function buildWecomMarkdown(lead) {
     `>电话：<font color="comment">${lead.phone || "—"}</font>`,
     `>邮箱：<font color="comment">${lead.email || "—"}</font>`,
     `>服务：<font color="comment">${services}</font>`,
-    `>来源：<font color="comment">${lead.source || "—"}</font>`,
+    `>来源：<font color="comment">${describeSource(lead.source, lead.context)}</font>`,
     `>说明：${String(lead.note || "—").slice(0, 400)}`,
     `[打开线索收件箱](${portalBase}/portal/)`,
   ].join("\n");
@@ -106,6 +107,13 @@ async function drainOutboxBatch(
       if (!lead) {
         await leads.markOutboxFailed(row.id, "lead_missing", { ...options, attempts: row.attempts });
         failed += 1;
+        continue;
+      }
+      // Demo and test leads never reach the real group.
+      if (lead.isDemo) {
+        await leads.markOutboxFailed(row.id, "demo_lead_not_sent", { ...options, attempts: maxAttempts });
+        skipped += 1;
+        dead += 1;
         continue;
       }
       const result = await postWebhook(

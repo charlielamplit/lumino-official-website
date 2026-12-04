@@ -7645,3 +7645,8 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .login-session-note { padding: 8px 10px; border-left: 3px solid var(--warning, #b7791f); background: var(--warning-soft, #fff7e6); color: var(--ink); }
 .setup-signed-in { padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-soft, #f6f8fa); }
 .setup-signed-in p { margin: 0 0 10px; }
+.advisor-summary { margin: 0 0 16px; }
+.advisor-summary__table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.advisor-summary__table th, .advisor-summary__table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.advisor-summary__table th:first-child, .advisor-summary__table thead th { text-align: left; }
+.advisor-summary__topics { margin: 8px 0 0; color: var(--muted); }
