@@ -209,8 +209,11 @@ test("the signed deliverable waits for the enterprise's approver", () => {
   // The coordinator prepares; approving is for the approver or owner (or the administrator where there is neither).
   assert.ok(!waiting.tasks[0].roles.includes("customer_admin"));
   assert.ok(stage(signed({ approvalRoles: ["customer_approver", "customer_owner", "customer_admin"] }), "08").tasks[0].roles.includes("customer_admin"));
-  const done = stage(signed({ approval: { approvedBy: "钱审批", current: true } }), "08");
-  assert.deepEqual([done.state, done.summary], ["DONE", "已由 钱审批 批准；发给进口商与回执在系统外进行"]);
+  // Approved is not yet delivered: the coordinator sends it and records to whom and when.
+  const approved = stage(signed({ approval: { approvedBy: "钱审批", current: true, dispatches: [] } }), "08");
+  assert.deepEqual([approved.state, approved.tasks[0].title, approved.tasks[0].roles], ["OPEN", "把交付包发给进口商并记录", ["customer_admin", "customer_owner"]]);
+  const done = stage(signed({ approval: { approvedBy: "钱审批", current: true, dispatches: [{ importer: "NordWerk GmbH", sentOn: "2026-12-04" }] } }), "08");
+  assert.deepEqual([done.state, done.summary], ["DONE", "已由 钱审批 批准；2026-12-04 发给 NordWerk GmbH"]);
   // A newer signed version needs a new approval.
   assert.equal(stage(signed({ approval: { approvedBy: "钱审批", current: false } }), "08").state, "OPEN");
 });
@@ -249,4 +252,24 @@ test("a missing supplier declaration is optional and never blocks the year", () 
   const done = stage(base({ records }), "06");
   assert.deepEqual([done.state, done.tasks], ["DONE", []]);
   assert.match(done.summary, /可选：上传 1 项供应商排放声明/);
+});
+
+test("each task names who does it; a contributor's next step is the upload, not the coordinator's", () => {
+  const team = [{ name: "吴管理", roles: ["customer_admin"] }, { name: "冯资料", roles: ["customer_contrib"] }];
+  // Two empty plans to upload, and a facility whose fuel is not yet stated (the coordinator's).
+  const records = [facility, product("a"), link("a"), request("r1"), request("r2", "PRECURSOR_T")];
+  const contributor = cbamProgress(base({ user: { roles: ["customer_contrib"] }, team, evidence: [], records }), P);
+  assert.equal(contributor.next.title, "说明 1 座设施的厂内燃料");
+  assert.equal(contributor.next.canAct, false);
+  assert.equal(contributor.next.who, "吴管理（企业管理员）");
+  assert.deepEqual(contributor.mine.map((item) => item.title), ["上传 2 项材料计划的文件"]);
+  assert.equal(contributor.mine[0].who, "吴管理（企业管理员）或冯资料（资料员）");
+  // The administrator of an enterprise that does not split roles does everything.
+  const alone = cbamProgress(base({ user: { roles: ["customer_admin"] }, team: [team[0]], evidence: [], records }), P);
+  assert.equal(alone.next.canAct, true);
+  assert.deepEqual(alone.mine.map((item) => item.title), ["说明 1 座设施的厂内燃料", "上传 2 项材料计划的文件"]);
+  assert.match(stage(base({ team: [team[0]] }), "05").summary, /未邀请资料员/);
+  assert.equal(stage(base({ team }), "05").summary, "已有 1 位资料员：冯资料");
+  // Without the member list (the sample workspace) 05 stays offline as before.
+  assert.equal(stage(base(), "05").state, "OFFLINE");
 });

@@ -673,9 +673,14 @@
     return Boolean(serviceRegistry[serviceId]?.roles.includes(role) && activeServiceNav(serviceId, role).some(([id]) => id === page));
   }
 
-  // Real Lumino experts see only real work; the demo keeps its sample queues.
+  // Real Lumino staff see only real work; the demo keeps its sample pages.
+  const REAL_STAFF_NAV = {
+    ops: [["customers", "◎", "客户与项目"], ["leads", "◉", "线索收件箱"], ["knowledge", "▦", "知识库"]],
+    sales: [["leads", "◉", "线索收件箱"], ["knowledge", "▦", "知识库"]],
+  };
   function roleNav(role = state.role) {
     const nav = roleConfig[role]?.nav || [];
+    if (!state.demoWorkspace && REAL_STAFF_NAV[role]) return REAL_STAFF_NAV[role];
     if (role !== "expert") return nav;
     return state.demoWorkspace ? nav.filter(([id]) => id !== "cbam-reviews") : nav.filter(([id]) => id === "cbam-reviews");
   }
@@ -747,11 +752,11 @@
       if (requestedService || requestedPage) setCustomerDestination(requestedService, requestedPage);
       else if (options.restore && isValidCustomerDestination(state.currentService, state.page)) setCustomerDestination(state.currentService, state.page);
       else setCustomerDestination(null, resolveCustomerHomePage());
-    } else state.page = state.role === "expert" && !state.demoWorkspace ? "cbam-reviews" : defaultPages[state.role];
+    } else state.page = state.demoWorkspace ? defaultPages[state.role] : { expert: "cbam-reviews", ops: "customers" }[state.role] || defaultPages[state.role];
     state.serviceOverviewMode = isCustomer() ? "open" : "closed";
     state.loggedIn = true;
-    window.sessionStorage.setItem("lumino-portal-session-role", state.role);
-    window.sessionStorage.setItem("lumino-portal-session-mode", options.sessionMode || (state.demoWorkspace ? "demo" : "staff"));
+    LuminoAuthStore.setItem("lumino-portal-session-role", state.role);
+    LuminoAuthStore.setItem("lumino-portal-session-mode", options.sessionMode || (state.demoWorkspace ? "demo" : "staff"));
     loadPeriodState(); syncUiFromWorkflow();
     $("#loginScreen").hidden = true;
     $("#portal").hidden = false;
@@ -765,8 +770,8 @@
     state.loggedIn = false;
     state.currentService = null;
     state.page = "services-hub";
-    window.sessionStorage.removeItem("lumino-portal-session-role");
-    window.sessionStorage.removeItem("lumino-portal-session-mode");
+    LuminoAuthStore.removeItem("lumino-portal-session-role");
+    LuminoAuthStore.removeItem("lumino-portal-session-mode");
     if (isCustomer()) window.history.replaceState({}, "", window.location.pathname);
     $("#portal").hidden = true;
     $("#loginScreen").hidden = false;

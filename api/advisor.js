@@ -9,6 +9,7 @@ import { checkRateLimit, clientKey, hasStaleReferenceDate, publicLogFields, sani
 import { modelConfigured, routeDeterministic } from "./_lib/advisor-runtime.js";
 import { buildGroundedFallback, retrievePublishedKnowledge, stopWithoutSources } from "./_lib/advisor-retrieval.js";
 import { generateGeneralAnswer, generateGroundedAnswer } from "./_lib/advisor-model.js";
+import { factViolations } from "./_lib/advisor-fact-guard.js";
 import { getPublicFlags, publicBetaEnabled } from "./_lib/advisor-flags.js";
 import { recordAdvisorMetric } from "./_lib/advisor-metrics-store.js";
 import { ADVISOR_SSE_CHUNK_CHARS, clientTimeoutMs, modelTimeoutMs } from "./_lib/advisor-timing.js";
@@ -302,6 +303,28 @@ async function resolveUpstreamQuestion(request, signal) {
   };
 }
 
+// Every model answer is checked for known CBAM fact errors before anyone sees it. On an
+// error it is written once more with the correction; if still wrong, a safe answer is
+// given instead (the matched article, or an invitation to ask Lumino).
+async function checkedAnswer(generate, request, hits) {
+  let generated = await generate(request);
+  if (!generated?.answer) return { generated, violations: [] };
+  let violations = factViolations(generated.answer, request.lang);
+  if (!violations.length) return { generated, violations };
+  console.warn("[lumino-advisor] fact guard", violations.map((item) => item.id).join(","));
+  generated = await generate({ ...request, corrections: violations.map((item) => item.fix) });
+  violations = generated?.answer ? factViolations(generated.answer, request.lang) : [];
+  if (generated?.answer && !violations.length) return { generated, violations, corrected: true };
+  return { generated: null, violations, blocked: true };
+}
+
+function factGuardFallback(request, hits) {
+  const result = hits.length ? buildGroundedFallback(hits, request.lang) : stopWithoutSources(request.lang);
+  result.degradation_reason = "fact_guard";
+  result.ui_state = "basic_mode";
+  return result;
+}
+
 async function resolveOpenQuestion(request, signal, onDelta) {
   const inferredServiceId = inferServiceId(request.text);
   const hits = retrievePublishedKnowledge({
@@ -314,7 +337,12 @@ async function resolveOpenQuestion(request, signal, onDelta) {
   if (advisorUpstreamUrl()) {
     try {
       const upstream = await resolveUpstreamQuestion(request, signal);
-      return hasStaleReferenceDate(upstream.result.answer, request.asOf) ? staleModelFallback(request, hits) : upstream;
+      if (hasStaleReferenceDate(upstream.result.answer, request.asOf)) return staleModelFallback(request, hits);
+      // The upstream answers with the same code, but its answer is checked here too.
+      if (factViolations(upstream.result.answer, request.lang).length) {
+        return { result: factGuardFallback(request, hits), source: hits.length ? "retrieval_grounded" : "actionable_fallback", modelAttempted: true, modelFailed: true };
+      }
+      return upstream;
     } catch (error) {
       console.error("[lumino-advisor] upstream failed", error?.message || error);
       const result = hits.length ? buildGroundedFallback(hits, request.lang) : stopWithoutSources(request.lang);
@@ -331,19 +359,14 @@ async function resolveOpenQuestion(request, signal, onDelta) {
   if (!hits.length) {
     if (modelConfigured()) {
       try {
-        const generated = await generateGeneralAnswer({
-          text: request.text,
-          lang: request.lang,
-          signal,
-          request,
-          onDelta,
-        });
+        // Not streamed live: the whole answer is checked first, then printed.
+        const checked = await checkedAnswer((req) => generateGeneralAnswer({ text: req.text, lang: req.lang, signal, request: req }), request, hits);
+        if (checked.blocked) return { result: factGuardFallback(request, hits), source: "actionable_fallback", modelAttempted: true, modelFailed: true };
+        const generated = checked.generated;
         if (generated?.answer) {
           if (hasStaleReferenceDate(generated.answer, request.asOf)) return staleModelFallback(request, hits);
           const { runtime_model: runtimeModel, ...rest } = generated;
-          rest.answer = request.lang === "en"
-            ? `General reference; no published source matched this question. ${rest.answer}`
-            : `通用参考，未匹配到可引用资料。${rest.answer}`;
+          // No prefix: the answer is labelled by its mode in the widget, not by a system note.
           rest.degradation_reason = "no_published_sources";
           rest.ui_state = "ok";
           return {
@@ -373,7 +396,9 @@ async function resolveOpenQuestion(request, signal, onDelta) {
     return { result, source: "actionable_fallback", modelAttempted: false, modelFailed: false };
   }
 
-  if (process.env.ADVISOR_GROUNDED_MODEL_ENABLED !== "1") {
+  // Answers from a matched article are written by the model by default (#208: the bare
+  // "see this article" template did not answer). "0" turns it off.
+  if (process.env.ADVISOR_GROUNDED_MODEL_ENABLED === "0") {
     const grounded = buildGroundedFallback(hits, request.lang);
     grounded.degradation_reason = null;
     grounded.ui_state = "ok";
@@ -387,13 +412,9 @@ async function resolveOpenQuestion(request, signal, onDelta) {
 
   if (modelConfigured()) {
     try {
-      const generated = await generateGroundedAnswer({
-        text: request.text,
-        lang: request.lang,
-        hits,
-        signal,
-        request,
-      });
+      const checked = await checkedAnswer((req) => generateGroundedAnswer({ text: req.text, lang: req.lang, hits, signal, request: req }), request, hits);
+      if (checked.blocked) return { result: factGuardFallback(request, hits), source: "retrieval_grounded", modelAttempted: true, modelFailed: true };
+      const generated = checked.generated;
       if (generated?.answer && generated.sources?.length) {
         if (hasStaleReferenceDate(generated.answer, request.asOf)) return staleModelFallback(request, hits);
         const { runtime_model: runtimeModel, _allowedUrls, ...rest } = generated;

@@ -137,3 +137,15 @@ test("user-facing answers do not expose review or fixed-answer process wording",
   const enFallback = advisor.route({ text: "a completely uncovered odd question", lang: "en", asOf: AS_OF });
   assert.doesNotMatch(enFallback.answer, forbidden);
 });
+
+test("a CN code written in a question opens the calculator on that code", () => {
+  const advisor = require("../router.js");
+  for (const text of ["帮我判断一下 73089000 是不是在 CBAM 范围内", "7308 9000 要交 CBAM 吗"]) {
+    const result = advisor.route({ text, lang: "zh" });
+    assert.equal(result.answer_mode, "tool_route");
+    assert.equal(result.links[0].url, "/calculator?cnCode=73089000");
+    assert.match(result.answer, /已识别编码 73089000/);
+  }
+  // A phone number is not a code.
+  assert.notEqual(advisor.route({ text: "电话 13800001111", lang: "zh" }).answer_mode, "tool_route");
+});

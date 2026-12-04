@@ -191,6 +191,25 @@ function initializeForm() {
   sector.value = "Iron and Steel";
   populateProducts();
   $("#cnCode").selectedIndex = 1;
+  // Opened on a code (e.g. from the advisor): select it, or say plainly that it is not listed.
+  const askedCn = new URLSearchParams(location.search).get("cnCode");
+  if (/^\d{8}$/.test(askedCn || "")) {
+    const listed = data.cnCodesLocalized.find((item) => item.cnCode === askedCn);
+    if (listed) {
+      sector.value = listed.sector;
+      populateProducts();
+      $("#cnCode").value = askedCn;
+    } else {
+      // Nothing preselected: a different code must not look like the answer.
+      $("#cnCode").value = "";
+      const note = document.createElement("p");
+      note.className = "form-status cn-not-listed";
+      note.setAttribute("role", "status");
+      note.innerHTML = tr(`编码 ${askedCn} 不在本试算器支持的 CBAM 编码清单中（共 ${data.cnCodesLocalized.length} 条）。可能不在 CBAM 范围内，也可能需要核对编码。<a href="/knowledge/article?id=cbam-hs-cn-codes">查看编码核对指南</a> 或 <a href="/apps/site/contact.html?serviceId=cbam&source=calculator&topic=cn-code">申请归类复核</a>。`,
+        `CN ${askedCn} is not on this calculator's CBAM code list (${data.cnCodesLocalized.length} codes). It may be outside CBAM, or the code may need checking. <a href="/knowledge/article?id=cbam-hs-cn-codes">Code-checking guide</a> or <a href="/apps/site/contact.html?serviceId=cbam&source=calculator&topic=cn-code">request a review</a>.`);
+      $("#cnCode").closest("label, .field, div")?.after(note);
+    }
+  }
   $("#calculatorForm").addEventListener("submit", onCalculate);
   sector.addEventListener("change", () => {
     populateProducts();

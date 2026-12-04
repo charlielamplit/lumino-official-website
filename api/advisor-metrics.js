@@ -68,6 +68,7 @@ export default async function handler(request, response) {
     handoff: body.handoff,
     has_sources: Boolean(body.has_sources),
     cta_type: body.cta_type,
+    topic_id: body.topic_id,
     latency_ms: body.latency_ms,
     timeout: Boolean(body.timeout),
     ok: body.ok !== false,

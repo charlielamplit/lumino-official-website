@@ -13,6 +13,10 @@ const cnCatalogByCode = new Map(cnCatalog.map((item) => [item.cnCode, item]));
 
 const CUSTOMER_ROLES = ["customer_admin", "customer_owner", "customer_contrib", "customer_approver"];
 const SESSION_HOURS = 12;
+// A session in use stays open: each use moves the end to 12 hours later, but never past
+// 7 days from signing in. Written at most every 10 minutes.
+const SESSION_MAX_DAYS = 7;
+const LOGIN_ATTEMPTS = 5;
 const DUMMY_PASSWORD_HASH = hashPassword("no-such-portal-account");
 
 function portalError(code, httpStatus, message) {
@@ -86,17 +90,18 @@ async function authenticatePortal({ email, password, tenantId = null, requestId 
       return { chooseTenant: true, tenants: result.rows.map((item) => ({ id: item.tenant_id, name: item.tenant_name, isDemo: item.is_demo })) };
     }
     if (!row || !passwordValid) {
-      await client.query(
+      const counted = (await client.query(
         `INSERT INTO portal_login_attempts (email_hash, failures, window_started_at, locked_until)
          VALUES ($1, 1, now(), NULL)
          ON CONFLICT (email_hash) DO UPDATE SET
            failures = CASE WHEN portal_login_attempts.window_started_at < now() - interval '15 minutes' THEN 1 ELSE portal_login_attempts.failures + 1 END,
            window_started_at = CASE WHEN portal_login_attempts.window_started_at < now() - interval '15 minutes' THEN now() ELSE portal_login_attempts.window_started_at END,
            locked_until = CASE WHEN portal_login_attempts.window_started_at < now() - interval '15 minutes' THEN NULL
-             WHEN portal_login_attempts.failures + 1 >= 5 THEN now() + interval '15 minutes' ELSE NULL END`,
+             WHEN portal_login_attempts.failures + 1 >= 5 THEN now() + interval '15 minutes' ELSE NULL END
+         RETURNING failures, locked_until`,
         [emailHash],
-      );
-      return { denied: true };
+      )).rows[0];
+      return { denied: true, failures: counted };
     }
     await client.query(`DELETE FROM portal_login_attempts WHERE email_hash = $1`, [emailHash]);
     const token = crypto.randomBytes(32).toString("base64url");
@@ -112,7 +117,13 @@ async function authenticatePortal({ email, password, tenantId = null, requestId 
     );
     return { token, expiresAt, user: { id: row.user_id, email: row.email, name: row.name, role: row.roles[0], roles: row.roles }, tenant: { id: row.tenant_id, name: row.tenant_name, isDemo: row.is_demo } };
   }, options);
-  if (outcome.denied) throw portalError(outcome.rateLimited ? "RATE_LIMITED" : "AUTH_INVALID", outcome.rateLimited ? 429 : 401, "邮箱或密码错误");
+  if (outcome.denied) {
+    // How many tries are left is said per address, whether or not it has an account.
+    const locked = outcome.rateLimited || Boolean(outcome.failures?.locked_until);
+    const left = Math.max(0, LOGIN_ATTEMPTS - Number(outcome.failures?.failures || 0));
+    throw Object.assign(portalError(locked ? "RATE_LIMITED" : "AUTH_INVALID", locked ? 429 : 401, "邮箱或密码错误"),
+      locked ? {} : { fieldErrors: [{ field: "password", code: `ATTEMPTS_LEFT_${left}` }] });
+  }
   return outcome;
 }
 
@@ -120,7 +131,7 @@ async function resolvePortalSession(token, options = {}) {
   if (!token) return null;
   return withClient(async (client) => {
     const result = await client.query(
-      `SELECT s.user_id, s.tenant_id, s.expires_at, s.revoked_at,
+      `SELECT s.user_id, s.tenant_id, s.expires_at, s.revoked_at, s.created_at,
               u.email, u.name, u.is_active AS user_active, u.archived_at AS user_archived,
               m.roles, m.is_active AS member_active, m.archived_at AS member_archived,
               t.name AS tenant_name, t.slug AS tenant_slug, t.is_demo, t.archived_at AS tenant_archived
@@ -135,6 +146,12 @@ async function resolvePortalSession(token, options = {}) {
     if (!row || row.revoked_at || new Date(row.expires_at).getTime() <= Date.now()
       || !row.user_active || row.user_archived || !row.member_active || row.member_archived || row.tenant_archived
       || !row.roles?.some((role) => CUSTOMER_ROLES.includes(role))) return null;
+    if (new Date(row.expires_at).getTime() - Date.now() < (SESSION_HOURS * 60 - 10) * 60 * 1000) {
+      await client.query(
+        `UPDATE portal_sessions SET last_seen_at = now(), expires_at = least(now() + make_interval(hours => $2), created_at + make_interval(days => $3))
+         WHERE token_hash = $1 AND revoked_at IS NULL`, [hashToken(token), SESSION_HOURS, SESSION_MAX_DAYS],
+      );
+    }
     return { userId: row.user_id, tenantId: row.tenant_id, email: row.email, name: row.name, roles: row.roles, tenantName: row.tenant_name, tenantSlug: row.tenant_slug, isDemo: row.is_demo, expiresAt: row.expires_at };
   }, options);
 }
@@ -210,7 +227,19 @@ async function portalWorkspace(session, options = {}) {
       `SELECT e.id, e.project_id, e.filename, v.reason, v.voider_name, v.created_at FROM evidence_voids v JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
        WHERE v.tenant_id = $1 ORDER BY v.created_at DESC LIMIT 100`, [session.tenantId],
     )).rows : [];
+    // Who works in this enterprise, so the page can say who does a step: names and roles only.
+    const team = (await client.query(
+      `SELECT u.id, u.name, m.roles FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+       WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && $2::text[] ORDER BY m.created_at`, [session.tenantId, CUSTOMER_ROLES],
+    )).rows.map((row) => ({ name: row.name, roles: row.roles, self: row.id === session.userId }));
+    // Where this enterprise came from: the lead it was opened from, and the trial it carried.
+    const origin = !session.isDemo && (await client.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'leads' AND column_name = 'converted_tenant_id'")).rowCount ? (await client.query(
+      "SELECT public_id, context FROM leads WHERE converted_tenant_id = $1 AND deleted_at IS NULL", [session.tenantId],
+    )).rows[0] : null;
     return {
+      origin: origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
+        quantity: Number(origin.context?.quantity) > 0 ? Number(origin.context.quantity) : null, year: origin.context?.year || null } : null,
+      team,
       voidedEvidence: voided.map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
       user: { name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },

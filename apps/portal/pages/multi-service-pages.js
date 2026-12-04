@@ -247,7 +247,7 @@
     $("#main").innerHTML = workbenchMarkup({ crumb, actor, nextAction, queuePreview, serviceCards, consultLink });
   }
 
-  function workbenchMarkup({ crumb, actor, nextAction, queuePreview, serviceCards, consultLink = "", taskAction = 'data-page="shared-tasks"' }) {
+  function workbenchMarkup({ crumb, actor, nextAction, queuePreview, serviceCards, consultLink = "", taskAction = 'data-page="shared-tasks"', queueTitle = "我的待办 · 所有服务" }) {
     return `
       <div class="workbench" data-template="T1">
         <header class="workbench__head">
@@ -262,7 +262,7 @@
         <div class="workbench-grid workbench-grid--proto">
           <section class="ds-card workbench-todo" aria-labelledby="workbenchQueueTitle">
             <header class="ds-card__head">
-              <h2 id="workbenchQueueTitle">我的待办 · 所有服务</h2>
+              <h2 id="workbenchQueueTitle">${safe(queueTitle)}</h2>
               <button class="text-button" type="button" ${taskAction}>全部任务 →</button>
             </header>
             ${queuePreview}

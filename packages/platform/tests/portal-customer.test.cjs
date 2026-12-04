@@ -187,10 +187,16 @@ test("Portal API rejects missing sessions and ignores forged tenant fields", asy
 
 test("customer authentication is rate limited and archived membership invalidates sessions", async () => {
   const email = other.user.email;
-  for (let index = 0; index < 5; index += 1) {
-    await assert.rejects(() => db.authenticatePortal({ email, password: "wrong-password" }), { code: "AUTH_INVALID" });
+  // Each wrong try says how many are left; the fifth locks for 15 minutes and says so.
+  for (let index = 0; index < 4; index += 1) {
+    await assert.rejects(() => db.authenticatePortal({ email, password: "wrong-password" }),
+      (error) => error.code === "AUTH_INVALID" && error.fieldErrors[0].code === `ATTEMPTS_LEFT_${4 - index}`);
   }
+  await assert.rejects(() => db.authenticatePortal({ email, password: "wrong-password" }), { code: "RATE_LIMITED" });
   await assert.rejects(() => db.authenticatePortal({ email, password }), { code: "RATE_LIMITED" });
+  // The same count for an address with no account: nothing tells whether it exists.
+  const nobody = `nobody-${Date.now()}@example.com`;
+  await assert.rejects(() => db.authenticatePortal({ email: nobody, password: "x-123456789" }), (error) => error.fieldErrors[0].code === "ATTEMPTS_LEFT_4");
   const session = await db.authenticatePortal({ email: customer.user.email, password });
   await db.withClient((client) => client.query(
     `UPDATE tenant_memberships SET is_active = false WHERE tenant_id = $1 AND user_id = $2`,
@@ -214,4 +220,22 @@ test("an account in several enterprises chooses one after its password is checke
   // Choosing does not count as a failed attempt.
   for (let i = 0; i < 5; i++) await db.authenticatePortal({ email: member.user.email, password });
   assert.ok((await db.authenticatePortal({ email: member.user.email, password, tenantId: member.tenant.id })).token);
+});
+
+test("a session in use moves on, but not past seven days from signing in", async () => {
+  const account = await db.provisionPortalAccount({ email: `slide-${suffix}@example.com`, password, name: "顺延", tenantSlug: `slide-${suffix}`, tenantName: "顺延测试企业" });
+  const { token } = await db.authenticatePortal({ email: account.user.email, password });
+  const hash = require("node:crypto").createHash("sha256").update(token).digest("hex");
+  const at = async () => (await db.withClient((client) => client.query("SELECT expires_at, created_at FROM portal_sessions WHERE token_hash = $1", [hash]))).rows[0];
+  // Two hours left: using it moves the end to 12 hours from now.
+  await db.withClient((client) => client.query("UPDATE portal_sessions SET expires_at = now() + interval '2 hours' WHERE token_hash = $1", [hash]));
+  assert.ok(await db.resolvePortalSession(token));
+  assert.ok(new Date((await at()).expires_at).getTime() - Date.now() > 11.9 * 3600 * 1000);
+  // Signed in almost 7 days ago: it ends at 7 days, however much it is used.
+  await db.withClient((client) => client.query("UPDATE portal_sessions SET created_at = now() - interval '6 days 23 hours', expires_at = now() + interval '1 hour' WHERE token_hash = $1", [hash]));
+  assert.ok(await db.resolvePortalSession(token));
+  const row = await at();
+  assert.ok(Math.abs(new Date(row.expires_at).getTime() - (new Date(row.created_at).getTime() + 7 * 86400 * 1000)) < 1000);
+  await db.withClient((client) => client.query("UPDATE portal_sessions SET created_at = now() - interval '8 days', expires_at = now() - interval '1 minute' WHERE token_hash = $1", [hash]));
+  assert.equal(await db.resolvePortalSession(token), null);
 });

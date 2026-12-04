@@ -1317,7 +1317,8 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   const book = parseXlsx(file.bytes);
   assert.deepEqual(book.sheets.map((sheet) => sheet.name), ["说明", "产品汇总", "前体", "外协工序", "计算底稿-输入", "年度范围"]);
   const cells = (name) => book.sheets.find((sheet) => sheet.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
-  assert.ok(cells("说明").some((row) => row[0] === "专家复核" && row[1].startsWith("王晨 · 复核通过并签字")));
+  assert.ok(cells("说明").some((row) => row[0] === "专家复核" && row[1].startsWith("王晨 · 复核通过并签字") && row[1].endsWith("（北京时间）")));
+  assert.ok(cells("说明").some((row) => row[0] === "企业批准" && row[1] === "尚未经企业批准，仅供审阅，请勿发给进口商"));
   const summary = cells("产品汇总");
   const product = latest.estimate.products[0];
   assert.equal(Number(summary[1][6]), product.see);
@@ -1477,6 +1478,20 @@ test("the enterprise's approver releases the signed deliverable; a newer version
   await assert.rejects(approve(approver, reviewId), { code: "CONFLICT" });
   await approve(approver, newer);
   assert.equal((await cbam(who)).approval.current, true);
+  // The coordinator records to whom and when it was sent; approvers do not.
+  const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const send = (actor, extra = {}) => db.recordDispatch(actor.session, { projectId, importer: "NordWerk GmbH", sentOn: today, ...extra });
+  await assert.rejects(send(approver), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(send(who, { sentOn: "2026-01-01" }), { code: "VALIDATION_FAILED" }, "not before the approval");
+  await assert.rejects(send(who, { sentOn: "2099-01-01" }), { code: "VALIDATION_FAILED" }, "not in the future");
+  await assert.rejects(send(who, { importer: "x" }), { code: "VALIDATION_FAILED" });
+  await send(who);
+  await send(who, { importer: "Second Importer BV", note: "邮件发出" });
+  assert.deepEqual((await cbam(who)).approval.dispatches.map((row) => [row.importer, row.sentOn]), [["NordWerk GmbH", today], ["Second Importer BV", today]]);
+  // The file now says who released it.
+  const { parseXlsx } = require("../evidence-xlsx.js");
+  const cover = parseXlsx((await db.cbamDeliverable(who.session, { projectId })).bytes).sheets[0].rows.map((row) => row.cells.map((cell) => cell.text));
+  assert.ok(cover.some((row) => row[0] === "企业批准" && row[1].startsWith("customer_approver · 批准发给进口商") && row[1].endsWith("已核对出口数量")));
 });
 
 test("production and precursors over different quarters block the lock unless a reason is given", async () => {
@@ -1590,4 +1605,24 @@ test("a ledger for the year with a sheet per facility is read sheet by sheet int
     productRecordId: who.steel.id, outputBasis: "QUALIFIED_OUTPUT", facilityId });
   await assert.rejects(by(null), { code: "VALIDATION_FAILED" });
   await by(who.site.id);
+});
+
+test("a returned value comes back with its reason to whoever entered it; an unsure file gets its kind when entered", async () => {
+  const who = await roller("returned");
+  const file = await precursorFile(who, "UNCLASSIFIED");
+  const contributor = await member(who, "customer_contrib");
+  // Without a kind no basis can be proven; only a kind the plan accepts may be given.
+  await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who)), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who, { documentType: "CUSTOMS_EXPORT" })), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(contributor.session, issued(file, who, { documentType: "MATERIAL_ISSUE" }));
+  assert.equal((await query("SELECT declared_document_type FROM portal_evidence WHERE id = $1", [file.id]))[0].declared_document_type, "MATERIAL_ISSUE");
+  const [one] = (await usage(who)).candidates;
+  await decide(who, one, "reject", { note: "数量应按领料单第 2 行" });
+  const back = (await db.portalUsage(contributor.session)).returned;
+  assert.deepEqual(back.map((item) => [item.note, item.enteredBySelf, item.evidenceId, item.rawValue]), [["数量应按领料单第 2 行", true, file.id, one.rawValue]]);
+  assert.equal((await usage(who)).returned[0].enteredBySelf, false, "the coordinator sees it as someone else's");
+  // The kind is set once; entering it again clears the return.
+  await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who, { documentType: "GOODS_RECEIPT" })), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(contributor.session, issued(file, who, { value: "41" }));
+  assert.deepEqual((await usage(who)).returned, []);
 });

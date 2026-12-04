@@ -53,9 +53,9 @@
   }
 
   function clearStaffSession() {
-    try { sessionStorage.removeItem("lumino-staff-session-token"); } catch (_) {}
-    try { sessionStorage.removeItem("lumino-leads-staff-key"); } catch (_) {}
-    try { sessionStorage.removeItem("lumino-staff-profile"); } catch (_) {}
+    try { LuminoAuthStore.removeItem("lumino-staff-session-token"); } catch (_) {}
+    try { LuminoAuthStore.removeItem("lumino-leads-staff-key"); } catch (_) {}
+    try { LuminoAuthStore.removeItem("lumino-staff-profile"); } catch (_) {}
     state.publicLeads = [];
     state.selectedLeadId = null;
     state.leadsHydrated = false;
@@ -64,11 +64,12 @@
 
   function saveStaffSession(payload) {
     if (!payload?.staffKey) return;
-    try { sessionStorage.setItem("lumino-staff-session-token", payload.staffKey); } catch (_) {}
+    window.LuminoAuthStore?.setKeep(Boolean(document.querySelector("#loginKeep")?.checked ?? true));
+    try { LuminoAuthStore.setItem("lumino-staff-session-token", payload.staffKey); } catch (_) {}
     // Temporary compatibility for knowledge-client until it adopts bearer sessions.
-    try { sessionStorage.setItem("lumino-leads-staff-key", payload.staffKey); } catch (_) {}
+    try { LuminoAuthStore.setItem("lumino-leads-staff-key", payload.staffKey); } catch (_) {}
     try {
-      sessionStorage.setItem("lumino-staff-profile", JSON.stringify({
+      LuminoAuthStore.setItem("lumino-staff-profile", JSON.stringify({
         email: payload.email,
         name: payload.name,
         role: payload.role,
@@ -111,6 +112,9 @@
   const customerCnSelected = new Set();
   let customerWorkspaceStep = null;
   let customerPortalView = "home";
+  // Where to return after signing in again when the session ended mid-work.
+  let customerReturnView = null;
+  let pendingExpiredEmail = "";
   let customerProductTab = "products";
   let customerDataTab = "data";
   let customerPortalData = null;
@@ -243,7 +247,8 @@
     $("#shellRail").innerHTML = railItems.map(customerRailButton).join("")
       + '<span class="rail-divider" aria-hidden="true"></span>'
       + customerRailButton(["cbam", "CBAM", "欧盟碳边境合规", "CBAM"])
-      + customerRailButton(["services", customerRailExtras.services[1], "服务目录", "服务"]);
+      + customerRailButton(["services", customerRailExtras.services[1], "服务目录", "服务"])
+      + (canManageMembers() ? `<span class="rail-spacer" aria-hidden="true"></span>${customerRailButton(["members", "settings", "成员与权限", "成员"])}` : "");
     alignCustomerRail();
     const showSecondary = Boolean(project && inCbam);
     $("#sidebar").hidden = !showSecondary;
@@ -257,9 +262,10 @@
         return serviceNavButton(demoPage, icon, label, { customerView: target, active: target === view || (view === "setup" && target === "annual") });
       }).join("");
     } else $("#roleNav").replaceChildren();
-    document.title = `${inCbam ? "CBAM" : "企业工作台"} · Lumino`;
+    document.title = `${inCbam ? "CBAM" : view === "members" ? "成员与权限" : "企业工作台"} · Lumino`;
   }
 
+  const customerTrialCn = () => state.importedTrial?.cnCode || customerPortalData?.origin?.cnCode || null;
   async function loadCustomerCnCatalog() {
     if (customerCnCatalog.length) return customerCnCatalog;
     if (!customerCnCatalogPromise) customerCnCatalogPromise = fetch("/calculator/data/cn-codes.json")
@@ -269,7 +275,9 @@
         customerCnCatalog = rows;
         const datalist = $("#customerCnOptions");
         datalist.replaceChildren(...rows.map((item) => new Option(`${item.cnCode} · ${item.zh}`, item.cnCode)));
-        if (state.importedTrial?.cnCode && rows.some((item) => item.cnCode === state.importedTrial.cnCode) && !customerCnExisting.has(state.importedTrial.cnCode)) customerCnSelected.add(state.importedTrial.cnCode);
+        // The trial's CN code, from this browser or from the lead the enterprise was opened from, comes preselected.
+        const trialCn = customerTrialCn();
+        if (trialCn && rows.some((item) => item.cnCode === trialCn) && !customerCnExisting.has(trialCn)) customerCnSelected.add(trialCn);
         renderCustomerCnPicker();
         renderCustomerProductSectors();
         return rows;
@@ -287,8 +295,9 @@
     const matches = !query ? [] : customerCnCatalog.filter((item) =>
       item.cnCode.includes(codeQuery) || item.zh.toLowerCase().includes(query) || item.description.toLowerCase().includes(query)
     );
+    const trialCn = customerTrialCn();
     $("#customerCnSearchStatus").textContent = !query
-      ? `目录有 ${customerCnCatalog.length} 条编码。输入品名或编码查看候选，也可批量粘贴完整编码。`
+      ? `${trialCn && customerCnSelected.has(trialCn) ? `已按你之前的试算预选 CN ${trialCn}，请核对；不对可以移除。` : ""}目录有 ${customerCnCatalog.length} 条编码。输入品名或编码查看候选，也可批量粘贴完整编码。`
       : matches.length ? `找到 ${matches.length} 条候选${matches.length > 30 ? "，显示前 30 条，请继续缩小范围" : ""}。点击“加入”可连续选择。` : "没有找到匹配编码，请核对报关资料或更换关键词。";
     for (const item of matches.slice(0, 30)) {
       const row = document.createElement("li");
@@ -362,17 +371,31 @@
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || payload.ok !== true) {
       const code = payload.error?.code || "INTERNAL_ERROR";
-      if (code === "AUTH_REQUIRED" && path === "/api/portal-workspace" && method !== "DELETE") {
+      if (code === "AUTH_REQUIRED" && path.startsWith("/api/portal-workspace") && method !== "DELETE") {
+        // Say why, keep the address, and come back to the same page after signing in.
+        const email = customerPortalData?.user?.email || pendingExpiredEmail || "";
+        // The first page that noticed is where to come back to; later failing calls do not change it.
+        if (!customerReturnView && customerPortalView !== "home") customerReturnView = customerPortalView;
+        pendingExpiredEmail = email;
         clearPortalCustomerSession();
-        window.sessionStorage.removeItem("lumino-portal-session-mode");
+        LuminoAuthStore.removeItem("lumino-portal-session-mode");
         unmountRealCustomerPages();
         clearRealCustomerViewData();
         $("#portal").hidden = true;
         $("#loginScreen").hidden = false;
-        setLoginStep("email", true);
+        if (email) {
+          $("#loginEmail").value = email;
+          $("#passwordEmailLabel").textContent = email;
+          const note = $("#loginSessionNote");
+          note.textContent = `登录已过期（超过 12 小时没有操作、已在别处退出，或账号被停用）。请重新输入密码${method === "GET" ? "。" : "；刚才的操作没有提交，登录后会回到原页面，请再提交一次。"}`;
+          note.hidden = false;
+          setLoginStep("password", true);
+        } else setLoginStep("email", true);
       }
-      const message = code === "AUTH_REQUIRED" ? "账号或密码错误，或登录已失效"
-        : code === "RATE_LIMITED" ? "尝试次数过多，请 15 分钟后再试"
+      // Wrong password: how many tries are left before the 15-minute lock.
+      const left = Number(response.headers.get("X-Login-Attempts-Left") ?? NaN);
+      const message = code === "AUTH_REQUIRED" ? (path === "/api/portal-login" ? `邮箱或密码错误${Number.isFinite(left) && left <= 3 ? `。再错 ${left} 次将锁定 15 分钟` : ""}。` : "登录已过期，请重新登录。")
+        : code === "RATE_LIMITED" ? "尝试次数过多，已锁定 15 分钟。忘记密码请联系企业管理员在“成员与权限”重新生成设置密码链接。"
           : code === "DEPENDENCY_UNAVAILABLE" ? `${path === "/api/portal-login" ? "企业登录服务" : "项目服务"}暂不可用，请稍后重试或联系管理员`
             : code === "VALIDATION_FAILED" ? "请检查填写内容"
               : "服务暂时不可用，请稍后重试";
@@ -382,12 +405,12 @@
   }
 
   function clearPortalCustomerSession() {
-    window.sessionStorage.removeItem(portalCustomerTokenKey);
+    LuminoAuthStore.removeItem(portalCustomerTokenKey);
     customerWorkspaceStep = null;
   }
 
   async function revokePortalCustomerSession() {
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     clearPortalCustomerSession();
     unmountRealCustomerPages();
     clearRealCustomerViewData();
@@ -408,13 +431,21 @@
 
   function setCustomerPortalView(view, focus = false) {
     const cbamViews = new Set(["cbam", "annual", "products", "data-calculation", "cbam-deliverables"]);
+    // Only the administrator or coordinator creates the year; others wait on the workbench.
+    if ((cbamViews.has(view) || view === "setup") && !customerPortalData?.projects?.length
+      && !(customerPortalData?.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role))) {
+      toast(`年度项目由${(customerPortalData?.team || []).filter((member) => member.roles.some((role) => ["customer_admin", "customer_owner"].includes(role))).map((member) => member.name).join("或") || "企业管理员"}建立，建好后就能进入 CBAM。`);
+      view = "home";
+    }
     if (cbamViews.has(view) && !customerPortalData?.projects?.length) {
       customerWorkspaceStep = "identity";
       setCustomerWorkspaceStep("identity");
       view = "setup";
     }
-    if (!["home", "services", "cbam", "annual", "products", "data-calculation", "cbam-deliverables", "tasks", "assets", "deliverables", "setup"].includes(view)) return;
+    if (!["home", "services", "cbam", "annual", "products", "data-calculation", "cbam-deliverables", "tasks", "assets", "deliverables", "setup", "members"].includes(view)) return;
+    if (view === "members" && !canManageMembers()) view = "home";
     customerPortalView = view;
+    if (view === "members") void loadMembers();
     document.querySelectorAll("[data-customer-view-panel]").forEach((panel) => { panel.hidden = panel.dataset.customerViewPanel !== view; });
     const project = customerProject();
     syncRealCustomerShell(view, project);
@@ -490,7 +521,9 @@
     planForm.elements.facilityId.replaceChildren(new Option("请选择设施", ""), ...linkedFacilities.map((facility) => new Option(facility.name, facility.id)));
     if (linkedFacilityIds.has(previousFacility)) planForm.elements.facilityId.value = previousFacility;
     planForm.elements.quarter.value = previousQuarter;
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode]);
+    // Facility, then period, then item: the order people look for them in.
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode])
+      .sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-CN", { numeric: true }));
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
       : !linkedFacilities.length
@@ -510,6 +543,8 @@
       && data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     // Without a plan a file can still go in unfiled; the Agent proposes where it belongs.
     evidenceForm.hidden = !uploadEnabled || !project || !canUploadEvidence;
+    // Approvers do not upload: the whole section stays out of their way.
+    document.querySelector(".customer-evidence").hidden = Boolean(project) && !data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择材料计划", ""),
       new Option("不确定 · 交给 Agent 判断设施、季度和资料类型", "UNFILED"),
       ...materialRequests.map((request) => new Option(request.title, request.id)));
@@ -628,7 +663,7 @@
   async function runCustomerMasterAction(request, done, after, feedback = "#customerAssetsFeedback") {
     const controls = [...document.querySelectorAll("[data-master-reuse], [data-master-adopt], [data-customer-new-year], [data-cbam-bind], [data-cbam-withdraw], [data-cbam-snapshot], [data-cbam-estimate], [data-cbam-nofuel]")].filter((item) => !item.disabled);
     controls.forEach((item) => { item.disabled = true; });
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     let message = done;
     try {
       // Send first: an optional call would skip its argument, and with it the request.
@@ -691,7 +726,7 @@
     window.clearTimeout(scopeRefresh);
     if (!document.querySelector("[data-scope-pending]")) return;
     scopeRefresh = window.setTimeout(async () => {
-      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
       if (!token || !document.querySelector("[data-scope-pending]") || document.querySelector(".scope-candidate :focus")) return scheduleScopeRefresh();
       try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { /* the next user action reloads */ }
     }, 15000);
@@ -799,36 +834,38 @@
     if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
     setCustomerWorkspaceStep(customerWorkspaceStep);
     setCustomerPortalView(customerPortalView);
-    window.sessionStorage.setItem("lumino-portal-session-mode", "customer");
-    window.sessionStorage.removeItem("lumino-portal-session-role");
+    LuminoAuthStore.setItem("lumino-portal-session-mode", "customer");
+    LuminoAuthStore.removeItem("lumino-portal-session-role");
   }
 
   async function restorePortalCustomerSession({ focus = false } = {}) {
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     if (!token) return false;
     try {
       const data = await portalCustomerApi("/api/portal-workspace", { token });
       if (data.tenant.isDemo) {
         if (!portalDemoBootstrap) {
-          window.sessionStorage.setItem("lumino-portal-session-mode", "portal-demo");
+          LuminoAuthStore.setItem("lumino-portal-session-mode", "portal-demo");
           window.location.reload();
           return true;
         }
         login("customer_owner", { demo: true, sessionMode: "portal-demo", restore: true });
       } else {
         showCustomerWorkspace(data);
-        if (focus) setCustomerPortalView("home", true);
+        if (focus) setCustomerPortalView(customerPortalView || "home", true);
       }
       return true;
     } catch (_) {
       clearPortalCustomerSession();
-      window.sessionStorage.removeItem("lumino-portal-session-mode");
+      LuminoAuthStore.removeItem("lumino-portal-session-mode");
       return false;
     }
   }
 
   // An account in several enterprises chooses one after the password is checked.
   let pendingCustomerLogin = null;
+  // "Keep me signed in on this device": every tab of this browser shares the sign-in.
+  const applyKeepSignedIn = () => window.LuminoAuthStore?.setKeep(Boolean($("#loginKeep")?.checked ?? true));
   async function portalCustomerPasswordLogin(email, password, tenantId = null) {
     const session = await portalCustomerApi("/api/portal-login", { method: "POST", body: { email, password, ...(tenantId ? { tenantId } : {}) } });
     if (session.chooseTenant) {
@@ -839,11 +876,15 @@
       return;
     }
     pendingCustomerLogin = null;
+    applyKeepSignedIn();
+    $("#loginSessionNote").hidden = true;
     const url = new URL(window.location.href);
     for (const key of ["demoRole", "demoYear", "demoPage"]) url.searchParams.delete(key);
     window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-    window.sessionStorage.setItem(portalCustomerTokenKey, session.token);
-    customerPortalView = "home";
+    LuminoAuthStore.setItem(portalCustomerTokenKey, session.token);
+    customerPortalView = customerReturnView || "home";
+    customerReturnView = null;
+    pendingExpiredEmail = "";
     customerWorkspaceStep = null;
     customerProductTab = "products";
     customerDataTab = "data";
@@ -933,8 +974,10 @@
           if (submit) { submit.disabled = true; submit.textContent = "登录中…"; }
           const profile = await staffPasswordLogin(email, password);
           saveStaffSession(profile);
-          login(profile.role, { demo: false });
-          toast(profile.role === "expert" ? `已登录 ${profile.name || profile.email}，查看指派给你的 CBAM 项目` : `已登录 ${profile.name || profile.email}，可查看线索收件箱`);
+          // Lumino administrators work in the operations view.
+          const staffRole = profile.role === "admin" ? "ops" : profile.role;
+          login(staffRole, { demo: false });
+          toast(`已登录 ${profile.name || profile.email}，${{ expert: "查看指派给你的 CBAM 项目", ops: "查看客户与项目" }[staffRole] || "可查看线索收件箱"}`);
         } catch (error) {
           clearStaffSession();
           toast(error.message || "员工登录失败");
@@ -984,15 +1027,15 @@
     if (!role || !roleConfig[role]) return;
     event.target.value = "";
     if (!portalDemoBootstrap) {
-      window.sessionStorage.setItem("lumino-portal-session-mode", "demo");
-      window.sessionStorage.setItem("lumino-portal-session-role", role);
+      LuminoAuthStore.setItem("lumino-portal-session-mode", "demo");
+      LuminoAuthStore.setItem("lumino-portal-session-role", role);
       window.location.reload();
       return;
     }
     login(role, { demo: true });
   });
   const sendResetToast = () => {
-    toast("密码重置尚未开放，请联系企业管理员或 Lumino 服务人员。");
+    toast("请企业管理员在“成员与权限”为你重新生成设置密码链接；企业管理员忘记密码请联系 Lumino 服务人员。");
   };
   $("#forgotPassword")?.addEventListener("click", sendResetToast);
   $("#forgotPasswordInline")?.addEventListener("click", sendResetToast);
@@ -1000,6 +1043,167 @@
     setLoginStep("setup", true);
   });
   setLoginStep("email");
+
+  // Members: the administrator or owner invites people with one role each; the system
+  // makes a one-time link to set a password (72 hours), shown here to pass on. No e-mail
+  // is sent. A new link also serves a forgotten password; disabling ends their sessions.
+  const memberRoleLabels = { customer_contrib: "资料员", customer_approver: "审批人", customer_owner: "负责人", customer_admin: "企业管理员" };
+  const memberRoleHelp = { customer_contrib: "上传资料、查看分配给自己的材料", customer_approver: "批准交付包", customer_owner: "确认范围、锁定快照、管理成员", customer_admin: "企业主档与全部权限" };
+  let membersState = { rows: null, error: "", link: null };
+  function canManageMembers() {
+    return Boolean(customerPortalData && !customerPortalData.tenant?.isDemo && (customerPortalData.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role)));
+  }
+  // The API answers with codes only; each action says what the code means for it.
+  const memberError = (error, meanings) => meanings[error.code] || error.message;
+  const LINK_GONE = "链接已失效（已使用、已过期或已重新生成）。请联系企业管理员重新生成；企业管理员请联系 Lumino。";
+  const setupLinkUrl = (token) => `${window.location.origin}${window.location.pathname}?setup=${encodeURIComponent(token)}`;
+  async function loadMembers() {
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try { membersState.rows = (await portalCustomerApi("/api/portal-workspace?view=members", { token })).members; membersState.error = ""; }
+    catch (error) { membersState.error = error.message; }
+    renderMembers();
+  }
+  function memberLinkBox(link) {
+    if (!link) return "";
+    const expires = new Date(link.expiresAt).toLocaleString("zh-CN", { hour12: false });
+    return `<div class="member-link" role="status"><strong>${safe(link.title)}</strong><p>把下面的链接发给 ${safe(link.email)}（微信、企业邮箱均可）。链接只能用一次，${safe(expires)} 前有效；系统不会代发邮件。</p>
+      <div class="member-link__row"><input readonly value="${safe(setupLinkUrl(link.token))}" aria-label="设置密码链接" data-member-link-input><button class="button button--secondary button--sm" type="button" data-member-copy>复制链接</button></div></div>`;
+  }
+  function renderMembers() {
+    const panel = document.querySelector('[data-customer-view-panel="members"]');
+    if (!panel || !customerPortalData) return;
+    const rows = membersState.rows;
+    const statusOf = (row) => !row.active ? ["已停用", "muted"] : row.pending ? [row.linkExpiresAt ? "待设置密码" : "链接已失效", "warn"] : ["正常", "ok"];
+    const body = rows === null ? `<p class="muted">${safe(membersState.error || "正在读取成员…")}</p>` : `
+      ${memberLinkBox(membersState.link)}
+      <section class="ds-table shared-list account-list account-list--actions" aria-label="成员"><table><thead><tr><th>成员</th><th>角色</th><th>状态</th><th>最近登录</th><th></th></tr></thead><tbody>
+      ${rows.map((row) => { const [label, tone] = statusOf(row); return `<tr class="shared-row"><td data-label="成员"><strong>${safe(row.name)}${row.self ? "（你）" : ""}</strong><small>${safe(row.email)}</small></td>
+        <td data-label="角色">${safe(row.roles.map((role) => memberRoleLabels[role] || role).join("、"))}</td><td data-label="状态">${statusChip(label, tone)}</td>
+        <td data-label="最近登录">${row.lastLogin ? safe(new Date(row.lastLogin).toLocaleDateString("zh-CN")) : "从未登录"}</td>
+        <td data-label="操作">${row.self ? "" : `${row.active ? `<button class="text-button" type="button" data-member-link="${safe(row.userId)}" data-member-email="${safe(row.email)}">${row.pending ? "重新生成链接" : "重置密码"}</button>` : ""}
+          <button class="text-button" type="button" data-member-active="${safe(row.userId)}" data-active="${row.active ? "0" : "1"}" data-member-name="${safe(row.name)}">${row.active ? "停用" : "恢复"}</button>`}</td></tr>`; }).join("")}
+      </tbody></table></section>
+      <section class="ds-card customer-portal__panel"><h2>邀请成员</h2>
+        <form class="account-form member-invite" data-member-invite>
+          <label>姓名<input name="name" maxlength="60" required></label>
+          <label>工作邮箱<input name="email" type="email" maxlength="254" required></label>
+          <label>角色<select name="role" required>${["customer_contrib", "customer_approver", "customer_owner"].map((role) => `<option value="${role}">${memberRoleLabels[role]} · ${memberRoleHelp[role]}</option>`).join("")}</select></label>
+          <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">生成邀请链接</button></div>
+        </form><p class="member-feedback" role="status"></p></section>`;
+    panel.innerHTML = listPageShell({ meta: `${safe(customerPortalData.tenant.name)} / 成员与权限`, title: "成员与权限",
+      aside: rows ? statusChip(`${rows.filter((row) => row.active).length} 位在用`) : "", body });
+  }
+  // From the material checklist straight to the upload form, with that plan chosen.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-customer-plan-upload]");
+    if (!button) return;
+    setCustomerPortalView("cbam");
+    const form = $("#customerEvidenceForm");
+    if (!form || form.hidden) { toast("现在不能上传文件，请稍后再试或联系企业管理员。"); return; }
+    form.elements.materialRequestId.value = button.dataset.customerPlanUpload;
+    form.elements.materialRequestId.dispatchEvent(new Event("change", { bubbles: true }));
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+    form.classList.add("is-focus-flash");
+    window.setTimeout(() => form.classList.remove("is-focus-flash"), 1600);
+    form.elements.evidenceFile.focus({ preventScroll: true });
+  });
+  document.addEventListener("click", async (event) => {
+    const copy = event.target.closest("[data-member-copy]");
+    if (copy) {
+      const input = document.querySelector("[data-member-link-input]");
+      try { await navigator.clipboard.writeText(input.value); toast("已复制链接"); } catch (_) { input.select(); toast("请手动复制选中的链接"); }
+      return;
+    }
+    const reissue = event.target.closest("[data-member-link]");
+    const toggle = event.target.closest("[data-member-active]");
+    if (!reissue && !toggle) return;
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      if (reissue) {
+        const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "reissue_member_link", userId: reissue.dataset.memberLink } });
+        membersState.link = { ...result.link, email: reissue.dataset.memberEmail, title: "新的设置密码链接已生成，之前的链接作废" };
+      } else {
+        const active = toggle.dataset.active === "1";
+        if (!active && !window.confirm(`停用 ${toggle.dataset.memberName}？停用后对方立即退出、不能再登录，已提交的资料保留。`)) return;
+        await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "set_member_active", userId: toggle.dataset.memberActive, active } });
+        toast(active ? "已恢复" : "已停用");
+      }
+      await loadMembers();
+    } catch (error) { toast(memberError(error, { VALIDATION_FAILED: toggle ? "不能停用自己" : "成员已停用，请先恢复", CAPABILITY_FORBIDDEN: "只有企业管理员或负责人可以管理成员", RESOURCE_NOT_FOUND: "成员不存在，请刷新" })); }
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-member-invite]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.parentElement.querySelector(".member-feedback");
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const values = Object.fromEntries(new FormData(form));
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: { operation: "invite_member", ...values } });
+      membersState.link = result.link ? { ...result.link, email: values.email, title: `已邀请 ${values.name}（${memberRoleLabels[values.role]}）` } : null;
+      if (!result.link) toast(`${values.name} 已有 Lumino 账号，用原密码登录后即可选择本企业`);
+      form.reset();
+      await loadMembers();
+    } catch (error) {
+      feedback.textContent = memberError(error, { REVISION_CONFLICT: "该邮箱已是本企业成员", VALIDATION_FAILED: "请检查姓名和邮箱；Lumino 员工的邮箱不能加入企业", CAPABILITY_FORBIDDEN: "只有企业管理员或负责人可以邀请成员" });
+    }
+    button.disabled = false;
+  });
+
+  // A one-time link opens the login page on "set password"; then straight into the portal.
+  const setupLinkToken = incoming.get("setup");
+  // Someone already signed in here (e.g. the administrator checking the link) is asked first.
+  const signedInHere = Boolean(LuminoAuthStore.getItem(portalCustomerTokenKey) || LuminoAuthStore.getItem("lumino-staff-session-token"));
+  if (setupLinkToken && signedInHere) {
+    $("#loginForm").hidden = true;
+    $("#setupPasswordForm").hidden = false;
+    $("#setupSignedIn").hidden = false;
+    $("#setupPasswordWho").hidden = true;
+    $("#setupPasswordForm").querySelectorAll("label, button[type=submit], .login-email-hint").forEach((item) => { item.hidden = true; });
+    try { $("#setupSignedInWho").textContent = ` ${JSON.parse(LuminoAuthStore.getItem("lumino-staff-profile") || "null")?.email || "（企业账号）"}`; } catch (_) { /* optional */ }
+    $("#setupSignedInContinue").addEventListener("click", async () => {
+      await revokePortalCustomerSession().catch(() => {});
+      clearStaffSession();
+      for (const key of ["lumino-portal-session-role", "lumino-portal-session-mode"]) LuminoAuthStore.removeItem(key);
+      window.location.reload();
+    });
+  } else if (setupLinkToken) {
+    try { LuminoAuthStore.removeItem(portalCustomerTokenKey); LuminoAuthStore.removeItem("lumino-portal-session-role"); } catch (_) {}
+    $("#loginForm").hidden = true;
+    $("#setupPasswordForm").hidden = false;
+    portalCustomerApi("/api/portal-login", { method: "POST", body: { setupToken: setupLinkToken } })
+      .then((who) => { $("#setupPasswordWho").textContent = `${who.tenantName} · ${who.email}${who.purpose === "RESET" ? " · 重置密码" : ""}`; $("#setupPassword").focus(); })
+      .catch((error) => {
+        $("#setupPasswordWho").textContent = memberError(error, { RESOURCE_NOT_FOUND: LINK_GONE });
+        $("#setupPasswordForm").querySelectorAll("input, button").forEach((item) => { item.disabled = true; });
+      });
+  }
+  $("#setupPasswordForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = $("#setupPasswordError");
+    const password = $("#setupPassword").value;
+    error.hidden = true;
+    if (password !== $("#setupPasswordAgain").value) { error.textContent = "两次输入的密码不一致"; error.hidden = false; return; }
+    const button = event.target.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const session = await portalCustomerApi("/api/portal-login", { method: "POST", body: { setupToken: setupLinkToken, password } });
+      const url = new URL(window.location.href);
+      url.searchParams.delete("setup");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      window.LuminoAuthStore?.setKeep(true);
+      LuminoAuthStore.setItem(portalCustomerTokenKey, session.token);
+      $("#setupPasswordForm").hidden = true;
+      $("#loginForm").hidden = false;
+      customerPortalView = "home";
+      if (!await restorePortalCustomerSession({ focus: true })) throw new Error("密码已设置，请用新密码登录");
+      toast("密码已设置。以后用邮箱和这个密码登录。");
+    } catch (failure) {
+      error.textContent = memberError(failure, { RESOURCE_NOT_FOUND: LINK_GONE, VALIDATION_FAILED: "密码至少 10 位，须同时包含字母和数字" });
+      error.hidden = false; button.disabled = false;
+    }
+  });
 
   $("#customerSetupForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1010,7 +1214,7 @@
     if (!$("#customerTenantConfirmed").checked) { errorNode.textContent = "请先核对企业名称"; errorNode.hidden = false; return; }
     try {
       submit.disabled = true;
-      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
       await portalCustomerApi("/api/portal-workspace", {
         method: "POST", token,
         body: { serviceYear: Number($("#customerServiceYear").value), confirmedTenantName: $("#customerTenantName").value },
@@ -1088,7 +1292,7 @@
     errorNode.hidden = true;
     try {
       submit.disabled = true;
-      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "rename_tenant", tenantName: form.elements.tenantName.value } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       $("#customerTenantEditButton").focus();
@@ -1116,7 +1320,7 @@
     const feedback = $("#customerProductionLinkFeedback");
     const submit = form.querySelector('button[type="submit"]');
     const recordId = form.dataset.recordId;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     const projectId = customerProject()?.id;
     if (!projectId) { feedback.textContent = "请先建立年度项目。"; return; }
     try {
@@ -1152,7 +1356,7 @@
     const form = event.currentTarget;
     const feedback = $("#customerMaterialPlanFeedback");
     const submit = form.querySelector('button[type="submit"]');
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     const projectId = customerProject()?.id;
     if (!projectId) { feedback.textContent = "请先建立年度项目。"; return; }
     try {
@@ -1173,7 +1377,7 @@
     }
   });
   async function downloadCustomerEvidence(evidence, button, feedback = $("#customerEvidenceFeedback")) {
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       button.disabled = true;
       feedback.textContent = "正在下载文件…";
@@ -1217,7 +1421,18 @@
     const made = new Set(records.filter((record) => record.kind === "production_link" && record.facilityId === facility).map((record) => record.productId));
     const select = form.elements.productRecordId;
     form.querySelectorAll("[data-usage-product]").forEach((label) => { label.hidden = !config.perProduct || config.perStep; });
-    const bases = config.evidence?.[documentType] || [];
+    // A file uploaded as "not sure": its kind is chosen here, from those its plan accepts.
+    const kindSelect = form.elements.documentType;
+    const unsure = documentType === "UNCLASSIFIED" && config.evidence;
+    form.querySelectorAll("[data-usage-doctype]").forEach((label) => { label.hidden = !unsure; });
+    kindSelect.disabled = !unsure;
+    kindSelect.required = Boolean(unsure);
+    if (unsure && kindSelect.dataset.for !== form.elements.evidenceId.value) {
+      const labels = Object.fromEntries([...$("#customerEvidenceForm").elements.declaredDocumentType.options].map((option) => [option.value, option.textContent]));
+      kindSelect.replaceChildren(new Option("请选择资料种类", ""), ...Object.keys(config.evidence).map((code) => new Option(labels[code] || code, code)));
+      kindSelect.dataset.for = form.elements.evidenceId.value;
+    }
+    const bases = config.evidence?.[unsure ? kindSelect.value : documentType] || [];
     form.querySelectorAll("[data-usage-precursor]").forEach((label) => { label.hidden = !config.perPrecursor; });
     for (const name of ["precursorChoice", "documentRef"]) { form.elements[name].disabled = !config.perPrecursor; form.elements[name].required = Boolean(config.perPrecursor); }
     const choices = config.perPrecursor && bases.length ? customerPrecursorOptions(records, project, facility, bases[0]) : [];
@@ -1290,7 +1505,7 @@
     button.disabled = true;
     output.textContent = "推算中，通常需要几十秒。";
     try {
-      const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token: window.sessionStorage.getItem(portalCustomerTokenKey),
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token: LuminoAuthStore.getItem(portalCustomerTokenKey),
         body: { operation: "suggest_precursors", recordId: target.replace("new:", ""), productionRoute: form.elements.productionRoute.value } });
       if (form.elements.target.value !== target) return;
       const reasons = { NOT_IN_TABLE: "该 CN 码不在计算器数据表中，请人工填写。", UPSTREAM: "该产品没有需要列出的 CBAM 前体。", NOT_VERIFIABLE: "推算结果无法与数据表核对，请人工填写。" };
@@ -1365,7 +1580,7 @@
     const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value, precursors: form.elements.origin.value === "RESALE" ? [] : precursors };
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       await portalCustomerApi("/api/portal-workspace", isNew
         ? { method: "PUT", token, body: { projectId: base.projectId, kind: "product", record } }
@@ -1382,7 +1597,7 @@
 
   function limitCustomerUsageDates(event) {
     const form = event.target.closest("#customerUsageForm");
-    if (form && (["evidenceId", "facilityId"].includes(event.target.name) || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
+    if (form && (["evidenceId", "facilityId", "documentType"].includes(event.target.name) || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
     const period = form?.elements.evidenceId.selectedOptions[0]?.dataset.period || "";
     if (/^\d{4}$/.test(period)) {
       for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: `${Number(period) - (customerDataItems[form.elements.evidenceId.selectedOptions[0].dataset.item]?.yearsBack || 0)}-01-01`, max: `${period}-12-31` });
@@ -1409,12 +1624,14 @@
     const feedback = $("#customerUsageFeedback");
     const { precursorChoice, stepChoice, totalBase, ownBase, baseUnit, supportEvidence, monthly, ...values } = Object.fromEntries(new FormData(form));
     if (stepChoice) {
-      const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const { item, document: declared } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const documentType = values.documentType || declared;
       const [stepBasis] = customerDataItems[item].evidence[documentType];
       Object.assign(values, JSON.parse(stepChoice), { outputBasis: stepBasis }, stepBasis === "SHARE_ALLOCATED" ? { allocation: { totalBase, ownBase, baseUnit, evidenceId: supportEvidence } } : {});
     }
     if (precursorChoice) {
-      const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const { item, document: declared } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const documentType = values.documentType || declared;
       Object.assign(values, JSON.parse(precursorChoice), { outputBasis: values.outputBasis || customerDataItems[item].evidence[documentType][0] });
     }
     // Several months from one original: one entry per line, each for its own month.
@@ -1430,7 +1647,7 @@
     if (wrong.length) { feedback.textContent = `看不懂这些行：${wrong.map((entry) => entry.error).join("、")}。格式：2026-07 13,300`; return; }
     if (entries.some((entry) => entry.periodStart > entry.periodEnd)) { feedback.textContent = "截止日期不能早于起始日期。"; return; }
     button.disabled = true;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     let done = 0;
     for (const entry of entries) {
       try {
@@ -1446,6 +1663,33 @@
     }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { form.reset(); button.disabled = false; }
     $("#customerAssetsFeedback").textContent = `已提交 ${done} 条，等待具名确认。`;
+  });
+
+  const CUSTOMER_REJECT_REASONS = ["数值与原件不符", "期间不对", "不是本厂的单据", "单位不对", "产品或口径不对"];
+  function openCustomerRejectBox(button) {
+    const row = button.closest("tr");
+    if (row.nextElementSibling?.matches("[data-reject-box]")) { row.nextElementSibling.querySelector("textarea").focus(); return; }
+    const box = document.createElement("tr");
+    box.className = "reject-row";
+    box.dataset.rejectBox = "";
+    const attrs = ["candidateId", "candidateRevision"].map((key) => `data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${safe(button.dataset[key])}"`).join(" ");
+    box.innerHTML = `<td colspan="9"><label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：数值应为 1–3 月合计，请按原表第 5 行核对"></textarea></label>
+      <div class="reject-row__chips">${CUSTOMER_REJECT_REASONS.map((text) => `<button class="chip-button" type="button" data-reject-chip>${safe(text)}</button>`).join("")}</div>
+      <p class="reject-row__error" role="alert"></p>
+      <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-candidate-decision="reject" ${attrs}>确认退回</button><button class="text-button" type="button" data-reject-cancel>取消</button></div></td>`;
+    row.after(box);
+    box.querySelector("textarea").focus();
+  }
+  document.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-reject-chip]");
+    if (chip) {
+      const area = chip.closest("[data-reject-box]").querySelector("textarea");
+      area.value = area.value.trim() ? `${area.value.trim()}；${chip.textContent}` : chip.textContent;
+      area.focus();
+      return;
+    }
+    const cancel = event.target.closest("[data-reject-cancel]");
+    if (cancel) cancel.closest("[data-reject-box]").remove();
   });
 
   async function decideCustomerCandidate(button) {
@@ -1472,14 +1716,14 @@
       if (note.length < 2) { $("#customerAssetsFeedback").textContent = "供应商与原文不一致时须说明原因。"; return; }
     }
     if (candidateDecision === "reject") {
-      // A rejected value says why, for whoever enters it again.
-      note = window.prompt("退回这条数据？请写明原因，例如：数值与原件不符、期间不对、不是本厂的单据。");
-      if (note === null) return;
-      note = note.trim();
-      if (note.length < 2) { $("#customerAssetsFeedback").textContent = "退回时请写明原因。"; return; }
+      // A rejected value says why, for whoever enters it again: written under the row, not in a dialog.
+      const box = button.closest("[data-reject-box]");
+      if (!box) { openCustomerRejectBox(button); return; }
+      note = box.querySelector("textarea").value.trim();
+      if (note.length < 2) { box.querySelector(".reject-row__error").textContent = "请写明原因，至少 2 个字。"; box.querySelector("textarea").focus(); return; }
     } else if (!window.confirm(report && !report.value ? `没有第三方核查报告，只存档，不能用于核算。${question}` : question)) return;
     button.disabled = true;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     let message = candidateDecision === "reject" ? "已退回。" : "已确认。";
     try {
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId,
@@ -1493,9 +1737,9 @@
     button.disabled = true;
     try {
       await portalCustomerApi("/api/portal-evidence", {
-        method: "PATCH", token: window.sessionStorage.getItem(portalCustomerTokenKey), body: { action: "retry-scan", evidenceId },
+        method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: { action: "retry-scan", evidenceId },
       });
-      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: window.sessionStorage.getItem(portalCustomerTokenKey) }));
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
       $(feedback.id === "customerAssetsFeedback" ? "#customerAssetsFeedback" : "#customerEvidenceFeedback").textContent = "已重新排队检查，请稍后刷新查看结果。";
     } catch (error) { feedback.textContent = error.message || "重试失败，请稍后再试。"; button.disabled = false; }
   }
@@ -1534,7 +1778,7 @@
     try {
       button.disabled = true;
       await downloadFile(`/api/portal-workspace?export=deliverable&projectId=${encodeURIComponent(button.dataset.cbamDeliverable)}`,
-        window.sessionStorage.getItem(portalCustomerTokenKey), "CBAM交付包.xlsx");
+        LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM交付包.xlsx");
     } catch (error) { toast(error.message); } finally { button.disabled = false; }
   });
 
@@ -1543,7 +1787,7 @@
     const form = event.target.closest("[data-customer-view-panel] [data-plan-comment]");
     if (!form) return;
     event.preventDefault();
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       form.querySelector("button").disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "comment_plan", projectId: form.dataset.planComment, section: form.elements.section.value, text: form.elements.text.value.trim() } });
@@ -1559,7 +1803,7 @@
     const feedback = form.querySelector(".scope-candidate__feedback");
     if (decision === "request_changes" && note.length < 2) { feedback.textContent = "要求修改时请写明原因。"; return; }
     if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       form.querySelectorAll("button").forEach((item) => { item.disabled = true; });
       const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_plan", projectId: form.dataset.planDecide, decision, expectedSha256: form.dataset.sha, note: note || null } });
@@ -1573,7 +1817,7 @@
     const download = event.target.closest("[data-customer-view-panel] [data-verification-package]");
     if (download) {
       try { download.disabled = true; await downloadFile(`/api/portal-workspace?export=verification&projectId=${encodeURIComponent(download.dataset.verificationPackage)}`,
-        window.sessionStorage.getItem(portalCustomerTokenKey), "CBAM核查资料包.xlsx"); } catch (error) { toast(error.message); } finally { download.disabled = false; }
+        LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM核查资料包.xlsx"); } catch (error) { toast(error.message); } finally { download.disabled = false; }
       return;
     }
     const button = event.target.closest('[data-customer-view-panel] [data-finding-action="respond"]');
@@ -1583,7 +1827,7 @@
     const feedback = finding.querySelector(".scope-candidate__feedback");
     if (text.length < 2) { feedback.textContent = "请填写回复。"; return; }
     if (!window.confirm("以你的名义回复这条核查发现？回复会转交核查机构。")) return;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "respond_finding", projectId: finding.dataset.project, findingId: finding.dataset.finding, text } });
@@ -1599,7 +1843,7 @@
     if (reason === null) return;
     const feedback = $("#customerEvidenceFeedback");
     if (reason.trim().length < 2) { feedback.textContent = "请写明作废原因。"; return; }
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "void_evidence", evidenceId: button.dataset.evidenceVoid, reason: reason.trim() } });
@@ -1616,6 +1860,11 @@
     const button = event.target.closest("[data-customer-switch-project]");
     if (!button) return;
     selectCustomerProject(button.dataset.customerSwitchProject);
+    // From a task in another year: switch, then open where it is done.
+    if (button.dataset.thenView) {
+      setCustomerPortalView(button.dataset.thenView, true);
+      if (button.dataset.thenFocus) focusCustomerSection(button.dataset.thenFocus);
+    }
   });
 
   // Lock despite production and precursors covering different quarters, with a reason.
@@ -1625,7 +1874,7 @@
     event.preventDefault();
     const reason = form.elements.reason.value.trim();
     if (reason.length < 2 || !window.confirm("以你的名义说明原因并允许锁定？原因会写入快照和交付包。")) return;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "accept_period_mismatch", projectId: form.dataset.periodAccept, reason } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
@@ -1638,7 +1887,7 @@
   document.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-filing-all], [data-candidate-all], [data-cbam-bind-all]");
     if (!button) return;
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     const project = customerProject();
     const [items, question, call, feedback] = button.dataset.filingAll
       ? [JSON.parse(button.dataset.filingAll), (n) => `以你的名义按 Agent 的建议归类这 ${n} 份资料？每份都会记录为你确认的归类。`,
@@ -1660,6 +1909,43 @@
     if (node) node.textContent = `已处理 ${done} 项${failed.length ? `；${failed.length} 项未完成（${[...new Set(failed)].slice(0, 2).join("；")}），请逐条处理` : ""}。`;
   });
 
+  // "去处理": after the page switch, bring the place where the task is done into view.
+  function focusCustomerSection(selector) {
+    window.setTimeout(() => {
+      const target = [...document.querySelectorAll(selector)].find((node) => node.offsetParent);
+      if (!target) return;
+      const details = target.closest("details") || (target.matches("form") && target.closest("details"));
+      if (details) details.open = true;
+      target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+      target.classList.add("is-focus-flash");
+      window.setTimeout(() => target.classList.remove("is-focus-flash"), 1600);
+    }, 60);
+  }
+  window.focusCustomerSection = focusCustomerSection;
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-customer-view][data-focus]");
+    if (button?.dataset.focus) focusCustomerSection(button.dataset.focus);
+  });
+
+  // Data page filters: facility, item, quarter, status; a group with nothing left is hidden.
+  document.addEventListener("change", (event) => {
+    const bar = event.target.closest("[data-usage-filters]");
+    if (!bar) return;
+    const want = Object.fromEntries([...bar.querySelectorAll("[data-usage-filter]")].map((select) => [select.dataset.usageFilter, select.value]));
+    const table = bar.parentElement.querySelector(".customer-usage tbody");
+    let header = null;
+    let shown = 0;
+    const close = () => { if (header) header.hidden = !shown; };
+    for (const row of table.rows) {
+      if (row.matches("[data-usage-group]")) { close(); header = row; shown = 0; continue; }
+      const match = (!want.facility || row.dataset.facility === want.facility) && (!want.item || row.dataset.item === want.item)
+        && (!want.quarter || row.dataset.quarters.split(" ").includes(want.quarter)) && (!want.status || row.dataset.status === want.status);
+      row.hidden = !match;
+      if (match) shown += 1;
+    }
+    close();
+  });
+
   // Manual entry from a scan: the original beside the form, and months typed in one go.
   document.addEventListener("input", (event) => {
     if (event.target.name !== "monthly" || !event.target.closest("#customerUsageForm")) return;
@@ -1677,7 +1963,7 @@
     if (!box.hidden && box.dataset.evidence === evidence.id) { box.hidden = true; return; }
     try {
       button.disabled = true;
-      const response = await fetch(`/api/portal-evidence?evidenceId=${encodeURIComponent(evidence.id)}`, { headers: { Authorization: `Bearer ${window.sessionStorage.getItem(portalCustomerTokenKey)}` }, cache: "no-store" });
+      const response = await fetch(`/api/portal-evidence?evidenceId=${encodeURIComponent(evidence.id)}`, { headers: { Authorization: `Bearer ${LuminoAuthStore.getItem(portalCustomerTokenKey)}` }, cache: "no-store" });
       if (!response.ok) throw new Error("原件打不开，请稍后再试。");
       const url = URL.createObjectURL(await response.blob());
       box.innerHTML = /\.pdf$/i.test(evidence.filename) ? `<object data="${url}" type="application/pdf" aria-label="${safe(evidence.filename)}"></object>`
@@ -1696,13 +1982,33 @@
     if (!window.confirm("以你的名义批准把这一版交付包发给进口商？")) return;
     const feedback = form.querySelector("[role=status]");
     const button = form.querySelector('button[type="submit"]');
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "approve_deliverable", projectId: form.dataset.deliverableApprove, reviewId: form.dataset.review, note: form.elements.note.value.trim() || null } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) {
       feedback.textContent = error.code === "REVISION_CONFLICT" ? "交付包已更新或已批准，请刷新后再看。" : error.message || "批准失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
+  // 08: the coordinator records that the approved version was sent, to whom and when.
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-deliverable-dispatch]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "record_dispatch", projectId: form.dataset.deliverableDispatch,
+        importer: form.elements.importer.value.trim(), sentOn: form.elements.sentOn.value, note: form.elements.note.value.trim() || null } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已记录发出。");
+    } catch (error) {
+      feedback.textContent = error.code === "VALIDATION_FAILED" ? "请填写进口商；发出日期须在批准之后、今天之前。批准后数据有变化时需要重新批准。" : error.message || "记录失败，请重试。";
       button.disabled = false;
     }
   });
@@ -1748,7 +2054,7 @@
     if (!form.reportValidity() || !window.confirm("以你的名义把这份资料归入所选的材料计划？")) return;
     const feedback = form.querySelector(".scope-candidate__feedback");
     const button = form.querySelector('button[type="submit"]');
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     const chosen = form.querySelector('input[name="candidateId"]:checked');
     try {
       button.disabled = true;
@@ -1776,7 +2082,7 @@
     const feedback = form.querySelector("[role=status]");
     const button = form.querySelector('button[type="submit"]');
     const file = form.elements.scopeFile.files?.[0];
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     if (!file || file.size < 1 || file.size > 3145728 || !/\.(pdf|xlsx|jpe?g|png|txt|csv)$/i.test(file.name)) {
       feedback.textContent = "请选择不超过 3 MiB 的 PDF、XLSX、JPG、PNG、TXT 或 CSV 文件。旧版 .xls 请另存为 .xlsx。";
       return;
@@ -1806,7 +2112,7 @@
     if (!project || !window.confirm(`以你的名义确认 ${project.year} 年度范围？确认后如有改动，需要重新确认。`)) return;
     const feedback = form.querySelector("#customerScopeConfirmFeedback");
     const button = form.querySelector('button[type="submit"]');
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "confirm_scope", projectId: project.id,
@@ -1824,7 +2130,7 @@
     const buttons = [...form.querySelectorAll("button")];
     try {
       buttons.forEach((button) => { button.disabled = true; });
-      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_scope_candidate", candidateId: form.dataset.scopeCandidate,
         expectedRevision: Number(form.dataset.revision), decision, note: form.elements.note?.value.trim() || null, choice: decision === "accept" ? fields : null } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
@@ -1856,6 +2162,15 @@
     const unfiled = target === "UNFILED";
     const replacing = !unfiled && form.elements.supersedesEvidenceId.value;
     if (!files.length) { feedback.textContent = "请选择文件。"; return; }
+    // A plan that takes several kinds of document needs to be told which one this is.
+    const plan = (customerPortalData?.records || []).find((record) => record.id === target);
+    const kinds = plan ? customerFilingTypes(plan.dataItemCode).filter((code) => customerDataItems[plan.dataItemCode]?.evidence ? Object.hasOwn(customerDataItems[plan.dataItemCode].evidence, code) : true) : [];
+    if (!unfiled && kinds.length > 1 && form.elements.declaredDocumentType.value === "UNCLASSIFIED") {
+      const names = kinds.map((code) => [...form.elements.declaredDocumentType.options].find((option) => option.value === code)?.textContent || code);
+      feedback.textContent = `请选择资料种类：${names.join("、")}。不确定时，材料计划请选“不确定 · 交给 Agent 判断”。`;
+      form.elements.declaredDocumentType.focus();
+      return;
+    }
     if (replacing && files.length > 1) { feedback.textContent = "更正时一次只选一个文件。"; return; }
     // A plan holds 20 files, the unfiled inbox 200; said before uploading, not as a format error.
     const inboxId = (customerPortalData?.records || []).find((record) => record.kind === "material_request" && record.projectId === customerProject()?.id && record.dataItemCode === "UNFILED_DOCUMENTS")?.id;
@@ -1865,7 +2180,7 @@
       feedback.textContent = unfiled ? "待归类资料已有 200 份，请先归类一部分再上传。" : "这项材料计划已有 20 个文件，请先作废误传的文件，或选择“不确定 · 交给 Agent 判断”。";
       return;
     }
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     const replacedIds = new Set((customerPortalData?.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
     const current = (customerPortalData?.evidence || []).filter((item) => item.projectId === customerProject()?.id && !replacedIds.has(item.id));
     const seen = new Set();
@@ -1910,7 +2225,8 @@
       form.elements.evidenceFile.value = "";
       form.elements.supersedesEvidenceId.value = "";
       if (sent) showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
+      const agentOn = Boolean(customerPortalData?.capabilities?.agentExtraction);
+      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在数据资产页对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
     } finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);
@@ -1935,7 +2251,7 @@
   $("#customerCnSave")?.addEventListener("click", async () => {
     const button = $("#customerCnSave");
     const feedback = $("#customerCnSaveFeedback");
-    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     const projectId = $("#customerProjectSummary").dataset.projectId;
     const cnCodes = [...customerCnSelected];
     try {
@@ -1960,7 +2276,7 @@
       const errorNode = form.querySelector('[role="alert"]');
       const submit = form.querySelector('button[type="submit"]');
       errorNode.hidden = true;
-      const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
       const projectId = $("#customerProjectSummary").dataset.projectId;
       const kind = form.dataset.customerRecord;
       const recordId = form.dataset.recordId;
@@ -2163,8 +2479,8 @@
   $("#roleSelect").addEventListener("change", (event) => {
     state.role = event.target.value;
     state.demoWorkspace = true;
-    window.sessionStorage.setItem("lumino-portal-session-role", state.role);
-    window.sessionStorage.setItem("lumino-portal-session-mode", "demo");
+    LuminoAuthStore.setItem("lumino-portal-session-role", state.role);
+    LuminoAuthStore.setItem("lumino-portal-session-mode", "demo");
     if (customerRoles.has(state.role)) { state.year = "2026"; state.quarter = "Q3"; }
     state.currentService = null;
     state.page = defaultPages[state.role];

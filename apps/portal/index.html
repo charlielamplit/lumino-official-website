@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261203-r7">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261204-r15">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -94,8 +94,9 @@
             <p class="login-email-chip"><span id="passwordEmailLabel"></span> <button class="link-button" type="button" data-login-back>更换</button></p>
             <h2>输入密码</h2>
             <label>密码<input id="loginPassword" type="password" autocomplete="current-password" minlength="6" placeholder="输入员工账号密码"></label>
-            <div class="login-options"><label class="check"><input type="checkbox" checked> 在此设备保持登录</label><button class="link-button" type="button" id="forgotPasswordInline">忘记密码</button></div>
-            <p class="login-email-hint login-email-hint--muted">使用管理员发放的密码。登录后进入企业工作台，可从 CBAM 服务启动年度项目。</p>
+            <div class="login-options"><label class="check" title="同一浏览器的所有标签页共用登录；公用电脑请取消勾选"><input type="checkbox" id="loginKeep" checked> 在此设备保持登录</label><button class="link-button" type="button" id="forgotPasswordInline">忘记密码</button></div>
+            <p class="login-email-hint login-email-hint--muted">首次登录请先打开企业管理员发给你的“设置密码”链接。</p>
+            <p class="login-email-hint login-session-note" id="loginSessionNote" role="status" hidden></p>
             <p class="login-email-hint is-error" id="loginPasswordError" role="alert" hidden></p>
             <button class="button button--primary button--large login-continue" type="submit">登录</button>
           </div>
@@ -107,6 +108,19 @@
             <p class="login-email-hint is-error" id="loginTenantError" role="alert" hidden></p>
             <button class="button button--primary button--large login-continue" type="submit">进入</button>
           </div>
+        </form>
+        <form id="setupPasswordForm" class="setup-password" hidden>
+          <h2>设置密码</h2>
+          <div class="setup-signed-in" id="setupSignedIn" hidden>
+            <p>这个浏览器当前已登录<strong id="setupSignedInWho"></strong>。打开这个链接会退出当前登录。如果你只是想检查链接，请把它发给对方，由对方打开。</p>
+            <div class="action-bar"><button class="button button--primary" type="button" id="setupSignedInContinue">退出当前登录并继续</button><a class="button button--secondary" href="/portal/">返回工作台</a></div>
+          </div>
+          <p class="muted" id="setupPasswordWho">正在核对链接…</p>
+          <label>新密码<input id="setupPassword" type="password" autocomplete="new-password" minlength="10" maxlength="128" required placeholder="至少 10 位，含字母和数字"></label>
+          <label>再输入一次<input id="setupPasswordAgain" type="password" autocomplete="new-password" minlength="10" maxlength="128" required></label>
+          <p class="login-email-hint is-error" id="setupPasswordError" role="alert" hidden></p>
+          <button class="button button--primary button--large login-continue" type="submit">设置并进入</button>
+          <p class="login-email-hint login-email-hint--muted">链接只能用一次，72 小时内有效。失效后请企业管理员重新生成。</p>
         </form>
       </div>
     </section>
@@ -172,6 +186,7 @@
         <section class="customer-portal__page" data-customer-view-panel="tasks" aria-label="我的任务" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="assets" aria-label="数据资产" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="deliverables" aria-label="交付中心" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="members" aria-label="成员与权限" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="setup" aria-labelledby="customerWorkspaceTitle" hidden>
           <div class="customer-workspace__body">
       <small>CBAM 项目设置</small>
@@ -373,6 +388,8 @@
 
   <div class="agent-runtime-layer" id="agentRuntimeLayer" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="../../packages/shared/lead-source.js?v=20261204-r15" defer></script>
+  <script src="../../packages/shared/auth-store.js?v=20261204-r14" defer></script>
   <script src="../../packages/agent/domain/workflow-engine.js?v=20261027-5" defer></script>
   <script src="../../packages/agent/domain/intake-model.js?v=20261126-agent1" defer></script>
   <script src="../../packages/agent/domain/evidence-store.js?v=20261126-intake1" defer></script>
@@ -382,7 +399,8 @@
   <script src="../../packages/agent/domain/cbam-golden-path.js?v=20261112-1" defer></script>
   <script src="../../packages/agent/domain/data-asset-engine.js?v=20261027-5" defer></script>
   <script src="../../packages/agent/domain/stage-gates.js?v=20261028-4" defer></script>
-  <script src="../../packages/agent/domain/cbam-progress.js?v=20261203-r7" defer></script>
+  <script src="../../packages/agent/domain/cbam-progress.js?v=20261204-r12" defer></script>
+  <script src="../../packages/agent/domain/cbam-answers.js?v=20261204-r10" defer></script>
   <script src="../../packages/agent/domain/pcf-declaration.js?v=20261028-4" defer></script>
   <script src="../../packages/agent/domain/pcf-boundary.js?v=20261028-4" defer></script>
   <script src="../../packages/agent/domain/pcf-template.js?v=20261028-4" defer></script>
@@ -396,20 +414,20 @@
   <script src="../../packages/agent/runtime/agent-task-engine.js?v=20261027-5" defer></script>
   <script src="../../packages/agent/runtime/proposal-bridge.js?v=20261027-5" defer></script>
   <script src="../../packages/shared/service-contract.js?v=20261027-6" defer></script>
-  <script src="../../packages/shared/leads-client.js?v=20261118-api1" defer></script>
-  <script src="../../packages/shared/knowledge-client.js?v=20261030-1" defer></script>
+  <script src="../../packages/shared/leads-client.js?v=20261204-r14" defer></script>
+  <script src="../../packages/shared/knowledge-client.js?v=20261204-r14" defer></script>
   <script src="/apps/portal/runtime/portal-permissions.js?v=20261028-9" defer></script>
-  <script src="/apps/portal/runtime/portal-config.js?v=20261202-review1" defer></script>
+  <script src="/apps/portal/runtime/portal-config.js?v=20261204-r14" defer></script>
   <script src="/apps/portal/runtime/asset-view-model.js?v=20261109-shared1" defer></script>
   <script src="/apps/portal/runtime/shared-center-view-model.js?v=20261109-shared1" defer></script>
-  <script src="/apps/portal/runtime/portal-core.js?v=20261202-review1" defer></script>
+  <script src="/apps/portal/runtime/portal-core.js?v=20261204-r14" defer></script>
   <script src="/apps/portal/runtime/agent-catalog.js?v=20261112-agent1" defer></script>
   <script src="/apps/portal/runtime/agent-runtime.js?v=20261112-agent2" defer></script>
-  <script src="/apps/portal/pages/multi-service-pages.js?v=20261110-pcfval1" defer></script>
-  <script src="/apps/portal/pages/customer-pages.js?v=20261203-r7" defer></script>
-  <script src="/apps/portal/pages/role-pages.js?v=20261202-plan1" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261203-r7" defer></script>
+  <script src="/apps/portal/pages/multi-service-pages.js?v=20261204-r10" defer></script>
+  <script src="/apps/portal/pages/customer-pages.js?v=20261204-r12" defer></script>
+  <script src="/apps/portal/pages/role-pages.js?v=20261204-r15" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261204-r14" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261202-agent1" defer></script>
-  <script src="/apps/portal/app.js?v=20261027-4" defer></script>
+  <script src="/apps/portal/app.js?v=20261204-r14" defer></script>
 </body>
 </html>

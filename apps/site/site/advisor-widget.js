@@ -132,6 +132,12 @@
     url.searchParams.set("topic", topic);
     url.searchParams.set("interactionId", interactionId);
     if (serviceId) url.searchParams.set("serviceId", serviceId);
+    // What the visitor asked, so the contact form starts from it (inputs with contact or
+    // identity details never reach here; the visitor can still edit it there).
+    const asked = String(lastUserLabel || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (asked) url.searchParams.set("q", asked);
+    const topicLabel = root.LuminoAdvisor?.getTopics?.(lang())?.find((item) => item.id === topic)?.label;
+    if (topicLabel) url.searchParams.set("tl", String(topicLabel).slice(0, 60));
     return `${url.pathname}${url.search}${url.hash}`;
   }
 
@@ -559,6 +565,7 @@
       saveState();
       trackMetric({
         type: "client",
+        topic_id: response.topic_id || response.intent || null,
         answer_mode: response.answer_mode,
         source: response.runtime?.source || "",
         handoff: response.handoff,

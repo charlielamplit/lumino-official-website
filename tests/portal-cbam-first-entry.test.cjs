@@ -76,6 +76,11 @@ test("the enterprise Agent dialog reads saved data and never writes", () => {
   const source = read("runtime/tenant-agent.js");
   assert.doesNotMatch(source, /portalCustomerApi|fetch\(|method:/);
   assert.match(source, /LuminoCbamProgress\.cbamProgress/);
-  assert.match(source, /问答尚未开启/);
+  // Questions are answered from saved data only; no model is called and nothing is fetched.
+  assert.match(source, /LuminoCbamAnswers\.answer/);
+  assert.match(source, /不调用外部模型/);
+  const answers = require("node:fs").readFileSync(require("node:path").join(__dirname, "../packages/agent/domain/cbam-answers.js"), "utf8");
+  assert.doesNotMatch(answers, /fetch\(|XMLHttpRequest|portalCustomerApi/);
   assert.match(read("index.html"), /runtime\/tenant-agent\.js\?v=/);
+  assert.match(read("index.html"), /cbam-answers\.js\?v=/);
 });

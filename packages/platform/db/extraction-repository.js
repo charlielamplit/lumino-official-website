@@ -348,7 +348,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
   }, options);
 }
 
-async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, precursor = null, documentRef = null, outsourcedStep = null, allocation = null, facilityId = null, requestId = null } = {}, options = {}) {
+async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, precursor = null, documentRef = null, outsourcedStep = null, allocation = null, facilityId = null, documentType = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const note = String(sourceNote ?? "").replace(/\s+/g, " ").trim();
   const day = (text) => {
@@ -396,6 +396,18 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
     const item = dataItem(evidence.item);
     const factor = Object.hasOwn(item.units, String(unit)) ? item.units[unit] : null;
     if (!factor || item.perProduct(outputBasis) !== (productRecordId !== null)) throw fail("VALIDATION_FAILED", 400, "单位或产品与资料类型不符");
+    // A file uploaded as "not sure" gets its kind when its values are entered, once, from
+    // the kinds its plan accepts; the declaration is recorded like any other.
+    if (documentType !== null && documentType !== undefined) {
+      if (evidence.document_type !== "UNCLASSIFIED" || !item.evidence || !allowedBases(evidence.item, documentType).length) throw fail("VALIDATION_FAILED", 400, "资料种类不正确");
+      await client.query("UPDATE portal_evidence SET declared_document_type = $3 WHERE id = $1 AND tenant_id = $2", [evidence.id, session.tenantId, documentType]);
+      await client.query(
+        `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+         VALUES ($1, $2, $3, 'portal.evidence.declare_type', 'portal_evidence', $4, $5::jsonb)`,
+        [session.tenantId, session.userId, session.email || null, evidence.id, JSON.stringify({ documentType, requestId })],
+      );
+      evidence.document_type = documentType;
+    }
     if (item.evidence) {
       const allowed = allowedBases(evidence.item, evidence.document_type);
       if (!allowed.length) throw fail("VALIDATION_FAILED", 400, item.evidenceError);
@@ -455,9 +467,9 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
 
 async function portalUsage(session, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
-  if (session.isDemo) return { candidates: [], facts: [], extractions: [] };
+  if (session.isDemo) return { candidates: [], facts: [], extractions: [], returned: [] };
   return withClient(async (client) => {
-    if (!(await client.query("SELECT to_regclass('activity_fact_versions') IS NOT NULL AS ready")).rows[0].ready) return { candidates: [], facts: [], extractions: [] };
+    if (!(await client.query("SELECT to_regclass('activity_fact_versions') IS NOT NULL AS ready")).rows[0].ready) return { candidates: [], facts: [], extractions: [], returned: [] };
     const candidates = (await client.query(
       `SELECT c.id, c.evidence_id, c.project_id, c.facility_record_id, c.data_item_code, c.raw_value, c.raw_unit,
               c.value::text AS value, c.unit, c.period_start::text AS period_start, c.period_end::text AS period_end,
@@ -493,6 +505,20 @@ async function portalUsage(session, options = {}) {
        WHERE f.tenant_id = $1 ORDER BY f.id, v.revision DESC`,
       [session.tenantId],
     )).rows;
+    // Values a person returned, with why, until something newer comes from the same file:
+    // whoever entered it, or anyone else who uploads, enters it again.
+    const returned = (await client.query(
+      `SELECT DISTINCT ON (c.evidence_id) c.id, c.evidence_id, c.project_id, c.raw_value, c.raw_unit, c.period_start::text AS period_start, c.period_end::text AS period_end,
+              c.decision_note, c.decided_at, c.origin, decider.name AS decided_by, entrant.name AS entered_by, c.entered_by = $2 AS entered_by_self, e.filename
+       FROM extraction_candidates c
+       JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id AND e.status = 'STORED'
+       JOIN users decider ON decider.id = c.decided_by LEFT JOIN users entrant ON entrant.id = c.entered_by
+       WHERE c.tenant_id = $1 AND c.status = 'REJECTED' AND c.decision_note IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+         AND NOT EXISTS (SELECT 1 FROM extraction_candidates later WHERE later.evidence_id = c.evidence_id AND later.tenant_id = c.tenant_id
+           AND later.created_at > c.decided_at AND later.status IN ('READY_FOR_REVIEW', 'APPLIED'))
+       ORDER BY c.evidence_id, c.decided_at DESC`, [session.tenantId, session.userId],
+    )).rows;
     const extractions = (await client.query(
       `SELECT DISTINCT ON (evidence_id) evidence_id, status, error_code FROM extraction_jobs
        WHERE tenant_id = $1 ORDER BY evidence_id, created_at DESC, id DESC`, [session.tenantId],
@@ -508,6 +534,9 @@ async function portalUsage(session, options = {}) {
       facts: facts.map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, volumeReference: row.volume_reference,
         verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, outdated: row.verification_outdated } : null, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
       extractions: extractions.map((row) => ({ evidenceId: row.evidence_id, status: row.status, errorCode: row.error_code })),
+      returned: returned.map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
+        periodStart: row.period_start, periodEnd: row.period_end, note: row.decision_note, decidedBy: row.decided_by, decidedAt: row.decided_at,
+        origin: row.origin, enteredBy: row.entered_by, enteredBySelf: Boolean(row.entered_by_self) })),
     };
   }, options);
 }

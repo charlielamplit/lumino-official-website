@@ -19,8 +19,10 @@ const NOTES = { INTERNAL_ONLY: "内部测算，不是经第三方核查的排放
 const { ISSUE_LABELS } = require("./estimate-labels.js");
 const FACTOR_NAMES = { NATURAL_GAS_NM3: "天然气（Nm³）", OUTSOURCED_GAS_NM3: "外协工序用气（Nm³）", ANTHRACITE_T: "无烟煤（t）", BITUMINOUS_T: "烟煤（t）", COAL_T: "煤（t）", COKE_T: "焦炭（t）", DIESEL_L: "柴油（L）", LPG_T: "液化石油气（t）" };
 
-const day = (value) => (value ? new Date(value).toISOString().slice(0, 10) : "");
-const time = (value) => (value ? new Date(value).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
+// Dates and times as the enterprise reads them: Beijing time, as on the pages.
+const beijing = (value) => new Date(new Date(value).getTime() + 8 * 3600 * 1000).toISOString();
+const day = (value) => (value ? beijing(value).slice(0, 10) : "");
+const time = (value) => (value ? `${beijing(value).replace("T", " ").slice(0, 16)}（北京时间）` : "");
 const num = (value) => (value === null || value === undefined || value === "" ? "" : Number(value));
 
 function deliverableSheets({ tenantName, year, content, cbam }) {
@@ -37,6 +39,8 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
     ["输入快照", `第 ${snapshot.revision} 版 · ${snapshot.createdBy} · ${day(snapshot.createdAt)}`], ["快照校验码", snapshot.sha256],
     ["内部测算", `${estimate.createdBy} · ${day(estimate.createdAt)}`], ["测算校验码", estimate.sha256], ["数据包", estimate.dataPack || ""],
     ["专家复核", `${review.reviewer} · 复核通过并签字 · ${time(review.createdAt)}`],
+    // Whether the enterprise released this version: a file downloaded before is marked so.
+    ["企业批准", cbam.approval?.current ? `${cbam.approval.approvedBy} · 批准发给进口商 · ${time(cbam.approval.createdAt)}${cbam.approval.note ? ` · ${cbam.approval.note}` : ""}` : "尚未经企业批准，仅供审阅，请勿发给进口商"],
     ...(estimate.notes || []).map((code, index) => [index ? "" : "说明", NOTES[code] || code]),
     // Production and precursors over different quarters, locked with a stated reason.
     ...(snapshot.periodException ? [["期间不一致", snapshot.periodException.mismatches.map((item) => `${facilities.get(item.facilityRecordId) || ""} · ${productName(item.productRecordId)}：产量 ${item.production.join("、") || "无"}，前体 ${item.precursor.join("、") || "无"}`).join("；")],
