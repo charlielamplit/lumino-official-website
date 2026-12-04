@@ -122,7 +122,7 @@
           : "对接人通知状态暂未确认；无需重复提交，请保留该编号。";
       show(`需求已保存至数据库（编号 ${result.leadId}）。${notifyHint}`, "success");
     } else {
-      show("本次咨询未正式提交。输入内容仍保留在页面中，请稍后重试或发送邮件至 contact@lumino.tech。", "error");
+      show("本次咨询未正式提交。输入内容仍保留在页面中，请稍后重试或发送邮件至 contacts@luminoyou.com。", "error");
     }
     button.disabled = false;
     button.textContent = originalLabel;

@@ -11,7 +11,7 @@
     cbam_scope: "产品是否涉及 CBAM", cbam_data_start: "进口商要碳数据", cbam_vs_pcf: "CBAM 与产品碳足迹",
     pcf_data_start: "产品碳足迹采数", esg_ghg: "ESG 与碳盘查", inventory_first_year: "组织碳盘查起步",
     eudr_csddd: "EUDR 或 CSDDD", renewable_power: "绿电与绿证", service_triage: "不确定需要哪项服务",
-    "cn-code": "CN 编码核对", cn_code_lookup: "CN 编码核对", unresolved: "未归入话题", unavailable: "顾问暂不可用",
+    "cn-code": "CN 编码核对", cn_code_lookup: "CN 编码核对", service_quote: "询价与周期", unresolved: "未归入话题", unavailable: "顾问暂不可用",
   };
   function describe(source, context) {
     const raw = String(source || "");

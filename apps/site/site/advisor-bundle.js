@@ -256,6 +256,26 @@
         { type: "contact", label: L("需要归类复核", "Request classification review"), url: "/apps/site/contact.html?serviceId=cbam&source=homepage-advisor&topic=cn-code" }
       ],
       sourceIds: ["cbam-hs-cn-codes"]
+    },
+    {
+      // Fees and timing: no published price; the visitor is invited to leave details (#208).
+      id: "tool-quote",
+      intent: "service_quote",
+      status: "published",
+      version: "1.0.0",
+      reviewedAt: "2026-12-04",
+      reviewer: "待 Lumino 负责人确认措辞",
+      topicIds: ["service_quote"],
+      serviceId: null,
+      handoff: "contact",
+      keywords: ["你们收费", "收费多少", "怎么收费", "如何收费", "服务费", "报价多少", "你们的报价", "你们的价格", "做完要多久", "多久能做完", "多长时间能做完", "多久可以完成", "how much do you charge", "your fees", "your pricing", "get a quote", "how long will it take you"],
+      answer: L("Lumino 没有统一标价：报价按产品数量、生产设施数量和服务范围确定（例如只做数据核算，还是包括监测计划、专家复核和核查陪同）；完成周期也取决于资料是否齐全和进口商的截止时间。留下联系方式和基本情况（产品、出口量、进口商的要求和截止时间），我们会在 1 个工作日内给出方案和报价。",
+        "Lumino has no list price: a quote depends on the number of products and production sites and on the scope (data and calculation only, or also the monitoring plan, expert review and verification support). Timing depends on how complete your records are and on your importer's deadline. Leave your contact details and the basics (products, export volume, your importer's request and deadline) and we will send a proposal and quote within one working day."),
+      links: [
+        { type: "contact", label: L("留下联系方式，获取方案和报价", "Leave details for a proposal and quote"), url: "/apps/site/contact.html?source=homepage-advisor&topic=service_quote" },
+        { type: "tool", label: L("先用试算器估算 CBAM 成本", "Estimate CBAM cost with the calculator"), url: "/calculator" }
+      ],
+      sourceIds: []
     }
   ]);
 
@@ -316,14 +336,14 @@
   if (!catalog || !schema) throw new Error("Lumino advisor dependencies are missing");
 
   const topicKeywords = Object.freeze({
-    cbam_vs_pcf: ["cbam和pcf", "cbam 和 pcf", "cbam vs pcf", "产品碳足迹有什么区别", "difference between cbam"],
+    cbam_vs_pcf: ["cbam和pcf", "cbam 和 pcf", "cbam vs pcf", "产品碳足迹有什么区别", "difference between cbam", "cbam和产品碳足迹", "cbam 和产品碳足迹", "cbam和碳足迹", "cbam 和碳足迹", "碳足迹是一回事", "cbam and carbon footprint", "cbam and pcf"],
     cbam_data_start: ["进口商", "碳数据", "cbam相关的报告", "cbam相关报告", "cbam报告", "importer data", "communication template", "准备什么数据", "customer asks for a cbam report"],
     pcf_data_start: ["产品碳足迹", "活动数据", "pcf data", "carbon footprint data", "功能单位", "系统边界怎么采", "collecting pcf", "pcf activity data", "activity data"],
     inventory_first_year: ["组织碳盘查", "首年盘查", "第一次盘查", "year one inventory", "first year ghg", "组织温室气体"],
     eudr_csddd: ["eudr", "csddd", "零毁林", "尽职管理", "毁林", "due diligence directive"],
     esg_ghg: ["scope 1", "scope1", "scope 2", "scope2", "scope 3", "scope3", "碳盘查", "ghg inventory", "esg报告", "esg 报告"],
     renewable_power: ["绿电", "绿证", "i-rec", "irec", "renewable power", "renewable certificate"],
-    cbam_scope: ["是否涉及cbam", "是否属于cbam", "cbam范围", "cbam scope", "covered by cbam", "可能涉及 cbam", "涉及 cbam"],
+    cbam_scope: ["是否涉及cbam", "是否属于cbam", "cbam范围", "cbam scope", "covered by cbam", "可能涉及 cbam", "涉及 cbam", "需要做 cbam", "需要做cbam", "要做 cbam", "要做cbam", "要不要做 cbam", "要不要做cbam", "需不需要做 cbam", "要交 cbam", "受 cbam 影响", "do we need cbam", "do we need to do cbam", "does cbam apply"],
     service_triage: ["不确定需要", "哪项服务", "which service", "not sure which service"]
   });
 
@@ -416,13 +436,13 @@
       outcome_type: "tool",
       answer: cnCode ? `${lang === "en" ? `CN ${cnCode} recognised. Open the calculator on this code to see whether it is on the CBAM list and estimate the cost. ` : `已识别编码 ${cnCode}。点“进入 CBAM 试算器”会直接打开这个编码，可以看它是否在 CBAM 编码清单内，并试算成本。`}${text(record.answer, lang)}` : text(record.answer, lang),
       confidence: "high",
-      service_matches: [serviceMatch("cbam", lang, 1)],
+      service_matches: record.serviceId === null ? [] : [serviceMatch(record.serviceId || "cbam", lang, 1)],
       next_question: null,
       suggested_replies: [],
       sources: (record.sourceIds || []).map((id) => sourceById(id, lang)).filter(Boolean).slice(0, 3),
       links,
       cta: links[0] || null,
-      handoff: "expert_required"
+      handoff: record.handoff || "expert_required"
     };
     assertValid(response);
     return response;
@@ -463,6 +483,23 @@
     return "";
   }
 
+  // A visitor who wrote their own volumes, plant or deadline is likely buying: a fixed
+  // answer then also invites them to leave details (#208). Preset choices are unchanged.
+  const BUYING = /\d[\d,.]*\s*(吨|t\b|tonnes?|tons?)|每年|年出口|出口量|截止|之前给|月前|月底前|deadline|by (january|february|march|april|may|june|july|august|september|october|november|december)/i;
+  function withBuyingIntent(response, request, lang) {
+    if (!request.text || request.topicId || !BUYING.test(String(request.text))) return response;
+    const contact = { type: "contact", label: lang === "en" ? "Leave details for a proposal" : "留下联系方式，获取方案", url: "/apps/site/contact.html?source=homepage-advisor&topic=" + (response.topic_id || "unresolved") };
+    const invited = {
+      ...response,
+      answer: `${response.answer}${lang === "en" ? " If you would like Lumino to prepare this with you against your importer's deadline, leave your contact details and we will send a proposal within one working day." : "如果希望 Lumino 按进口商的要求和截止时间帮你准备，留下联系方式，我们会在 1 个工作日内给出方案。"}`,
+      links: [contact, ...(response.links || []).filter((item) => item.type !== "contact")],
+      cta: contact,
+      handoff: "contact",
+    };
+    assertValid(invited);
+    return invited;
+  }
+
   function route(input) {
     const request = input || {};
     const lang = request.lang === "en" ? "en" : "zh";
@@ -483,7 +520,7 @@
 
     const answer = catalog.fixedAnswers.find((record) => isPublished(record, asOf) && record.topicId === topicId);
     if (answer && request.replyId) return buildReplyOutcome(answer, request.replyId, lang);
-    if (answer) return buildFixed(answer, lang);
+    if (answer) return withBuyingIntent(buildFixed(answer, lang), request, lang);
     return buildFallback(lang);
   }
 
@@ -1062,6 +1099,7 @@
       saveState();
       trackMetric({
         type: "client",
+        topic_id: response.topic_id || response.intent || null,
         answer_mode: response.answer_mode,
         source: response.runtime?.source || "",
         handoff: response.handoff,

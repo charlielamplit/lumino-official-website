@@ -341,9 +341,7 @@ async function resolveOpenQuestion(request, signal, onDelta) {
         if (generated?.answer) {
           if (hasStaleReferenceDate(generated.answer, request.asOf)) return staleModelFallback(request, hits);
           const { runtime_model: runtimeModel, ...rest } = generated;
-          rest.answer = request.lang === "en"
-            ? `General reference; no published source matched this question. ${rest.answer}`
-            : `通用参考，未匹配到可引用资料。${rest.answer}`;
+          // No prefix: the answer is labelled by its mode in the widget, not by a system note.
           rest.degradation_reason = "no_published_sources";
           rest.ui_state = "ok";
           return {
@@ -373,7 +371,9 @@ async function resolveOpenQuestion(request, signal, onDelta) {
     return { result, source: "actionable_fallback", modelAttempted: false, modelFailed: false };
   }
 
-  if (process.env.ADVISOR_GROUNDED_MODEL_ENABLED !== "1") {
+  // Answers from a matched article are written by the model by default (#208: the bare
+  // "see this article" template did not answer). "0" turns it off.
+  if (process.env.ADVISOR_GROUNDED_MODEL_ENABLED === "0") {
     const grounded = buildGroundedFallback(hits, request.lang);
     grounded.degradation_reason = null;
     grounded.ui_state = "ok";

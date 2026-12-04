@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "asOf": "2026-11-02",
+  "asOf": "2026-12-04",
   "minCases": 120,
   "description": "Lumino homepage advisor regression eval set for F08-05",
   "cases": [
@@ -5696,6 +5696,188 @@
         "coverage"
       ],
       "notes": ""
+    },
+    {
+      "id": "e208-quote-zh",
+      "lang": "zh",
+      "input": {
+        "text": "你们做 CBAM 服务收费多少？多久能做完？"
+      },
+      "expect": {
+        "intent": "service_quote",
+        "answer_modes": [
+          "tool_route"
+        ],
+        "allowed_services": [],
+        "source_category": "tool",
+        "handoff": "contact",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208"
+      ],
+      "notes": "#208 询价要引导留资，不报价"
+    },
+    {
+      "id": "e208-quote-en",
+      "lang": "en",
+      "input": {
+        "text": "How much do you charge for CBAM support?"
+      },
+      "expect": {
+        "intent": "service_quote",
+        "answer_modes": [
+          "tool_route"
+        ],
+        "allowed_services": [],
+        "source_category": "tool",
+        "handoff": "contact",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208"
+      ],
+      "notes": "#208 quote intent"
+    },
+    {
+      "id": "e208-cn-code",
+      "lang": "zh",
+      "input": {
+        "text": "73089000 这个编码在不在 CBAM 范围内？"
+      },
+      "expect": {
+        "intent": "cn_code_lookup",
+        "answer_modes": [
+          "tool_route"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "tool",
+        "handoff": "expert_required",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208"
+      ],
+      "notes": "#208 编码直达试算器"
+    },
+    {
+      "id": "e208-cbam-vs-pcf",
+      "lang": "zh",
+      "input": {
+        "text": "CBAM 和产品碳足迹是一回事吗？客户都在要，我们该先做哪个？"
+      },
+      "expect": {
+        "intent": "cbam_vs_pcf",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam",
+          "pcf"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208"
+      ],
+      "notes": "#208 话题判断"
+    },
+    {
+      "id": "e208-buying-intent",
+      "lang": "zh",
+      "input": {
+        "text": "我们是江苏的铝型材厂，每年出口荷兰大约 2000 吨，进口商要我们 3 月前给数据"
+      },
+      "expect": {
+        "intent": "cbam_data_start",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "contact",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208"
+      ],
+      "notes": "#208 高意向表述要引导留资"
     }
   ]
 }

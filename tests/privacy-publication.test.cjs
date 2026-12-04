@@ -15,7 +15,7 @@ test('privacy page identifies the operator, data scope, rights and contact chann
   assert.match(privacy, /上海铄垣环保科技有限公司/);
   assert.match(privacy, /信息类型/);
   assert.match(privacy, /你的权利/);
-  assert.match(privacy, /contact@lumino\.tech/);
+  assert.match(privacy, /contacts@luminoyou\.com/);
 });
 
 test('cookie notice records the current no-tracking position and consent triggers', () => {

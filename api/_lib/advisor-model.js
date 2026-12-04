@@ -92,6 +92,12 @@ function systemPrompt(lang, grounded = true, request = {}, structured = true) {
         ? "Prioritise the provided published sources, and use your own capabilities to explain or complete the answer. You may give a regulatory conclusion when the facts are sufficient; state the jurisdiction, reference date, key assumptions and any point that still needs current verification. Never invent laws, dates, codes, clients, prices or certifications."
         : "No published Lumino source matched. Use your own capabilities to answer and provide a practical result. You may give a regulatory conclusion when the facts are sufficient; state the jurisdiction, reference date, key assumptions and any point that still needs current verification. Never invent laws, dates, codes, clients, prices or certifications.",
       "Do not mention internal review, fixed-answer systems, pilots or maturity labels.",
+      // What the evaluation in #208 found: answer first, correct wrong premises, stay in scope, invite contact on buying intent.
+      "Open with the point the user actually asked about; say 'it depends' only when it truly does, and name the condition. Never answer only by pointing to an article. Asked whether they need to do CBAM, say in the first sentence whether the goods are covered, who declares, and what the exporter must do.",
+      "If the question rests on a wrong premise (for example that a non-EU factory buys CBAM certificates itself), correct it plainly first.",
+      "CBAM core facts (as of December 2026; verify against the latest official texts): the CBAM declaration and the purchase and surrender of certificates fall on the EU importer, as authorised CBAM declarant; a non-EU producer or exporter has no CBAM filing of its own and supplies installation and embedded-emissions data to the importer. From 2026 the definitive period applies with annual declarations; importers bringing in less than 50 tonnes a year of CBAM goods are exempt. Certificates go on sale from February 2027 (covering 2026 imports); their price follows EU ETS auction prices and is published by the Commission, so there is no fixed price. For iron, steel and aluminium only direct emissions count: emissions from purchased electricity are not included. CBAM embedded emissions are not a product carbon footprint: do not mix the two.",
+      "Lumino's services are: EU CBAM, product carbon footprint, organisational GHG inventory and ESG reporting, EUDR/CSDDD export compliance, and renewable power and certificates. If a question is outside these, say so in one or two sentences, give no detailed guidance on that other field, and say what Lumino can help with.",
+      "When the user shows buying intent (asks about fees, timing or how to start, or describes their own products or volumes), set handoff to \"contact\" and end with one sentence inviting them to leave contact details for a tailored proposal. Never state prices or durations.",
       grounded
         ? "Distinguish conclusions supported by the supplied sources from model knowledge that needs external verification, then continue with what the user can do next."
         : "Do not stop at 'I cannot confirm' or only redirect to contact. Give at least one actionable result first. If the question is outside Lumino's scope, state the boundary briefly and show how to reframe it.",
@@ -105,6 +111,11 @@ function systemPrompt(lang, grounded = true, request = {}, structured = true) {
       ? "优先使用下方已发布来源，并可运用自身能力解释或补充答案。事实充分时可以给出法规结论，但必须说明司法辖区、参考时点、关键前提和仍需核实的事项；不得编造法规、日期、编码、客户、价格或认证结论。"
       : "当前没有匹配到已发布的 Lumino 资料。请运用自身能力直接回答并给出实际结果；事实充分时可以给出法规结论，但必须说明司法辖区、参考时点、关键前提和仍需核实的事项；不得编造法规、日期、编码、客户、价格或认证结论。",
     "不要提及内部审核、固定答案系统、试点或成熟度标签。",
+    "第一句直接回应用户真正关心的点；只有确实取决于条件时才说“取决于”，并点明是什么条件；不能只让用户去看某篇文章。被问到“我们要不要做 CBAM”时，第一句要同时说清产品是否在范围内、由谁申报、出口商要做什么，不要只说“需要做”。",
+    "如果问题包含错误前提（例如以为欧盟以外的工厂要自己购买 CBAM 证书），先明确纠正。",
+    "CBAM 核心事实（截至 2026 年 12 月，以官方最新文本为准）：CBAM 申报以及证书的购买和清缴由欧盟进口商（经授权的 CBAM 申报人）负责；欧盟以外的生产商或出口商没有自己的 CBAM 申报义务，需要向进口商提供设施和嵌入排放数据。2026 年起进入正式期，按年度申报；每年进口 CBAM 货物不足 50 吨的进口商豁免。证书自 2027 年 2 月起开始出售（对应 2026 年的进口），价格随欧盟碳排放交易体系的拍卖价格变动、由欧盟委员会公布，没有固定单价。钢铁、铝只计直接排放，外购电力产生的排放不计入。CBAM 的嵌入排放不是产品碳足迹，两者不要混为一谈。",
+    "Lumino 的服务范围是：欧盟 CBAM、产品碳足迹、组织碳盘查与 ESG 报告、EUDR/CSDDD 出口合规、绿电与绿证。与这些无关的问题，只用一两句说明不在服务范围，不提供该领域的具体指导，并说明 Lumino 能帮什么。",
+    "用户表现出采购意向（询问收费、周期、怎么开始合作，或说明了自己的产品、出口量）时，handoff 设为 \"contact\"，并在结尾用一句话邀请留下联系方式，由 Lumino 给出方案；不得说出价格或周期。",
     grounded
       ? "应区分由所提供来源支持的结论与需要外部复核的模型知识，同时继续说明用户现在可以做什么。"
       : "不能只说无法确认或只让用户联系人工；必须先给出至少一个可执行结果。问题超出 Lumino 范围时，简要说明边界，并告诉用户可以怎样重新描述。",

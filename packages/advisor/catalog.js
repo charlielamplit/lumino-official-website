@@ -254,6 +254,26 @@
         { type: "contact", label: L("需要归类复核", "Request classification review"), url: "/apps/site/contact.html?serviceId=cbam&source=homepage-advisor&topic=cn-code" }
       ],
       sourceIds: ["cbam-hs-cn-codes"]
+    },
+    {
+      // Fees and timing: no published price; the visitor is invited to leave details (#208).
+      id: "tool-quote",
+      intent: "service_quote",
+      status: "published",
+      version: "1.0.0",
+      reviewedAt: "2026-12-04",
+      reviewer: "待 Lumino 负责人确认措辞",
+      topicIds: ["service_quote"],
+      serviceId: null,
+      handoff: "contact",
+      keywords: ["你们收费", "收费多少", "怎么收费", "如何收费", "服务费", "报价多少", "你们的报价", "你们的价格", "做完要多久", "多久能做完", "多长时间能做完", "多久可以完成", "how much do you charge", "your fees", "your pricing", "get a quote", "how long will it take you"],
+      answer: L("Lumino 没有统一标价：报价按产品数量、生产设施数量和服务范围确定（例如只做数据核算，还是包括监测计划、专家复核和核查陪同）；完成周期也取决于资料是否齐全和进口商的截止时间。留下联系方式和基本情况（产品、出口量、进口商的要求和截止时间），我们会在 1 个工作日内给出方案和报价。",
+        "Lumino has no list price: a quote depends on the number of products and production sites and on the scope (data and calculation only, or also the monitoring plan, expert review and verification support). Timing depends on how complete your records are and on your importer's deadline. Leave your contact details and the basics (products, export volume, your importer's request and deadline) and we will send a proposal and quote within one working day."),
+      links: [
+        { type: "contact", label: L("留下联系方式，获取方案和报价", "Leave details for a proposal and quote"), url: "/apps/site/contact.html?source=homepage-advisor&topic=service_quote" },
+        { type: "tool", label: L("先用试算器估算 CBAM 成本", "Estimate CBAM cost with the calculator"), url: "/calculator" }
+      ],
+      sourceIds: []
     }
   ]);
 

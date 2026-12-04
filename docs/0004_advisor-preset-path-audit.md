@@ -4,8 +4,8 @@
 - 内容版本：`2026-11-09.1`
 - 一级预制问题：9 个
 - 二级选择与确定性答案：37 条
-- CN Code 意图路径：1 条，包含 3 个入口（试算器、编码指南、人工复核）
-- 中英文答案覆盖：47/47，缺失 0 条
+- CN Code 意图路径：2 条，包含 3 个入口（试算器、编码指南、人工复核）
+- 中英文答案覆盖：48/48，缺失 0 条
 - 执行原则：点击预制问题或二级选择时只读取本地目录，不调用模型；只有用户自由输入且未命中固定意图时，才进入检索或模型路径。
 
 ## 内容总览
@@ -270,11 +270,16 @@ flowchart LR
 - 三个入口：合规工具：进入 CBAM 试算器（`/calculator`）；知识指南：查看编码核对指南（`/knowledge/article?id=cbam-hs-cn-codes`）；人工复核：需要归类复核（`/apps/site/contact.html?serviceId=cbam&source=homepage-advisor&topic=cn-code`）
 - 资料：`cbam-hs-cn-codes`
 
+- 内部路由键：`service_quote`
+- 默认答案：Lumino 没有统一标价：报价按产品数量、生产设施数量和服务范围确定（例如只做数据核算，还是包括监测计划、专家复核和核查陪同）；完成周期也取决于资料是否齐全和进口商的截止时间。留下联系方式和基本情况（产品、出口量、进口商的要求和截止时间），我们会在 1 个工作日内给出方案和报价。
+- 三个入口：人工复核：留下联系方式，获取方案和报价（`/apps/site/contact.html?source=homepage-advisor&topic=service_quote`）；合规工具：先用试算器估算 CBAM 成本（`/calculator`）
+- 资料：
+
 ## 当前审计结果
 
 - 一级固定答案：9/9 条具备中英文、来源与 CTA。
 - 二级确定性答案：37/37 条具备中英文，缺失 0 条。
-- CN Code 意图路径：1/1 条，包含合规工具、知识指南和人工复核三个入口。
+- CN Code 意图路径：2/2 条，包含合规工具、知识指南和人工复核三个入口。
 - 运行时约束：所有预制问题与二级选择均返回 `fixed`；CN Code 路径返回 `tool_route`；二者均不进入模型调用。
 - 文档约束：`node scripts/generate-advisor-preset-audit.cjs --check` 必须通过。
 
