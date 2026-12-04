@@ -207,7 +207,13 @@
     if (!byStageSigned(data, project)) return { state: "OFFLINE", summary: "专家签字后可下载交付包；发给进口商暂在系统外进行", tasks: [] };
     // The inputs changed after the signed snapshot: what was approved is no longer the data.
     if (!state.snapshots?.[0]?.current) return { state: "WAITING", summary: state.approval?.current ? "已批准的交付包基于旧数据；重新测算并经专家签字后需重新批准" : "数据已变化，重新测算并经专家签字后再批准", tasks: [] };
-    if (state.approval?.current) return { state: "DONE", summary: `已由 ${state.approval.approvedBy} 批准；发给进口商与回执在系统外进行`, tasks: [] };
+    // Approved is not delivered: the coordinator sends it and records to whom and when.
+    if (state.approval?.current) {
+      const sent = state.approval.dispatches || [];
+      if (sent.length) return { state: "DONE", summary: `已由 ${state.approval.approvedBy} 批准；${sent.map((item) => `${item.sentOn} 发给 ${item.importer}`).join("，")}`, tasks: [] };
+      const item = { ...task("把交付包发给进口商并记录", `${state.approval.approvedBy} 已批准这一版。发出后记下进口商和发出日期，08 才算完成。`, "cbam-deliverables"), focus: ".deliverable-dispatch" };
+      return { state: "OPEN", summary: item.title, tasks: [item] };
+    }
     const item = task("批准交付包发给进口商", "审阅 Lumino 专家签字的交付包；批准后由项目协调人发给进口商。", "cbam-deliverables", state.approvalRoles || ["customer_approver", "customer_owner"]);
     return { state: "OPEN", summary: item.title, tasks: [item] };
   }

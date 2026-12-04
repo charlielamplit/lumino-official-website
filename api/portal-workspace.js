@@ -238,6 +238,10 @@ export default async function handler(request, response) {
       if (request.body?.operation === "void_evidence") {
         return sendSuccess(response, await platformDb.voidPortalEvidence(session, { evidenceId: request.body?.evidenceId, reason: request.body?.reason, requestId }), { requestId });
       }
+      if (request.body?.operation === "record_dispatch") {
+        return sendSuccess(response, await platformDb.recordDispatch(session, { projectId: request.body?.projectId, importer: request.body?.importer,
+          sentOn: request.body?.sentOn, note: request.body?.note ?? null, requestId }), { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "approve_deliverable") {
         return sendSuccess(response, await platformDb.approveDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,
           note: request.body?.note ?? null, requestId }), { requestId });
