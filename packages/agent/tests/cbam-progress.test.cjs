@@ -250,3 +250,23 @@ test("a missing supplier declaration is optional and never blocks the year", () 
   assert.deepEqual([done.state, done.tasks], ["DONE", []]);
   assert.match(done.summary, /可选：上传 1 项供应商排放声明/);
 });
+
+test("each task names who does it; a contributor's next step is the upload, not the coordinator's", () => {
+  const team = [{ name: "吴管理", roles: ["customer_admin"] }, { name: "冯资料", roles: ["customer_contrib"] }];
+  // Two empty plans to upload, and a facility whose fuel is not yet stated (the coordinator's).
+  const records = [facility, product("a"), link("a"), request("r1"), request("r2", "PRECURSOR_T")];
+  const contributor = cbamProgress(base({ user: { roles: ["customer_contrib"] }, team, evidence: [], records }), P);
+  assert.equal(contributor.next.title, "说明 1 座设施的厂内燃料");
+  assert.equal(contributor.next.canAct, false);
+  assert.equal(contributor.next.who, "吴管理（企业管理员）");
+  assert.deepEqual(contributor.mine.map((item) => item.title), ["上传 2 项材料计划的文件"]);
+  assert.equal(contributor.mine[0].who, "吴管理（企业管理员）或冯资料（资料员）");
+  // The administrator of an enterprise that does not split roles does everything.
+  const alone = cbamProgress(base({ user: { roles: ["customer_admin"] }, team: [team[0]], evidence: [], records }), P);
+  assert.equal(alone.next.canAct, true);
+  assert.deepEqual(alone.mine.map((item) => item.title), ["说明 1 座设施的厂内燃料", "上传 2 项材料计划的文件"]);
+  assert.match(stage(base({ team: [team[0]] }), "05").summary, /未邀请资料员/);
+  assert.equal(stage(base({ team }), "05").summary, "已有 1 位资料员：冯资料");
+  // Without the member list (the sample workspace) 05 stays offline as before.
+  assert.equal(stage(base(), "05").state, "OFFLINE");
+});

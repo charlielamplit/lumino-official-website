@@ -46,3 +46,12 @@ test("anything else is said to be out of reach, and nothing is invented", () => 
   assert.match(answer({ cbam: [] }, P, "排放是怎么算出来的？", { progress }).lines[0], /还没有内部测算/);
   assert.equal(SUGGESTED.length, 5);
 });
+
+test("someone who cannot do the enterprise's next step hears their own first", () => {
+  const theirs = { ...progress, next: { ...progress.next, canAct: false, who: "吴管理（企业管理员）" },
+    mine: [{ stageId: "06", stageTitle: "季度数据采集", title: "上传 2 项材料计划的文件", detail: "每项材料计划至少要有一份原始单据。", view: "tasks" }] };
+  const reply = answer(data, P, "下一步做什么？", { progress: theirs });
+  assert.equal(reply.lines[0], "你的下一步：06 季度数据采集 · 上传 2 项材料计划的文件");
+  assert.equal(reply.lines[2], "企业整体的下一步：06 确认 6 条待确认数据，由吴管理（企业管理员）处理。");
+  assert.deepEqual(reply.actions, [{ label: "去处理", view: "tasks" }]);
+});

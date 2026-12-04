@@ -22,6 +22,10 @@
     ["09", "年度报告、核查与封存", "Lumino 专家 · 核查机构 · 客户"],
   ]);
   const EDITORS = ["customer_admin", "customer_owner"];
+  // Uploading is also the data contributor's; everything else is the coordinator's or admin's.
+  // An enterprise that does not split roles has its administrator do every step.
+  const UPLOADERS = ["customer_admin", "customer_owner", "customer_contrib"];
+  const ROLE_LABELS = { customer_admin: "企业管理员", customer_owner: "负责人", customer_contrib: "资料员", customer_approver: "审批人" };
   const FUEL_ITEMS = new Set(["NATURAL_GAS_NM3", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]);
 
   // One open item: what to do, why, where, and whether this user can do it.
@@ -71,7 +75,7 @@
     // A file blocked by the security check is never filed; it can only be voided.
     const unfiled = evidence.filter((item) => inbox.has(item.materialRequestId) && item.scanStatus !== "REJECTED");
     const filing = unfiled.length ? [task(`归类 ${unfiled.length} 份待归类资料`, "Agent 会判断资料类型、设施和季度；确认归类后才识别用量。", "cbam")] : [];
-    if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "cbam")];
+    if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "cbam", UPLOADERS)];
     const facilities = new Set(records.filter((record) => record.kind === "facility").map((record) => record.id));
     const candidates = (data.usage?.candidates || []).filter((item) => item.projectId === project.id);
     const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
@@ -120,8 +124,8 @@
       ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
-      ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据。", "cbam"), ongoing: true }] : []),
-      ...(noDeclaration.length ? [{ ...task(`可选：上传 ${noDeclaration.length} 项供应商排放声明`, "没有经核查的供应商声明时，按欧盟默认值（含加价）计算，结果通常偏高。", "cbam"), ongoing: true, optional: true }] : []),
+      ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据；清单见“我的任务”。", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, uploads: true }] : []),
+      ...(noDeclaration.length ? [{ ...task(`可选：上传 ${noDeclaration.length} 项供应商排放声明`, "没有经核查的供应商声明时，按欧盟默认值（含加价）计算，结果通常偏高。", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, optional: true, uploads: true }] : []),
       ...(gaps.length ? [{ ...task(`补齐 ${gaps.length} 项数据的覆盖期间`, "已选用的数据还没有覆盖全年。", "data-calculation"), ongoing: true }] : []),
     ];
   }
@@ -202,6 +206,25 @@
     return { state: "OPEN", summary: item.title, tasks: [item] };
   }
 
+  // Who does a task here: the members holding its roles, by name. Without the member list
+  // (the sample workspace), the role names.
+  function whoFor(data, roles) {
+    const team = data?.team;
+    if (!Array.isArray(team) || !team.length) return roles.map((role) => ROLE_LABELS[role] || role).join("或");
+    const people = team.filter((member) => member.roles.some((role) => roles.includes(role)));
+    return people.length ? people.map((member) => `${member.name}（${member.roles.map((role) => ROLE_LABELS[role]).filter(Boolean).join("、")}）`).join("或") : "企业管理员";
+  }
+
+  // Contributors are optional: without one, the administrator or coordinator uploads.
+  function contributorsStage(data) {
+    const team = data?.team;
+    if (!Array.isArray(team)) return { state: "OFFLINE", summary: "成员由企业管理员邀请", tasks: [] };
+    const contributors = team.filter((member) => member.roles.includes("customer_contrib"));
+    return contributors.length
+      ? { state: "DONE", summary: `已有 ${contributors.length} 位资料员：${contributors.map((member) => member.name).join("、")}`, tasks: [] }
+      : { state: "DONE", summary: "未邀请资料员：资料由企业管理员或负责人上传；需要时可在“成员与权限”邀请", tasks: [] };
+  }
+
   function byStageSigned(data, project) {
     const state = project && (data?.cbam || []).find((item) => item.projectId === project.id);
     return Boolean(state?.review?.current && state.review.decision === "APPROVED");
@@ -224,7 +247,7 @@
       "02": project ? { state: "DONE", summary: `${project.year} 年度项目已建立`, tasks: [] } : open([task("建立 CBAM 年度项目", "确认年度、产品和生产设施后开始收集材料。", "setup")]),
       "03": project ? scopeStage(data, project, records) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "04": project ? planStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
-      "05": offline("成员由管理员邀请；按监测计划生成邀请尚未提供"),
+      "05": contributorsStage(data),
       "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       // Delivery to the importer and its receipt are not recorded in the system yet.
@@ -232,16 +255,26 @@
       "09": project ? verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
     };
     const stages = STAGES.map(([id, title, owner]) => ({ id, title, owner, ...byStage[id] }));
+    // Every task says who can do it and names those people in this enterprise.
+    const roles = data?.user?.roles || [];
+    for (const stage of stages) for (const item of stage.tasks) {
+      item.roles = item.roles || EDITORS;
+      item.who = whoFor(data, item.roles);
+      item.canAct = item.roles.some((role) => roles.includes(role));
+    }
     // Someone outside is waiting on a reply to a verification finding or an expert's return;
     // otherwise the first open stage, except that 06 only waiting on later quarters gives way
     // to a later stage with work that can be done now.
     const waitedOn = stages.find((stage) => stage.state === "OPEN" && (stage.id === "09" || (stage.id === "07" && stage.tasks[0]?.returned)));
     const firstOpen = stages.find((stage) => stage.state === "OPEN" && !stage.tasks.every((item) => item.ongoing));
     const current = waitedOn || firstOpen || stages.find((stage) => stage.state === "OPEN") || null;
-    const roles = data?.user?.roles || [];
-    const next = current ? { stageId: current.id, stageTitle: current.title, owner: current.owner,
-      canAct: current.tasks[0]?.roles ? current.tasks[0].roles.some((role) => roles.includes(role)) : canEdit, ...current.tasks[0] } : null;
-    return { project, stages, next };
+    const next = current ? { stageId: current.id, stageTitle: current.title, owner: current.owner, who: current.tasks[0]?.who || current.owner,
+      ...current.tasks[0], canAct: current.tasks[0] ? current.tasks[0].canAct : canEdit } : null;
+    // What this person can do now, in stage order; optional work last.
+    const mine = stages.filter((stage) => stage.state === "OPEN").flatMap((stage) => stage.tasks.filter((item) => item.canAct)
+      .map((item) => ({ ...item, stageId: stage.id, stageTitle: stage.title })))
+      .sort((a, b) => Number(Boolean(a.optional)) - Number(Boolean(b.optional)));
+    return { project, stages, next, mine };
   }
 
   return { STAGES, cbamProgress };
