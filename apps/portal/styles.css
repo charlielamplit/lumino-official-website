@@ -7639,3 +7639,6 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .reject-row__error { color: var(--danger); margin: 0; min-height: 1em; }
 .usage-returned { margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--danger); background: var(--danger-soft); }
 .usage-returned ul { margin: 6px 0 0; padding-left: 18px; }
+.import-notice__ask { display: block; margin-top: 8px; font-weight: 600; color: var(--forest); }
+.import-notice small { display: block; margin-top: 2px; color: var(--muted); }
+.ops-from-lead { padding: 8px 12px; border-left: 3px solid var(--green, #1f6b3a); background: var(--mint, #eef6f1); }

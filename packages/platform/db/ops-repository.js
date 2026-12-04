@@ -54,7 +54,8 @@ async function listCustomers(staff, options = {}) {
       `SELECT t.id, t.name, t.created_at,
               (SELECT json_agg(json_build_object('userId', u.id, 'email', u.email, 'name', u.name, 'pending', u.password_hash = $1, 'active', m.is_active) ORDER BY m.created_at)
                  FROM tenant_memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = t.id AND 'customer_admin' = ANY(m.roles) AND m.archived_at IS NULL) AS admins,
-              (SELECT count(*)::int FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.is_active AND m.archived_at IS NULL) AS member_count
+              (SELECT count(*)::int FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.is_active AND m.archived_at IS NULL) AS member_count,
+              (SELECT l.public_id FROM leads l WHERE l.converted_tenant_id = t.id) AS lead_id
        FROM tenants t WHERE NOT t.is_demo AND t.archived_at IS NULL
          AND EXISTS (SELECT 1 FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.roles && ARRAY['customer_admin','customer_owner','customer_approver','customer_contrib']::text[])
          AND NOT EXISTS (SELECT 1 FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.roles && $2::text[])
@@ -82,7 +83,7 @@ async function listCustomers(staff, options = {}) {
     const now = Date.now();
     return {
       customers: tenants.map((tenant) => ({
-        tenantId: tenant.id, name: tenant.name, createdAt: tenant.created_at, admins: tenant.admins || [], memberCount: tenant.member_count,
+        tenantId: tenant.id, name: tenant.name, createdAt: tenant.created_at, admins: tenant.admins || [], memberCount: tenant.member_count, leadId: tenant.lead_id || null,
         projects: projects.filter((row) => row.tenant_id === tenant.id).map((row) => {
           const stage = stageOf(row);
           const last = row.last_activity ? new Date(row.last_activity) : null;
@@ -97,12 +98,19 @@ async function listCustomers(staff, options = {}) {
 }
 
 // A new customer: the enterprise and its administrator, who sets a password through a link.
-async function createCustomer(staff, { tenantName, adminEmail, adminName, requestId = null } = {}, options = {}) {
+async function createCustomer(staff, { tenantName, adminEmail, adminName, leadId = null, requestId = null } = {}, options = {}) {
   const name = clean(tenantName, 120);
   const email = clean(adminEmail, 254).toLowerCase();
   const person = clean(adminName, 60);
   if (name.length < 2 || !EMAIL.test(email) || !person) throw fail("VALIDATION_FAILED", 400, "请填写企业全称、管理员姓名和邮箱");
+  if (leadId !== null && leadId !== undefined && !/^[A-Za-z0-9-]{4,64}$/.test(String(leadId))) throw fail("VALIDATION_FAILED", 400, "线索编号不正确");
   return withTransaction(async (client) => {
+    // Opened from a lead: the lead must exist, be real and not yet opened.
+    const lead = leadId ? (await client.query(
+      "SELECT id, public_id, converted_tenant_id FROM leads WHERE public_id = $1 AND NOT is_demo AND deleted_at IS NULL FOR UPDATE", [String(leadId)],
+    )).rows[0] : null;
+    if (leadId && !lead) throw fail("RESOURCE_NOT_FOUND", 404, "线索不存在");
+    if (lead?.converted_tenant_id) throw fail("CONFLICT", 409, "这条线索已开通为客户");
     if ((await client.query("SELECT 1 FROM tenants WHERE name = $1 AND NOT is_demo AND archived_at IS NULL", [name])).rowCount) throw fail("CONFLICT", 409, "已有同名企业");
     const existing = (await client.query("SELECT id, password_hash <> $2 AS has_password FROM users WHERE email = $1 AND archived_at IS NULL", [email, UNUSABLE])).rows[0];
     if (existing && (await client.query("SELECT 1 FROM tenant_memberships WHERE user_id = $1 AND roles && $2::text[]", [existing.id, STAFF_ROLES])).rowCount) {
@@ -113,7 +121,14 @@ async function createCustomer(staff, { tenantName, adminEmail, adminName, reques
     const user = existing || (await client.query("INSERT INTO users (email, password_hash, name) VALUES ($1, $2, $3) RETURNING id", [email, UNUSABLE, person])).rows[0];
     await client.query("INSERT INTO tenant_memberships (tenant_id, user_id, roles) VALUES ($1, $2, ARRAY['customer_admin'])", [tenant.id, user.id]);
     const link = existing?.has_password ? null : await issueLink(client, { tenantId: tenant.id, userId: user.id, purpose: "ONBOARD", createdBy: staff.userId });
-    await audit(client, tenant.id, staff, "ops.customer.create", "tenant", tenant.id, { adminEmail: email, requestId });
+    if (lead) {
+      await client.query(
+        `UPDATE leads SET status = 'converted', converted_tenant_id = $2, converted_at = now(), updated_at = now(), revision = revision + 1,
+           notes = notes || jsonb_build_array(jsonb_build_object('at', now(), 'byUserId', $3::uuid, 'byEmail', $4::text, 'text', $5::text)) WHERE id = $1`,
+        [lead.id, tenant.id, staff.userId || null, staff.email || null, `已开通为客户：${name}`],
+      );
+    }
+    await audit(client, tenant.id, staff, "ops.customer.create", "tenant", tenant.id, { adminEmail: email, leadId: lead?.public_id || null, requestId });
     return { tenantId: tenant.id, userId: user.id, link, existingAccount: Boolean(existing?.has_password) };
   }, options);
 }

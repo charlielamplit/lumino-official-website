@@ -245,7 +245,7 @@
 
   // Lumino operations: every customer and annual project, where it stands and who it waits
   // on, opening a new customer with a one-time setup link, and the expert for each project.
-  const opsView = { data: null, error: "", link: null };
+  const opsView = { data: null, error: "", link: null, prefill: null };
   async function opsApi(init = {}) {
     const token = window.sessionStorage.getItem("lumino-staff-session-token") || "";
     const response = await fetch("/api/portal-workspace?as=ops", { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
@@ -288,7 +288,7 @@
         : `<small>${safe(customer.memberCount)} 位成员</small>`;
     };
     const tableRows = rows.map(({ customer, project }) => `<tr class="shared-row">
-      <td data-label="企业"><strong>${safe(customer.name)}</strong>${adminCell(customer)}</td>
+      <td data-label="企业"><strong>${safe(customer.name)}</strong>${adminCell(customer)}${customer.leadId ? `<small>来自线索 ${safe(customer.leadId)}</small>` : ""}</td>
       <td data-label="年度">${project ? safe(project.year) : "—"}</td>
       <td data-label="阶段">${project ? `<strong>${safe(project.stageId)} ${safe(project.stageTitle)}</strong><small>等${safe(project.waitingOn)}</small>` : "<small>客户尚未创建年度项目</small>"}</td>
       <td data-label="专家">${project ? expertSelect(project) : "—"}</td>
@@ -304,13 +304,28 @@
       ${link}
       <section class="ds-table shared-list account-list" aria-label="客户与项目"><table><thead><tr><th>企业</th><th>年度</th><th>阶段</th><th>专家</th><th>最近动静</th></tr></thead>
         <tbody>${tableRows || `<tr class="shared-empty-row"><td colspan="5">还没有客户。在下面开通第一家。</td></tr>`}</tbody></table></section>
-      <section class="ds-card customer-portal__panel"><h2>开通新客户</h2><p>填写企业全称和管理员。系统生成一次性设置密码链接（72 小时有效），由你发给管理员；管理员登录后自己创建年度项目、邀请成员。</p>
-        <form class="account-form" data-ops-create><label>企业全称<input name="tenantName" maxlength="120" required></label><label>管理员姓名<input name="adminName" maxlength="60" required></label>
-          <label>管理员邮箱<input name="adminEmail" type="email" maxlength="254" required></label><div class="customer-portal__form-actions"><button class="button button--primary" type="submit">开通并生成链接</button></div></form>
+      <section class="ds-card customer-portal__panel" id="opsCreateCustomer"><h2>开通新客户</h2><p>填写企业全称和管理员。系统生成一次性设置密码链接（72 小时有效），由你发给管理员；管理员登录后自己创建年度项目、邀请成员。</p>
+        ${opsView.prefill ? `<p class="ops-from-lead">来自线索 ${safe(opsView.prefill.leadId)}：已按线索填好，请核对企业全称（以营业执照为准）。开通后线索自动标为已转化${opsView.prefill.cnCode ? `，建项目时预选 CN ${safe(opsView.prefill.cnCode)}` : ""}。 <button class="text-button" type="button" data-ops-clear-lead>不用这条线索</button></p>` : ""}
+        <form class="account-form" data-ops-create>${opsView.prefill ? `<input type="hidden" name="leadId" value="${safe(opsView.prefill.leadId)}">` : ""}<label>企业全称<input name="tenantName" maxlength="120" required value="${safe(opsView.prefill?.company || "")}"></label><label>管理员姓名<input name="adminName" maxlength="60" required value="${safe(opsView.prefill?.name || "")}"></label>
+          <label>管理员邮箱<input name="adminEmail" type="email" maxlength="254" required value="${safe(opsView.prefill?.email || "")}"></label><div class="customer-portal__form-actions"><button class="button button--primary" type="submit">开通并生成链接</button></div></form>
         <p class="ops-feedback" role="status"></p></section>
       <section class="ds-card customer-portal__panel"><h2>专家</h2><ul class="ops-experts">${expertRows || "<li>还没有专家账号。</li>"}</ul>
         <p class="muted">${d.canManageStaff ? "停用后专家立即退出、不能再登录；其负责的项目请在上表改派。" : "停用专家账号由 Lumino 管理员操作。"}</p></section></div>`;
   }
+  // From a lead to the customer form, filled in from what the lead said.
+  document.addEventListener("click", (event) => {
+    const open = event.target.closest("[data-lead-open-customer]");
+    if (open) {
+      const lead = (state.publicLeads || []).find((item) => item.id === open.dataset.leadOpenCustomer);
+      if (!lead) return;
+      opsView.prefill = { leadId: lead.id, company: lead.company, name: lead.name, email: lead.email, cnCode: lead.context?.cnCode || null };
+      state.page = "customers";
+      render();
+      window.setTimeout(() => document.getElementById("opsCreateCustomer")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+      return;
+    }
+    if (event.target.closest("[data-ops-clear-lead]")) { opsView.prefill = null; renderOpsCustomers(); }
+  });
   document.addEventListener("change", async (event) => {
     const select = event.target.closest("[data-ops-expert]");
     if (!select) return;
@@ -354,12 +369,13 @@
     button.disabled = true;
     try {
       const result = await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "create_customer", ...values }) });
-      opsView.link = result.link ? { ...result.link, email: values.adminEmail, title: `已开通 ${values.tenantName}` } : null;
+      opsView.link = result.link ? { ...result.link, email: values.adminEmail, title: `已开通 ${values.tenantName}${values.leadId ? `（线索 ${values.leadId} 已标为已转化）` : ""}` } : null;
+      opsView.prefill = null;
       if (!result.link) toast(`${values.adminEmail} 已有账号，用原密码登录即可选择新企业`);
       await loadOpsCustomers();
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
-      form.parentElement.querySelector(".ops-feedback").textContent = opsError(error, { REVISION_CONFLICT: "已有同名企业。如是同一家，请在上表找到它", VALIDATION_FAILED: "请填写企业全称、管理员姓名和邮箱；Lumino 员工的邮箱不能作为客户管理员" });
+      form.parentElement.querySelector(".ops-feedback").textContent = opsError(error, { REVISION_CONFLICT: values.leadId ? "已有同名企业，或这条线索已开通过。请在上表查找" : "已有同名企业。如是同一家，请在上表找到它", RESOURCE_NOT_FOUND: "线索不存在或已删除", VALIDATION_FAILED: "请填写企业全称、管理员姓名和邮箱；Lumino 员工的邮箱不能作为客户管理员" });
       button.disabled = false;
     }
   });
@@ -416,6 +432,8 @@
     });
   }
 
+  // Times as people here read them: Beijing time.
+  const beijingTime = (value) => (value ? new Date(new Date(value).getTime() + 8 * 3600 * 1000).toISOString().replace("T", " ").slice(0, 16) : "");
   function renderLeadsInbox() {
     const leads = Array.isArray(state.publicLeads) ? state.publicLeads : [];
     const selected = leads.find((lead) => lead.id === state.selectedLeadId) || leads[0] || null;
@@ -440,7 +458,7 @@
       ? leads.map((lead) => {
           const active = selected && selected.id === lead.id ? " active" : "";
           const services = (lead.services || []).map(serviceLabel).join(" · ") || "未选服务";
-          return `<button class="case-item${active}" type="button" data-lead-select="${safe(lead.id)}"><span><strong>${safe(lead.company)}</strong><em>${safe(lead.name)}</em></span><p>${safe(services)}</p><small>${leadStatusChip(lead.status)} · ${safe(String(lead.createdAt || "").slice(0, 16).replace("T", " "))}</small></button>`;
+          return `<button class="case-item${active}" type="button" data-lead-select="${safe(lead.id)}"><span><strong>${safe(lead.company)}</strong><em>${safe(lead.name)}</em></span><p>${safe(services)}</p><small>${leadStatusChip(lead.status)} · ${safe(beijingTime(lead.createdAt))}</small></button>`;
         }).join("")
       : state.leadsError
         ? ""
@@ -460,13 +478,17 @@
             <div><dt>服务</dt><dd>${safe((selected.services || []).map(serviceLabel).join("、") || "—")}</dd></div>
             <div><dt>来源</dt><dd>${safe(selected.source || "—")}</dd></div>
             <div><dt>认领人</dt><dd>${safe(selected.claimedBy || "未认领")}</dd></div>
-            <div><dt>更新</dt><dd>${safe(String(selected.updatedAt || selected.createdAt || "").replace("T", " ").slice(0, 19))}</dd></div>
+            <div><dt>更新</dt><dd>${safe(beijingTime(selected.updatedAt || selected.createdAt))}</dd></div>
+            ${selected.context?.cnCode ? `<div><dt>试算</dt><dd>CN ${safe(selected.context.cnCode)}${selected.context.quantity ? ` · ${safe(Number(selected.context.quantity).toLocaleString("zh-CN"))} 吨` : ""}${selected.context.year ? ` · ${safe(selected.context.year)} 年` : ""}</dd></div>` : ""}
+            ${selected.convertedTenantId ? `<div><dt>已开通为客户</dt><dd>${safe(selected.convertedTenantName || "")} · ${safe(beijingTime(selected.convertedAt))}</dd></div>` : ""}
           </dl>
-          ${(selected.notes || []).length ? `<div class="evidence-box"><h3>备注</h3>${selected.notes.map((note) => `<p><small>${safe(note.by)} · ${safe(String(note.at || "").slice(0, 16))}</small><br>${safe(note.text)}</p>`).join("")}</div>` : ""}
+          ${(selected.notes || []).length ? `<div class="evidence-box"><h3>备注</h3>${selected.notes.map((note) => `<p><small>${safe(note.byEmail || note.by || "")} · ${safe(beijingTime(note.at))}</small><br>${safe(note.text)}</p>`).join("")}</div>` : ""}
           <div class="action-bar">
             ${selected.status === "new" ? `<button class="button button--primary" type="button" data-lead-action="claim" data-lead-id="${safe(selected.id)}">认领</button>` : ""}
             ${selected.status === "claimed" || selected.status === "new" ? `<button class="button button--secondary" type="button" data-lead-action="qualify" data-lead-id="${safe(selected.id)}">确认意向</button><button class="button button--secondary" type="button" data-lead-action="disqualify" data-lead-id="${safe(selected.id)}">排除</button>` : ""}
-            ${["qualified", "claimed"].includes(selected.status) ? `<button class="button button--primary" type="button" data-lead-action="convert" data-lead-id="${safe(selected.id)}">标记已转化</button>` : ""}
+            ${["qualified", "claimed"].includes(selected.status) && !selected.convertedTenantId && state.role === "ops" && !selected.localOnly
+              ? `<button class="button button--primary" type="button" data-lead-open-customer="${safe(selected.id)}" ${selected.email ? "" : 'disabled title="线索没有邮箱，先联系客户补充"'}>开通为客户</button>` : ""}
+            ${["qualified", "claimed"].includes(selected.status) ? `<button class="button button--secondary" type="button" data-lead-action="convert" data-lead-id="${safe(selected.id)}">${state.role === "ops" ? "只标记已转化" : "标记已转化"}</button>` : ""}
             <button class="button button--secondary" type="button" data-lead-action="note" data-lead-id="${safe(selected.id)}">添加备注</button>
             <button class="button button--secondary" type="button" data-lead-action="refresh">刷新</button>
           </div>`

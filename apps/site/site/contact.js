@@ -26,6 +26,19 @@
     ? ["advisor", topic || "unresolved", interactionId].filter(Boolean).join(":").slice(0, 120)
     : source || document.referrer || "public-contact";
 
+  // From the calculator (directly or via the portal): the trial goes with the request.
+  const trial = /^calculator/.test(source || "") && /^\d{8}$/.test(params.get("cnCode") || "") ? {
+    cnCode: params.get("cnCode"),
+    quantity: Number(params.get("quantity")) > 0 ? Number(params.get("quantity")) : null,
+    year: /^20\d{2}$/.test(params.get("year") || "") ? Number(params.get("year")) : null,
+    estimatedCostCny: Number(params.get("estimatedCostCny")) >= 0 ? Number(params.get("estimatedCostCny")) : null,
+    sector: String(params.get("sector") || "").replace(/[<>]/g, "").slice(0, 60),
+  } : null;
+  const noteField = form.elements.namedItem("note");
+  if (trial && noteField && !noteField.value) {
+    noteField.value = `申请开通 CBAM 服务。试算：${trial.year || ""} 年 CN ${trial.cnCode}${trial.quantity ? ` · ${trial.quantity.toLocaleString("zh-CN")} 吨` : ""}${trial.estimatedCostCny !== null ? ` · 估算 ¥${Math.round(trial.estimatedCostCny).toLocaleString("zh-CN")}` : ""}`;
+  }
+
   const show = (text, tone) => {
     message.textContent = text;
     message.dataset.tone = tone;
@@ -40,8 +53,9 @@
       show("请先补齐所有必填信息。", "error");
       return;
     }
-    if (!String(data.get("email") || "").trim() && !String(data.get("phone") || "").trim()) {
-      show("请至少填写工作邮箱或电话 / 微信。", "error");
+    // Opening an account sends a set-password link to this address.
+    if (!String(data.get("email") || "").trim()) {
+      show("请填写工作邮箱：开通账号时，设置密码的链接会发到这个邮箱。", "error");
       return;
     }
     if (!data.get("consent")) {
@@ -76,6 +90,7 @@
       source: String(data.get("source") || "public-contact"),
       requestType: String(data.get("requestType") || "service-consultation"),
       consent: true,
+      context: trial,
     };
 
     const client = window.LuminoLeadsClient;
