@@ -1377,7 +1377,18 @@
     const made = new Set(records.filter((record) => record.kind === "production_link" && record.facilityId === facility).map((record) => record.productId));
     const select = form.elements.productRecordId;
     form.querySelectorAll("[data-usage-product]").forEach((label) => { label.hidden = !config.perProduct || config.perStep; });
-    const bases = config.evidence?.[documentType] || [];
+    // A file uploaded as "not sure": its kind is chosen here, from those its plan accepts.
+    const kindSelect = form.elements.documentType;
+    const unsure = documentType === "UNCLASSIFIED" && config.evidence;
+    form.querySelectorAll("[data-usage-doctype]").forEach((label) => { label.hidden = !unsure; });
+    kindSelect.disabled = !unsure;
+    kindSelect.required = Boolean(unsure);
+    if (unsure && kindSelect.dataset.for !== form.elements.evidenceId.value) {
+      const labels = Object.fromEntries([...$("#customerEvidenceForm").elements.declaredDocumentType.options].map((option) => [option.value, option.textContent]));
+      kindSelect.replaceChildren(new Option("请选择资料种类", ""), ...Object.keys(config.evidence).map((code) => new Option(labels[code] || code, code)));
+      kindSelect.dataset.for = form.elements.evidenceId.value;
+    }
+    const bases = config.evidence?.[unsure ? kindSelect.value : documentType] || [];
     form.querySelectorAll("[data-usage-precursor]").forEach((label) => { label.hidden = !config.perPrecursor; });
     for (const name of ["precursorChoice", "documentRef"]) { form.elements[name].disabled = !config.perPrecursor; form.elements[name].required = Boolean(config.perPrecursor); }
     const choices = config.perPrecursor && bases.length ? customerPrecursorOptions(records, project, facility, bases[0]) : [];
@@ -1542,7 +1553,7 @@
 
   function limitCustomerUsageDates(event) {
     const form = event.target.closest("#customerUsageForm");
-    if (form && (["evidenceId", "facilityId"].includes(event.target.name) || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
+    if (form && (["evidenceId", "facilityId", "documentType"].includes(event.target.name) || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
     const period = form?.elements.evidenceId.selectedOptions[0]?.dataset.period || "";
     if (/^\d{4}$/.test(period)) {
       for (const name of ["periodStart", "periodEnd"]) Object.assign(form.elements[name], { min: `${Number(period) - (customerDataItems[form.elements.evidenceId.selectedOptions[0].dataset.item]?.yearsBack || 0)}-01-01`, max: `${period}-12-31` });
@@ -1569,12 +1580,14 @@
     const feedback = $("#customerUsageFeedback");
     const { precursorChoice, stepChoice, totalBase, ownBase, baseUnit, supportEvidence, monthly, ...values } = Object.fromEntries(new FormData(form));
     if (stepChoice) {
-      const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const { item, document: declared } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const documentType = values.documentType || declared;
       const [stepBasis] = customerDataItems[item].evidence[documentType];
       Object.assign(values, JSON.parse(stepChoice), { outputBasis: stepBasis }, stepBasis === "SHARE_ALLOCATED" ? { allocation: { totalBase, ownBase, baseUnit, evidenceId: supportEvidence } } : {});
     }
     if (precursorChoice) {
-      const { item, document: documentType } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const { item, document: declared } = form.elements.evidenceId.selectedOptions[0].dataset;
+      const documentType = values.documentType || declared;
       Object.assign(values, JSON.parse(precursorChoice), { outputBasis: values.outputBasis || customerDataItems[item].evidence[documentType][0] });
     }
     // Several months from one original: one entry per line, each for its own month.
@@ -1608,6 +1621,33 @@
     $("#customerAssetsFeedback").textContent = `已提交 ${done} 条，等待具名确认。`;
   });
 
+  const CUSTOMER_REJECT_REASONS = ["数值与原件不符", "期间不对", "不是本厂的单据", "单位不对", "产品或口径不对"];
+  function openCustomerRejectBox(button) {
+    const row = button.closest("tr");
+    if (row.nextElementSibling?.matches("[data-reject-box]")) { row.nextElementSibling.querySelector("textarea").focus(); return; }
+    const box = document.createElement("tr");
+    box.className = "reject-row";
+    box.dataset.rejectBox = "";
+    const attrs = ["candidateId", "candidateRevision"].map((key) => `data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${safe(button.dataset[key])}"`).join(" ");
+    box.innerHTML = `<td colspan="9"><label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：数值应为 1–3 月合计，请按原表第 5 行核对"></textarea></label>
+      <div class="reject-row__chips">${CUSTOMER_REJECT_REASONS.map((text) => `<button class="chip-button" type="button" data-reject-chip>${safe(text)}</button>`).join("")}</div>
+      <p class="reject-row__error" role="alert"></p>
+      <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-candidate-decision="reject" ${attrs}>确认退回</button><button class="text-button" type="button" data-reject-cancel>取消</button></div></td>`;
+    row.after(box);
+    box.querySelector("textarea").focus();
+  }
+  document.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-reject-chip]");
+    if (chip) {
+      const area = chip.closest("[data-reject-box]").querySelector("textarea");
+      area.value = area.value.trim() ? `${area.value.trim()}；${chip.textContent}` : chip.textContent;
+      area.focus();
+      return;
+    }
+    const cancel = event.target.closest("[data-reject-cancel]");
+    if (cancel) cancel.closest("[data-reject-box]").remove();
+  });
+
   async function decideCustomerCandidate(button) {
     const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
     const select = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-candidate-choice]") : null;
@@ -1632,11 +1672,11 @@
       if (note.length < 2) { $("#customerAssetsFeedback").textContent = "供应商与原文不一致时须说明原因。"; return; }
     }
     if (candidateDecision === "reject") {
-      // A rejected value says why, for whoever enters it again.
-      note = window.prompt("退回这条数据？请写明原因，例如：数值与原件不符、期间不对、不是本厂的单据。");
-      if (note === null) return;
-      note = note.trim();
-      if (note.length < 2) { $("#customerAssetsFeedback").textContent = "退回时请写明原因。"; return; }
+      // A rejected value says why, for whoever enters it again: written under the row, not in a dialog.
+      const box = button.closest("[data-reject-box]");
+      if (!box) { openCustomerRejectBox(button); return; }
+      note = box.querySelector("textarea").value.trim();
+      if (note.length < 2) { box.querySelector(".reject-row__error").textContent = "请写明原因，至少 2 个字。"; box.querySelector("textarea").focus(); return; }
     } else if (!window.confirm(report && !report.value ? `没有第三方核查报告，只存档，不能用于核算。${question}` : question)) return;
     button.disabled = true;
     const token = window.sessionStorage.getItem(portalCustomerTokenKey);
@@ -2053,6 +2093,15 @@
     const unfiled = target === "UNFILED";
     const replacing = !unfiled && form.elements.supersedesEvidenceId.value;
     if (!files.length) { feedback.textContent = "请选择文件。"; return; }
+    // A plan that takes several kinds of document needs to be told which one this is.
+    const plan = (customerPortalData?.records || []).find((record) => record.id === target);
+    const kinds = plan ? customerFilingTypes(plan.dataItemCode).filter((code) => customerDataItems[plan.dataItemCode]?.evidence ? Object.hasOwn(customerDataItems[plan.dataItemCode].evidence, code) : true) : [];
+    if (!unfiled && kinds.length > 1 && form.elements.declaredDocumentType.value === "UNCLASSIFIED") {
+      const names = kinds.map((code) => [...form.elements.declaredDocumentType.options].find((option) => option.value === code)?.textContent || code);
+      feedback.textContent = `请选择资料种类：${names.join("、")}。不确定时，材料计划请选“不确定 · 交给 Agent 判断”。`;
+      form.elements.declaredDocumentType.focus();
+      return;
+    }
     if (replacing && files.length > 1) { feedback.textContent = "更正时一次只选一个文件。"; return; }
     // A plan holds 20 files, the unfiled inbox 200; said before uploading, not as a format error.
     const inboxId = (customerPortalData?.records || []).find((record) => record.kind === "material_request" && record.projectId === customerProject()?.id && record.dataItemCode === "UNFILED_DOCUMENTS")?.id;
@@ -2107,7 +2156,8 @@
       form.elements.evidenceFile.value = "";
       form.elements.supersedesEvidenceId.value = "";
       if (sent) showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
+      const agentOn = Boolean(customerPortalData?.capabilities?.agentExtraction);
+      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在数据资产页对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
     } finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);

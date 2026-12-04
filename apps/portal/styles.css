@@ -7630,3 +7630,12 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
   .account-list .shared-empty-row { display: table-row; }
 }
 .next-action__company { display: block; margin-top: 6px; color: var(--muted); }
+/* Returning a value: the reason is written under the row and shown to whoever enters it again. */
+.reject-row td { background: var(--surface-soft, #f6f8fa); padding: 12px 16px; white-space: normal; }
+.reject-row label { display: grid; gap: 6px; font-weight: 600; }
+.reject-row textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.reject-row__chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.reject-row__chips button { padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--white); font: inherit; font-size: 13px; cursor: pointer; }
+.reject-row__error { color: var(--danger); margin: 0; min-height: 1em; }
+.usage-returned { margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--danger); background: var(--danger-soft); }
+.usage-returned ul { margin: 6px 0 0; padding-left: 18px; }

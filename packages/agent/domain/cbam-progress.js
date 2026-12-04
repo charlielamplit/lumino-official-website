@@ -102,7 +102,10 @@
     const planned = new Set(requests.map((request) => request.id));
     // Supporting files (the contractor's bill behind a share, a verification report) carry no values of their own.
     const support = new Set([...candidates, ...facts].flatMap((item) => [item.sourceLocators?.allocation?.evidenceId, item.verification?.evidenceId]).filter(Boolean));
-    const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN"
+    // Values a person returned: entered again from the original, with the reason given.
+    const returned = (data.usage?.returned || []).filter((item) => evidence.some((file) => file.id === item.evidenceId));
+    const returnedFiles = new Set(returned.map((item) => item.evidenceId));
+    const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN" && !returnedFiles.has(item.id)
       && !support.has(item.id) && item.declaredDocumentType !== "VERIFICATION_REPORT"
       && (item.parseStatus === "NEEDS_MANUAL_REVIEW" || (item.parseStatus === "SUCCEEDED" && !["QUEUED", "RUNNING"].includes(reading.get(item.id))))
       && !candidates.some((candidate) => candidate.evidenceId === item.id) && !facts.some((fact) => fact.evidenceId === item.id));
@@ -119,7 +122,10 @@
     return [
       ...filing,
       ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
-      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在数据资产页对照原件补录。", "assets")] : []),
+      ...(returned.length ? [{ ...task(`按退回意见重新录入 ${returned.length} 条数据`,
+        `${returned[0].decidedBy} 退回了 ${returned[0].filename}${returned[0].enteredBySelf ? "（你录入的）" : returned[0].enteredBy ? `（${returned[0].enteredBy} 录入）` : ""}：${returned[0].note}`, "assets", UPLOADERS),
+        focus: "#customerUsageForm", returnedToMe: returned.some((item) => item.enteredBySelf) }] : []),
+      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在数据资产页对照原件补录。", "assets", UPLOADERS)] : []),
       ...(state.blockers?.includes("PERIOD_MISMATCH") ? [task("核对前体与产量的季度", "两者覆盖的季度不一致，单位排放会算错；补齐缺少的季度，或写明原因后锁定。", "data-calculation")] : []),
       ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
@@ -273,7 +279,8 @@
     // What this person can do now, in stage order; optional work last.
     const mine = stages.filter((stage) => stage.state === "OPEN").flatMap((stage) => stage.tasks.filter((item) => item.canAct)
       .map((item) => ({ ...item, stageId: stage.id, stageTitle: stage.title })))
-      .sort((a, b) => Number(Boolean(a.optional)) - Number(Boolean(b.optional)));
+      // Returned to the person who entered it comes first for them; optional work last.
+      .sort((a, b) => Number(Boolean(b.returnedToMe)) - Number(Boolean(a.returnedToMe)) || Number(Boolean(a.optional)) - Number(Boolean(b.optional)));
     return { project, stages, next, mine };
   }
 
