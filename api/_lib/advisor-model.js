@@ -61,7 +61,17 @@ export function chooseModel({
   return { id: luna, tier: "luna" };
 }
 
+// A second attempt after the fact check found errors says what must be corrected.
 function systemPrompt(lang, grounded = true, request = {}, structured = true) {
+  const base = basePrompt(lang, grounded, request, structured);
+  const corrections = (request.corrections || []).filter(Boolean);
+  if (!corrections.length) return base;
+  return lang === "en"
+    ? `${base} Your previous answer contained factual errors. Correct them and state the facts below accurately: ${corrections.join(" ")}`
+    : `${base}上一版回答有事实错误，必须改正，并准确写出以下事实：${corrections.join("")}`;
+}
+
+function basePrompt(lang, grounded = true, request = {}, structured = true) {
   if (request.surface === "portal") {
     const draft = request.taskMode === "draft";
     if (lang === "en") {

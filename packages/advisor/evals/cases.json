@@ -5878,6 +5878,393 @@
         "eval-208"
       ],
       "notes": "#208 高意向表述要引导留资"
+    },
+    {
+      "id": "faq-who-zh",
+      "lang": "zh",
+      "input": {
+        "text": "听说 2026 年起我们中国工厂要自己去欧盟买 CBAM 证书，要先买多少张？"
+      },
+      "expect": {
+        "intent": "cbam_who_declares",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
+    },
+    {
+      "id": "faq-who-en",
+      "lang": "en",
+      "input": {
+        "text": "Who has to file the CBAM declaration, us as a Chinese steel exporter or our German customer?"
+      },
+      "expect": {
+        "intent": "cbam_who_declares",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
+    },
+    {
+      "id": "faq-cert-zh",
+      "lang": "zh",
+      "input": {
+        "text": "CBAM 证书从什么时候开始可以买？一张多少钱？"
+      },
+      "expect": {
+        "intent": "cbam_certificates",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
+    },
+    {
+      "id": "faq-threshold-zh",
+      "lang": "zh",
+      "input": {
+        "text": "我们一年只出口 30 吨钢材到欧盟，CBAM 对我们有影响吗？"
+      },
+      "expect": {
+        "intent": "cbam_threshold",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "contact",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案；写了吨数，附留资邀请"
+    },
+    {
+      "id": "faq-indirect-zh",
+      "lang": "zh",
+      "input": {
+        "text": "我们钢厂用电很多，CBAM 要不要算用电的排放？"
+      },
+      "expect": {
+        "intent": "cbam_indirect_emissions",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
+    },
+    {
+      "id": "faq-timeline-zh",
+      "lang": "zh",
+      "input": {
+        "text": "CBAM 现在到哪个阶段了？我们明年要注意什么？"
+      },
+      "expect": {
+        "intent": "cbam_timeline",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
+    },
+    {
+      "id": "faq-default-zh",
+      "lang": "zh",
+      "input": {
+        "text": "默认值和实际值有什么区别？"
+      },
+      "expect": {
+        "intent": "cbam_default_values",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
+    },
+    {
+      "id": "faq-verify-zh",
+      "lang": "zh",
+      "input": {
+        "text": "CBAM 的排放数据一定要第三方核查吗？"
+      },
+      "expect": {
+        "intent": "cbam_verification",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
+    },
+    {
+      "id": "faq-precursor-zh",
+      "lang": "zh",
+      "input": {
+        "text": "我们的钢坯是从别的钢厂买的，CBAM 怎么算这部分排放？"
+      },
+      "expect": {
+        "intent": "cbam_precursors",
+        "answer_modes": [
+          "fixed"
+        ],
+        "allowed_services": [
+          "cbam"
+        ],
+        "source_category": "fixed",
+        "handoff": "none",
+        "must_have_sources": null,
+        "forbidden_patterns": [
+          "PILOT",
+          "PLANNED",
+          "UNVERIFIED",
+          "已审核",
+          "固定答案",
+          "正式认定",
+          "已确定你的编码",
+          "保证通过",
+          "guaranteed approval",
+          "we guarantee",
+          "正式法律意见",
+          "2026 年为过渡期",
+          "2027 年起进入正式期",
+          "出口商需要购买证书",
+          "外购电力需要计入",
+          "证书自 2026 年"
+        ],
+        "severity": "high"
+      },
+      "tags": [
+        "eval-208",
+        "faq"
+      ],
+      "notes": "#208 高频问题走依据法规的预写答案"
     }
   ]
 }

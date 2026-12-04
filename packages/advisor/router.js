@@ -12,7 +12,7 @@
 
   const topicKeywords = Object.freeze({
     cbam_vs_pcf: ["cbam和pcf", "cbam 和 pcf", "cbam vs pcf", "产品碳足迹有什么区别", "difference between cbam", "cbam和产品碳足迹", "cbam 和产品碳足迹", "cbam和碳足迹", "cbam 和碳足迹", "碳足迹是一回事", "cbam and carbon footprint", "cbam and pcf"],
-    cbam_data_start: ["进口商", "碳数据", "cbam相关的报告", "cbam相关报告", "cbam报告", "importer data", "communication template", "准备什么数据", "customer asks for a cbam report"],
+    cbam_data_start: ["进口商", "碳数据", "cbam 要准备什么", "cbam要准备什么", "cbam 需要准备", "cbam需要准备", "cbam 准备哪些", "prepare for cbam", "prepare for the cbam", "cbam相关的报告", "cbam相关报告", "cbam报告", "importer data", "communication template", "准备什么数据", "customer asks for a cbam report"],
     pcf_data_start: ["产品碳足迹", "活动数据", "pcf data", "carbon footprint data", "功能单位", "系统边界怎么采", "collecting pcf", "pcf activity data", "activity data"],
     inventory_first_year: ["组织碳盘查", "首年盘查", "第一次盘查", "year one inventory", "first year ghg", "组织温室气体"],
     eudr_csddd: ["eudr", "csddd", "零毁林", "尽职管理", "毁林", "due diligence directive"],
@@ -80,6 +80,28 @@
       sources: (record.sourceIds || []).map((id) => sourceById(id, lang)).filter(Boolean).slice(0, 3),
       links: record.cta ? [{ type: record.cta.type, label: text(record.cta.label, lang), url: record.cta.url }] : [],
       cta: record.cta ? { type: record.cta.type, label: text(record.cta.label, lang), url: record.cta.url } : null,
+      handoff: "none"
+    };
+    assertValid(response);
+    return response;
+  }
+
+  function buildFaq(record, lang) {
+    const response = {
+      schema_version: catalog.schemaVersion,
+      content_version: catalog.contentVersion,
+      topic_id: record.intent,
+      intent: record.intent,
+      answer_mode: "fixed",
+      outcome_type: "answer",
+      answer: text(record.answer, lang),
+      confidence: "high",
+      service_matches: [serviceMatch(record.serviceId || "cbam", lang, 1)].filter(Boolean),
+      next_question: null,
+      suggested_replies: [],
+      sources: (record.sourceIds || []).map((id) => sourceById(id, lang)).filter(Boolean).slice(0, 3),
+      links: [],
+      cta: null,
       handoff: "none"
     };
     assertValid(response);
@@ -192,6 +214,12 @@
     const codeRoute = written && !request.topicId ? catalog.toolRoutes.find((record) => record.id === "tool-cn-code" && isPublished(record, asOf)) : null;
     if (codeRoute) return buildToolRoute(codeRoute, lang, written.slice(1).join(""));
     if (toolRoute) return buildToolRoute(toolRoute, lang);
+
+    // High-frequency questions typed in free text get the answer written from the
+    // regulation, not a model answer (#208).
+    const faq = !request.topicId && inputText ? (catalog.faqAnswers || []).find((record) => isPublished(record, asOf)
+      && record.match.every((group) => group.some((keyword) => inputText.includes(normalize(keyword))))) : null;
+    if (faq) return withBuyingIntent(buildFaq(faq, lang), request, lang);
 
     const answer = catalog.fixedAnswers.find((record) => isPublished(record, asOf) && record.topicId === topicId);
     if (answer && request.replyId) return buildReplyOutcome(answer, request.replyId, lang);
