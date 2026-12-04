@@ -386,8 +386,13 @@ async function portalCbam(session, options = {}) {
       )).rows[0] : null;
       // The enterprise approver's release of the signed version to the importer.
       const approval = review && (await client.query("SELECT to_regclass('deliverable_approvals') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
-        "SELECT review_id, approver_name, note, created_at FROM deliverable_approvals WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [session.tenantId, project.id],
+        "SELECT id, review_id, approver_name, note, created_at FROM deliverable_approvals WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [session.tenantId, project.id],
       )).rows[0] : null;
+      // Where the approved version went: importer and day, as the coordinator recorded them.
+      const dispatches = approval && (await client.query("SELECT to_regclass('deliverable_dispatches') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        "SELECT importer, sent_on::text AS sent_on, note, recorder_name, created_at FROM deliverable_dispatches WHERE tenant_id = $1 AND approval_id = $2 ORDER BY sent_on, created_at",
+        [session.tenantId, approval.id],
+      )).rows : [];
       // Who may approve: approvers and owners, or the administrator where there are none.
       const approvers = (await client.query(
         `SELECT count(*)::int AS n FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
@@ -400,7 +405,8 @@ async function portalCbam(session, options = {}) {
       result.push({
         expert,
         approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
-        approval: approval ? { approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id } : null,
+        approval: approval ? { id: approval.id, approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id,
+          dispatches: dispatches.map((row) => ({ importer: row.importer, sentOn: row.sent_on, note: row.note, recordedBy: row.recorder_name, createdAt: row.created_at })) } : null,
         review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
           current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
         estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,

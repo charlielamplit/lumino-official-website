@@ -1816,6 +1816,11 @@
     const button = event.target.closest("[data-customer-switch-project]");
     if (!button) return;
     selectCustomerProject(button.dataset.customerSwitchProject);
+    // From a task in another year: switch, then open where it is done.
+    if (button.dataset.thenView) {
+      setCustomerPortalView(button.dataset.thenView, true);
+      if (button.dataset.thenFocus) focusCustomerSection(button.dataset.thenFocus);
+    }
   });
 
   // Lock despite production and precursors covering different quarters, with a reason.
@@ -1940,6 +1945,26 @@
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) {
       feedback.textContent = error.code === "REVISION_CONFLICT" ? "交付包已更新或已批准，请刷新后再看。" : error.message || "批准失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
+  // 08: the coordinator records that the approved version was sent, to whom and when.
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-deliverable-dispatch]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = window.sessionStorage.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "record_dispatch", projectId: form.dataset.deliverableDispatch,
+        importer: form.elements.importer.value.trim(), sentOn: form.elements.sentOn.value, note: form.elements.note.value.trim() || null } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已记录发出。");
+    } catch (error) {
+      feedback.textContent = error.code === "VALIDATION_FAILED" ? "请填写进口商；发出日期须在批准之后、今天之前。批准后数据有变化时需要重新批准。" : error.message || "记录失败，请重试。";
       button.disabled = false;
     }
   });

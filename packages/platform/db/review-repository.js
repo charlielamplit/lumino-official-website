@@ -283,4 +283,41 @@ async function cbamDeliverable(actor, { projectId, asExpert = false, requestId =
   return { bytes, filename: `CBAM交付包-${found.tenant_name}-${found.service_year}-快照第${cbam.snapshots[0].revision}版.xlsx` };
 }
 
-module.exports = { approveFuelFactor, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };
+// The coordinator records that the approved version went to an importer, and when.
+const DISPATCH_ROLES = ["customer_admin", "customer_owner"];
+async function recordDispatch(session, { projectId, importer, sentOn, note = null, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  const name = String(importer ?? "").replace(/\s+/g, " ").trim();
+  const remark = String(note ?? "").replace(/\s+/g, " ").trim();
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(sentOn || "")) ? String(sentOn) : null;
+  if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || name.length < 2 || name.length > 200 || !day || remark.length > 500) {
+    throw fail("VALIDATION_FAILED", 400, "请填写进口商和发出日期");
+  }
+  return withTransaction(async (client) => {
+    const member = (await client.query(
+      `SELECT u.name FROM portal_annual_projects p JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
+       JOIN users u ON u.id = m.user_id WHERE p.id = $1 AND p.tenant_id = $2 FOR UPDATE OF p`,
+      [projectId, session.tenantId, session.userId, DISPATCH_ROLES],
+    )).rows[0];
+    if (!member) throw fail("CAPABILITY_FORBIDDEN", 403, "由项目协调人或企业管理员记录");
+    const cbam = (await portalCbam(session)).find((item) => item.projectId === projectId);
+    if (!cbam?.approval?.current || !cbam.snapshots?.[0]?.current) throw fail("VALIDATION_FAILED", 400, "这一版交付包尚未批准，或批准后数据已变化");
+    // Not before the approval (Beijing date), not in the future.
+    const beijing = (value) => new Date(new Date(value).getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    if (day < beijing(cbam.approval.createdAt) || day > beijing(Date.now())) throw fail("VALIDATION_FAILED", 400, "发出日期须在批准之后、今天之前");
+    const row = (await client.query(
+      `INSERT INTO deliverable_dispatches (tenant_id, project_id, approval_id, importer, sent_on, note, recorded_by, recorder_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at`,
+      [session.tenantId, projectId, cbam.approval.id, name, day, remark || null, session.userId, member.name],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.deliverable.dispatch', 'deliverable_dispatch', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email || null, row.id, JSON.stringify({ projectId, approvalId: cbam.approval.id, importer: name, sentOn: day, requestId })],
+    );
+    return { id: row.id, importer: name, sentOn: day, createdAt: row.created_at };
+  }, options);
+}
+
+module.exports = { approveFuelFactor, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };
