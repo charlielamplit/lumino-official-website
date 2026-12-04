@@ -215,7 +215,13 @@ async function portalWorkspace(session, options = {}) {
       `SELECT u.id, u.name, m.roles FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
        WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && $2::text[] ORDER BY m.created_at`, [session.tenantId, CUSTOMER_ROLES],
     )).rows.map((row) => ({ name: row.name, roles: row.roles, self: row.id === session.userId }));
+    // Where this enterprise came from: the lead it was opened from, and the trial it carried.
+    const origin = !session.isDemo && (await client.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'leads' AND column_name = 'converted_tenant_id'")).rowCount ? (await client.query(
+      "SELECT public_id, context FROM leads WHERE converted_tenant_id = $1 AND deleted_at IS NULL", [session.tenantId],
+    )).rows[0] : null;
     return {
+      origin: origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
+        quantity: Number(origin.context?.quantity) > 0 ? Number(origin.context.quantity) : null, year: origin.context?.year || null } : null,
       team,
       voidedEvidence: voided.map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
       user: { name: session.name, email: session.email, roles: session.roles },

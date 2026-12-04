@@ -116,3 +116,21 @@ test("operations open a customer, see where each project stands, and assign, cha
   const again = await db.reissueAdminLink(ops, { tenantId: created.tenantId, userId: created.userId });
   assert.equal((await db.peekSetupLink({ token: again.link.token })).purpose, "RESET");
 });
+
+test("a customer opened from a lead marks the lead converted and starts from its trial", async () => {
+  const ops = await db.resolveOpsSession(await staff(`ops-${suffix}@lumino.tech`));
+  const lead = (await db.createLead({ company: `线索企业${suffix}`, name: "吕经理", email: `lead-${suffix}@example.com`, phone: "13800001111", note: "申请开通 CBAM",
+    consent: true, source: "calculator-portal", services: ["cbam"], context: { cnCode: "72104900", quantity: 1200, year: 2026 }, isDemo: false }, { tenantId: ops.tenantId || ops.activeTenantId })).lead;
+  await assert.rejects(db.createCustomer(ops, { tenantName: `线索企业${suffix}`, adminEmail: `lead-${suffix}@example.com`, adminName: "吕经理", leadId: "LM-00000000-9999" }), { code: "RESOURCE_NOT_FOUND" });
+  const created = await db.createCustomer(ops, { tenantName: `线索企业${suffix}`, adminEmail: `lead-${suffix}@example.com`, adminName: "吕经理", leadId: lead.id });
+  const [row] = (await db.withClient((client) => client.query("SELECT status, converted_tenant_id, notes FROM leads WHERE public_id = $1", [lead.id]))).rows;
+  assert.deepEqual([row.status, row.converted_tenant_id], ["converted", created.tenantId]);
+  assert.match(row.notes.at(-1).text, /已开通为客户/);
+  // Not twice; and the customer list says where it came from.
+  await assert.rejects(db.createCustomer(ops, { tenantName: `另一家${suffix}`, adminEmail: `x-${suffix}@example.com`, adminName: "x", leadId: lead.id }), { code: "CONFLICT" });
+  assert.equal((await db.listCustomers(ops)).customers.find((item) => item.tenantId === created.tenantId).leadId, lead.id);
+  // The administrator's workspace carries the trial's CN code to preselect.
+  await db.completeAccountSetup({ token: created.link.token, password: "LeadAdmin-2026" });
+  const admin = await login(`lead-${suffix}@example.com`, "LeadAdmin-2026");
+  assert.deepEqual((await db.portalWorkspace(admin)).origin, { leadId: lead.id, cnCode: "72104900", quantity: 1200, year: 2026 });
+});

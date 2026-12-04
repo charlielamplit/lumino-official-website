@@ -192,6 +192,22 @@ function validationError(fieldErrors) {
   return error;
 }
 
+// What a lead may carry from a trial: known fields, checked; anything else is dropped.
+function leadContext(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const number = (value) => (Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) < 1e13 ? Number(value) : null);
+  const out = {
+    cnCode: /^\d{8}$/.test(String(input.cnCode || "")) ? String(input.cnCode) : null,
+    year: /^20\d{2}$/.test(String(input.year || "")) ? Number(input.year) : null,
+    sector: typeof input.sector === "string" ? input.sector.replace(/[<>]/g, "").slice(0, 60) : null,
+    quantity: number(input.quantity), estimatedCostCny: number(input.estimatedCostCny),
+    estimatedUnitCostCny: number(input.estimatedUnitCostCny), actualEstimateCny: number(input.actualEstimateCny),
+    uiLang: ["zh", "en"].includes(input.uiLang) ? input.uiLang : null,
+  };
+  const kept = Object.fromEntries(Object.entries(out).filter(([, value]) => value !== null && value !== ""));
+  return Object.keys(kept).length ? kept : null;
+}
+
 export default async function handler(request, response) {
   const requestId = createRequestId(request);
 
@@ -317,7 +333,7 @@ export default async function handler(request, response) {
     requestType,
     consent: true,
     noticeVersion: String(body.noticeVersion || "v1").slice(0, 40),
-    context: body.context || null,
+    context: leadContext(body.context),
     userAgent: request.headers["user-agent"] || "",
     isDemo: leadsDemoMode(),
   };

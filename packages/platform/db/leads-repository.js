@@ -45,6 +45,9 @@ function mapLead(row) {
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
     revision: row.revision,
+    convertedTenantId: row.converted_tenant_id || null,
+    convertedTenantName: row.converted_tenant_name || null,
+    convertedAt: row.converted_at || null,
   };
 }
 
@@ -191,8 +194,8 @@ async function listLeads({ tenantId, includeDeleted = false, includeDemo = false
   if (!tenantId) throw Object.assign(new Error("tenantId is required"), { code: "TENANT_REQUIRED" });
   return withClient(async (client) => {
     const result = await client.query(
-      `SELECT l.*, u.email AS claimed_by_email
-       FROM leads l
+      `SELECT l.*, u.email AS claimed_by_email, ct.name AS converted_tenant_name
+       FROM leads l LEFT JOIN tenants ct ON ct.id = l.converted_tenant_id
        LEFT JOIN users u ON u.id = l.claimed_by_user_id
        WHERE l.tenant_id = $1
          AND ($2::boolean OR l.deleted_at IS NULL)
@@ -208,8 +211,8 @@ async function getLeadByPublicId({ tenantId, publicId }, options = {}) {
   if (!tenantId) throw Object.assign(new Error("tenantId is required"), { code: "TENANT_REQUIRED" });
   return withClient(async (client) => {
     const result = await client.query(
-      `SELECT l.*, u.email AS claimed_by_email
-       FROM leads l
+      `SELECT l.*, u.email AS claimed_by_email, ct.name AS converted_tenant_name
+       FROM leads l LEFT JOIN tenants ct ON ct.id = l.converted_tenant_id
        LEFT JOIN users u ON u.id = l.claimed_by_user_id
        WHERE l.tenant_id = $1 AND l.public_id = $2 AND l.deleted_at IS NULL`,
       [tenantId, publicId],
@@ -306,8 +309,8 @@ async function updateLead({ tenantId, publicId, patch, actor, requestId = null }
     );
 
     const withEmail = await client.query(
-      `SELECT l.*, u.email AS claimed_by_email
-       FROM leads l
+      `SELECT l.*, u.email AS claimed_by_email, ct.name AS converted_tenant_name
+       FROM leads l LEFT JOIN tenants ct ON ct.id = l.converted_tenant_id
        LEFT JOIN users u ON u.id = l.claimed_by_user_id
        WHERE l.id = $1`,
       [updated.rows[0].id],

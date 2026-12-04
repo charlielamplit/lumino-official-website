@@ -76,7 +76,7 @@ export default async function handler(request, response) {
       if (request.method === "GET") return sendSuccess(response, await platformDb.listCustomers(staff), { requestId });
       const body = request.body || {};
       const result = request.method !== "PATCH" ? null
-        : body.operation === "create_customer" ? await platformDb.createCustomer(staff, { tenantName: body.tenantName, adminEmail: body.adminEmail, adminName: body.adminName, requestId })
+        : body.operation === "create_customer" ? await platformDb.createCustomer(staff, { tenantName: body.tenantName, adminEmail: body.adminEmail, adminName: body.adminName, leadId: body.leadId || null, requestId })
           : body.operation === "reissue_admin_link" ? await platformDb.reissueAdminLink(staff, { tenantId: body.tenantId, userId: body.userId, requestId })
             : body.operation === "set_project_expert" ? await platformDb.setProjectExpert(staff, { projectId: body.projectId, expertUserId: body.expertUserId || null, requestId })
               : body.operation === "set_expert_active" ? await platformDb.setExpertActive(staff, { userId: body.userId, active: body.active, requestId })

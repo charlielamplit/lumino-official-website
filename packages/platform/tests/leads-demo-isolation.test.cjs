@@ -89,3 +89,12 @@ test("includeDemo does not bypass staff authentication", async () => {
   setEnv({ VERCEL_ENV: "production" });
   assert.equal((await call("GET", { query: { includeDemo: "1" } })).status, 401);
 });
+
+test("a lead keeps only the known, checked trial fields", async () => {
+  setEnv({ VERCEL_ENV: "production" });
+  const lead = await submit("trial", { context: { cnCode: "72104900", quantity: 1200, year: 2026, sector: "Iron <b>and</b> Steel", evil: "x".repeat(5000), nested: { a: 1 } } });
+  const [row] = (await db.withClient((client) => client.query("SELECT context FROM leads WHERE public_id = $1", [lead.id]))).rows;
+  assert.deepEqual(row.context, { cnCode: "72104900", quantity: 1200, year: 2026, sector: "Iron band/b Steel" });
+  const bad = await submit("bad-trial", { context: { cnCode: "7210", quantity: -5 } });
+  assert.equal((await db.withClient((client) => client.query("SELECT context FROM leads WHERE public_id = $1", [bad.id]))).rows[0].context, null);
+});

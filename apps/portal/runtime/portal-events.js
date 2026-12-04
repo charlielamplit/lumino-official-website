@@ -261,6 +261,7 @@
     document.title = `${inCbam ? "CBAM" : view === "members" ? "成员与权限" : "企业工作台"} · Lumino`;
   }
 
+  const customerTrialCn = () => state.importedTrial?.cnCode || customerPortalData?.origin?.cnCode || null;
   async function loadCustomerCnCatalog() {
     if (customerCnCatalog.length) return customerCnCatalog;
     if (!customerCnCatalogPromise) customerCnCatalogPromise = fetch("/calculator/data/cn-codes.json")
@@ -270,7 +271,9 @@
         customerCnCatalog = rows;
         const datalist = $("#customerCnOptions");
         datalist.replaceChildren(...rows.map((item) => new Option(`${item.cnCode} · ${item.zh}`, item.cnCode)));
-        if (state.importedTrial?.cnCode && rows.some((item) => item.cnCode === state.importedTrial.cnCode) && !customerCnExisting.has(state.importedTrial.cnCode)) customerCnSelected.add(state.importedTrial.cnCode);
+        // The trial's CN code, from this browser or from the lead the enterprise was opened from, comes preselected.
+        const trialCn = customerTrialCn();
+        if (trialCn && rows.some((item) => item.cnCode === trialCn) && !customerCnExisting.has(trialCn)) customerCnSelected.add(trialCn);
         renderCustomerCnPicker();
         renderCustomerProductSectors();
         return rows;
@@ -288,8 +291,9 @@
     const matches = !query ? [] : customerCnCatalog.filter((item) =>
       item.cnCode.includes(codeQuery) || item.zh.toLowerCase().includes(query) || item.description.toLowerCase().includes(query)
     );
+    const trialCn = customerTrialCn();
     $("#customerCnSearchStatus").textContent = !query
-      ? `目录有 ${customerCnCatalog.length} 条编码。输入品名或编码查看候选，也可批量粘贴完整编码。`
+      ? `${trialCn && customerCnSelected.has(trialCn) ? `已按你之前的试算预选 CN ${trialCn}，请核对；不对可以移除。` : ""}目录有 ${customerCnCatalog.length} 条编码。输入品名或编码查看候选，也可批量粘贴完整编码。`
       : matches.length ? `找到 ${matches.length} 条候选${matches.length > 30 ? "，显示前 30 条，请继续缩小范围" : ""}。点击“加入”可连续选择。` : "没有找到匹配编码，请核对报关资料或更换关键词。";
     for (const item of matches.slice(0, 30)) {
       const row = document.createElement("li");
