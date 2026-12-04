@@ -7642,3 +7642,6 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .import-notice__ask { display: block; margin-top: 8px; font-weight: 600; color: var(--forest); }
 .import-notice small { display: block; margin-top: 2px; color: var(--muted); }
 .ops-from-lead { padding: 8px 12px; border-left: 3px solid var(--green, #1f6b3a); background: var(--mint, #eef6f1); }
+.login-session-note { padding: 8px 10px; border-left: 3px solid var(--warning, #b7791f); background: var(--warning-soft, #fff7e6); color: var(--ink); }
+.setup-signed-in { padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-soft, #f6f8fa); }
+.setup-signed-in p { margin: 0 0 10px; }

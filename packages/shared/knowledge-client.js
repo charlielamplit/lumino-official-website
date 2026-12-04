@@ -38,7 +38,7 @@
   async function fetchArticles({ publicOnly = false } = {}) {
     try {
       const headers = {};
-      const key = root.sessionStorage.getItem("lumino-leads-staff-key");
+      const key = (root.LuminoAuthStore || root.sessionStorage).getItem("lumino-leads-staff-key");
       if (key) headers["X-Lumino-Staff-Key"] = key;
       const url = publicOnly ? "/api/knowledge?public=1" : "/api/knowledge";
       const response = await fetch(url, { headers });
@@ -60,7 +60,7 @@
   async function fetchArticle(id, lang = "zh") {
     try {
       const headers = {};
-      const key = root.sessionStorage.getItem("lumino-leads-staff-key");
+      const key = (root.LuminoAuthStore || root.sessionStorage).getItem("lumino-leads-staff-key");
       if (key) headers["X-Lumino-Staff-Key"] = key;
       const response = await fetch(`/api/knowledge?id=${encodeURIComponent(id)}&lang=${encodeURIComponent(lang)}&public=1`);
       if (response.ok) {
@@ -100,7 +100,7 @@
 
     try {
       const headers = { "Content-Type": "application/json" };
-      const key = root.sessionStorage.getItem("lumino-leads-staff-key");
+      const key = (root.LuminoAuthStore || root.sessionStorage).getItem("lumino-leads-staff-key");
       if (key) headers["X-Lumino-Staff-Key"] = key;
       const response = await fetch("/api/knowledge", {
         method: "PATCH",

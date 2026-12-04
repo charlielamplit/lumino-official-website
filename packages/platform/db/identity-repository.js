@@ -441,8 +441,9 @@ async function resolveSession(token, options = {}) {
     if (!row.user_active || !row.membership_active) return null;
     if (row.user_archived_at || row.membership_archived_at || row.tenant_archived_at) return null;
 
+    // In use, the session moves on 12 hours at a time, up to 7 days from signing in.
     await client.query(
-      `UPDATE staff_sessions SET last_seen_at = now() WHERE token_hash = $1`,
+      `UPDATE staff_sessions SET last_seen_at = now(), expires_at = least(now() + make_interval(hours => ${Number(SESSION_TTL_HOURS)}), created_at + interval '7 days') WHERE token_hash = $1`,
       [tokenHash],
     );
 

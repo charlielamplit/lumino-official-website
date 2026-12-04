@@ -755,8 +755,8 @@
     } else state.page = state.demoWorkspace ? defaultPages[state.role] : { expert: "cbam-reviews", ops: "customers" }[state.role] || defaultPages[state.role];
     state.serviceOverviewMode = isCustomer() ? "open" : "closed";
     state.loggedIn = true;
-    window.sessionStorage.setItem("lumino-portal-session-role", state.role);
-    window.sessionStorage.setItem("lumino-portal-session-mode", options.sessionMode || (state.demoWorkspace ? "demo" : "staff"));
+    LuminoAuthStore.setItem("lumino-portal-session-role", state.role);
+    LuminoAuthStore.setItem("lumino-portal-session-mode", options.sessionMode || (state.demoWorkspace ? "demo" : "staff"));
     loadPeriodState(); syncUiFromWorkflow();
     $("#loginScreen").hidden = true;
     $("#portal").hidden = false;
@@ -770,8 +770,8 @@
     state.loggedIn = false;
     state.currentService = null;
     state.page = "services-hub";
-    window.sessionStorage.removeItem("lumino-portal-session-role");
-    window.sessionStorage.removeItem("lumino-portal-session-mode");
+    LuminoAuthStore.removeItem("lumino-portal-session-role");
+    LuminoAuthStore.removeItem("lumino-portal-session-mode");
     if (isCustomer()) window.history.replaceState({}, "", window.location.pathname);
     $("#portal").hidden = true;
     $("#loginScreen").hidden = false;

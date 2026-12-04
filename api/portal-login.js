@@ -28,6 +28,9 @@ export default async function handler(request, response) {
       tenant: session.tenant,
     }, { requestId });
   } catch (error) {
+    // Tries left before the 15-minute lock, for the page to say (same for any address).
+    const left = /^ATTEMPTS_LEFT_(\d+)$/.exec(error?.fieldErrors?.[0]?.code || "")?.[1];
+    if (left !== undefined) response.setHeader("X-Login-Attempts-Left", left);
     return sendDomainError(response, error, { requestId });
   }
 }

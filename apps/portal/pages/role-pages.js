@@ -4,7 +4,7 @@
   // scope, the snapshot inputs and the internal estimate, and one decision per estimate.
   const expertReview = { projects: null, detail: null, selected: null, error: "", loading: false };
   async function expertApi(query, init = {}) {
-    const token = window.sessionStorage.getItem("lumino-staff-session-token") || "";
+    const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
     const response = await fetch(`/api/portal-workspace?as=expert${query}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || "请求失败"), { code: body.error?.code });
@@ -180,7 +180,7 @@
     const pack = event.target.closest("[data-expert-package]");
     if (pack) {
       try { await window.LuminoDownloadFile(`/api/portal-workspace?as=expert&export=verification&projectId=${encodeURIComponent(pack.dataset.expertPackage)}`,
-        window.sessionStorage.getItem("lumino-staff-session-token") || "", "CBAM核查资料包.xlsx"); } catch (error) { toast(error.message); }
+        LuminoAuthStore.getItem("lumino-staff-session-token") || "", "CBAM核查资料包.xlsx"); } catch (error) { toast(error.message); }
       return;
     }
     const action = event.target.closest(".expert-verification [data-finding-action]");
@@ -196,7 +196,7 @@
     const deliverable = event.target.closest("[data-expert-deliverable]");
     if (deliverable) {
       try { await window.LuminoDownloadFile(`/api/portal-workspace?as=expert&export=deliverable&projectId=${encodeURIComponent(deliverable.dataset.expertDeliverable)}`,
-        window.sessionStorage.getItem("lumino-staff-session-token") || "", "CBAM交付包.xlsx"); } catch (error) { toast(error.message); }
+        LuminoAuthStore.getItem("lumino-staff-session-token") || "", "CBAM交付包.xlsx"); } catch (error) { toast(error.message); }
       return;
     }
     const pick = event.target.closest("[data-expert-project]");
@@ -247,7 +247,7 @@
   // on, opening a new customer with a one-time setup link, and the expert for each project.
   const opsView = { data: null, error: "", link: null, prefill: null };
   async function opsApi(init = {}) {
-    const token = window.sessionStorage.getItem("lumino-staff-session-token") || "";
+    const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
     const response = await fetch("/api/portal-workspace?as=ops", { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || "请求失败"), { code: body.error?.code });
