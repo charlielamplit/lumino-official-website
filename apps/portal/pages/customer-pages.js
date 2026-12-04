@@ -297,10 +297,16 @@
     const ids = new Set((data.evidence || []).filter((item) => item.materialRequestId === record.id).map((item) => item.id));
     const facts = (data.usage?.facts || []).filter((fact) => ids.has(fact.evidenceId));
     const candidates = (data.usage?.candidates || []).filter((item) => ids.has(item.evidenceId));
+    const returned = (data.usage?.returned || []).filter((item) => ids.has(item.evidenceId));
     if (!files) return record.dataItemCode === "PRECURSOR_SEE" ? ["可选 · 待上传", "muted"] : ["待上传", "warn"];
+    if (returned.length) return [`被退回：${returned[0].note}`, "danger"];
     if (facts.length && !candidates.length) return ["已确认", "ok"];
-    if (candidates.length) return [`已读出 ${candidates.length} 条，待确认`, "warn"];
-    return [`已上传 ${files} 个文件，读取中或待补录`, "warn"];
+    if (candidates.length) {
+      const entered = candidates.filter((item) => item.origin === "MANUAL").length;
+      return [entered === candidates.length ? `已补录 ${entered} 条，待确认` : `已读出 ${candidates.length} 条，待确认`, "warn"];
+    }
+    const reading = (data.usage?.extractions || []).some((item) => ids.has(item.evidenceId) && ["QUEUED", "RUNNING"].includes(item.status));
+    return reading ? [`已上传 ${files} 个文件，Agent 读取中`, "warn"] : [`已上传 ${files} 个文件，待对照原件补录`, "warn"];
   }
   // What this person can do, as a short list on the workbench and the task page.
   function customerMineList(progress, limit = 6) {
@@ -1125,11 +1131,17 @@
     const replaced = new Set(assets.map((asset) => asset.supersedesEvidenceId).filter(Boolean));
     const choices = assets.filter((asset) => customerDataItems[asset.dataItemCode] && asset.scanStatus === "CLEAN" && !replaced.has(asset.evidenceId));
     if (!choices.length) return "";
+    // Returned values first: the reason is shown above the form, and that file is chosen.
+    const returned = (data.usage?.returned || []).filter((item) => choices.some((asset) => asset.evidenceId === item.evidenceId));
+    const firstReturned = returned.find((item) => item.enteredBySelf) || returned[0];
+    choices.sort((a, b) => Number(b.evidenceId === firstReturned?.evidenceId) - Number(a.evidenceId === firstReturned?.evidenceId));
+    const returnedNotes = returned.length ? `<div class="usage-returned" role="status"><strong>被退回、待重新录入 · ${returned.length}</strong><ul>${returned.map((item) => `<li>${safe(item.filename)}：${safe(item.rawValue)} ${safe(item.rawUnit || "")}（${safe(item.periodStart)} 至 ${safe(item.periodEnd)}）${item.enteredBySelf ? "，你录入的" : item.enteredBy ? `，${safe(item.enteredBy)} 录入` : ""}。${safe(item.decidedBy)} 退回：${safe(item.note)}</li>`).join("")}</ul></div>` : "";
     const options = choices.map((asset) => `<option value="${safe(asset.evidenceId)}" data-period="${safe(asset.requestedPeriod)}" data-item="${safe(asset.dataItemCode)}" data-facility="${safe(asset.facilityRecordId)}" data-project="${safe(asset.projectId)}" data-document="${safe(asset.declaredDocumentType)}">${safe(customerItemLabel(asset.dataItemCode))} · ${safe(asset.facilityName)} · ${safe(asset.requestedPeriod)} · ${safe(asset.filename)}</option>`).join("");
-    return `<details class="customer-portal__panel customer-portal__next customer-usage-entry"><summary>补录数据（系统未能识别时）</summary>
+    return `<details class="customer-portal__panel customer-portal__next customer-usage-entry" ${returned.length ? "open" : ""}><summary>补录数据（系统未能识别时）${returned.length ? ` · ${returned.length} 条被退回` : ""}</summary>${returnedNotes}
       <p>数据以上传的原文件为准，由系统识别后交企业核对。只有系统未能识别时，才对照原文件补录；补录后仍需企业管理员或负责人确认。</p>
       <form id="customerUsageForm">
         <label class="customer-portal__wide-field">依据的资料<select name="evidenceId" required>${options}</select></label>
+        <label class="customer-portal__wide-field" data-usage-doctype hidden>资料种类（上传时未选，这里补选）<select name="documentType" disabled></select></label>
         <label class="customer-portal__wide-field" data-usage-facility hidden>这个数值属于哪个设施<select name="facilityId"></select></label>
         <label class="customer-portal__wide-field" data-usage-product hidden>产品<select name="productRecordId"></select></label>
         <label class="customer-portal__wide-field" data-usage-basis hidden>口径（由企业声明）<select name="outputBasis"></select></label>

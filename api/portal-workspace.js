@@ -183,6 +183,7 @@ export default async function handler(request, response) {
           outputBasis: request.body?.outputBasis || null,
           precursor: request.body?.precursor ?? null,
           documentRef: request.body?.documentRef || null,
+          documentType: request.body?.documentType || null,
           outsourcedStep: request.body?.outsourcedStep ?? null,
           allocation: request.body?.allocation ?? null,
           requestId,

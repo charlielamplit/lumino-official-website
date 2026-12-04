@@ -1591,3 +1591,23 @@ test("a ledger for the year with a sheet per facility is read sheet by sheet int
   await assert.rejects(by(null), { code: "VALIDATION_FAILED" });
   await by(who.site.id);
 });
+
+test("a returned value comes back with its reason to whoever entered it; an unsure file gets its kind when entered", async () => {
+  const who = await roller("returned");
+  const file = await precursorFile(who, "UNCLASSIFIED");
+  const contributor = await member(who, "customer_contrib");
+  // Without a kind no basis can be proven; only a kind the plan accepts may be given.
+  await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who)), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who, { documentType: "CUSTOMS_EXPORT" })), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(contributor.session, issued(file, who, { documentType: "MATERIAL_ISSUE" }));
+  assert.equal((await query("SELECT declared_document_type FROM portal_evidence WHERE id = $1", [file.id]))[0].declared_document_type, "MATERIAL_ISSUE");
+  const [one] = (await usage(who)).candidates;
+  await decide(who, one, "reject", { note: "数量应按领料单第 2 行" });
+  const back = (await db.portalUsage(contributor.session)).returned;
+  assert.deepEqual(back.map((item) => [item.note, item.enteredBySelf, item.evidenceId, item.rawValue]), [["数量应按领料单第 2 行", true, file.id, one.rawValue]]);
+  assert.equal((await usage(who)).returned[0].enteredBySelf, false, "the coordinator sees it as someone else's");
+  // The kind is set once; entering it again clears the return.
+  await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who, { documentType: "GOODS_RECEIPT" })), { code: "VALIDATION_FAILED" });
+  await db.enterManualUsage(contributor.session, issued(file, who, { value: "41" }));
+  assert.deepEqual((await usage(who)).returned, []);
+});
