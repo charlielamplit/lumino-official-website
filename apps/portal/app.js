@@ -23,9 +23,9 @@
     if (demoPage && canAccessPage(demoPage, demoRole, state.currentService)) state.page = demoPage;
     render();
   } else {
-    const sessionRole = window.sessionStorage.getItem("lumino-portal-session-role");
-    const sessionMode = window.sessionStorage.getItem("lumino-portal-session-mode");
-    if (window.sessionStorage.getItem("lumino-portal-customer-token")) {
+    const sessionRole = LuminoAuthStore.getItem("lumino-portal-session-role");
+    const sessionMode = LuminoAuthStore.getItem("lumino-portal-session-mode");
+    if (LuminoAuthStore.getItem("lumino-portal-customer-token")) {
       void restorePortalCustomerSession();
     } else if (sessionRole && roleConfig[sessionRole] && ((sessionMode === "demo" && ["127.0.0.1", "localhost"].includes(window.location.hostname)) || (sessionMode === "staff" && window.LuminoLeadsClient?.hasStaffSession()))) {
       login(sessionRole, { restore: true, demo: sessionMode === "demo" });

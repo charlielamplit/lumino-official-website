@@ -231,10 +231,10 @@
     serviceOrder: ["SO-2026-018-R2", "serviceOrder"], workPackage: ["WP-CALC-026", "workPackage"], handoff: ["HO-2026-043", "handoff"], approval: ["AP-2026-014", "approval"],
   };
 
-  const demoModeAtLoad = window.sessionStorage.getItem("lumino-portal-session-mode");
+  const demoModeAtLoad = LuminoAuthStore.getItem("lumino-portal-session-mode");
   const demoRoleAtLoad = new URLSearchParams(window.location.search).get("demoRole");
   const portalDemoBootstrap = (demoModeAtLoad === "demo" && ["127.0.0.1", "localhost"].includes(window.location.hostname))
-    || (demoModeAtLoad === "portal-demo" && Boolean(window.sessionStorage.getItem("lumino-portal-customer-token")))
+    || (demoModeAtLoad === "portal-demo" && Boolean(LuminoAuthStore.getItem("lumino-portal-customer-token")))
     || (["127.0.0.1", "localhost"].includes(window.location.hostname) && Boolean(roleConfig[demoRoleAtLoad]));
   const portalPrototypeStorage = portalDemoBootstrap ? window.localStorage : (() => {
     const values = new Map();

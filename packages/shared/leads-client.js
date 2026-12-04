@@ -50,8 +50,8 @@
 
   function getStaffSessionToken() {
     try {
-      return root.sessionStorage.getItem(STAFF_SESSION_KEY)
-        || root.sessionStorage.getItem(LEGACY_STAFF_KEY)
+      return (root.LuminoAuthStore || root.sessionStorage).getItem(STAFF_SESSION_KEY)
+        || (root.LuminoAuthStore || root.sessionStorage).getItem(LEGACY_STAFF_KEY)
         || "";
     } catch (_) {
       return "";
@@ -63,9 +63,9 @@
   }
 
   function clearStaffSession(options = {}) {
-    try { root.sessionStorage.removeItem(STAFF_SESSION_KEY); } catch (_) {}
-    try { root.sessionStorage.removeItem(LEGACY_STAFF_KEY); } catch (_) {}
-    try { root.sessionStorage.removeItem("lumino-staff-profile"); } catch (_) {}
+    try { (root.LuminoAuthStore || root.sessionStorage).removeItem(STAFF_SESSION_KEY); } catch (_) {}
+    try { (root.LuminoAuthStore || root.sessionStorage).removeItem(LEGACY_STAFF_KEY); } catch (_) {}
+    try { (root.LuminoAuthStore || root.sessionStorage).removeItem("lumino-staff-profile"); } catch (_) {}
     if (options.notify !== false && typeof root.dispatchEvent === "function" && typeof root.CustomEvent === "function") {
       root.dispatchEvent(new root.CustomEvent("lumino:staff-session-expired", {
         detail: { code: options.code || "AUTH_REQUIRED" },
