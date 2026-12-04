@@ -134,3 +134,23 @@ test("a customer opened from a lead marks the lead converted and starts from its
   const admin = await login(`lead-${suffix}@example.com`, "LeadAdmin-2026");
   assert.deepEqual((await db.portalWorkspace(admin)).origin, { leadId: lead.id, cnCode: "72104900", quantity: 1200, year: 2026 });
 });
+
+test("operations see what the advisor brought in, as counts", async () => {
+  const ops = await db.resolveOpsSession(await staff(`ops-${suffix}@lumino.tech`));
+  const before = await db.advisorSummary(ops);
+  await db.withClient((client) => client.query(
+    `INSERT INTO advisor_events (kind, topic_id, cta_type, ok, model_failed) VALUES ('request', NULL, NULL, true, false), ('request', NULL, NULL, false, true),
+       ('client', 'cbam_scope', NULL, true, false), ('cta', NULL, 'contact', true, false)`,
+  ));
+  const lead = (await db.createLead({ company: `顾问企业${suffix}`, name: "韩", email: `adv-${suffix}@example.com`, note: "问答顾问来的", consent: true,
+    source: `advisor:cbam_scope:abc${suffix}`, isDemo: false }, { tenantId: ops.tenantId || ops.activeTenantId })).lead;
+  await db.createCustomer(ops, { tenantName: `顾问企业${suffix}`, adminEmail: `adv-${suffix}@example.com`, adminName: "韩", leadId: lead.id });
+  const after = await db.advisorSummary(ops);
+  // Other test files run at the same time and may record advisor events too: at least ours.
+  assert.ok(after.last7.questions - before.last7.questions >= 2);
+  assert.ok(after.last7.contact_clicks - before.last7.contact_clicks >= 1);
+  assert.ok(after.last7.failures - before.last7.failures >= 1);
+  assert.deepEqual([after.last30.leads - before.last30.leads, after.last30.converted - before.last30.converted], [1, 1]);
+  assert.ok(after.topics.some((item) => item.topicId === "cbam_scope"));
+  assert.equal(after.recording, true);
+});

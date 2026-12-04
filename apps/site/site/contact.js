@@ -35,6 +35,10 @@
     sector: String(params.get("sector") || "").replace(/[<>]/g, "").slice(0, 60),
   } : null;
   const noteField = form.elements.namedItem("note");
+  // From the advisor: what the visitor asked there, to edit rather than retype.
+  const asked = /^advisor/.test(source || "") ? String(params.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  const topicLabel = /^advisor/.test(source || "") ? String(params.get("tl") || "").replace(/[<>]/g, "").slice(0, 60) : "";
+  if (asked && noteField && !noteField.value) noteField.value = `在问答顾问里问过：${asked}${topicLabel ? `（话题：${topicLabel}）` : ""}\n补充：`;
   if (trial && noteField && !noteField.value) {
     noteField.value = `申请开通 CBAM 服务。试算：${trial.year || ""} 年 CN ${trial.cnCode}${trial.quantity ? ` · ${trial.quantity.toLocaleString("zh-CN")} 吨` : ""}${trial.estimatedCostCny !== null ? ` · 估算 ¥${Math.round(trial.estimatedCostCny).toLocaleString("zh-CN")}` : ""}`;
   }
@@ -118,7 +122,7 @@
           : "对接人通知状态暂未确认；无需重复提交，请保留该编号。";
       show(`需求已保存至数据库（编号 ${result.leadId}）。${notifyHint}`, "success");
     } else {
-      show("本次咨询未正式提交。输入内容仍保留在页面中，请稍后重试或发送邮件至 contact@lumino.tech。", "error");
+      show("本次咨询未正式提交。输入内容仍保留在页面中，请稍后重试或发送邮件至 contacts@luminoyou.com。", "error");
     }
     button.disabled = false;
     button.textContent = originalLabel;

@@ -1,3 +1,4 @@
+import { platformDb } from "./platform-db.js";
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_EVENTS = 500;
 
@@ -64,6 +65,7 @@ function sanitizeEvent(event = {}) {
   return {
     at: Date.now(),
     type,
+    topic_id: /^[a-z0-9_-]{1,40}$/i.test(String(event.topic_id || "")) ? String(event.topic_id).toLowerCase() : null,
     answer_mode: answerMode,
     source,
     handoff,
@@ -124,7 +126,25 @@ export function recordAdvisorMetric(event = {}) {
   prune();
   const safe = sanitizeEvent(event);
   state.events.push(safe);
+  persistAdvisorEvent(safe);
   return safe;
+}
+
+// Also kept in the database when there is one, so the numbers survive restarts and
+// instances. Best effort: the advisor never waits for it or fails because of it.
+// The endpoint is public: at most 300 rows a minute per instance reach the database.
+const persistWindow = { startedAt: 0, count: 0 };
+function persistAdvisorEvent(safe) {
+  try {
+    if (!platformDb.isPostgresMode()) return;
+    const now = Date.now();
+    if (now - persistWindow.startedAt > 60000) { persistWindow.startedAt = now; persistWindow.count = 0; }
+    if (++persistWindow.count > 300) return;
+    platformDb.withClient((client) => client.query(
+      `INSERT INTO advisor_events (kind, topic_id, answer_mode, handoff, cta_type, ok, model_failed) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [safe.type, safe.topic_id, safe.answer_mode, safe.handoff, safe.cta_type, safe.ok !== false, Boolean(safe.model_failed)],
+    )).catch(() => {});
+  } catch (_) { /* no database here */ }
 }
 
 export function getAdvisorMetricsSummary() {

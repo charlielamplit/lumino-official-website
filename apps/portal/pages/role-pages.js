@@ -246,9 +246,9 @@
   // Lumino operations: every customer and annual project, where it stands and who it waits
   // on, opening a new customer with a one-time setup link, and the expert for each project.
   const opsView = { data: null, error: "", link: null, prefill: null };
-  async function opsApi(init = {}) {
+  async function opsApi(init = {}, query = "") {
     const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
-    const response = await fetch("/api/portal-workspace?as=ops", { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
+    const response = await fetch(`/api/portal-workspace?as=ops${query}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || "请求失败"), { code: body.error?.code });
     return body.data;
@@ -434,6 +434,27 @@
 
   // Times as people here read them: Beijing time.
   const beijingTime = (value) => (value ? new Date(new Date(value).getTime() + 8 * 3600 * 1000).toISOString().replace("T", " ").slice(0, 16) : "");
+  // What the public advisor brought in (operations only; counts, no conversation text).
+  const advisorView = { data: null, loadedAt: 0, error: "" };
+  function advisorSummaryCard() {
+    if (state.demoWorkspace || state.role !== "ops") return "";
+    if (Date.now() - advisorView.loadedAt > 60000) {
+      advisorView.loadedAt = Date.now();
+      opsApi({ method: "GET" }, "&view=advisor").then((data) => { advisorView.data = data; advisorView.error = ""; })
+        .catch((error) => { advisorView.error = error.message; })
+        .finally(() => { if (state.page === "leads") renderLeadsInbox(); });
+    }
+    const d = advisorView.data;
+    if (!d) return `<section class="panel advisor-summary"><h2>问答顾问</h2><p class="muted">${safe(advisorView.error || "正在读取…")}</p></section>`;
+    const topicName = (id) => window.LuminoLeadSource?.TOPICS?.[id] || (id === "cn_code_lookup" ? "CN 编码核对" : id);
+    const row = (label, w) => `<tr><th>${label}</th><td>${w.questions}</td><td>${w.contact_clicks}</td><td>${w.leads}</td><td>${w.converted}</td></tr>`;
+    return `<section class="panel advisor-summary"><div class="panel-head"><h2>问答顾问</h2><small>只统计次数，不保存对话内容</small></div>
+      ${d.recording ? "" : '<p class="muted">统计尚未开始记录（数据库迁移 039 后开始）。</p>'}
+      <table class="advisor-summary__table"><thead><tr><th></th><th>提问</th><th>点“联系”</th><th>留资线索</th><th>已开通客户</th></tr></thead>
+        <tbody>${row("近 7 天", d.last7)}${row("近 30 天", d.last30)}</tbody></table>
+      ${d.topics.length ? `<p class="advisor-summary__topics">近 30 天热门话题：${d.topics.map((item) => `${safe(topicName(item.topicId))} ${item.count}`).join(" · ")}</p>` : ""}
+      ${d.last30.failures ? `<p class="muted">近 30 天有 ${d.last30.failures} 次回答失败或降级。</p>` : ""}</section>`;
+  }
   function renderLeadsInbox() {
     const leads = Array.isArray(state.publicLeads) ? state.publicLeads : [];
     const selected = leads.find((lead) => lead.id === state.selectedLeadId) || leads[0] || null;
@@ -458,7 +479,7 @@
       ? leads.map((lead) => {
           const active = selected && selected.id === lead.id ? " active" : "";
           const services = (lead.services || []).map(serviceLabel).join(" · ") || "未选服务";
-          return `<button class="case-item${active}" type="button" data-lead-select="${safe(lead.id)}"><span><strong>${safe(lead.company)}</strong><em>${safe(lead.name)}</em></span><p>${safe(services)}</p><small>${leadStatusChip(lead.status)} · ${safe(beijingTime(lead.createdAt))}</small></button>`;
+          return `<button class="case-item${active}" type="button" data-lead-select="${safe(lead.id)}"><span><strong>${safe(lead.company)}</strong><em>${safe(lead.name)}</em></span><p>${safe(services)} · ${safe(window.LuminoLeadSource ? window.LuminoLeadSource.describe(lead.source) : lead.source || "")}</p><small>${leadStatusChip(lead.status)} · ${safe(beijingTime(lead.createdAt))}</small></button>`;
         }).join("")
       : state.leadsError
         ? ""
@@ -476,7 +497,7 @@
             <div><dt>行业</dt><dd>${safe(selected.industry || "—")}</dd></div>
             <div><dt>时间要求</dt><dd>${safe(selected.timeline || "—")}</dd></div>
             <div><dt>服务</dt><dd>${safe((selected.services || []).map(serviceLabel).join("、") || "—")}</dd></div>
-            <div><dt>来源</dt><dd>${safe(selected.source || "—")}</dd></div>
+            <div><dt>来源</dt><dd>${safe(window.LuminoLeadSource ? window.LuminoLeadSource.describe(selected.source) : selected.source || "—")}</dd></div>
             <div><dt>认领人</dt><dd>${safe(selected.claimedBy || "未认领")}</dd></div>
             <div><dt>更新</dt><dd>${safe(beijingTime(selected.updatedAt || selected.createdAt))}</dd></div>
             ${selected.context?.cnCode ? `<div><dt>试算</dt><dd>CN ${safe(selected.context.cnCode)}${selected.context.quantity ? ` · ${safe(Number(selected.context.quantity).toLocaleString("zh-CN"))} 吨` : ""}${selected.context.year ? ` · ${safe(selected.context.year)} 年` : ""}</dd></div>` : ""}
@@ -499,6 +520,7 @@
       <div class="metric-line"><div><span>全部</span><strong>${leads.length}</strong></div><div><span>待认领</span><strong>${openCount}</strong></div><div><span>跟进中</span><strong>${claimedCount}</strong></div><div><span>角色</span><strong>${safe(roleConfig[state.role].title)}</strong></div></div>
       <div class="privacy-band"><strong>边界</strong><span>此处是销售漏斗前端，不是完整 CRM；不含生产证据与专家内部意见。</span></div>
       ${errorHtml}
+      ${advisorSummaryCard()}
       <div class="staff-layout">
         <section class="panel"><div class="panel-head"><h2>线索列表</h2><button class="text-button" type="button" data-lead-action="refresh">刷新</button></div><div class="case-list">${listHtml}</div></section>
         <section class="panel case-detail">${detailHtml}</section>

@@ -256,10 +256,94 @@
         { type: "contact", label: L("需要归类复核", "Request classification review"), url: "/apps/site/contact.html?serviceId=cbam&source=homepage-advisor&topic=cn-code" }
       ],
       sourceIds: ["cbam-hs-cn-codes"]
+    },
+    {
+      // Fees and timing: no published price; the visitor is invited to leave details (#208).
+      id: "tool-quote",
+      intent: "service_quote",
+      status: "published",
+      version: "1.0.0",
+      reviewedAt: "2026-12-04",
+      reviewer: "待 Lumino 负责人确认措辞",
+      topicIds: ["service_quote"],
+      serviceId: null,
+      handoff: "contact",
+      keywords: ["你们收费", "收费多少", "怎么收费", "如何收费", "服务费", "报价多少", "你们的报价", "你们的价格", "做完要多久", "多久能做完", "多长时间能做完", "多久可以完成", "how much do you charge", "your fees", "your pricing", "get a quote", "how long will it take you"],
+      answer: L("Lumino 没有统一标价：报价按产品数量、生产设施数量和服务范围确定（例如只做数据核算，还是包括监测计划、专家复核和核查陪同）；完成周期也取决于资料是否齐全和进口商的截止时间。留下联系方式和基本情况（产品、出口量、进口商的要求和截止时间），我们会在 1 个工作日内给出方案和报价。",
+        "Lumino has no list price: a quote depends on the number of products and production sites and on the scope (data and calculation only, or also the monitoring plan, expert review and verification support). Timing depends on how complete your records are and on your importer's deadline. Leave your contact details and the basics (products, export volume, your importer's request and deadline) and we will send a proposal and quote within one working day."),
+      links: [
+        { type: "contact", label: L("留下联系方式，获取方案和报价", "Leave details for a proposal and quote"), url: "/apps/site/contact.html?source=homepage-advisor&topic=service_quote" },
+        { type: "tool", label: L("先用试算器估算 CBAM 成本", "Estimate CBAM cost with the calculator"), url: "/calculator" }
+      ],
+      sourceIds: []
+    }
+  ]);
+
+  // High-frequency CBAM questions, answered from the regulation texts rather than by the
+  // model (#208: the model got these wrong now and then). Each record matches only when
+  // every group in `match` has a hit. Checked against (EU) 2023/956, (EU) 2025/2083 and
+  // (EU) 2025/2621 on 2026-12-04; to be reviewed by a Lumino expert.
+  const faqAnswers = Object.freeze([
+    {
+      id: "faq-who-declares", intent: "cbam_who_declares", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-importer-data"],
+      match: [["谁申报", "谁来申报", "谁负责申报", "谁去申报", "谁买证书", "谁购买证书", "谁来买", "自己买证书", "自己去欧盟买", "自己购买证书", "我们要申报", "工厂要申报", "出口商要申报", "要不要申报", "需要申报吗", "who files", "who has to file", "who declares", "who buys", "do we file", "do we have to buy", "do we need to buy"]],
+      answer: L("CBAM 由欧盟一侧的进口商申报：进口商须具备“经授权的 CBAM 申报人”资格，每年提交 CBAM 申报，并购买和清缴 CBAM 证书。欧盟以外的生产商、出口商没有自己的 CBAM 申报义务，也不购买证书；你要做的是向进口商提供生产设施和产品的嵌入排放数据及证明材料。使用实际排放值时，这些数据须经认可的核查机构核查。依据：(EU) 2023/956，经 (EU) 2025/2083 修订；以官方最新文本为准。",
+        "CBAM is declared on the EU side by the importer, who must be an authorised CBAM declarant, files an annual CBAM declaration and buys and surrenders CBAM certificates. A producer or exporter outside the EU has no CBAM filing of its own and buys no certificates; your part is to give the importer installation and product embedded-emissions data with supporting evidence. Where actual emissions are used, they must be verified by an accredited verifier. Basis: Regulation (EU) 2023/956 as amended by (EU) 2025/2083; check the latest official text."),
+    },
+    {
+      id: "faq-certificates", intent: "cbam_certificates", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-reporting-cadence"],
+      match: [["证书", "certificate"], ["什么时候", "何时", "几时", "多少钱", "价格", "单价", "怎么买", "开始卖", "开始买", "多少张", "when", "price", "cost", "how much", "how many"]],
+      answer: L("CBAM 证书由欧盟进口商（经授权的 CBAM 申报人）购买，欧盟以外的工厂不需要购买。证书自 2027 年 2 月 1 日起由成员国在欧盟统一平台出售。2026 年进口对应的证书，价格按货物进口所在季度的欧盟碳排放交易体系（EU ETS）配额拍卖收盘价季度平均计算，之后改为按周平均计算，没有固定单价；欧盟委员会公布的 2026 年第一至第三季度价格约为每吨 75.36、75.28、82.32 欧元。需要的证书数量取决于进口量和嵌入排放，并扣除免费配额调整等。2026 年的证书须在 2027 年 9 月 30 日前清缴。依据：(EU) 2023/956，经 (EU) 2025/2083 修订；以官方最新文本为准。",
+        "CBAM certificates are bought by the EU importer (the authorised CBAM declarant); factories outside the EU do not buy them. Member States sell them on a common central platform from 1 February 2027. For goods imported in 2026, the price is the quarterly average of EU ETS auction closing prices for the quarter of importation; afterwards it is a weekly average, so there is no fixed price. The Commission published about EUR 75.36, 75.28 and 82.32 per tonne for Q1 to Q3 2026. How many are needed depends on import volumes and embedded emissions, after adjustments such as free allocation. Certificates for 2026 must be surrendered by 30 September 2027. Basis: Regulation (EU) 2023/956 as amended by (EU) 2025/2083; check the latest official text."),
+    },
+    {
+      id: "faq-threshold", intent: "cbam_threshold", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-importer-data"],
+      match: [["50 吨", "50吨", "豁免", "门槛", "只出口", "量很少", "量不大", "少量", "de minimis", "threshold", "exempt", "50 tonnes", "50 t"]],
+      answer: L("从 2026 年起，同一进口商在一个日历年内进口的 CBAM 货物（钢铁、铝、水泥、化肥）净质量合计不超过 50 吨的，免于 CBAM 义务。这个门槛按欧盟进口商计算，把它全年从所有供应商进口的全部 CBAM 货物合并累计，不是按某个出口工厂计算；全年一旦超过 50 吨，当年进口的全部货物都要履行义务。电力和氢不适用这个门槛。所以你出口量少，是否豁免取决于欧盟买方全年的进口总量，请向买方确认。依据：(EU) 2025/2083 新增的第 2a 条和附件 VII；以官方最新文本为准。",
+        "From 2026, an importer whose CBAM goods (iron and steel, aluminium, cement, fertilisers) total no more than 50 tonnes net mass in a calendar year is exempt from CBAM obligations. The threshold applies per EU importer, across all CBAM goods from all suppliers in the year, not per exporting plant; once the importer exceeds 50 tonnes, all goods imported that year are covered. Electricity and hydrogen are not covered by this threshold. So whether a small volume is exempt depends on your EU buyer's total imports for the year; check with the buyer. Basis: Article 2a and Annex VII inserted by Regulation (EU) 2025/2083; check the latest official text."),
+    },
+    {
+      id: "faq-indirect", intent: "cbam_indirect_emissions", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-importer-data"],
+      match: [["用电", "电力", "外购电", "电耗", "间接排放", "electricity", "indirect emissions", "power consumption"], ["cbam", "嵌入排放", "embedded"]],
+      answer: L("钢铁、铝（以及氢和电力）的 CBAM 嵌入排放只计直接排放：厂内燃料燃烧和工艺过程的排放（含厂内自备发电烧燃料的排放），再加上所用前体材料的嵌入排放；外购电力产生的间接排放不计入。水泥和化肥则直接和间接排放都要计。所以钢厂、铝厂外购电多，不会增加 CBAM 嵌入排放，但燃料、工艺和前体数据仍要整理清楚。依据：(EU) 2023/956 附件 II，经 (EU) 2025/2083 修订；以官方最新文本为准。",
+        "For iron and steel and aluminium (and hydrogen and electricity), CBAM embedded emissions count direct emissions only: on-site fuel combustion and process emissions (including fuel burned for on-site power generation), plus the embedded emissions of precursors used. Indirect emissions from purchased electricity are not included. For cement and fertilisers both direct and indirect emissions count. So heavy use of purchased electricity in a steel or aluminium plant does not add to CBAM embedded emissions, but fuel, process and precursor data still need to be in order. Basis: Annex II to Regulation (EU) 2023/956 as amended by (EU) 2025/2083; check the latest official text."),
+    },
+    {
+      id: "faq-timeline", intent: "cbam_timeline", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-reporting-cadence"],
+      match: [["正式期", "过渡期", "哪个阶段", "什么阶段", "现在到哪", "进展到哪", "what stage", "which phase", "什么时候申报", "何时申报", "申报截止", "申报时间", "申报期限", "截止日期", "季度报告", "还要季报", "definitive period", "transitional period", "declaration deadline", "when do we report", "when is the deadline", "quarterly report"]],
+      answer: L("CBAM 过渡期（2023 年 10 月至 2025 年底，按季度报告）已经结束，2026 年 1 月 1 日起进入正式期：进口商须具备经授权的 CBAM 申报人资格，按年度申报。2026 年的进口在 2027 年 9 月 30 日前完成首次年度申报并清缴证书，此后每年 9 月 30 日前申报上一年。从 2027 年起，进口商每个季度末账户里持有的证书，须不少于当年年初以来进口货物嵌入排放的 50%。对出口工厂而言，买方往往仍会按季度或按批次要数据。依据：(EU) 2023/956，经 (EU) 2025/2083 修订；以官方最新文本为准。",
+        "The CBAM transitional period (October 2023 to end-2025, with quarterly reports) is over; the definitive period began on 1 January 2026. Importers must be authorised CBAM declarants and declare annually: imports of 2026 are declared, and certificates surrendered, for the first time by 30 September 2027, and each year by 30 September for the previous year. From 2027, at the end of each quarter an importer must hold certificates covering at least 50% of the embedded emissions of goods imported since the start of the year. For exporting plants, buyers often still ask for data per quarter or per shipment. Basis: Regulation (EU) 2023/956 as amended by (EU) 2025/2083; check the latest official text."),
+    },
+    {
+      id: "faq-verification", intent: "cbam_verification", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-default-vs-actual"],
+      match: [["核查", "verification", "verifier", "verified"], ["cbam", "排放", "数据", "emission"]],
+      answer: L("要看用的是实际值还是默认值：按实际排放值申报的嵌入排放，须由按 CBAM 规则认可的核查机构核查；使用欧盟默认值的部分不需要核查。核查的对象是生产设施的排放数据和计算，通常由工厂（运营方）配合核查机构完成，核查报告交给欧盟进口商，作为其申报的依据。核查结论由核查机构独立作出，任何服务方都不能保证核查通过；能做的是把台账、计算和证据准备完整。依据：(EU) 2023/956 第 8 条，经 (EU) 2025/2083 修订；以官方最新文本为准。",
+        "It depends on whether actual or default values are used: embedded emissions declared on actual emissions must be verified by a verifier accredited under the CBAM rules; parts declared on EU default values need no verification. Verification covers the installation's emissions data and calculations, usually with the plant (the operator) working with the verifier, and the verification report goes to the EU importer to support its declaration. The verifier decides independently, so no service provider can guarantee a pass; what can be done is to have records, calculations and evidence complete. Basis: Article 8 of Regulation (EU) 2023/956 as amended by (EU) 2025/2083; check the latest official text."),
+    },
+    {
+      id: "faq-precursors", intent: "cbam_precursors", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-precursors"],
+      match: [["前体", "钢坯", "外购钢", "买的钢", "外购铝", "铝锭", "precursor", "billets", "purchased steel", "purchased aluminium"], ["cbam", "排放", "怎么算", "embedded", "emission", "calculate"]],
+      answer: L("外购的前体（如钢坯、热轧卷、铝锭）要算进产品的嵌入排放。复杂产品的单位嵌入排放 =（本厂归属于该产品的直接排放 + 各前体用量 × 该前体的单位嵌入排放）÷ 产量，只计法规列为相关的前体。前体的单位嵌入排放优先用供应商按 CBAM 方法提供并经核查的实际值；拿不到时用欧盟默认值，通常偏高。所以要向前体供应商索取排放声明，并保留采购、入库、领用台账，按领用量计算。依据：(EU) 2023/956 附件 IV 及其实施细则；以官方最新文本为准。",
+        "Purchased precursors (such as billets, hot-rolled coil or aluminium ingots) count in the product's embedded emissions. For complex goods, specific embedded emissions = (the plant's direct emissions attributed to the product + each precursor's quantity × that precursor's specific embedded emissions) ÷ output, counting only precursors listed as relevant. For a precursor, use the supplier's actual value calculated under the CBAM method and verified where possible; otherwise the EU default value applies, usually higher. So ask precursor suppliers for emissions declarations and keep purchase, receipt and consumption records, calculating on consumption. Basis: Annex IV to Regulation (EU) 2023/956 and its implementing rules; check the latest official text."),
+    },
+    {
+      id: "faq-default-values", intent: "cbam_default_values", status: "published", version: "1.0.0", reviewedAt: "2026-12-04",
+      reviewer: "依据法规原文整理，待 Lumino 专家复核", serviceId: "cbam", sourceIds: ["cbam-default-vs-actual"],
+      match: [["默认值", "实际值", "实际排放", "default value", "actual emissions", "actual value"]],
+      answer: L("暂时拿不到实际排放数据时，可以用欧盟公布的默认值。正式期的默认值含加价：钢铁、铝、水泥、氢在 2026 年加价 10%、2027 年 20%、2028 年起 30%，化肥每年 1%。用默认值通常会让嵌入排放和证书成本偏高；改用实际值须有可核对的台账，并经认可的核查机构核查。可以先用默认值交付，同时附上缺口清单和改用实际值的计划。依据：实施条例 (EU) 2025/2621，经 (EU) 2026/1740 校正；以官方最新文本为准。",
+        "When actual emissions data are not yet available, the EU default values can be used. In the definitive period they include a mark-up: for iron and steel, aluminium, cement and hydrogen 10% in 2026, 20% in 2027 and 30% from 2028; for fertilisers 1% each year. Default values usually make embedded emissions and certificate costs higher; switching to actual values needs records that can be checked and verification by an accredited verifier. A practical route is to deliver on default values with a list of gaps and a plan to switch. Basis: Implementing Regulation (EU) 2025/2621 as corrected by (EU) 2026/1740; check the latest official text."),
     }
   ]);
 
   return Object.freeze({
+    faqAnswers,
     schemaVersion: "1.0.0",
     contentVersion: "2026-11-09.1",
     reviewCycleDays: 120,
@@ -316,14 +400,14 @@
   if (!catalog || !schema) throw new Error("Lumino advisor dependencies are missing");
 
   const topicKeywords = Object.freeze({
-    cbam_vs_pcf: ["cbam和pcf", "cbam 和 pcf", "cbam vs pcf", "产品碳足迹有什么区别", "difference between cbam"],
-    cbam_data_start: ["进口商", "碳数据", "cbam相关的报告", "cbam相关报告", "cbam报告", "importer data", "communication template", "准备什么数据", "customer asks for a cbam report"],
+    cbam_vs_pcf: ["cbam和pcf", "cbam 和 pcf", "cbam vs pcf", "产品碳足迹有什么区别", "difference between cbam", "cbam和产品碳足迹", "cbam 和产品碳足迹", "cbam和碳足迹", "cbam 和碳足迹", "碳足迹是一回事", "cbam and carbon footprint", "cbam and pcf"],
+    cbam_data_start: ["进口商", "碳数据", "cbam 要准备什么", "cbam要准备什么", "cbam 需要准备", "cbam需要准备", "cbam 准备哪些", "prepare for cbam", "prepare for the cbam", "cbam相关的报告", "cbam相关报告", "cbam报告", "importer data", "communication template", "准备什么数据", "customer asks for a cbam report"],
     pcf_data_start: ["产品碳足迹", "活动数据", "pcf data", "carbon footprint data", "功能单位", "系统边界怎么采", "collecting pcf", "pcf activity data", "activity data"],
     inventory_first_year: ["组织碳盘查", "首年盘查", "第一次盘查", "year one inventory", "first year ghg", "组织温室气体"],
     eudr_csddd: ["eudr", "csddd", "零毁林", "尽职管理", "毁林", "due diligence directive"],
     esg_ghg: ["scope 1", "scope1", "scope 2", "scope2", "scope 3", "scope3", "碳盘查", "ghg inventory", "esg报告", "esg 报告"],
     renewable_power: ["绿电", "绿证", "i-rec", "irec", "renewable power", "renewable certificate"],
-    cbam_scope: ["是否涉及cbam", "是否属于cbam", "cbam范围", "cbam scope", "covered by cbam", "可能涉及 cbam", "涉及 cbam"],
+    cbam_scope: ["是否涉及cbam", "是否属于cbam", "cbam范围", "cbam scope", "covered by cbam", "可能涉及 cbam", "涉及 cbam", "需要做 cbam", "需要做cbam", "要做 cbam", "要做cbam", "要不要做 cbam", "要不要做cbam", "需不需要做 cbam", "要交 cbam", "受 cbam 影响", "do we need cbam", "do we need to do cbam", "does cbam apply"],
     service_triage: ["不确定需要", "哪项服务", "which service", "not sure which service"]
   });
 
@@ -391,6 +475,28 @@
     return response;
   }
 
+  function buildFaq(record, lang) {
+    const response = {
+      schema_version: catalog.schemaVersion,
+      content_version: catalog.contentVersion,
+      topic_id: record.intent,
+      intent: record.intent,
+      answer_mode: "fixed",
+      outcome_type: "answer",
+      answer: text(record.answer, lang),
+      confidence: "high",
+      service_matches: [serviceMatch(record.serviceId || "cbam", lang, 1)].filter(Boolean),
+      next_question: null,
+      suggested_replies: [],
+      sources: (record.sourceIds || []).map((id) => sourceById(id, lang)).filter(Boolean).slice(0, 3),
+      links: [],
+      cta: null,
+      handoff: "none"
+    };
+    assertValid(response);
+    return response;
+  }
+
   function buildReplyOutcome(record, replyId, lang) {
     const response = buildFixed(record, lang);
     const allowed = (record.suggestedReplies || []).find((item) => item.id === replyId);
@@ -404,23 +510,25 @@
     return response;
   }
 
-  function buildToolRoute(record, lang) {
-    const links = record.links.map((item) => ({ type: item.type, label: text(item.label, lang), url: item.url }));
+  function buildToolRoute(record, lang, cnCode = null) {
+    // A code the visitor wrote opens the calculator on that code.
+    const links = record.links.map((item) => ({ type: item.type, label: text(item.label, lang),
+      url: cnCode && item.type === "tool" && item.url === "/calculator" ? `/calculator?cnCode=${cnCode}` : item.url }));
     const response = {
       schema_version: catalog.schemaVersion,
       content_version: catalog.contentVersion,
       intent: record.intent,
       answer_mode: "tool_route",
       outcome_type: "tool",
-      answer: text(record.answer, lang),
+      answer: cnCode ? `${lang === "en" ? `CN ${cnCode} recognised. Open the calculator on this code to see whether it is on the CBAM list and estimate the cost. ` : `已识别编码 ${cnCode}。点“进入 CBAM 试算器”会直接打开这个编码，可以看它是否在 CBAM 编码清单内，并试算成本。`}${text(record.answer, lang)}` : text(record.answer, lang),
       confidence: "high",
-      service_matches: [serviceMatch("cbam", lang, 1)],
+      service_matches: record.serviceId === null ? [] : [serviceMatch(record.serviceId || "cbam", lang, 1)],
       next_question: null,
       suggested_replies: [],
       sources: (record.sourceIds || []).map((id) => sourceById(id, lang)).filter(Boolean).slice(0, 3),
       links,
       cta: links[0] || null,
-      handoff: "expert_required"
+      handoff: record.handoff || "expert_required"
     };
     assertValid(response);
     return response;
@@ -461,6 +569,23 @@
     return "";
   }
 
+  // A visitor who wrote their own volumes, plant or deadline is likely buying: a fixed
+  // answer then also invites them to leave details (#208). Preset choices are unchanged.
+  const BUYING = /\d[\d,.]*\s*(吨|t\b|tonnes?|tons?)|每年|年出口|出口量|截止|之前给|月前|月底前|deadline|by (january|february|march|april|may|june|july|august|september|october|november|december)/i;
+  function withBuyingIntent(response, request, lang) {
+    if (!request.text || request.topicId || !BUYING.test(String(request.text))) return response;
+    const contact = { type: "contact", label: lang === "en" ? "Leave details for a proposal" : "留下联系方式，获取方案", url: "/apps/site/contact.html?source=homepage-advisor&topic=" + (response.topic_id || "unresolved") };
+    const invited = {
+      ...response,
+      answer: `${response.answer}${lang === "en" ? " If you would like Lumino to prepare this with you against your importer's deadline, leave your contact details and we will send a proposal within one working day." : "如果希望 Lumino 按进口商的要求和截止时间帮你准备，留下联系方式，我们会在 1 个工作日内给出方案。"}`,
+      links: [contact, ...(response.links || []).filter((item) => item.type !== "contact")],
+      cta: contact,
+      handoff: "contact",
+    };
+    assertValid(invited);
+    return invited;
+  }
+
   function route(input) {
     const request = input || {};
     const lang = request.lang === "en" ? "en" : "zh";
@@ -473,11 +598,21 @@
       if ((record.topicIds || []).includes(topicId)) return true;
       return inputText && record.keywords.some((keyword) => inputText.includes(normalize(keyword)));
     });
+    // A CN code written out (8 digits, spaces allowed) goes to the code tools directly.
+    const written = /(?:^|\D)(\d{4})\s?(\d{2})\s?(\d{2})(?!\d)/.exec(String(request.text || ""));
+    const codeRoute = written && !request.topicId ? catalog.toolRoutes.find((record) => record.id === "tool-cn-code" && isPublished(record, asOf)) : null;
+    if (codeRoute) return buildToolRoute(codeRoute, lang, written.slice(1).join(""));
     if (toolRoute) return buildToolRoute(toolRoute, lang);
+
+    // High-frequency questions typed in free text get the answer written from the
+    // regulation, not a model answer (#208).
+    const faq = !request.topicId && inputText ? (catalog.faqAnswers || []).find((record) => isPublished(record, asOf)
+      && record.match.every((group) => group.some((keyword) => inputText.includes(normalize(keyword))))) : null;
+    if (faq) return withBuyingIntent(buildFaq(faq, lang), request, lang);
 
     const answer = catalog.fixedAnswers.find((record) => isPublished(record, asOf) && record.topicId === topicId);
     if (answer && request.replyId) return buildReplyOutcome(answer, request.replyId, lang);
-    if (answer) return buildFixed(answer, lang);
+    if (answer) return withBuyingIntent(buildFixed(answer, lang), request, lang);
     return buildFallback(lang);
   }
 
@@ -623,6 +758,12 @@
     url.searchParams.set("topic", topic);
     url.searchParams.set("interactionId", interactionId);
     if (serviceId) url.searchParams.set("serviceId", serviceId);
+    // What the visitor asked, so the contact form starts from it (inputs with contact or
+    // identity details never reach here; the visitor can still edit it there).
+    const asked = String(lastUserLabel || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (asked) url.searchParams.set("q", asked);
+    const topicLabel = root.LuminoAdvisor?.getTopics?.(lang())?.find((item) => item.id === topic)?.label;
+    if (topicLabel) url.searchParams.set("tl", String(topicLabel).slice(0, 60));
     return `${url.pathname}${url.search}${url.hash}`;
   }
 
@@ -1050,6 +1191,7 @@
       saveState();
       trackMetric({
         type: "client",
+        topic_id: response.topic_id || response.intent || null,
         answer_mode: response.answer_mode,
         source: response.runtime?.source || "",
         handoff: response.handoff,

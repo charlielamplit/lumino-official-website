@@ -276,7 +276,7 @@ test("unmatched questions reach the general model path when the model is configu
   }
 });
 
-test("SSE sends a useful provisional answer before forwarding real model deltas", async () => {
+test("SSE shows a provisional answer, then prints the model answer only after the fact check", async () => {
   const previous = {
     beta: process.env.ADVISOR_PUBLIC_BETA,
     enabled: process.env.ADVISOR_MODEL_ENABLED,
@@ -292,20 +292,15 @@ test("SSE sends a useful provisional answer before forwarding real model deltas"
   process.env.ADVISOR_OPENAI_BASE_URL = "https://aiberm.com/v1";
   process.env.ADVISOR_OPENAI_API_MODE = "chat";
   process.env.ADVISOR_MODEL_SOL = "sol-stream-mock";
-  try {
-    const encoder = new TextEncoder();
-    globalThis.fetch = async () => ({
-      ok: true,
-      status: 200,
-      body: new ReadableStream({
-        start(controller) {
-          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"具体"}}]}\n\n'));
-          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"答案"}}]}\n\n'));
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-          controller.close();
-        },
-      }),
-    });
+  const completion = (answer) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ choices: [{ message: { content: JSON.stringify({ intent: "general", answer, confidence: "medium", next_question: null, primary_service_id: "cbam", secondary_service_id: null, handoff: "none" }) } }] }),
+    text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ intent: "general", answer, confidence: "medium", next_question: null, primary_service_id: "cbam", secondary_service_id: null, handoff: "none" }) } }] }),
+  });
+  const run = async (answers, text) => {
+    const bodies = [];
+    globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return completion(answers[Math.min(bodies.length - 1, answers.length - 1)]); };
     const file = pathToFileURL(path.join(root, "api/advisor.js")).href;
     const mod = await import(`${file}?t=${Date.now()}-${Math.random()}`);
     const writes = [];
@@ -319,17 +314,27 @@ test("SSE sends a useful provisional answer before forwarding real model deltas"
     await mod.default({
       method: "POST",
       headers: { "x-forwarded-for": "198.51.100.98", accept: "text/event-stream" },
-      body: { text: "如何组织一个新的合规项目？", lang: "zh", surface: "public" },
+      body: { text, lang: "zh", surface: "public" },
       query: { stream: "1" },
       on() {},
     }, res);
-    const output = writes.join("");
-    assert.ok(output.indexOf("event: provisional") < output.indexOf('"text":"具体"'));
-    assert.match(output, /先确认三个事实/);
-    assert.match(output, /"text":"具体"/);
-    assert.match(output, /"text":"答案"/);
-    assert.match(output, /event: advisor/);
-    assert.match(output, /"answer":"通用参考，未匹配到可引用资料。具体答案"/);
+    return { output: writes.join(""), bodies };
+  };
+  try {
+    // A correct answer: provisional first, then the answer printed in pieces.
+    const ok = await run(["组织新的合规项目，先确认产品、设施和截止时间。"], "如何组织一个新的合规项目？");
+    assert.ok(ok.output.indexOf("event: provisional") < ok.output.indexOf("event: delta"));
+    assert.match(ok.output, /先确认三个事实/);
+    assert.match(ok.output, /组织新的合规项目/);
+    // A wrong CBAM fact is never sent: the model is asked again with the correction.
+    const fixed = await run(["2026 年为过渡期，2027 年起进入正式期。", "CBAM 正式期从 2026 年 1 月 1 日开始。"], "CBAM 对我们公司的长期影响有哪些？");
+    assert.equal(fixed.bodies.length, 2);
+    assert.match(JSON.stringify(fixed.bodies[1]), /上一版回答有事实错误/);
+    assert.doesNotMatch(fixed.output, /2026 年为过渡期/);
+    assert.match(fixed.output, /正式期从 2026 年 1 月 1 日开始/);
+    // Still wrong after the correction: a safe answer instead, still without the error.
+    const blocked = await run(["2026 年为过渡期。", "2026 年为过渡期。"], "CBAM 对我们公司的长期影响有哪些？");
+    assert.doesNotMatch(blocked.output, /2026 年为过渡期/);
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of Object.entries({
