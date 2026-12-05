@@ -45,7 +45,7 @@
 
   function isStaffEmail(email) {
     const domain = String(email || "").split("@")[1]?.toLowerCase() || "";
-    return domain === "lumino.tech" || domain === "esgai.cn";
+    return domain === "luminoyou.com" || domain === "lumino.tech" || domain === "esgai.cn";
   }
 
   function isValidWorkEmail(email) {
