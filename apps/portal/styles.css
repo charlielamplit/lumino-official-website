@@ -7686,14 +7686,17 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-switch { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-secondary); }
 .expert-switch select { min-width: 260px; height: 36px; padding: 0 28px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background-color: var(--white); font: 400 13px/1 inherit; }
 .expert-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; list-style: none; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-card); overflow: hidden; }
-.expert-steps li { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; padding: 14px 16px; border-inline-end: 1px solid var(--line-soft); }
+.expert-steps li { border-inline-end: 1px solid var(--line-soft); }
+.expert-steps li > button { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; width: 100%; height: 100%; padding: 14px 16px; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.expert-steps li > button:disabled { cursor: default; }
+.expert-steps li > button:not(:disabled):hover strong { color: var(--green); }
 .expert-steps li:last-child { border-inline-end: 0; }
-.expert-steps li > span { grid-row: span 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--line-soft); color: var(--muted); font-size: 12px; font-weight: 600; }
-.expert-steps li strong { font-size: 13px; }
-.expert-steps li small { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.expert-steps li.is-done > span { background: var(--green); color: var(--white); }
+.expert-steps li > button > span { grid-row: span 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--line-soft); color: var(--muted); font-size: 12px; font-weight: 600; }
+.expert-steps li > button > strong { font-size: 13px; }
+.expert-steps li > button > small { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.expert-steps li.is-done > button > span { background: var(--green); color: var(--white); }
 .expert-steps li.is-open { background: var(--mint, #EEF6F1); }
-.expert-steps li.is-open > span { background: var(--yellow, #E8B931); color: var(--ink); }
+.expert-steps li.is-open > button > span { background: var(--yellow, #E8B931); color: var(--ink); }
 .expert-panel > :not(.panel-head) { margin-inline: 20px; }
 .expert-panel > :last-child:not(.panel-head) { margin-bottom: 16px; }
 .expert-panel > .workbench-quiet { padding-inline: 0; }
@@ -7724,3 +7727,8 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-group > summary > span { color: var(--ink-secondary); white-space: nowrap; }
 .expert-group > summary small { color: var(--muted); }
 .expert-groups { gap: 8px; }
+
+.expert-fold { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-card); }
+.expert-fold > summary { padding: 14px 20px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.expert-fold[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.expert-fold > .evidence-box { border: 0; border-radius: 0; }

@@ -173,7 +173,8 @@
       ["测算", cbam.estimate ? "done" : "wait", cbam.estimate ? "已测算" : "等客户测算"],
       ["签字", cbam.review?.current && cbam.review.decision === "APPROVED" ? "done" : cbam.estimate ? "open" : "wait", cbam.review?.current ? (cbam.review.decision === "APPROVED" ? `${cbam.review.reviewer} 已签字` : "已退回") : "待复核"],
     ];
-    return `<ol class="expert-steps">${steps.map(([name, state, note], index) => `<li class="is-${state}"><span>${index + 1}</span><strong>${safe(name)}</strong><small>${safe(note)}</small></li>`).join("")}</ol>`;
+    const targets = ["", ".expert-plan", "#expertData", "#expertFactorsAnchor", "#expertEstimate", ".expert-decision"];
+    return `<ol class="expert-steps">${steps.map(([name, state, note], index) => `<li class="is-${state}"><button type="button" ${targets[index] ? `data-expert-jump="${targets[index]}"` : "disabled"}><span>${index + 1}</span><strong>${safe(name)}</strong><small>${safe(note)}</small></button></li>`).join("")}</ol>`;
   }
   function expertDataTable(d, cbam, groups, flagged = new Set()) {
     const facts = new Map((d.facts || []).map((fact) => [fact.id, fact]));
@@ -183,7 +184,7 @@
       const rows = group.rows.map((item) => {
         const fact = facts.get(item.factId);
         const how = fact?.origin === "MANUAL" ? `<span class="status-chip warn">手工补录 · ${safe(fact.enteredBy || "")}</span>` : '<span class="status-chip">Agent 读出</span>';
-        return `<tr><td>${safe(item.periodStart)}<small>至 ${safe(item.periodEnd)}</small></td><td class="num"><strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong></td>
+        return `<tr><td>${safe(item.periodStart)}<small>至 ${safe(item.periodEnd)}</small></td><td class="num"><strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong>${Number(item.value) !== Number(String(item.rawValue).replace(/,/g, "")) && item.unit === item.rawUnit ? `<small>分摊后 ${expertNumber(item.value)} ${safe(item.unit)}</small>` : ""}</td>
           <td>${fact ? `<strong class="expert-file">${safe(fact.filename || "")}</strong>${expertSource(fact)}` : '<small class="muted">无来源记录</small>'}</td>
           <td>${how}${fact?.confirmedBy ? `<small>${safe(fact.confirmedBy)} 确认</small>` : ""}</td>
           <td>${fact?.evidenceId ? `<button class="text-button" type="button" data-expert-evidence="${safe(fact.evidenceId)}" data-filename="${safe(fact.filename || "原件")}">查看原件</button>` : ""}</td></tr>`;
@@ -219,7 +220,7 @@
           <p class="expert-groups-note">共 ${groups.length} 组、${(cbam.bindings || []).length} 条数值；点开一组看每条的原文出处和原件。有提示的组已展开。</p><div class="expert-groups">${expertDataTable(d, cbam, groups, new Set(checks.map((item) => item.target)))}</div></section>
         <div id="expertEstimate">${cbam.estimate ? customerEstimate(cbam, snapshot, false, facilities, "") : '<section class="panel"><p class="workbench-quiet">最新快照还没有内部测算。</p></section>'}</div>
         <div id="expertFactorsAnchor">${expertFactors(d, cbam)}</div>
-        ${expertPlan(d)}
+        ${d.monitoringPlan?.latest?.status === "SIGNED" ? `<details class="expert-fold"><summary>监测计划 · 第 ${safe(d.monitoringPlan.latest.revision || "")} 版已由客户签收（点开查看全文）</summary>${expertPlan(d)}</details>` : expertPlan(d)}
         ${expertVerification(d, cbam, facilities)}
         <section class="panel expert-panel expert-decision"><div class="panel-head"><div><h2>复核结论</h2><small>签字后交付包可下载；退回时写明意见，客户可见。</small></div>${cbam.review?.current ? `<span class="status-chip ${cbam.review.decision === "APPROVED" ? "" : "warn"}">${cbam.review.decision === "APPROVED" ? "本版已签字" : "本版已退回"}</span>` : ""}</div>
           ${history ? `<ul class="expert-history">${history}</ul>` : ""}
@@ -313,6 +314,8 @@
     }
     const pick = event.target.closest("[data-expert-project]");
     if (pick) { expertReview.selected = pick.dataset.expertProject; await loadExpertReview(pick.dataset.expertProject); return; }
+    const jump = event.target.closest("[data-expert-jump]");
+    if (jump) { const target = document.querySelector(jump.dataset.expertJump); if (target) { if (target.closest("details")) target.closest("details").open = true; target.scrollIntoView({ behavior: "smooth", block: "start" }); } return; }
     const original = event.target.closest("[data-expert-evidence]");
     if (original) {
       try { await window.LuminoDownloadFile(`/api/portal-evidence?as=expert&evidenceId=${encodeURIComponent(original.dataset.expertEvidence)}`,
