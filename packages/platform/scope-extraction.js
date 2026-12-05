@@ -94,6 +94,9 @@ function validateScopeItems(payload, { segments, catalog = [], products = [] }) 
       proposal.productRecordId = named.length === 1 ? named[0].id : null;
     }
 
+    // A product named again without a code (a BOM listing what a material is for) adds nothing
+    // once that product is in the year's scope; showing it would ask the user to file it twice.
+    if (kind === "PRODUCT" && !code && !item.destinationQuote && !item.importerQuote && products.some((entry) => entry.name === label)) continue;
     if (kind === "PRODUCT") {
       const destination = optional(item, "destination");
       const importer = optional(item, "importer");

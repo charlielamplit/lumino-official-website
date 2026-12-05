@@ -18,6 +18,7 @@ function buildSupplierPrompt(segments) {
     '格式：{"items":[{"quantity":"","quantityRef":"","quantityQuote":"","unitRef":"","unitQuote":"","periodRef":"","periodQuote":"","metricRef":"","metricQuote":"","materialRef":"","materialQuote":"","documentNo":"","documentRef":"","documentQuote":"","supplierRef":"","supplierQuote":""}]}',
     "每条对应一种产品的单位产品直接隐含排放（直接排放强度）。不要选择间接排放、合计、总排放量、默认值或目标值。",
     "quantity 与 documentNo 逐字复制原文。每个 Quote 必须逐字复制自对应 Ref 的同一行，分别证明数值、单位、报告期、指标为直接排放、产品名称、声明编号、供应商名称。",
+    "数值所在行本身写有月份、日期或期间时，periodRef 必须就是这一行，不能引用表头或其他行的期间；单位只写在表头（如“数量（吨）”）时，unitRef 引用表头那一行。",
     "不得换算、求和、补全或推测。缺少任何一项的不要返回；没有可用结果时返回 {\"items\":[]}。",
     "资料：",
     ...segments.map((item) => `[${item.ref}] ${item.text}`),
