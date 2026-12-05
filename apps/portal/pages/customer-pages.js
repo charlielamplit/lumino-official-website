@@ -829,7 +829,7 @@
     const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, statusChip(progress ? `${progress.stages.filter((stage) => stage.state === "DONE").length}/10 已完成` : "待建立", progress?.next ? "warn" : ""))}
-      <section class="annual-overview">
+      <section class="annual-real">
         ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
           <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
         <section class="panel annual-panel"><div class="panel-head"><div><h2>00–09 进度</h2><small>${progress.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : "系统内的步骤已完成"}</small></div>
