@@ -15,6 +15,7 @@ function buildPrecursorPrompt(segments) {
     '格式：{"items":[{"quantity":"","quantityRef":"","quantityQuote":"","unitRef":"","unitQuote":"","periodRef":"","periodQuote":"","materialRef":"","materialQuote":"","documentNo":"","documentRef":"","documentQuote":"","supplierRef":"","supplierQuote":"","productRef":"","productQuote":""}]}',
     "每条对应一张单据中的一种物料。找出实际采购、入库或领用的重量。不要选择金额、单价、件数、合计或小计。",
     "quantity 与 documentNo 逐字复制原文。每个 Quote 必须逐字复制自对应 Ref 的同一行，分别证明重量、单位、单据日期、物料名称、单据号；原文有供应商名称或用于的产品时一并返回，没有则留空。",
+    "数值所在行本身写有月份、日期或期间时，periodRef 必须就是这一行，不能引用表头或其他行的期间。",
     "不得换算、求和、补全或推测。缺少重量、单位、日期、物料名称或单据号的不要返回；没有可用结果时返回 {\"items\":[]}。",
     "资料：",
     ...segments.map((item) => `[${item.ref}] ${item.text}`),
