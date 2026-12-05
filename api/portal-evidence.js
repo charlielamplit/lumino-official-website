@@ -28,6 +28,29 @@ function parseUpload(body) {
     sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
 }
 
+// Streams a stored original after checking it is the file that was uploaded.
+async function sendOriginal(response, store, evidence, requestId) {
+    let bytes;
+    try { bytes = await store.get(evidence.objectKey); }
+    catch (error) {
+      console.error("[portal-evidence] COS download failed", { requestId, code: error?.code || "unknown" });
+      return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+    }
+    if (!Buffer.isBuffer(bytes) || bytes.length !== evidence.byteLength
+      || crypto.createHash("sha256").update(bytes).digest("hex") !== evidence.sha256) {
+      console.error("[portal-evidence] object integrity mismatch", { requestId, evidenceId: evidence.id });
+      return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+    }
+    response.status(200);
+    response.setHeader("Content-Type", evidence.mediaType);
+    response.setHeader("Content-Length", String(bytes.length));
+    response.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(evidence.filename)}`);
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("X-Request-Id", requestId);
+    return response.end(bytes);
+}
+
 export function createPortalEvidenceHandler(storeFactory = createCosEvidenceStore, configured = evidenceConfigured) {
   return async function handler(request, response) {
   const requestId = createRequestId(request);
@@ -35,6 +58,14 @@ export function createPortalEvidenceHandler(storeFactory = createCosEvidenceStor
   if (process.env.PORTAL_AUTH_ENABLED !== "1") return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
   try {
     platformDb.assertPostgresMode();
+    // A Lumino expert opens an original of a project assigned to them (read-only, recorded).
+    if (request.method === "GET" && request.query?.as === "expert") {
+      const staff = await platformDb.resolveExpertSession(bearerToken(request));
+      if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
+      if (!configured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+      const evidence = await platformDb.expertEvidence(staff, request.query?.evidenceId, requestId);
+      return sendOriginal(response, await storeFactory(), evidence, requestId);
+    }
     const session = await platformDb.resolvePortalSession(bearerToken(request));
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
     if (!configured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
@@ -64,25 +95,7 @@ export function createPortalEvidenceHandler(storeFactory = createCosEvidenceStor
       return sendSuccess(response, { evidence }, { requestId, httpStatus: 201 });
     }
     const evidence = await platformDb.getPortalEvidence(session, request.query?.evidenceId, requestId);
-    let bytes;
-    try { bytes = await store.get(evidence.objectKey); }
-    catch (error) {
-      console.error("[portal-evidence] COS download failed", { requestId, code: error?.code || "unknown" });
-      return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
-    }
-    if (!Buffer.isBuffer(bytes) || bytes.length !== evidence.byteLength
-      || crypto.createHash("sha256").update(bytes).digest("hex") !== evidence.sha256) {
-      console.error("[portal-evidence] object integrity mismatch", { requestId, evidenceId: evidence.id });
-      return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
-    }
-    response.status(200);
-    response.setHeader("Content-Type", evidence.mediaType);
-    response.setHeader("Content-Length", String(bytes.length));
-    response.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(evidence.filename)}`);
-    response.setHeader("Cache-Control", "no-store");
-    response.setHeader("X-Content-Type-Options", "nosniff");
-    response.setHeader("X-Request-Id", requestId);
-    return response.end(bytes);
+    return sendOriginal(response, store, evidence, requestId);
   } catch (error) {
     return sendDomainError(response, error, { requestId });
   }

@@ -1267,7 +1267,7 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   await calculate(who);
   const staffPassword = `Expert-${suffix}-2026!`;
   const saved = process.env.STAFF_USERS;
-  process.env.STAFF_USERS = `expert-${suffix}@lumino.tech:${staffPassword}:expert:王晨,ops-${suffix}@lumino.tech:${staffPassword}:ops:林晓`;
+  process.env.STAFF_USERS = `expert-${suffix}@lumino.tech:${staffPassword}:expert:王晨,other-${suffix}@lumino.tech:${staffPassword}:expert:李专家,ops-${suffix}@lumino.tech:${staffPassword}:ops:林晓`;
   await db.provisionStaffFromEnv();
   process.env.STAFF_USERS = saved;
   const staff = async (email) => db.resolveExpertSession((await db.authenticateStaff({ email, password: staffPassword })).token);
@@ -1283,6 +1283,15 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   const detail = await db.expertProject(expert, projectId);
   assert.ok(detail.cbam.estimate.products.length);
   assert.ok(detail.scope.counts.products >= 1);
+  // Each value used this year carries where it came from, and its original can be opened (and is recorded).
+  assert.equal(detail.facts.length, detail.cbam.bindings.length);
+  const withFile = detail.facts.find((fact) => fact.evidenceId);
+  assert.ok(withFile && withFile.filename && withFile.confirmedBy, "facts name their file and confirmer");
+  const original = await db.expertEvidence(expert, withFile.evidenceId, "req-test");
+  assert.equal(original.id, withFile.evidenceId);
+  assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'expert.evidence.download' AND entity_id = $1", [withFile.evidenceId]))[0].n, 1);
+  const unassigned = await staff(`other-${suffix}@lumino.tech`);
+  await assert.rejects(db.expertEvidence(unassigned, withFile.evidenceId), { code: "RESOURCE_NOT_FOUND" }, "an expert not assigned cannot open the file");
 
   const state = await cbam(who);
   const target = { projectId, snapshotId: state.snapshots[0].id, estimateSha256: state.estimate.sha256 };
