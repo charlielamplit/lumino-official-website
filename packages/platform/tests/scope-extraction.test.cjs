@@ -60,3 +60,15 @@ test("the energy of an outsourced step is proposed only from the document's own 
   assert.throws(() => validateScopeItems({ items: [step("L2", { energyRef: "L2", energyQuote: "天然气" })] }, { segments: lines, catalog }), { code: "SOURCE_MISMATCH" });
   assert.match(buildScopePrompt(lines), /energy/);
 });
+
+test("a BOM naming a product already in scope does not propose it again", () => {
+  const lines = [{ ref: "L1", text: "产品 焊接钢管 原材料 热轧带钢 7211190000 供应商 某钢厂" }, { ref: "L2", text: "产品 新型钢管" }];
+  const products = [{ id: "p1", name: "焊接钢管", cnCode: "73063077" }];
+  const items = validateScopeItems({ items: [
+    { kind: "PRODUCT", name: "焊接钢管", nameRef: "L1", nameQuote: "焊接钢管" },
+    { kind: "PRODUCT", name: "新型钢管", nameRef: "L2", nameQuote: "新型钢管" },
+    { kind: "PRECURSOR", name: "热轧带钢", nameRef: "L1", nameQuote: "热轧带钢", code: "7211190000", codeRef: "L1", codeQuote: "7211190000", productRef: "L1", productQuote: "焊接钢管" },
+  ] }, { segments: lines, catalog, products });
+  assert.deepEqual(items.map((item) => [item.kind, item.proposal.name]), [["PRODUCT", "新型钢管"], ["PRECURSOR", "热轧带钢"]]);
+  assert.equal(items[1].proposal.productRecordId, "p1");
+});
