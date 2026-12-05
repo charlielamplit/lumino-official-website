@@ -100,7 +100,9 @@
       const cbam = d.cbam || { bindings: [], snapshots: [] };
       const snapshot = cbam.snapshots?.[0];
       const scope = d.scope.confirmation ? `第 ${d.scope.confirmation.revision} 版${d.scope.confirmation.current ? "已确认" : "确认后有改动"}（${safe(d.scope.confirmation.confirmedBy)}）` : "尚未确认";
-      const inputs = (cbam.bindings || []).map((item) => `<tr><td>${safe(customerItemLabel(item.dataItemCode))}</td><td>${safe(facilities.get(item.facilityRecordId) || "—")}</td><td>${safe(item.rawValue)} ${safe(item.rawUnit)}</td><td>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</td></tr>`).join("");
+      // Grouped for review: by data item, then facility, then period.
+      const order = (item) => [customerItemLabel(item.dataItemCode), facilities.get(item.facilityRecordId) || "", String(item.periodStart)];
+      const inputs = [...(cbam.bindings || [])].sort((a, b) => { const x = order(a), y = order(b); for (let i = 0; i < 3; i += 1) { const c = x[i].localeCompare(y[i], "zh-CN"); if (c) return c; } return 0; }).map((item) => `<tr><td>${safe(customerItemLabel(item.dataItemCode))}</td><td>${safe(facilities.get(item.facilityRecordId) || "—")}</td><td>${safe(item.rawValue)} ${safe(item.rawUnit)}</td><td>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</td></tr>`).join("");
       const canDecide = Boolean(snapshot && cbam.estimate && !cbam.review?.current);
       // A product that should have a number and has none cannot be signed.
       const unsigned = (cbam.estimate?.products || []).filter((item) => item.see === null && !item.issues.some((issue) => ["RESALE_PRODUCT", "SECTOR_NOT_SUPPORTED"].includes(issue.code)));

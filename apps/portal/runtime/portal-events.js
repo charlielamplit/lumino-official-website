@@ -491,7 +491,7 @@
       const facility = facilities.find((record) => record.id === link.facilityId);
       const item = document.createElement("li");
       const label = document.createElement("span");
-      label.textContent = `${product ? `${product.cnCode}${product.variant ? ` · ${product.variant}` : ""}` : "产品待核对"} · ${facility?.name || "设施待核对"}${link.processSummary ? ` · ${link.processSummary}` : ""}`;
+      label.textContent = `${product ? customerProductLabel(product) : "产品待核对"} · ${facility?.name || "设施待核对"}${link.processSummary ? ` · ${link.processSummary}` : ""}`;
       item.append(label);
       if (canLink) {
         const edit = document.createElement("button");
@@ -1474,6 +1474,12 @@
   function syncCustomerOutsourcedForm(form) {
     const link = (customerPortalData?.records || []).find((record) => record.id === form.elements.link.value);
     form.querySelector("[data-step-rows]").innerHTML = (link?.outsourced || []).map(customerStepRow).join("");
+    syncOutsourcedSubmit(form);
+  }
+  // With no step listed, saving declares that this product has no outsourced step; the button says so.
+  function syncOutsourcedSubmit(form) {
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.textContent = form.querySelector("[data-step-row]") ? "保存外协工序" : "声明没有外协工序";
   }
   $("#portal")?.addEventListener("change", (event) => {
     const form = event.target.closest("#customerOutsourcedForm");
@@ -1488,6 +1494,7 @@
       list.lastElementChild.querySelector("select").focus();
     }
     event.target.closest("[data-step-remove]")?.closest("[data-step-row]").remove();
+    syncOutsourcedSubmit(form);
   });
   $("#portal")?.addEventListener("submit", (event) => {
     const form = event.target.closest("#customerOutsourcedForm");
