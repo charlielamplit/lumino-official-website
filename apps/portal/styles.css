@@ -5638,10 +5638,8 @@ body.drawer-open { overflow: hidden; }
 .rail-label {
   max-width: 56px;
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   line-height: 1.2;
 }
