@@ -1,6 +1,6 @@
 # CBAM 正式 Portal 上线运行手册
 
-跟踪：[#181](https://github.com/charlielamplit/lumino-official-website/issues/181) · 日期：2026-12-02
+跟踪：[#181](https://github.com/charlielamplit/lumino-official-website/issues/181) · 日期：2026-12-02，2026-12-04 更新（迁移到 039、演练重做、服务器容量、试跑剧本）
 
 本手册写明正式 Portal 从关闭到首家客户试跑的步骤。标 **【需同意】** 的步骤涉及购买、云配置、外部条款或生产数据，须负责人逐项同意后执行。不在公开仓库或 issue 中写服务器地址、账号和密钥。
 
@@ -19,6 +19,9 @@
 | 3 | 安装 ClamAV【需同意】 | 服务器 `apt install clamav`，`freshclam` 定时更新；`EVIDENCE_CLAMSCAN_BIN=/usr/bin/clamscan` | 未开始 |
 | 4 | 模型数据条款【需同意】 | aiberm 条款书面确认，隐私说明补充稿审定发布后，才设置 `PORTAL_EXTRACTION_ENABLED` | 未开始 |
 | 5 | 隐私说明【需同意】 | 见 `docs/legal/drafts/2026-12-02-portal-launch-privacy-addendum.md` | 草稿 |
+| 6 | 服务器容量【需同意】 | 现有服务器 2 核 2 GB。`clamscan` 每扫一个文件都要载入病毒库，约占 1 GB 内存、耗时数十秒；常驻的 `clamd` 约 1.5 GB，放不下。需决定：升级到 4 GB，或接受逐个文件慢速扫描（试跑量级可行，需实测） | 未开始 |
+
+生产库接上后，官网留资也随之恢复：目前生产没有 `DATABASE_URL`，自 2026-11-18 起留资接口返回 503（见 #76）。
 
 ## 2. 环境变量（服务器 `/var/www/lumino.shared/.env`）
 
@@ -36,11 +39,13 @@
 ## 3. 建库与迁移【需同意】
 
 ```bash
-DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–030
+DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–039
 DATABASE_URL=… node scripts/db/migrate.mjs             # 执行；重复执行全部跳过
 ```
 
-演练（2026-12-02，本地合成库）：新库 001→030 全部成功；重复执行全部 `skip`。
+演练（2026-12-04，本地合成库）：
+- 新库 001→039 全部成功，用时不到 1 秒；重复执行 39 个全部 `skip`。
+- 升级：先用 030 时的代码建库并开通一个企业，再用当前代码执行，031→039 依次成功，企业与用户数据不变。
 
 ## 4. 账号【需同意】
 
@@ -54,7 +59,7 @@ DATABASE_URL=… PORTAL_CUSTOMER_EMAIL=… PORTAL_CUSTOMER_NAME=… PORTAL_TENAN
 DATABASE_URL=… node scripts/db/assign-expert.mjs --expert … --tenant … --year 2026 --by …
 ```
 
-日常操作在 Portal 中完成：运营（ops/admin 角色）登录后进入“客户与项目”，可开通新客户（生成管理员设置密码链接）、为管理员重新生成链接、指派/改派/撤销专家；Lumino 管理员还可停用专家账号。客户企业管理员或负责人在“成员与权限”邀请成员、重新生成链接（忘记密码）、停用成员。系统不发邮件，链接由操作人转发。
+日常操作在 Portal 中完成：运营（ops/admin 角色）登录后进入“客户与项目”，可开通新客户（生成管理员设置密码链接）、为管理员重新生成链接、指派/改派/撤销专家；Lumino 管理员还可停用专家账号。客户企业管理员或负责人在“成员与权限”邀请成员、重新生成链接（忘记密码）、停用成员。系统不发邮件，链接由操作人转发（外部通知见 #200）。官网线索可在“客户与项目”中直接开通为客户，线索与客户相互关联。
 
 每日检查待指派专家的项目（通知接入企业微信之前）：`DATABASE_URL=… node scripts/db/unassigned-projects.mjs`，或看“客户与项目”页的“未指派专家”。客户新建下一年度时会自动沿用上一年度的专家。
 
@@ -71,6 +76,8 @@ DATABASE_URL=… node scripts/db/assign-expert.mjs --expert … --tenant … --y
 
 ## 7. 冒烟测试
 
+2026-12-04 在本地服务上用合成账号运行：登录、工作区 10 个字段、退出全部通过；`release` 一项在本地失败，是因为本地没有 `RELEASE_SHA`，生产上有。
+
 ```bash
 SMOKE_BASE_URL=https://… SMOKE_EMAIL=… SMOKE_PASSWORD=… \
 SMOKE_EXPERT_EMAIL=… SMOKE_EXPERT_PASSWORD=… node scripts/ops/portal-smoke.mjs
@@ -86,7 +93,7 @@ SMOKE_EXPERT_EMAIL=… SMOKE_EXPERT_PASSWORD=… node scripts/ops/portal-smoke.m
 
 - 数据库：云数据库自动备份 + 每日 `pg_dump -Fc` 到独立 COS 路径（保留 30 天）。
 - 原始文件：COS 版本控制；桶本身不做跨账号复制（待定）。
-- 恢复演练（2026-12-02，本地合成库 229 KB）：`pg_restore` 约 1 秒；30 个迁移全部识别为已执行；表与行数一致；不可修改的触发器仍然生效；测算校验码与原库一致。正式库上线后按同样步骤每季度演练一次，并记录在 #181。
+- 恢复演练（2026-12-04，本地 UAT 库，备份 511 KB）：`pg_dump` 0.3 秒、`pg_restore` 0.5 秒；39 个迁移全部识别为已执行；50 张表行数逐一一致；18 个触发器都在，审计记录仍不可修改。（2026-12-02 曾在 030 结构上演练过一次，结果相同。）正式库上线后按同样步骤每季度演练一次，并记录在 #181。
 - 详见 `postgres-backup-restore-runbook.md`。
 
 ## 10. 回滚
@@ -103,4 +110,7 @@ SMOKE_EXPERT_EMAIL=… SMOKE_EXPERT_PASSWORD=… node scripts/ops/portal-smoke.m
 - 单个文件上限 3 MiB；扫描件与图片暂不能读出文字（等模型读图）。
 - Worker 单实例串行处理；首家客户量级足够，后续按量调整。
 - 尚无告警：Worker 失败只在 `journalctl -u lumino-worker@…` 可见，待接企业微信通知。
-- 发给进口商、核查报告文件挂载、成员邀请仍在系统外进行。
+- 发给进口商：文件在系统外发送，系统内登记发送记录；回执附件待做（#203）。
+- 成员邀请与重设密码：在 Portal 内生成链接，由人转发（#200）。
+- 材料计划不分派到具体资料员（#201）；扫描件与照片暂不能读出文字（#204）。
+- 试跑的具体安排见 `first-customer-trial-playbook.md`。
