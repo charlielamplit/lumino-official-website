@@ -839,8 +839,16 @@
     }
     const mark = $("#companyMark");
     if (mark) mark.textContent = (isCustomer() ? state.organization.name : config.company).slice(0, 1);
-    $("#profileName").textContent = config.name;
-    $("#profileInitial").textContent = config.initial;
+    // A signed-in Lumino staff member sees their own name, not the prototype persona of the role.
+    let staffName = "";
+    if (!isCustomer()) {
+      try {
+        const store = window.LuminoAuthStore;
+        if (store?.getItem("lumino-staff-session-token")) staffName = JSON.parse(store.getItem("lumino-staff-profile") || "null")?.name || "";
+      } catch (_) { staffName = ""; }
+    }
+    $("#profileName").textContent = staffName || config.name;
+    $("#profileInitial").textContent = staffName ? staffName.slice(0, 1) : config.initial;
     $("#profileRole").textContent = config.title;
     /* 期间切换：仅 CBAM 服务频道显示；通用页（工作台/任务/资产/交付/服务目录）与设置页隐藏 */
     const showPeriod = isCustomer()

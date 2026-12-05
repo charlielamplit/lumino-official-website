@@ -494,7 +494,7 @@
             <div><dt>回执号</dt><dd>${safe(selected.id)}</dd></div>
             <div><dt>手机 / 微信</dt><dd>${safe(selected.phone || "—")}</dd></div>
             <div><dt>邮箱</dt><dd>${safe(selected.email || "—")}</dd></div>
-            <div><dt>行业</dt><dd>${safe(selected.industry || "—")}</dd></div>
+            <div><dt>行业</dt><dd>${safe(({ steel: "钢铁", aluminium: "铝及铝制品", textile: "纺织服装", packaging: "包装", chem: "化工", elec: "电子电器", other: "其他" })[selected.industry] || selected.industry || "—")}</dd></div>
             <div><dt>时间要求</dt><dd>${safe(selected.timeline || "—")}</dd></div>
             <div><dt>服务</dt><dd>${safe((selected.services || []).map(serviceLabel).join("、") || "—")}</dd></div>
             <div><dt>来源</dt><dd>${safe(window.LuminoLeadSource ? window.LuminoLeadSource.describe(selected.source) : selected.source || "—")}</dd></div>
