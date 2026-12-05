@@ -7509,7 +7509,7 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .manual-plans > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .annual-overview { display: grid; gap: 16px; }
 .annual-versions th { width: 120px; text-align: left; font-weight: 600; }
-.annual-stages { margin: 0; padding: 0; list-style: none; }
+.annual-stages { margin: 0 20px 8px; padding: 0; list-style: none; }
 .annual-stages li { display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: .875rem; }
 .annual-stages small { color: var(--muted); }
 @media (max-width: 760px) { .annual-stages li { grid-template-columns: minmax(0, 1fr) auto; } .annual-stages small { grid-column: 1 / -1; } }
