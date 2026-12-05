@@ -97,7 +97,9 @@
     if (fact.sourceLocators?.manual) return `<small>录入说明：${safe(fact.sourceLocators.manual.note)}</small>`;
     const places = ["quantity", "period", "metric", "material", "product", "document", "supplier", "unit"].map((key) => fact.sourceLocators?.[key]).filter(Boolean)
       .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index).slice(0, 3);
-    return places.map((place) => `<small>${place.sheet ? `工作表「${safe(place.sheet)}」` : place.page ? `第 ${safe(place.page)} 页` : ""}第 ${safe(place.line)} 行「${safe(place.quote)}」</small>`).join("");
+    const text = (place) => `${place.sheet ? `工作表「${place.sheet}」` : place.page ? `第 ${place.page} 页` : ""}第 ${place.line} 行「${place.quote}」`;
+    if (!places.length) return "";
+    return `<small title="${safe(places.map(text).join("\n"))}">${safe(text(places[0]))}${places.length > 1 ? ` 等 ${places.length} 处` : ""}</small>`;
   }
   function expertGroups(d, cbam) {
     const facilities = new Map(d.content.facilities.map((item) => [item.id, item.name]));
@@ -173,7 +175,7 @@
     ];
     return `<ol class="expert-steps">${steps.map(([name, state, note], index) => `<li class="is-${state}"><span>${index + 1}</span><strong>${safe(name)}</strong><small>${safe(note)}</small></li>`).join("")}</ol>`;
   }
-  function expertDataTable(d, cbam, groups) {
+  function expertDataTable(d, cbam, groups, flagged = new Set()) {
     const facts = new Map((d.facts || []).map((fact) => [fact.id, fact]));
     if (!groups.length) return '<p class="workbench-quiet">客户还没有把数据选入本年度。</p>';
     return groups.map((group) => {
@@ -181,13 +183,14 @@
       const rows = group.rows.map((item) => {
         const fact = facts.get(item.factId);
         const how = fact?.origin === "MANUAL" ? `<span class="status-chip warn">手工补录 · ${safe(fact.enteredBy || "")}</span>` : '<span class="status-chip">Agent 读出</span>';
-        return `<tr><td>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</td><td class="num"><strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong></td>
+        return `<tr><td>${safe(item.periodStart)}<small>至 ${safe(item.periodEnd)}</small></td><td class="num"><strong>${safe(item.rawValue)} ${safe(item.rawUnit)}</strong></td>
           <td>${fact ? `<strong class="expert-file">${safe(fact.filename || "")}</strong>${expertSource(fact)}` : '<small class="muted">无来源记录</small>'}</td>
           <td>${how}${fact?.confirmedBy ? `<small>${safe(fact.confirmedBy)} 确认</small>` : ""}</td>
           <td>${fact?.evidenceId ? `<button class="text-button" type="button" data-expert-evidence="${safe(fact.evidenceId)}" data-filename="${safe(fact.filename || "原件")}">查看原件</button>` : ""}</td></tr>`;
       }).join("");
-      return `<section class="expert-group" id="g-${safe(group.key.replace(/[^\w-]/g, ""))}" data-group="${safe(group.key)}"><header><strong>${safe(group.facility)} · ${safe(group.label)}</strong><span>合计 ${expertNumber(group.total)} ${safe(group.unit || "")} <small>（${sums}）</small></span></header>
-        <table class="data-table expert-rows"><thead><tr><th>期间</th><th>数值</th><th>来源与原文</th><th>录入与确认</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>`;
+      const open = flagged.has(group.key) || group.rows.some((item) => facts.get(item.factId)?.origin === "MANUAL");
+      return `<details class="expert-group" data-group="${safe(group.key)}"${open ? " open" : ""}><summary><strong>${safe(group.facility)} · ${safe(group.label)}</strong><span>合计 ${expertNumber(group.total)} ${safe(group.unit || "")} <small>（${sums}）</small>${open ? ' <span class="status-chip warn">有提示</span>' : ""}</span></summary>
+        <table class="data-table expert-rows"><thead><tr><th>期间</th><th>数值</th><th>来源与原文</th><th>录入与确认</th><th></th></tr></thead><tbody>${rows}</tbody></table></details>`;
     }).join("");
   }
 
@@ -213,7 +216,7 @@
         <section class="panel expert-panel"><div class="panel-head"><div><h2>需要留意</h2><small>按固定规则检查：手工补录、缺季度、季度波动超过 30%、前体单耗超出 1.0–1.3、使用默认值。规则检查，不调用模型。</small></div><span class="status-chip ${checks.some((item) => item.level === "warn") ? "warn" : ""}">${checks.length} 项</span></div>${checkList}</section>
         <section class="panel expert-panel" id="expertData"><div class="panel-head"><div><h2>数据与原件</h2><small>${snapshot ? `快照第 ${safe(snapshot.revision)} 版 · ${safe(snapshot.createdBy)} · ${safe(String(snapshot.createdAt).slice(0, 10))}${snapshot.current ? "" : " · 客户的输入已变化，等待新快照"}` : "客户尚未锁定快照"} · 每个数值都可看原文出处并打开原件（打开会留下记录）</small></div></div>
           ${snapshot?.periodException ? `<p class="estimate-review is-warn">前体与产量的季度不一致：${snapshot.periodException.mismatches.map((item) => `产量 ${safe(item.production.join("、") || "无")}，前体 ${safe(item.precursor.join("、") || "无")}`).join("；")}。客户说明（${safe(snapshot.periodException.acceptedBy)}）：${safe(snapshot.periodException.reason)}</p>` : ""}
-          <div class="expert-groups">${expertDataTable(d, cbam, groups)}</div></section>
+          <p class="expert-groups-note">共 ${groups.length} 组、${(cbam.bindings || []).length} 条数值；点开一组看每条的原文出处和原件。有提示的组已展开。</p><div class="expert-groups">${expertDataTable(d, cbam, groups, new Set(checks.map((item) => item.target)))}</div></section>
         <div id="expertEstimate">${cbam.estimate ? customerEstimate(cbam, snapshot, false, facilities, "") : '<section class="panel"><p class="workbench-quiet">最新快照还没有内部测算。</p></section>'}</div>
         <div id="expertFactorsAnchor">${expertFactors(d, cbam)}</div>
         ${expertPlan(d)}
