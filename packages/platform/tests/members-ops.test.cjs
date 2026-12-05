@@ -154,3 +154,41 @@ test("operations see what the advisor brought in, as counts", async () => {
   assert.ok(after.topics.some((item) => item.topicId === "cbam_scope"));
   assert.equal(after.recording, true);
 });
+
+test("the Lumino administrator manages staff accounts: create, roles, disable, links", async () => {
+  const boss = await db.resolveOpsSession(await staff(`boss-${suffix}@lumino.tech`));
+  const ops = await db.resolveOpsSession(await staff(`ops-${suffix}@lumino.tech`));
+  await assert.rejects(db.listStaff(ops), { code: "CAPABILITY_FORBIDDEN" }, "operations staff do not manage accounts");
+  await assert.rejects(db.createStaff(ops, { email: `x-${suffix}@lumino.tech`, name: "x", roles: ["ops"] }), { code: "CAPABILITY_FORBIDDEN" });
+  assert.ok((await db.listStaff(boss)).some((row) => row.email === `exa-${suffix}@lumino.tech` && row.roles.includes("expert")));
+
+  // A new colleague with two roles sets a password through the link, then signs in as staff.
+  const email = `new-${suffix}@lumino.tech`;
+  const made = await db.createStaff(boss, { email, name: "新同事", roles: ["expert", "ops"] });
+  await assert.rejects(db.createStaff(boss, { email, name: "新同事", roles: ["ops"] }), { code: "CONFLICT" });
+  await assert.rejects(db.createStaff(boss, { email: admin.user.email, name: "x", roles: ["ops"] }), { code: "VALIDATION_FAILED" }, "a customer email is not a staff account");
+  await assert.rejects(db.createStaff(boss, { email: `y-${suffix}@lumino.tech`, name: "y", roles: ["customer_admin"] }), { code: "VALIDATION_FAILED" });
+  const done = await db.completeAccountSetup({ token: made.link.token, password: "Colleague-2026" });
+  assert.equal(done.staff, true);
+  const signed = await db.authenticateStaff({ email, password: "Colleague-2026" });
+  assert.deepEqual(signed.user.roles, ["ops", "expert"]);
+  assert.ok(await db.resolveExpertSession(signed.token), "the expert role works");
+  assert.ok(await db.resolveOpsSession(signed.token), "and so does the ops role");
+
+  // Taking a role away ends the open session; nobody removes their own admin role or disables themselves.
+  await db.setStaffRoles(boss, { userId: made.userId, roles: ["ops"] });
+  assert.equal(await db.resolveExpertSession(signed.token), null);
+  await assert.rejects(db.setStaffRoles(boss, { userId: boss.userId, roles: ["ops"] }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.setStaffActive(boss, { userId: boss.userId, active: false }), { code: "VALIDATION_FAILED" });
+
+  // Disabled: cannot sign in and gets no link; restored: a reset link replaces the password.
+  await db.setStaffActive(boss, { userId: made.userId, active: false });
+  await assert.rejects(db.authenticateStaff({ email, password: "Colleague-2026" }));
+  await assert.rejects(db.reissueStaffLink(boss, { userId: made.userId }), { code: "VALIDATION_FAILED" });
+  await db.setStaffActive(boss, { userId: made.userId, active: true });
+  const reset = await db.reissueStaffLink(boss, { userId: made.userId });
+  await db.completeAccountSetup({ token: reset.link.token, password: "Colleague-2027" });
+  assert.ok((await db.authenticateStaff({ email, password: "Colleague-2027" })).token);
+  const actions = (await db.withClient((client) => client.query("SELECT action FROM audit_events WHERE entity_id = $1 ORDER BY created_at", [made.userId]))).rows.map((row) => row.action);
+  for (const action of ["admin.staff.create", "admin.staff.roles", "admin.staff.disable", "admin.staff.enable", "admin.staff.link"]) assert.ok(actions.includes(action), action);
+});

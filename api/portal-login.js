@@ -12,6 +12,7 @@ export default async function handler(request, response) {
     if (setupToken && !request.body?.password) return sendSuccess(response, await platformDb.peekSetupLink({ token: setupToken }), { requestId });
     if (setupToken) {
       const done = await platformDb.completeAccountSetup({ token: setupToken, password: request.body.password, requestId });
+      if (done.staff) return sendSuccess(response, { staff: true, email: done.email }, { requestId });
       const session = await platformDb.authenticatePortal({ email: done.email, password: String(request.body.password), tenantId: done.tenantId, requestId });
       return sendSuccess(response, { token: session.token, expiresAt: session.expiresAt, user: session.user, tenant: session.tenant }, { requestId });
     }

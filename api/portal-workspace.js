@@ -74,6 +74,8 @@ export default async function handler(request, response) {
       const staff = await platformDb.resolveOpsSession(token);
       if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
       if (request.method === "GET" && request.query?.view === "advisor") return sendSuccess(response, await platformDb.advisorSummary(staff), { requestId });
+      // Platform administration (admin role; checked again in each repository call).
+      if (request.method === "GET" && request.query?.view === "staff") return sendSuccess(response, { staff: await platformDb.listStaff(staff) }, { requestId });
       if (request.method === "GET") return sendSuccess(response, await platformDb.listCustomers(staff), { requestId });
       const body = request.body || {};
       const result = request.method !== "PATCH" ? null
@@ -81,7 +83,11 @@ export default async function handler(request, response) {
           : body.operation === "reissue_admin_link" ? await platformDb.reissueAdminLink(staff, { tenantId: body.tenantId, userId: body.userId, requestId })
             : body.operation === "set_project_expert" ? await platformDb.setProjectExpert(staff, { projectId: body.projectId, expertUserId: body.expertUserId || null, requestId })
               : body.operation === "set_expert_active" ? await platformDb.setExpertActive(staff, { userId: body.userId, active: body.active, requestId })
-                : null;
+                : body.operation === "create_staff" ? await platformDb.createStaff(staff, { email: body.email, name: body.name, roles: body.roles, requestId })
+                  : body.operation === "set_staff_roles" ? await platformDb.setStaffRoles(staff, { userId: body.userId, roles: body.roles, requestId })
+                    : body.operation === "set_staff_active" ? await platformDb.setStaffActive(staff, { userId: body.userId, active: body.active, requestId })
+                      : body.operation === "reissue_staff_link" ? await platformDb.reissueStaffLink(staff, { userId: body.userId, requestId })
+                        : null;
       if (result) return sendSuccess(response, result, { requestId });
       return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
     }
