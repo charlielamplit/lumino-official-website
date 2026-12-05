@@ -556,6 +556,12 @@
       : "直接上传账单、台账、发票、领料单等资料，由 Agent 判断属于哪个设施、季度和资料类型；也可以选择已有的材料计划。上传后先做安全检查，用量要由具名人员确认后才算数。";
     const evidenceList = $("#customerEvidenceList");
     evidenceList.replaceChildren();
+    // While filed files are still being checked, parsed or read, the page fetches again quietly (see scheduleScopeRefresh).
+    const reading = new Map((data.usage?.extractions || []).map((job) => [job.evidenceId, job.status]));
+    const busy = (data.evidence || []).some((item) => item.projectId === project?.id && item.materialRequestId
+      && (["QUEUED", "RUNNING"].includes(item.scanStatus) || (item.scanStatus === "CLEAN" && ["QUEUED", "RUNNING"].includes(item.parseStatus))
+        || ["QUEUED", "RUNNING"].includes(reading.get(item.id))));
+    evidenceList.toggleAttribute("data-scope-pending", busy);
     for (const evidence of (data.evidence || []).filter((item) => item.projectId === project?.id)) {
       const request = materialRequests.find((item) => item.id === evidence.materialRequestId);
       if (!request) continue;
