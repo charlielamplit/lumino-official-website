@@ -7670,3 +7670,10 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 /* Section tabs sit right above their content. */
 .cbam-section-tabs { margin-bottom: 0; }
 .cbam-section-tabs + .prod-page { margin-top: 0; }
+
+/* Staff two-column pages: the list keeps its own height instead of stretching beside a long detail. */
+.staff-layout { align-items: start; }
+.staff-layout > .panel:first-child { position: sticky; top: 72px; }
+/* Member invite: the role list carries a description, so it gets the widest column. */
+.member-invite { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.8fr) auto; }
+@media (max-width: 900px) { .member-invite { grid-template-columns: minmax(0, 1fr); } }
