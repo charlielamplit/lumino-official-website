@@ -11,7 +11,7 @@ function buildProductionPrompt(segments) {
     '格式：{"items":[{"quantity":"","quantityRef":"","quantityQuote":"","unitRef":"","unitQuote":"","periodRef":"","periodQuote":"","productRef":"","productQuote":"","basisRef":"","basisQuote":""}]}',
     "每条对应一种产品在一个期间的产量或出口量（重量）。不要选择金额、件数、合计或小计。",
     "quantity 逐字复制原文。每个 Quote 必须逐字复制自对应 Ref 的同一行，分别证明重量、单位、期间或日期、产品名称，以及口径（如“合格品产量”“总产量”“出口数量”）。",
-    "数值所在行本身写有月份、日期或期间时，periodRef 必须就是这一行，不能引用表头或其他行的期间。",
+    "数值所在行本身写有月份、日期或期间时，periodRef 必须就是这一行，不能引用表头或其他行的期间；单位只写在表头（如“数量（吨）”）时，unitRef 引用表头那一行。",
     "不得换算、求和、补全或推测。缺少重量、单位、期间、产品名称或口径的不要返回；没有可用结果时返回 {\"items\":[]}。",
     "资料：",
     ...segments.map((item) => `[${item.ref}] ${item.text}`),
