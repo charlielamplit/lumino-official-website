@@ -664,7 +664,7 @@
     const summary = links.map((link) => `<li>${safe(label(link))}：${!link.outsourced ? "未说明" : link.outsourced.length ? link.outsourced.map((row) => `${safe(customerStepLabel(row))}（${safe(customerEnergyLabels[row.energy])}）`).join("、") : "已声明没有外协工序"}</li>`).join("");
     return `<section class="customer-portal__panel customer-portal__next" aria-labelledby="customerOutsourcedTitle"><div><h2 id="customerOutsourcedTitle">外协工序</h2><p>按产品说明是否有委托外厂的工序。没有也要声明；用天然气的工序还需收集外协厂用气资料。</p></div><ul>${summary}</ul>
       <form id="customerOutsourcedForm"><label class="customer-portal__wide-field">产品与设施<select name="link">${links.map((link) => `<option value="${safe(link.id)}">${safe(label(link))}</option>`).join("")}</select></label>
-        <div class="customer-portal__wide-field" data-step-rows></div><div class="customer-portal__form-actions"><button class="button button--secondary" type="button" data-step-add>添加外协工序</button><button class="button button--primary" type="submit">保存声明</button></div></form></section>`;
+        <div class="customer-portal__wide-field" data-step-rows></div><div class="customer-portal__form-actions"><button class="button button--secondary" type="button" data-step-add>添加外协工序</button><button class="button button--primary" type="submit">声明没有外协工序</button></div></form></section>`;
   }
 
   // 03: the outsourcing statement belongs to the scope, on the products page.
@@ -700,7 +700,7 @@
       ${result ? `<p><small>数据包：${safe(result.dataPack)} · 测算人 ${safe(result.createdBy)} · ${safe(String(result.createdAt).slice(0, 10))} · 校验码 ${safe(result.sha256.slice(0, 16))}…</small></p>` : ""}</section>`;
   }
 
-  function customerCbamInputs(data, project, records) {
+  function customerCbamInputs(data, project, records, view = "data") {
     const state = (data.cbam || []).find((item) => item.projectId === project?.id);
     if (!state) return "";
     const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
@@ -786,6 +786,8 @@
       return `<li>${safe(record.name)}：${none ? "已声明本年度厂内无燃料燃烧" : recorded ? "已有燃料数据" : "未说明"} ${action}</li>`;
     }).join("");
     const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
+    // The results and cost tabs show the estimate itself: each product's embedded emissions and certificate cost.
+    if (view !== "data") return state.estimate ? estimateView : "";
     const bindable = canEdit ? facts.filter((fact) => !bound.has(fact.id) && isLinked(fact) && !customerUnverified(fact)) : [];
     const bindBatch = bindable.length > 1 ? `<div class="batch-bar"><button class="button button--primary" type="button" data-cbam-bind-all="${safe(JSON.stringify(bindable.map((fact) => [fact.id, fact.versionId])))}">全部用于 ${safe(project.year)} CBAM（${bindable.length} 条已确认数据）</button></div>` : "";
     const table = groupRows ? `${bindBatch}${usageFilters}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${groupRows}</tbody></table></section>` : "";
@@ -827,10 +829,10 @@
     const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, statusChip(progress ? `${progress.stages.filter((stage) => stage.state === "DONE").length}/10 已完成` : "待建立", progress?.next ? "warn" : ""))}
-      <section class="annual-overview">
+      <section class="annual-real">
         ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
           <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
-        <section class="panel"><div class="panel-head"><div><h2>00–09 进度</h2><small>${progress.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : "系统内的步骤已完成"}</small></div>
+        <section class="panel annual-panel"><div class="panel-head"><div><h2>00–09 进度</h2><small>${progress.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : "系统内的步骤已完成"}</small></div>
           <button class="text-button" type="button" data-customer-view="cbam">去当前工作 →</button></div><ul class="annual-stages">${stageRows}</ul></section>`
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section>`;
@@ -857,11 +859,11 @@
     const calcLabel = !cbam?.snapshots?.[0] ? ["尚未核算", "warn"] : !cbam.snapshots[0].current ? ["输入已变化，待重新锁定", "warn"] : !cbam.estimate ? ["快照已锁定，待测算", "warn"]
       : cbam.review?.current && cbam.review.decision === "APPROVED" ? ["测算已经专家签字", ""] : cbam.review?.current ? ["专家已退回", "warn"] : ["已测算，待专家复核", "warn"];
     const dataTitle = { data: "尚无已确认的季度数据", results: "尚无正式计算结果", cost: "尚无成本情景" }[dataTab];
-    const inputs = dataTab === "data" ? customerCbamInputs(data, project, records) : "";
+    const inputs = customerCbamInputs(data, project, records, dataTab);
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "本企业尚未完成受控数据采集、计算与复核，因此不能显示正式结果或成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
       ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.

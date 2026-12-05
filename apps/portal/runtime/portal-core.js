@@ -981,7 +981,7 @@
       sidebar.hidden = false;
       rail.innerHTML = roleNav(state.role).map(([id, icon, label]) => {
         const known = { "◉": "circle-dot", "▣": "layout-grid", "✓": "list-checks", "!": "triangle-alert", "□": "package-check", "∿": "chart-no-axes-column", "◎": "users", "→": "route", "◇": "factory", "▦": "table-2" };
-        return railButton(id, known[icon] || "circle", label, { short: label.length > 4 ? label.slice(0, 4) : label });
+        return railButton(id, known[icon] || "circle", label, { short: ({ "客户与项目": "客户", "线索收件箱": "线索", "订单履约": "履约", "状态与责任": "状态", "项目组合": "组合", "交接中心": "交接", "SLA 与阻塞": "SLA", "资源与异常": "资源", "报价与合同": "报价", "客户关系": "客户" })[label] || (label.length > 4 ? label.slice(0, 4) : label) });
       }).join("");
       channel.hidden = false;
       channel.innerHTML = `<p class="sidebar-channel__eyebrow">${["importer", "verifier", "supplier"].includes(state.role) ? "共享空间" : "工作队列"}</p><strong>${safe(config.title)}</strong><span>${safe(config.company)}</span>`;

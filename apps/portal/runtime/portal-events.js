@@ -491,7 +491,7 @@
       const facility = facilities.find((record) => record.id === link.facilityId);
       const item = document.createElement("li");
       const label = document.createElement("span");
-      label.textContent = `${product ? `${product.cnCode}${product.variant ? ` · ${product.variant}` : ""}` : "产品待核对"} · ${facility?.name || "设施待核对"}${link.processSummary ? ` · ${link.processSummary}` : ""}`;
+      label.textContent = `${product ? customerProductLabel(product) : "产品待核对"} · ${facility?.name || "设施待核对"}${link.processSummary ? ` · ${link.processSummary}` : ""}`;
       item.append(label);
       if (canLink) {
         const edit = document.createElement("button");
@@ -556,6 +556,12 @@
       : "直接上传账单、台账、发票、领料单等资料，由 Agent 判断属于哪个设施、季度和资料类型；也可以选择已有的材料计划。上传后先做安全检查，用量要由具名人员确认后才算数。";
     const evidenceList = $("#customerEvidenceList");
     evidenceList.replaceChildren();
+    // While filed files are still being checked, parsed or read, the page fetches again quietly (see scheduleScopeRefresh).
+    const reading = new Map((data.usage?.extractions || []).map((job) => [job.evidenceId, job.status]));
+    const busy = (data.evidence || []).some((item) => item.projectId === project?.id && item.materialRequestId
+      && (["QUEUED", "RUNNING"].includes(item.scanStatus) || (item.scanStatus === "CLEAN" && ["QUEUED", "RUNNING"].includes(item.parseStatus))
+        || ["QUEUED", "RUNNING"].includes(reading.get(item.id))));
+    evidenceList.toggleAttribute("data-scope-pending", busy);
     for (const evidence of (data.evidence || []).filter((item) => item.projectId === project?.id)) {
       const request = materialRequests.find((item) => item.id === evidence.materialRequestId);
       if (!request) continue;
@@ -1474,6 +1480,12 @@
   function syncCustomerOutsourcedForm(form) {
     const link = (customerPortalData?.records || []).find((record) => record.id === form.elements.link.value);
     form.querySelector("[data-step-rows]").innerHTML = (link?.outsourced || []).map(customerStepRow).join("");
+    syncOutsourcedSubmit(form);
+  }
+  // With no step listed, saving declares that this product has no outsourced step; the button says so.
+  function syncOutsourcedSubmit(form) {
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.textContent = form.querySelector("[data-step-row]") ? "保存外协工序" : "声明没有外协工序";
   }
   $("#portal")?.addEventListener("change", (event) => {
     const form = event.target.closest("#customerOutsourcedForm");
@@ -1488,6 +1500,7 @@
       list.lastElementChild.querySelector("select").focus();
     }
     event.target.closest("[data-step-remove]")?.closest("[data-step-row]").remove();
+    syncOutsourcedSubmit(form);
   });
   $("#portal")?.addEventListener("submit", (event) => {
     const form = event.target.closest("#customerOutsourcedForm");

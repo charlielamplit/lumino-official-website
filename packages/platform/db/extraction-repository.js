@@ -519,9 +519,15 @@ async function portalUsage(session, options = {}) {
            AND later.created_at > c.decided_at AND later.status IN ('READY_FOR_REVIEW', 'APPLIED'))
        ORDER BY c.evidence_id, c.decided_at DESC`, [session.tenantId, session.userId],
     )).rows;
+    // Right after a file is filed, its latest job is still the one that proposed the filing;
+    // the job that reads its values is queued by the worker moments later. Until then (at most
+    // ten minutes) the file counts as being read, not as unreadable.
     const extractions = (await client.query(
-      `SELECT DISTINCT ON (evidence_id) evidence_id, status, error_code FROM extraction_jobs
-       WHERE tenant_id = $1 ORDER BY evidence_id, created_at DESC, id DESC`, [session.tenantId],
+      `SELECT DISTINCT ON (j.evidence_id) j.evidence_id, j.status, j.error_code,
+         (e.material_request_id IS NOT NULL AND j.finished_at > now() - interval '10 minutes'
+           AND EXISTS (SELECT 1 FROM filing_candidates f WHERE f.job_id = j.id)) AS awaiting_values
+       FROM extraction_jobs j JOIN portal_evidence e ON e.id = j.evidence_id AND e.tenant_id = j.tenant_id
+       WHERE j.tenant_id = $1 ORDER BY j.evidence_id, j.created_at DESC, j.id DESC`, [session.tenantId],
     )).rows;
     const common = (row) => ({ id: row.id, evidenceId: row.evidence_id, facilityRecordId: row.facility_record_id, facilityName: row.facility_name,
       dataItemCode: row.data_item_code, rawValue: row.raw_value, rawUnit: row.raw_unit, value: row.value, unit: row.unit,
@@ -533,7 +539,7 @@ async function portalUsage(session, options = {}) {
       candidates: candidates.map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated, conflictingFactIds: row.conflicts })),
       facts: facts.map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, volumeReference: row.volume_reference,
         verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, outdated: row.verification_outdated } : null, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
-      extractions: extractions.map((row) => ({ evidenceId: row.evidence_id, status: row.status, errorCode: row.error_code })),
+      extractions: extractions.map((row) => ({ evidenceId: row.evidence_id, status: row.awaiting_values ? "QUEUED" : row.status, errorCode: row.awaiting_values ? null : row.error_code })),
       returned: returned.map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
         periodStart: row.period_start, periodEnd: row.period_end, note: row.decision_note, decidedBy: row.decided_by, decidedAt: row.decided_at,
         origin: row.origin, enteredBy: row.entered_by, enteredBySelf: Boolean(row.entered_by_self) })),

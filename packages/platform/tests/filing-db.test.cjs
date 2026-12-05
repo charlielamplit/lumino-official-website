@@ -118,6 +118,9 @@ test("an unfiled bill gets quoted filing proposals, is filed by name, and is the
   await assert.rejects(db.fileEvidence(who.session, choice), { code: "RESOURCE_NOT_FOUND" });
   assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'portal.evidence.file' AND entity_id = $1", [evidence.id]))[0].n, 1);
 
+  // Until the worker queues the reading job, the file counts as being read, not as unreadable.
+  assert.deepEqual((await db.portalUsage(who.session)).extractions.find((item) => item.evidenceId === evidence.id), { evidenceId: evidence.id, status: "QUEUED", errorCode: null });
+
   // The same derivative is now read as a gas bill by the same extractor.
   const read = await processExtractionJob(db, store, extractor(who.slug));
   assert.equal(read.status, "SUCCEEDED", read.errorCode);
