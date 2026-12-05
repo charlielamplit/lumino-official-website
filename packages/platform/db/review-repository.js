@@ -3,6 +3,7 @@
 const { withClient, withTransaction } = require("./pool");
 const { resolveSession } = require("./identity-repository");
 const { portalCbam } = require("./service-binding-repository");
+const { portalUsage } = require("./extraction-repository");
 const { scopeState, scopeContent } = require("./scope-repository");
 const { buildDeliverable } = require("../cbam-deliverable.js");
 const { REFERENCE, FACTOR_ITEMS } = require("../fuel-factors.js");
@@ -119,7 +120,39 @@ async function expertProject(staff, projectId, options = {}) {
     `SELECT decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 20`,
     [found.tenant_id, projectId],
   )).rows.map((row) => ({ decision: row.decision, comment: row.comment, reviewer: row.reviewer_name, createdAt: row.created_at, snapshotId: row.snapshot_id })), options);
-  return { projectId, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews, fuelReference: REFERENCE };
+  // Where each value used this year came from: file, quoted source lines, Agent or manual entry, who confirmed.
+  const bound = new Set((cbam?.bindings || []).map((item) => item.factId));
+  const facts = (await portalUsage({ userId: staff.userId, tenantId: found.tenant_id, isDemo: false }, options)).facts
+    .filter((fact) => bound.has(fact.id))
+    .map((fact) => ({ id: fact.id, evidenceId: fact.evidenceId, filename: fact.filename, sourceLocators: fact.sourceLocators, origin: fact.origin,
+      enteredBy: fact.enteredBy, confirmedBy: fact.confirmedBy, confirmedAt: fact.confirmedAt, rawValue: fact.rawValue, rawUnit: fact.rawUnit }));
+  return { projectId, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews, facts, fuelReference: REFERENCE };
+}
+
+// An original file of a project assigned to this expert; every download is recorded.
+async function expertEvidence(staff, evidenceId, requestId = null, options = {}) {
+  if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (!/^[0-9a-f-]{36}$/i.test(String(evidenceId || ""))) throw fail("VALIDATION_FAILED", 400, "文件标识不正确");
+  return withTransaction(async (client) => {
+    const row = (await client.query(
+      `SELECT e.id, e.tenant_id, e.object_key, e.filename, e.media_type, e.byte_length, e.sha256
+       FROM portal_evidence e
+       JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
+         AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+       JOIN service_assignments a ON a.project_id = e.project_id AND a.tenant_id = e.tenant_id
+         AND a.staff_user_id = $2 AND a.role = 'EXPERT' AND a.revoked_at IS NULL
+       JOIN tenants t ON t.id = e.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       WHERE e.id = $1 AND e.status = 'STORED'`,
+      [evidenceId, staff.userId],
+    )).rows[0];
+    if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "文件不存在或项目未指派给你");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'expert.evidence.download', 'portal_evidence', $4, $5::jsonb)`,
+      [row.tenant_id, staff.userId, staff.email || null, evidenceId, JSON.stringify({ requestId })],
+    );
+    return { id: row.id, objectKey: row.object_key, filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256 };
+  }, options);
 }
 
 // Signs or returns the estimate of the latest snapshot. The expert must have seen
@@ -320,4 +353,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { approveFuelFactor, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviewEstimate, assignExpert, approveDeliverable };
+module.exports = { approveFuelFactor, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable };
