@@ -65,10 +65,12 @@ test("periods resolve only when unambiguous", () => {
   for (const text of ["2026", "2026-13", "2026-01 2026-02", "2026-02-30 至 2026-03-31", "2026-03-31 至 2026-01-01", "2026-01-15"]) assert.equal(period(text), null, text);
 });
 
-test("the provider is limited to aiberm over https and disabled unless tenants are listed", () => {
+test("the provider is limited to aiberm over https; enterprises are switched on per enterprise or listed", () => {
   const env = { PORTAL_EXTRACTION_ENABLED: "1", PORTAL_EXTRACTION_TENANTS: "a, b", ADVISOR_OPENAI_API_KEY: "k", ADVISOR_OPENAI_BASE_URL: "https://aiberm.com/v1", PORTAL_INTAKE_MODEL: "m" };
   assert.deepEqual(modelConfig(env).tenants, ["a", "b"]);
-  for (const key of Object.keys(env)) assert.throws(() => modelConfig({ ...env, [key]: "" }), { code: "EXTRACTION_DISABLED" }, key);
+  // No server list: still configured; which enterprises use it is their own switch.
+  assert.deepEqual(modelConfig({ ...env, PORTAL_EXTRACTION_TENANTS: "" }).tenants, []);
+  for (const key of Object.keys(env).filter((name) => name !== "PORTAL_EXTRACTION_TENANTS")) assert.throws(() => modelConfig({ ...env, [key]: "" }), { code: "EXTRACTION_DISABLED" }, key);
   for (const base of ["https://api.openai.com/v1", "http://aiberm.com/v1", "https://aiberm.com.evil.test/v1", "https://notaiberm.com/v1"]) {
     assert.throws(() => modelConfig({ ...env, ADVISOR_OPENAI_BASE_URL: base }), { code: "PROVIDER_NOT_ALLOWED" }, base);
   }

@@ -134,7 +134,7 @@ async function resolvePortalSession(token, options = {}) {
       `SELECT s.user_id, s.tenant_id, s.expires_at, s.revoked_at, s.created_at,
               u.email, u.name, u.is_active AS user_active, u.archived_at AS user_archived,
               m.roles, m.is_active AS member_active, m.archived_at AS member_archived,
-              t.name AS tenant_name, t.slug AS tenant_slug, t.is_demo, t.archived_at AS tenant_archived
+              t.name AS tenant_name, t.slug AS tenant_slug, t.is_demo, t.archived_at AS tenant_archived, t.agent_enabled
        FROM portal_sessions s
        JOIN users u ON u.id = s.user_id
        JOIN tenant_memberships m ON m.user_id = s.user_id AND m.tenant_id = s.tenant_id
@@ -152,7 +152,7 @@ async function resolvePortalSession(token, options = {}) {
          WHERE token_hash = $1 AND revoked_at IS NULL`, [hashToken(token), SESSION_HOURS, SESSION_MAX_DAYS],
       );
     }
-    return { userId: row.user_id, tenantId: row.tenant_id, email: row.email, name: row.name, roles: row.roles, tenantName: row.tenant_name, tenantSlug: row.tenant_slug, isDemo: row.is_demo, expiresAt: row.expires_at };
+    return { userId: row.user_id, tenantId: row.tenant_id, email: row.email, name: row.name, roles: row.roles, tenantName: row.tenant_name, tenantSlug: row.tenant_slug, isDemo: row.is_demo, agentEnabled: Boolean(row.agent_enabled), expiresAt: row.expires_at };
   }, options);
 }
 
@@ -1143,9 +1143,9 @@ async function reservePrecursorSuggestion(session, { recordId, allowedTenants, r
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(recordId || ""))) throw portalError("VALIDATION_FAILED", 400, "产品标识不正确");
   return withTransaction(async (client) => {
     const tenant = (await client.query(
-      "SELECT slug FROM tenants WHERE id = $1 AND NOT is_demo AND archived_at IS NULL FOR UPDATE", [session.tenantId],
+      "SELECT slug, agent_enabled FROM tenants WHERE id = $1 AND NOT is_demo AND archived_at IS NULL FOR UPDATE", [session.tenantId],
     )).rows[0];
-    if (!tenant || !allowedTenants?.includes(tenant.slug)) throw portalError("DEPENDENCY_UNAVAILABLE", 503, "前体推算未开通");
+    if (!tenant || !(tenant.agent_enabled || allowedTenants?.includes(tenant.slug))) throw portalError("DEPENDENCY_UNAVAILABLE", 503, "前体推算未开通");
     const product = (await client.query(
       `SELECT r.project_id, r.payload->>'cnCode' AS cn_code, p.service_year FROM portal_project_records r
        JOIN portal_annual_projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id

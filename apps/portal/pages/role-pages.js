@@ -583,9 +583,79 @@
     }
   });
 
+  // Enterprises: suspend or restore, the Agent switch, a new administrator.
+  async function loadAdminTenants() {
+    try { adminView.tenants = (await opsApi({ method: "GET" }, "&view=tenants")).tenants; adminView.tenantsError = ""; }
+    catch (error) { adminView.tenantsError = error.code === "CAPABILITY_FORBIDDEN" ? "只有 Lumino 管理员可以管理企业。" : error.message; }
+    if (state.page === "admin-tenants") renderAdminTenants();
+  }
+  function renderAdminTenants() {
+    if (!adminView.tenants && !adminView.tenantsError) void loadAdminTenants();
+    const rows = (adminView.tenants || []).map((row) => {
+      const admins = row.admins.map((item) => `<span class="${item.active ? "" : "muted"}">${safe(item.name)} · ${safe(item.email)}${!item.active ? "（已停用）" : item.pending ? "（待设置密码）" : ""}</span>`).join("<br>") || '<span class="muted">无</span>';
+      const activeAdmins = row.admins.filter((item) => item.active);
+      return `<tr data-tenant-row="${safe(row.tenantId)}">
+        <td><strong>${safe(row.name)}</strong><small>${safe(row.members)} 位成员 · ${safe(row.projects)} 个年度项目</small></td>
+        <td class="admin-admins">${admins}</td>
+        <td>${row.lastActivity ? safe(new Date(row.lastActivity).toLocaleDateString("zh-CN")) : "—"}</td>
+        <td><button class="admin-switch${row.agentEnabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${row.agentEnabled}" data-tenant-agent="${safe(row.tenantId)}" data-on="${row.agentEnabled ? "1" : "0"}" data-name="${safe(row.name)}"${row.suspended ? " disabled" : ""}><span></span>${row.agentEnabled ? "已开启" : "关闭"}</button></td>
+        <td>${row.suspended ? '<span class="status-chip warn">已停用</span>' : '<span class="status-chip">正常</span>'}</td>
+        <td class="admin-actions">${row.suspended ? "" : `<button class="text-button" type="button" data-tenant-admin-edit="${safe(row.tenantId)}">更换管理员</button>`}
+          <button class="text-button" type="button" data-tenant-active="${safe(row.tenantId)}" data-active="${row.suspended ? "1" : "0"}" data-name="${safe(row.name)}">${row.suspended ? "恢复" : "停用"}</button></td></tr>
+      <tr class="admin-edit" data-tenant-editor="${safe(row.tenantId)}" hidden><td colspan="6"><form data-tenant-admin="${safe(row.tenantId)}">
+        <label>新管理员姓名<input name="name" maxlength="60" required></label><label>邮箱<input name="email" type="email" maxlength="254" required></label>
+        ${activeAdmins.length ? `<label>同时停用<select name="disableUserId"><option value="">不停用原管理员</option>${activeAdmins.map((item) => `<option value="${safe(item.userId)}">${safe(item.name)}（${safe(item.email)}）</option>`).join("")}</select></label>` : ""}
+        <button class="button button--primary button--sm" type="submit">确定</button><button class="text-button" type="button" data-staff-edit-cancel>取消</button><span class="ops-feedback" role="status"></span></form></td></tr>`;
+    }).join("");
+    const link = adminView.link ? `<div class="member-link" role="status"><strong>${safe(adminView.link.note)}</strong><p>链接 72 小时内有效，只能用一次。请私下发给本人，不要发到群里。</p>
+      <div class="member-link__row"><input readonly value="${safe(opsSetupUrl(adminView.link.token))}" aria-label="设置密码链接" data-ops-link-input><button class="button button--secondary button--sm" type="button" data-ops-copy>复制链接</button></div></div>` : "";
+    $("#main").innerHTML = `${pageHeader("LUMINO 平台管理", "企业管理", '<p class="head-note">停用企业后，企业所有成员立即退出且不能登录，数据保留，可随时恢复。Agent 开关决定是否用模型读取该企业的资料（服务器总开关也须开启）。</p>')}
+      <div class="admin-page">${link}
+      <section class="panel"><div class="panel-head"><div><h2>客户企业</h2><small>新开通客户在“客户与项目”页操作。</small></div></div>
+        ${adminView.tenantsError ? `<p class="workbench-quiet">${safe(adminView.tenantsError)}</p>` : `<table class="data-table admin-table"><thead><tr><th>企业</th><th>企业管理员</th><th>最近动静</th><th>Agent 读资料</th><th>状态</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6">读取中…</td></tr>'}</tbody></table>`}</section></div>`;
+  }
+  const tenantError = (error) => ({ VALIDATION_FAILED: error.message, RESOURCE_NOT_FOUND: error.message, CAPABILITY_FORBIDDEN: "只有 Lumino 管理员可以操作" })[error.code] || error.message;
+  document.addEventListener("click", async (event) => {
+    if (state.page !== "admin-tenants") return;
+    const edit = event.target.closest("[data-tenant-admin-edit]");
+    if (edit) { const row = document.querySelector(`[data-tenant-editor="${edit.dataset.tenantAdminEdit}"]`); if (row) row.hidden = !row.hidden; return; }
+    if (event.target.closest("[data-staff-edit-cancel]")) { event.target.closest("tr").hidden = true; return; }
+    const agent = event.target.closest("[data-tenant-agent]");
+    if (agent) {
+      const on = agent.dataset.on !== "1";
+      if (!window.confirm(on ? `为 ${agent.dataset.name} 开启 Agent？开启后会把该企业上传的资料文字发给模型服务商读取。请确认已取得客户同意、模型数据条款已确认。` : `关闭 ${agent.dataset.name} 的 Agent？之后的资料需要手工录入数值。`)) return;
+      try { await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "set_tenant_agent", tenantId: agent.dataset.tenantAgent, enabled: on }) }); adminView.tenants = null; await loadAdminTenants(); }
+      catch (error) { toast(tenantError(error)); }
+      return;
+    }
+    const active = event.target.closest("[data-tenant-active]");
+    if (active) {
+      const on = active.dataset.active === "1";
+      if (!window.confirm(on ? `恢复 ${active.dataset.name}？企业成员可以重新登录。` : `停用 ${active.dataset.name}？企业所有成员立即退出且不能登录，数据保留。`)) return;
+      try { await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "set_tenant_active", tenantId: active.dataset.tenantActive, active: on }) }); adminView.tenants = null; await loadAdminTenants(); }
+      catch (error) { toast(tenantError(error)); }
+    }
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-tenant-admin]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector(".ops-feedback");
+    const name = form.elements.name.value.trim(); const email = form.elements.email.value.trim();
+    const disableUserId = form.elements.disableUserId?.value || null;
+    if (!window.confirm(`设 ${name}（${email}）为企业管理员${disableUserId ? "，并停用原管理员" : ""}？`)) return;
+    try {
+      const result = await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "replace_tenant_admin", tenantId: form.dataset.tenantAdmin, name, email, disableUserId }) });
+      adminView.link = result.link ? { token: result.link.token, note: `${name} 已设为企业管理员。把下面的链接发给本人设置密码` } : null;
+      if (!result.link) toast(`${email} 已有账号，用原密码登录即可`);
+      adminView.tenants = null; await loadAdminTenants(); window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (error) { feedback.textContent = tenantError(error); }
+  });
+
   function renderOps() {
     if (state.page === "customers") return renderOpsCustomers();
     if (!state.demoWorkspace && state.page === "admin-staff") return renderAdminStaff();
+    if (!state.demoWorkspace && state.page === "admin-tenants") return renderAdminTenants();
     if (!state.demoWorkspace && !["leads", "knowledge"].includes(state.page)) { state.page = "customers"; return renderOpsCustomers(); }
     if (state.page === "leads") return renderLeadsInbox();
     if (state.page === "knowledge") return renderKnowledgeInbox();

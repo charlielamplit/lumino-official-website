@@ -7750,3 +7750,13 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .admin-form .ops-feedback { grid-column: 1 / -1; margin: 0; color: var(--danger, #B42318); font-size: 13px; }
 .admin-edit .ops-feedback { color: var(--danger, #B42318); }
 @media (max-width: 900px) { .admin-form { grid-template-columns: minmax(0, 1fr); } }
+.admin-admins { font-size: 12px; line-height: 1.7; }
+.admin-admins .muted, .admin-table .muted { color: var(--muted); }
+.admin-switch { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--ink-secondary); cursor: pointer; }
+.admin-switch > span { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--line-strong); transition: background .15s; }
+.admin-switch > span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--white); transition: transform .15s; }
+.admin-switch.is-on > span { background: var(--green); }
+.admin-switch.is-on > span::after { transform: translateX(14px); }
+.admin-switch:disabled { opacity: .5; cursor: not-allowed; }
+.admin-edit form label { display: inline-grid; gap: 4px; font-size: 12px; font-weight: 600; }
+.admin-edit form input, .admin-edit form select { height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: 400 13px/1 inherit; }

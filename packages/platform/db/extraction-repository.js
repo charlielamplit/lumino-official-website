@@ -69,7 +69,7 @@ async function enqueueExtractionJobs({ extractorVersion, provider, model, tenant
   return withClient(async (client) => (await client.query(
     `INSERT INTO extraction_jobs (tenant_id, evidence_id, derivative_id, extractor_version, provider, model)
      SELECT d.tenant_id, d.evidence_id, d.id, ${JOB_VERSION}, $2, $3 FROM evidence_derivatives d ${ELIGIBLE}
-     WHERE t.slug = ANY($4::text[]) AND ${CURRENT}
+     WHERE (t.slug = ANY($4::text[]) OR t.agent_enabled) AND ${CURRENT}
        AND NOT EXISTS (SELECT 1 FROM extraction_candidates c WHERE c.evidence_id = e.id AND c.status = 'APPLIED')
        AND NOT EXISTS (SELECT 1 FROM scope_candidates c WHERE c.evidence_id = e.id AND c.status IN ('ACCEPTED', 'REJECTED'))
      ON CONFLICT (derivative_id, extractor_version, provider, model) DO NOTHING`,
@@ -101,7 +101,7 @@ async function claimExtractionJob({ extractorVersion, provider, model, tenantSlu
               r.payload->>'dataItemCode' AS item, e.declared_document_type AS document_type, r.payload->>'span' AS span
        FROM extraction_jobs j
        JOIN evidence_derivatives d ON d.id = j.derivative_id AND d.tenant_id = j.tenant_id ${ELIGIBLE}
-       WHERE j.extractor_version = ${JOB_VERSION} AND j.provider = $2 AND j.model = $3 AND t.slug = ANY($4::text[])
+       WHERE j.extractor_version = ${JOB_VERSION} AND j.provider = $2 AND j.model = $3 AND (t.slug = ANY($4::text[]) OR t.agent_enabled)
          AND j.status = 'QUEUED' AND j.not_before <= now() AND ${CURRENT}
        ORDER BY j.created_at, j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
       [extractorVersion, provider, model, tenantSlugs],
