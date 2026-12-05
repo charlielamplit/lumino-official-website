@@ -3911,9 +3911,10 @@ body.drawer-open { overflow: hidden; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: var(--card-head-h);
+  /* A head with a subtitle grows; a one-line head stays at the standard height (12 + 24 + 12). */
+  height: auto;
   min-height: var(--card-head-h);
-  padding: 0 var(--row-pad-x);
+  padding: 12px var(--row-pad-x);
   border-bottom: 1px solid var(--line-soft);
   box-sizing: border-box;
 }
@@ -7425,6 +7426,9 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 
 /* Stage 03 · Agent scope candidates */
 .scope-agent { display: grid; gap: 16px; }
+/* Body of these cards sits inside the card, aligned with the heading. */
+:where(.scope-agent, .annual-panel) > :not(.panel-head) { margin-inline: 20px; }
+:where(.scope-agent, .annual-panel) > :last-child:not(.panel-head) { margin-bottom: 16px; }
 .scope-upload { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; align-items: end; padding: 16px; border: 1px dashed var(--line); border-radius: var(--radius-md); }
 .scope-upload label, .scope-candidate__fields label { display: grid; gap: 6px; font-size: .8125rem; min-width: 0; }
 .scope-files { margin: 0; padding-left: 18px; color: var(--muted); font-size: .8125rem; line-height: 1.7; }
@@ -7655,3 +7659,9 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .advisor-summary__table th, .advisor-summary__table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
 .advisor-summary__table th:first-child { text-align: left; }
 .advisor-summary__topics { margin: 8px 0 0; color: var(--muted); }
+
+/* An empty status line stays in the accessibility tree but takes no room in the layout. */
+p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); }
+/* Section tabs sit right above their content. */
+.cbam-section-tabs { margin-bottom: 0; }
+.cbam-section-tabs + .prod-page { margin-top: 0; }

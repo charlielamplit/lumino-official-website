@@ -832,7 +832,7 @@
       <section class="annual-overview">
         ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
           <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
-        <section class="panel"><div class="panel-head"><div><h2>00–09 进度</h2><small>${progress.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : "系统内的步骤已完成"}</small></div>
+        <section class="panel annual-panel"><div class="panel-head"><div><h2>00–09 进度</h2><small>${progress.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : "系统内的步骤已完成"}</small></div>
           <button class="text-button" type="button" data-customer-view="cbam">去当前工作 →</button></div><ul class="annual-stages">${stageRows}</ul></section>`
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section>`;
