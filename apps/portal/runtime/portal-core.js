@@ -1015,7 +1015,7 @@
         return railButton(id, known[icon] || "circle", label, { short: ({ "客户与项目": "客户", "线索收件箱": "线索", "员工账号": "员工", "企业管理": "企业", "操作日志": "日志", "系统状态": "系统", "订单履约": "履约", "状态与责任": "状态", "项目组合": "组合", "交接中心": "交接", "SLA 与阻塞": "SLA", "资源与异常": "资源", "报价与合同": "报价", "客户关系": "客户" })[label] || (label.length > 4 ? label.slice(0, 4) : label) });
       }).join("");
       channel.hidden = false;
-      channel.innerHTML = `<p class="sidebar-channel__eyebrow">${["importer", "verifier", "supplier"].includes(state.role) ? "共享空间" : "工作队列"}</p><strong>${safe(config.title)}</strong><span>${safe(config.company)}</span>`;
+      channel.innerHTML = `<p class="sidebar-channel__eyebrow">${["importer", "verifier", "supplier"].includes(state.role) ? "共享空间" : "工作队列"}</p><strong>${safe(state.role === "ops" && isStaffAdmin() ? "平台管理员" : config.title)}</strong><span>${safe(config.company)}</span>`;
       $("#roleNav").innerHTML = roleNav(state.role).map(([id, icon, label, badge]) => `
         <button class="nav-item ${state.page === id ? "active" : ""}" type="button" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ""}>
           <span class="nav-icon" aria-hidden="true">${icon}</span><span>${label}</span>${badge ? `<span class="nav-badge">${badge}</span>` : ""}

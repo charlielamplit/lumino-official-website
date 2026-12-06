@@ -736,7 +736,7 @@
       const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
       if (!token || !document.querySelector("[data-scope-pending]") || document.querySelector(".scope-candidate :focus")) return scheduleScopeRefresh();
       try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { /* the next user action reloads */ }
-    }, 15000);
+    }, 5000);
   }
 
   function showCustomerWorkspace(data) {
