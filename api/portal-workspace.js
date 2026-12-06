@@ -77,6 +77,29 @@ export default async function handler(request, response) {
       // Platform administration (admin role; checked again in each repository call).
       if (request.method === "GET" && request.query?.view === "staff") return sendSuccess(response, { staff: await platformDb.listStaff(staff) }, { requestId });
       if (request.method === "GET" && request.query?.view === "tenants") return sendSuccess(response, { tenants: await platformDb.listTenants(staff) }, { requestId });
+      if (request.method === "GET" && request.query?.view === "audit") {
+        const q = request.query;
+        return sendSuccess(response, { events: await platformDb.auditLog(staff, { tenantId: q.tenantId || null, actor: q.actor || "", action: q.action || "", from: q.from || null, to: q.to || null }) }, { requestId });
+      }
+      // A read-only look at one enterprise, as its administrator sees it; the visit is recorded.
+      if (request.method === "GET" && request.query?.view === "support") {
+        const target = await platformDb.supportSession(staff, { tenantId: request.query?.tenantId, requestId });
+        return sendSuccess(response, {
+          tenant: { tenantId: target.tenantId, name: target.tenantName, agentEnabled: target.agentEnabled, suspended: target.suspended },
+          workspace: {
+            ...await platformDb.portalWorkspace(target, { includeEvidence: true }),
+            usage: await platformDb.portalUsage(target),
+            cbam: await platformDb.portalCbam(target),
+            scope: { candidates: await platformDb.listScopeCandidates(target), states: await platformDb.portalScope(target) },
+            filing: { candidates: await platformDb.listFilingCandidates(target) },
+            agentLog: await platformDb.portalAgentLog(target),
+            verification: await platformDb.portalVerification(target),
+            monitoringPlan: await platformDb.portalMonitoringPlan(target),
+          },
+          members: await platformDb.supportMembers(staff, { tenantId: target.tenantId }),
+          activity: await platformDb.auditLog(staff, { tenantId: target.tenantId, limit: 40 }),
+        }, { requestId });
+      }
       if (request.method === "GET") return sendSuccess(response, await platformDb.listCustomers(staff), { requestId });
       const body = request.body || {};
       const result = request.method !== "PATCH" ? null

@@ -229,4 +229,64 @@ async function replaceTenantAdmin(staff, { tenantId, email, name, disableUserId 
   }, options);
 }
 
-module.exports = { STAFF_ROLES, listStaff, createStaff, setStaffRoles, setStaffActive, reissueStaffLink, listTenants, setTenantActive, setTenantAgent, replaceTenantAdmin };
+// ——— Support: a read-only look at an enterprise, and the operations log ———
+const OPS_ROLES = ["ops", "admin"];
+
+// Who in Lumino opened which enterprise is recorded; the session-like object only reads.
+async function supportSession(staff, { tenantId, requestId = null } = {}, options = {}) {
+  if (!staff?.roles?.some((role) => OPS_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "由 Lumino 运营或管理员查看");
+  return withTransaction(async (client) => {
+    if (!UUID.test(String(tenantId || ""))) throw fail("VALIDATION_FAILED", 400, "标识不正确");
+    const lumino = await ensureDefaultTenant(client);
+    const tenant = (await client.query("SELECT id, name, slug, agent_enabled, archived_at FROM tenants WHERE id = $1 AND id <> $2 AND NOT is_demo", [tenantId, lumino.id])).rows[0];
+    if (!tenant) throw fail("RESOURCE_NOT_FOUND", 404, "没有这个企业");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1::uuid, $2, $3, 'ops.tenant.view', 'tenant', $1::text, $4::jsonb)`,
+      [tenant.id, staff.userId, staff.email || null, JSON.stringify({ requestId })],
+    );
+    // Reads go through the customer's own read paths, as the enterprise administrator sees them
+    // (those paths check membership); only GET reads use this object, never a change.
+    const reader = (await client.query(
+      `SELECT m.user_id, m.roles FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.archived_at IS NULL
+       WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && $2::text[]
+       ORDER BY ('customer_admin' = ANY(m.roles)) DESC, m.created_at LIMIT 1`, [tenant.id, CUSTOMER_ROLES],
+    )).rows[0];
+    if (!reader) throw fail("RESOURCE_NOT_FOUND", 404, "这个企业没有在用的成员，无法查看");
+    return { userId: reader.user_id, email: null, tenantId: tenant.id, tenantSlug: tenant.slug, tenantName: tenant.name, isDemo: false,
+      agentEnabled: tenant.agent_enabled, suspended: Boolean(tenant.archived_at), roles: reader.roles, readOnly: true, viewedBy: staff.userId };
+  }, options);
+}
+
+async function supportMembers(staff, { tenantId } = {}, options = {}) {
+  if (!staff?.roles?.some((role) => OPS_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "由 Lumino 运营或管理员查看");
+  return withClient(async (client) => (await client.query(
+    `SELECT u.name, u.email, m.roles, m.is_active AND u.is_active AS active, u.password_hash = $3 AS pending,
+            (SELECT max(created_at) FROM portal_sessions s WHERE s.user_id = u.id AND s.tenant_id = m.tenant_id) AS last_login
+     FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+     WHERE m.tenant_id = $1 AND m.archived_at IS NULL AND m.roles && $2::text[] ORDER BY m.created_at`,
+    [tenantId, CUSTOMER_ROLES, UNUSABLE],
+  )).rows.map((row) => ({ name: row.name, email: row.email, roles: row.roles, active: row.active, pending: row.pending, lastLogin: row.last_login })), options);
+}
+
+// The operations log. Administrators search everything; operations see one enterprise at a time.
+async function auditLog(staff, { tenantId = null, actor = "", action = "", from = null, to = null, limit = 200 } = {}, options = {}) {
+  const isAdmin = staff?.roles?.includes("admin");
+  if (!isAdmin && !(staff?.roles?.includes("ops") && tenantId)) throw fail("CAPABILITY_FORBIDDEN", 403, "只有 Lumino 管理员可以查看全部操作日志");
+  if (tenantId && !UUID.test(String(tenantId))) throw fail("VALIDATION_FAILED", 400, "标识不正确");
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if ((from && !day.test(from)) || (to && !day.test(to))) throw fail("VALIDATION_FAILED", 400, "日期格式不正确");
+  const max = Math.min(Math.max(Number(limit) || 200, 1), 500);
+  return withClient(async (client) => (await client.query(
+    `SELECT a.created_at, a.action, a.entity_type, a.entity_id, a.payload, a.actor_email_snapshot AS actor_email,
+            u.name AS actor_name, t.name AS tenant_name, a.tenant_id
+     FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id LEFT JOIN tenants t ON t.id = a.tenant_id
+     WHERE ($1::uuid IS NULL OR a.tenant_id = $1) AND ($2 = '' OR a.actor_email_snapshot ILIKE '%' || $2 || '%' OR u.name ILIKE '%' || $2 || '%')
+       AND ($3 = '' OR a.action ILIKE $3 || '%') AND ($4::date IS NULL OR a.created_at >= $4::date) AND ($5::date IS NULL OR a.created_at < $5::date + 1)
+     ORDER BY a.created_at DESC LIMIT $6`,
+    [tenantId || null, clean(actor, 120), clean(action, 80), from || null, to || null, max],
+  )).rows.map((row) => ({ at: row.created_at, action: row.action, entityType: row.entity_type, entityId: row.entity_id,
+    actor: row.actor_name || row.actor_email || "系统", actorEmail: row.actor_email, tenant: row.tenant_name, tenantId: row.tenant_id,
+    detail: Object.fromEntries(Object.entries(row.payload || {}).filter(([key]) => key !== "requestId").slice(0, 6)) })), options);
+}
+
+module.exports = { STAFF_ROLES, listStaff, createStaff, setStaffRoles, setStaffActive, reissueStaffLink, listTenants, setTenantActive, setTenantAgent, replaceTenantAdmin, supportSession, supportMembers, auditLog };
