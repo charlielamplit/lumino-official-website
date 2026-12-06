@@ -787,7 +787,8 @@
     }).join("");
     const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
     // The results and cost tabs show the estimate itself: each product's embedded emissions and certificate cost.
-    if (view !== "data") return state.estimate ? estimateView : "";
+    if (view === "results") return realResultsView(customerPortalData, project, state, estimateView);
+    if (view === "cost") return realCostView(customerPortalData, project, state);
     const bindable = canEdit ? facts.filter((fact) => !bound.has(fact.id) && isLinked(fact) && !customerUnverified(fact)) : [];
     const bindBatch = bindable.length > 1 ? `<div class="batch-bar"><button class="button button--primary" type="button" data-cbam-bind-all="${safe(JSON.stringify(bindable.map((fact) => [fact.id, fact.versionId])))}">全部用于 ${safe(project.year)} CBAM（${bindable.length} 条已确认数据）</button></div>` : "";
     const table = groupRows ? `${bindBatch}${usageFilters}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${groupRows}</tbody></table></section>` : "";

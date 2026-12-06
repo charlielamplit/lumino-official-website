@@ -7845,3 +7845,5 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .annual-cards article > :not(.ds-card__head) { margin-left: 20px; margin-right: 20px; justify-self: start; }
 .annual-cards article > .annual-figures, .annual-cards article > .annual-team { justify-self: stretch; }
 .annual-phases > .stage-gate-panel { background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+.assigned-rows li:has(> p:only-child) { display: block; }
+.assigned-list details > summary { cursor: pointer; padding: 8px 20px; }

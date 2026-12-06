@@ -35,7 +35,10 @@ test("customer entry authenticates separately and never grants a sample workspac
   assert.match(html, /data-customer-record="facility"/);
   assert.match(html, /id="customerPages"/);
   assert.doesNotMatch(html, /id="customerWorkspace"/);
-  assert.match(events, /serviceRegistry\.cbam\.nav\.map/);
+  // The CBAM pages follow the demo workspace, per role.
+  assert.match(events, /customerCbamNav\(customerPortalData\.user\.roles\)/);
+  assert.match(html, /data-customer-view-panel="roadmap"/);
+  assert.match(html, /data-customer-view-panel="plan"/);
   assert.match(html, /data-customer-view-panel="home"/);
   assert.match(html, /data-customer-view-panel="cbam"/);
   assert.match(html, /data-customer-view-panel="tasks"/);

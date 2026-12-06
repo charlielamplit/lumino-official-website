@@ -226,4 +226,24 @@ function estimate(content, lookup) {
       ...(content.inputs.some((item) => FUELS.has(item.dataItemCode)) && Object.keys(factors).length ? ["FUEL_BY_OUTPUT"] : [])], fuelFactors: factors };
 }
 
-module.exports = { ENGINE_VERSION, estimate, originCountry };
+// The same products under the EU default value for the good itself, next to the
+// estimate. Worked out when read, so a signed estimate's content never changes. The
+// installation is taken to be in China; a full-chain measured figure exists only when
+// every precursor value comes from a verified supplier declaration.
+function defaultComparison(result, lookup, country = "China") {
+  if (!result?.products) return null;
+  const products = result.products.filter((row) => row.see !== null && row.see !== undefined).map((row) => {
+    const fallback = defaultValue({ cnCode: row.cnCode, country }, result.serviceYear, lookup);
+    const sefa = row.allocation?.sefa ?? null;
+    const own = certificates(row.see, sefa, lookup);
+    const all = fallback.value === undefined ? { certificates: null, costs: [] } : certificates(fallback.value, sefa, lookup);
+    const verified = row.precursors.length > 0 && row.precursors.every((line) => line.source === "VERIFIED_SUPPLIER");
+    return { facilityRecordId: row.facilityRecordId, productRecordId: row.productRecordId, name: row.name, variant: row.variant, cnCode: row.cnCode, output: row.output,
+      current: { see: row.see, precursorDefaults: row.precursors.filter((line) => line.source === "EU_DEFAULT").length, ...own },
+      defaults: fallback.value === undefined ? { see: null, issue: fallback.issue, certificates: null, costs: [] } : { see: fallback.value, ...all },
+      fullChain: verified ? { see: row.see, ...own } : null };
+  });
+  return { country, products };
+}
+
+module.exports = { ENGINE_VERSION, estimate, originCountry, defaultComparison };
