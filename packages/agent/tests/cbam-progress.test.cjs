@@ -273,3 +273,14 @@ test("each task names who does it; a contributor's next step is the upload, not 
   // Without the member list (the sample workspace) 05 stays offline as before.
   assert.equal(stage(base(), "05").state, "OFFLINE");
 });
+
+test("customers see five phases that cover stages 00-09 once each", () => {
+  const { PHASES } = require("../domain/cbam-progress.js");
+  assert.deepEqual(PHASES.flatMap((phase) => phase.stages), STAGES.map(([id]) => id));
+  const result = cbamProgress(base(), P);
+  assert.equal(result.phases.list.length, 5);
+  // The phase holding the next step is the current one; earlier finished phases are done.
+  const current = result.phases.list.find((phase) => phase.state === "CURRENT");
+  assert.ok(current.stages.some((stage) => stage.id === result.next.stageId));
+  assert.equal(result.phases.current, current);
+});

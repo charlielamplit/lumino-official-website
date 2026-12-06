@@ -198,6 +198,9 @@
   });
   document.addEventListener("keydown", (event) => { if (ui.open && event.key === "Escape") close(); });
 
-  window.LuminoTenantAgent = { open, close, refresh: () => { if (ui.open) render(); }, button: (stageId = "") =>
+  window.LuminoTenantAgent = { open, close, refresh: () => { if (ui.open) render(); },
+    // In the top bar on every page, like the demo workspace.
+    topbar: () => '<button type="button" class="agent-topbar-btn" data-tenant-agent="open" data-stage="" title="Lumino Agent"><span class="agent-topbar-btn__icon" aria-hidden="true">✦</span>Agent</button>',
+    button: (stageId = "") =>
     `<button type="button" class="button button--secondary button--sm agent-page-cta" data-tenant-agent="open" data-stage="${esc(stageId)}"><span aria-hidden="true">✦</span> 用 Agent 完成</button>` };
 })();

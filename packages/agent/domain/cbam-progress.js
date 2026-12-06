@@ -164,7 +164,7 @@
     if (plan.signed?.current && latest?.status === "SIGNED") return { state: "DONE", summary: `第 ${plan.signed.revision} 版已由 ${plan.signed.decidedBy} 签收`, tasks: [] };
     if (latest?.status === "PUBLISHED" && latest.current) {
       return { state: "OPEN", summary: `审阅并签收监测计划（第 ${latest.revision} 版）`,
-        tasks: [task(`审阅并签收监测计划（第 ${latest.revision} 版）`, "确认计划中的材料、方法和负责人符合实际；签收后自动建立材料计划。", "cbam-deliverables")] };
+        tasks: [task(`审阅并签收监测计划（第 ${latest.revision} 版）`, "确认计划中的材料、方法和负责人符合实际；签收后自动建立材料计划。", "plan")] };
     }
     if (latest?.status === "CHANGES_REQUESTED") return { state: "WAITING", summary: "已要求修改，Lumino 修订中", tasks: [] };
     if (!scope?.confirmation?.current) return { state: "WAITING", summary: "年度范围确认后，Lumino 起草监测计划", tasks: [] };
@@ -214,7 +214,7 @@
       const item = { ...task("把交付包发给进口商并记录", `${state.approval.approvedBy} 已批准这一版。发出后记下进口商和发出日期，08 才算完成。`, "cbam-deliverables"), focus: ".deliverable-dispatch" };
       return { state: "OPEN", summary: item.title, tasks: [item] };
     }
-    const item = task("批准交付包发给进口商", "审阅 Lumino 专家签字的交付包；批准后由项目协调人发给进口商。", "cbam-deliverables", state.approvalRoles || ["customer_approver", "customer_owner"]);
+    const item = task("批准交付包发给进口商", "审阅 Lumino 专家签字的交付包；批准后由项目协调人发给进口商。", "approvals", state.approvalRoles || ["customer_approver", "customer_owner"]);
     return { state: "OPEN", summary: item.title, tasks: [item] };
   }
 
@@ -287,8 +287,45 @@
       .map((item) => ({ ...item, stageId: stage.id, stageTitle: stage.title })))
       // Returned to the person who entered it comes first for them; optional work last.
       .sort((a, b) => Number(Boolean(b.returnedToMe)) - Number(Boolean(a.returnedToMe)) || Number(Boolean(a.optional)) - Number(Boolean(b.optional)));
-    return { project, stages, next, mine };
+    return { project, stages, next, mine, phases: phasesOf(stages, next, project) };
   }
 
-  return { STAGES, cbamProgress };
+  // What the customer sees: five phases of the year (the demo workspace's full-year flow).
+  // Each phase groups stages 00–09; those stay available as the detailed progress.
+  const PHASES = Object.freeze([
+    { n: "01", title: "年度范围", stages: ["00", "01", "02", "03"], when: (y) => `${y} 年 1 月`, who: "你 · Lumino 专家",
+      desc: "确认出口欧盟的产品与 CN 编码、实际生产的设施、前体和外协工序。产品与设施是跨年度主档，年度项目只引用。",
+      outputs: ["出口欧盟的产品与 CN 编码", "生产设施与生产关系", "前体与外协工序", "具名确认的年度范围"], gate: "开通服务后开始", view: "products" },
+    { n: "02", title: "监测计划", stages: ["04"], when: (y) => `${y} 年 1–2 月`, who: "Lumino 专家编制 · 你签收",
+      desc: "每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。签收后系统按计划建立材料清单。",
+      outputs: ["监测计划", "材料清单与负责人", "默认值使用规则"], gate: "需要年度范围确认", view: "plan" },
+    { n: "03", title: "季度数据循环", stages: ["05", "06"], when: (y) => `${y} Q1–Q4`, who: "你 · 数据贡献者 · Agent", quarters: true,
+      desc: "每季度重复：上传资料 → Agent 读出用量并标明原文出处 → 具名确认 → 选用于本年度。缺的资料，Agent 会提醒。",
+      outputs: ["每季度已确认的产量、前体与能源数据"], gate: "年度项目启动后即可收资", view: "data-calculation" },
+    { n: "04", title: "计算与年度报告", stages: ["07"], when: (y) => `${Number(y) + 1} 年 1–2 月`, who: "你锁定输入 · Lumino 专家复核签字",
+      desc: "锁定全年已确认的数据，计算每个产品的隐含排放和证书成本，并与欧盟默认值比较；Lumino 专家复核签字后形成交付包。",
+      outputs: ["输入快照", "单位产品隐含排放与证书成本", "专家复核签字"], gate: "需要全年数据确认并选用", view: "data-calculation" },
+    { n: "05", title: "核查与交付", stages: ["08", "09"], when: (y) => `${Number(y) + 1} 年 3–4 月`, who: "内部审批人批准 · 第三方核查 · 你发给进口商",
+      desc: "审批人批准交付包；第三方核查员审阅数据与原件并出具结论；交付包发给进口商用于其年度申报。",
+      outputs: ["审批后的交付包", "第三方核查结论", "发给进口商的记录"], gate: "需要专家复核签字", view: "cbam-deliverables" },
+  ]);
+
+  function phasesOf(stages, next, project) {
+    const year = project?.year || new Date().getFullYear();
+    const byId = new Map(stages.map((stage) => [stage.id, stage]));
+    const list = PHASES.map((phase) => {
+      const own = phase.stages.map((id) => byId.get(id)).filter(Boolean);
+      const done = own.every((stage) => stage.state === "DONE");
+      const offline = !done && own.every((stage) => ["DONE", "OFFLINE"].includes(stage.state));
+      const current = Boolean(next && phase.stages.includes(next.stageId));
+      const open = own.some((stage) => stage.state === "OPEN");
+      const state = done ? "DONE" : current ? "CURRENT" : open ? "OPEN" : offline ? "OFFLINE" : "TODO";
+      return { n: phase.n, title: phase.title, when: phase.when(year), who: phase.who, desc: phase.desc, outputs: phase.outputs, gate: phase.gate,
+        view: phase.view, quarters: Boolean(phase.quarters), state, stages: own };
+    });
+    const current = list.find((phase) => phase.state === "CURRENT") || list.find((phase) => phase.state === "OPEN") || null;
+    return { list, current, done: list.filter((phase) => phase.state === "DONE").length };
+  }
+
+  return { STAGES, PHASES, cbamProgress };
 });
