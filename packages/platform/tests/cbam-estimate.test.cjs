@@ -223,3 +223,17 @@ test("a verified allocation counts only beside the emissions of the same declara
   const alone = run({ products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")], declared: [{ precursor: ZINC, values: [], allocations: [{ value: "9", ...same }] }] }).products[0];
   assert.equal(alone.allocation.sefa, 1.708298, "an allocation without verified emissions is not mixed with default emissions");
 });
+
+test("each estimated good is shown next to the EU default value for the good itself", () => {
+  const { defaultComparison } = require("../cbam-estimate.js");
+  const result = run({ products: [product("p1", "73089098", [ZINC])], inputs: [output("p1", "1000"), doc(ZINC, "ISSUED_QUANTITY", "1100", "p1")] });
+  const compared = defaultComparison(result, lookup);
+  const row = compared.products[0];
+  const own = lookup.getDefaultEmission("73089098", "China", 2026);
+  assert.equal(row.current.see, result.products[0].see);
+  assert.equal(row.defaults.see, Number((own.seeWithMarkup * own.direct / own.total).toFixed(6)));
+  assert.equal(row.current.precursorDefaults, 1, "the precursor itself still uses its default value");
+  assert.equal(row.fullChain, null, "no verified supplier declaration, so no full-chain measured figure");
+  // Nothing is estimated for a product without a result.
+  assert.equal(defaultComparison({ ...result, products: [{ ...result.products[0], see: null }] }, lookup).products.length, 0);
+});

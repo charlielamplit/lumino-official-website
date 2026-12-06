@@ -4,6 +4,14 @@ import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
 import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 import energyExtraction from "../packages/platform/energy-extraction.js";
+import cbamEstimate from "../packages/platform/cbam-estimate.js";
+
+// Each estimate next to the EU default value for the same goods (the cost scenarios).
+async function withScenarios(states) {
+  if (!states.some((state) => state.estimate)) return states;
+  const lookup = await getCalculatorLookup();
+  return states.map((state) => ({ ...state, scenarios: state.estimate ? cbamEstimate.defaultComparison(state.estimate, lookup) : null }));
+}
 
 // Whether the Agent reads this tenant's documents; the page says so when it does not.
 function agentExtraction(session) {
@@ -90,7 +98,7 @@ export default async function handler(request, response) {
           workspace: {
             ...await platformDb.portalWorkspace(target, { includeEvidence: true }),
             usage: await platformDb.portalUsage(target),
-            cbam: await platformDb.portalCbam(target),
+            cbam: await withScenarios(await platformDb.portalCbam(target)),
             scope: { candidates: await platformDb.listScopeCandidates(target), states: await platformDb.portalScope(target) },
             filing: { candidates: await platformDb.listFilingCandidates(target) },
             agentLog: await platformDb.portalAgentLog(target),
@@ -346,7 +354,7 @@ export default async function handler(request, response) {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
-      cbam: await platformDb.portalCbam(session),
+      cbam: await withScenarios(await platformDb.portalCbam(session)),
       scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
       filing: { candidates: await platformDb.listFilingCandidates(session) },
       agentLog: await platformDb.portalAgentLog(session),

@@ -1,0 +1,466 @@
+"use strict";
+
+// Real enterprise CBAM pages, laid out like the demo workspace: the same page structure,
+// wording and components (road-*, cbam-work__*, ds-card, stage-gate-panel), filled with the
+// enterprise's saved data. Where the system does not hold something yet, the page says so
+// instead of showing sample values.
+
+const REAL_PHASE_CHIP = { DONE: ["已完成", ""], CURRENT: ["进行中", "warn"], OPEN: ["进行中", "warn"], OFFLINE: ["线下进行", "locked"], TODO: ["未开始", "locked"] };
+const REAL_PHASE_CLASS = { DONE: "done", CURRENT: "cur", OPEN: "cur", OFFLINE: "todo", TODO: "todo" };
+let realRoadPhase = null;
+
+const realWhen = (value) => (value ? new Date(value).toLocaleDateString("zh-CN") : "");
+const realCbamState = (data, project) => (data.cbam || []).find((item) => item.projectId === project?.id) || null;
+const realPlanState = (data, project) => (data.monitoringPlan || []).find((item) => item.projectId === project?.id) || null;
+const realVerification = (data, project) => (data.verification || []).find((item) => item.projectId === project?.id)?.case || null;
+const realRoles = (data) => data.user?.roles || [];
+const realIsEditor = (data) => realRoles(data).some((role) => ["customer_admin", "customer_owner"].includes(role));
+
+// Each quarter's material plans and where they stand, from the plans the monitoring plan created.
+function realQuarters(data, project) {
+  const plans = customerPlanFiles(data, project);
+  return [1, 2, 3, 4].map((n) => {
+    const own = plans.filter((plan) => plan.record.period === `${project.year}-Q${n}`);
+    const statuses = own.map((plan) => customerPlanStatus(data, plan));
+    const ok = statuses.filter(([, tone]) => tone === "ok").length;
+    const started = own.filter((plan) => plan.files).length;
+    const label = !own.length ? "无材料计划" : ok === own.length ? "已确认" : started ? "采集中" : "未开始";
+    const tone = !own.length ? "muted" : ok === own.length ? "ok" : started ? "warn" : "muted";
+    return { q: `Q${n}`, total: own.length, ok, started, label, tone, pct: own.length ? Math.round((ok / own.length) * 100) : 0,
+      missing: own.filter((plan, index) => statuses[index][1] !== "ok").map((plan) => plan.record.title.replace(/^[^·]*·\s*/, "")) };
+  });
+}
+const realCurrentQuarter = (quarters) => quarters.find((item) => item.total && item.ok < item.total) || [...quarters].reverse().find((item) => item.total) || quarters[0];
+
+// The five phases as a compact rail panel (the demo's "分步门槛" block).
+function realPhasePanel(progress) {
+  const { list, done, current } = progress.phases;
+  const rows = list.map((phase) => {
+    const [label] = REAL_PHASE_CHIP[phase.state];
+    const tone = phase.state === "DONE" ? "pass" : ["CURRENT", "OPEN"].includes(phase.state) ? "fail" : "blocked";
+    const detail = phase.state === "DONE" ? phase.stages.map((stage) => stage.summary).slice(-1)[0] : ["CURRENT", "OPEN"].includes(phase.state) ? (phase.stages.find((stage) => stage.state === "OPEN")?.summary || "") : phase.gate;
+    return `<li class="stage-gate-row stage-gate-row--${tone}"><span>${phase.n}</span><div><strong>${safe(phase.title)}</strong><small>${safe(detail)}</small></div><em>${label}</em></li>`;
+  }).join("");
+  return `<section class="stage-gate-panel is-rail" aria-label="全年进度">
+    <header><p class="eyebrow">全年进度</p><h2>五个阶段</h2></header>
+    <p class="stage-gate-summary"><strong>${done}/${list.length}</strong> 已完成${current ? ` · 当前：${safe(current.title)}` : ""}</p>
+    <ol>${rows}</ol></section>`;
+}
+
+// 00–09 stay available as the detailed progress, folded away.
+function realStageDetails(progress) {
+  const labels = { DONE: ["已完成", "pass"], OPEN: ["待处理", "fail"], WAITING: ["等待前一步", "blocked"], OFFLINE: ["线下进行", "blocked"] };
+  const rows = progress.stages.map((stage) => {
+    const [label, tone] = labels[stage.state];
+    const more = stage.tasks.slice(1).map((item) => `<small>· ${safe(item.title)}</small>`).join("");
+    return `<li class="stage-gate-row stage-gate-row--${tone}" data-cbam-stage="${safe(stage.id)}"><span>${safe(stage.id)}</span>
+      <div><strong>${safe(stage.title)}</strong><small>${safe(stage.summary)} · ${safe(stage.state === "OPEN" && stage.tasks[0]?.who ? `由${stage.tasks[0].who}处理` : stage.owner)}</small>${more}</div><em>${label}</em></li>`;
+  }).join("");
+  const done = progress.stages.filter((stage) => stage.state === "DONE").length;
+  return `<details class="stage-details"><summary>详细进度 · 00–09（${done}/${progress.stages.length} 已完成）</summary>
+    <section class="stage-gate-panel" aria-label="CBAM 服务流程"><p class="stage-gate-summary">标“线下进行”的步骤暂由 Lumino 在系统外完成，不影响其他步骤。</p><ol>${rows}</ol></section></details>`;
+}
+
+// 当前工作: my to-dos on the left; the quarter's package progress and the year's phases on the right.
+function realCbamWorkBoard(data, project, progress) {
+  const quarters = realQuarters(data, project);
+  const current = realCurrentQuarter(quarters);
+  const mine = progress.mine.filter((item) => !item.optional);
+  const others = progress.stages.filter((stage) => stage.state === "OPEN").flatMap((stage) => stage.tasks.filter((item) => !item.canAct && !item.optional).map((item) => ({ ...item, stageId: stage.id, stageTitle: stage.title })));
+  const row = (item, own) => `<li><button type="button" class="cbam-work__row" ${own ? `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"` : 'disabled aria-disabled="true"'}>
+      <span class="cbam-work__row-copy"><strong>${safe(item.title)}</strong><small>${safe(item.stageTitle)} · ${safe(own ? item.detail : `由${item.who}处理`)}</small></span>
+      <span class="status-chip ${own ? "warn" : "locked"}">${own ? (item.returnedToMe ? "被退回" : "待处理") : "等待他人"}</span>
+      <span class="cbam-work__go">${own ? "处理 →" : ""}</span></button></li>`;
+  const list = [...mine.map((item) => row(item, true)), ...others.slice(0, 3).map((item) => row(item, false))].join("")
+    || '<li class="cbam-work__empty"><p class="workbench-quiet">你现在没有待办。其他人的进展会在这里更新。</p></li>';
+  const note = !current.total ? "监测计划签收后，系统按计划建立每个季度要收集的材料。"
+    : current.ok === current.total ? `${current.q} 的材料都已确认。`
+      : `剩余：${current.missing.slice(0, 3).join("、")}${current.missing.length > 3 ? ` 等 ${current.missing.length} 项` : ""}。`;
+  const quarterRows = quarters.map((item) => `<li class="cbam-work__quarter is-${item.tone === "ok" ? "ok" : item.tone === "warn" ? "warn" : "muted"}"><span>${item.q} 数据包</span><strong>${safe(item.label)}${item.total ? ` · ${item.ok}/${item.total}` : ""}</strong></li>`).join("");
+  return `<div class="cbam-work__board">
+      <section class="cbam-work__queue ds-card" aria-label="我的待办">
+        <header class="ds-card__head"><h2>${safe(project.year)} · 我的待办</h2><span>${mine.length} 项待我处理</span></header>
+        <ul class="cbam-work__list">${list}</ul>
+      </section>
+      <aside class="cbam-work__progress ds-card" aria-label="${current.q} 数据包进度">
+        <strong>${current.q} 数据包进度</strong>
+        <span class="cbam-work__pct">${current.pct}%</span>
+        <span class="cbam-work__bar" aria-hidden="true"><i style="width:${current.pct}%"></i></span>
+        <p>${safe(note)}</p>
+        <ul class="cbam-work__quarters">${quarterRows}</ul>
+        ${realPhasePanel(progress)}
+        <button class="text-button cbam-work__flow-link" type="button" data-customer-view="roadmap">查看完整全年流程 →</button>
+      </aside>
+    </div>${realStageDetails(progress)}`;
+}
+
+// 全年流程: five phases, the selected one's detail, and what has been recorded so far.
+function renderRealRoadmap(data, project) {
+  const panel = document.querySelector('[data-customer-view-panel="roadmap"]');
+  if (!panel) return;
+  if (!project) { panel.innerHTML = ""; return; }
+  const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+  const { list, current } = progress.phases;
+  const currentIndex = Math.max(0, list.indexOf(current || list.find((phase) => phase.state !== "DONE") || list[list.length - 1]));
+  const selected = realRoadPhase !== null && list[realRoadPhase] ? realRoadPhase : currentIndex;
+  const phase = list[selected];
+  const [stLabel, stChip] = REAL_PHASE_CHIP[phase.state];
+  const nav = list.map((item, index) => `<button type="button" class="road-stage${index === selected ? " is-selected" : ""} is-${REAL_PHASE_CLASS[item.state]}" data-real-road="${index}" aria-pressed="${index === selected}">
+      <span class="road-stage__meta"><span class="road-stage__n">${item.n}</span><span class="road-stage__st">${REAL_PHASE_CHIP[item.state][0]}</span></span>
+      <strong class="road-stage__title">${safe(item.title)}</strong><small class="road-stage__when">${safe(item.when)}</small></button>`).join("");
+  const openStage = phase.stages.find((stage) => stage.state === "OPEN");
+  const [metaK, metaV] = phase.state === "DONE" ? ["完成", phase.stages[phase.stages.length - 1].summary]
+    : ["CURRENT", "OPEN"].includes(phase.state) ? ["当前", openStage ? `${openStage.summary}${openStage.tasks[0]?.who ? ` · 由${openStage.tasks[0].who}处理` : ""}` : "进行中"]
+      : ["开始条件", phase.gate];
+  const quarters = phase.quarters ? realQuarters(data, project).map((item) => `<button class="road-q" type="button" data-customer-view="data-calculation">
+      <b class="road-q__q">${item.q}</b><span class="road-q__d">${item.total ? `${item.ok}/${item.total} 项材料已确认` : "无材料计划"}</span>
+      <span class="status-chip ${item.tone === "ok" ? "" : item.tone === "warn" ? "warn" : "locked"}">${safe(item.label)}</span><span class="road-q__go">季度数据 →</span></button>`).join("") : "";
+  const outs = phase.quarters ? "" : `<div class="road-outs"><small>${phase.state === "DONE" ? "产出" : "将产出"}</small>${phase.outputs.map((text) => `<span class="road-out${phase.state === "DONE" ? " is-done" : ""}"><span class="road-out__mark" aria-hidden="true">${phase.state === "DONE" ? "✓" : ""}</span><span>${safe(text)}</span></span>`).join("")}</div>`;
+  const steps = `<ul class="road-steps">${phase.stages.map((stage) => `<li>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "未开始", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : stage.state === "OPEN" ? "warn" : "locked")}<span>${safe(stage.title)} · <small>${safe(stage.summary)}</small></span></li>`).join("")}</ul>`;
+  // What has happened, with dates, from the records the system holds.
+  const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
+  const plan = realPlanState(data, project);
+  const cbam = realCbamState(data, project);
+  const verification = realVerification(data, project);
+  const events = [
+    [project.createdAt, `建立 ${project.year} 年度项目`],
+    [scope?.confirmedAt, `年度范围第 ${scope?.revision} 版由 ${scope?.confirmedBy} 确认`],
+    [plan?.signed?.decidedAt, `监测计划第 ${plan?.signed?.revision} 版由 ${plan?.signed?.decidedBy} 签收`],
+    [cbam?.snapshots?.[0]?.createdAt, `输入快照第 ${cbam?.snapshots?.[0]?.revision} 版锁定`],
+    [cbam?.review?.decision === "APPROVED" && cbam.review.createdAt, `Lumino 专家 ${cbam?.review?.reviewer} 复核签字`],
+    [cbam?.approval?.createdAt, `${cbam?.approval?.approvedBy} 批准交付包`],
+    ...((cbam?.approval?.dispatches || []).map((row) => [row.sentOn, `发给 ${row.importer}`])),
+    [verification?.status === "CLOSED" && verification.reportDate, `第三方核查结论 · 报告 ${verification?.reportRef}`],
+  ].filter(([at]) => at).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const dates = events.map(([at, text]) => `<div class="road-date"><b>${safe(realWhen(at))}</b><span>${safe(text)}</span></div>`).join("") || '<p class="workbench-quiet">还没有记录。</p>';
+  panel.innerHTML = `
+    ${pageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", `<div class="head-actions">${statusChip(`${project.year} · ${progress.phases.done}/5 已完成`, progress.phases.done === 5 ? "" : "warn")}</div>`)}
+    <section class="road-page" aria-label="全年流程">
+      <nav class="road-stages" aria-label="五个阶段">${nav}</nav>
+      <div class="road-body">
+        <article class="road-detail panel">
+          <header class="road-detail__head"><div class="road-detail__eyebrow"><small>阶段 ${phase.n} · ${safe(phase.when)}</small>${statusChip(stLabel, stChip)}</div>
+            <strong class="road-detail__title">${safe(phase.title)}</strong><p class="road-detail__desc">${safe(phase.desc)}</p></header>
+          <dl class="road-detail__kv"><div><dt>负责</dt><dd>${safe(phase.who)}</dd></div><div><dt>${metaK}</dt><dd>${safe(metaV)}</dd></div></dl>
+          ${quarters ? `<div class="road-qs" role="list">${quarters}</div>` : ""}${outs}${steps}
+          <div class="road-detail__foot"><button type="button" class="button button--secondary" data-customer-view="${safe(phase.view)}">去这一阶段的页面 →</button></div>
+        </article>
+        <aside class="road-dates panel"><div class="panel-head"><h2>已记录的节点</h2></div><div class="road-dates__list">${dates}</div>
+          <p class="road-dates__note">年度申报由欧盟进口商完成，截止日期以欧盟规定为准。</p></aside>
+      </div>
+    </section>`;
+}
+
+// 监测计划: its own page, with who prepared, reviewed and signed it.
+function renderRealPlan(data, project) {
+  const panel = document.querySelector('[data-customer-view-panel="plan"]');
+  if (!panel) return;
+  if (!project) { panel.innerHTML = ""; return; }
+  const state = realPlanState(data, project);
+  const plan = state?.published;
+  const cbam = realCbamState(data, project);
+  const chain = [
+    ["Lumino 专家编制", plan?.preparedBy || cbam?.expert || "待指派", plan ? `第 ${plan.revision} 版${plan.publishedAt ? ` · ${realWhen(plan.publishedAt)} 发布` : ""}` : state?.drafting ? "起草中" : "年度范围确认后开始"],
+    ["独立复核", "尚未建立", "制备与复核分离的机制在建设中；目前由编制专家对内容负责"],
+    ["企业签收", plan?.status === "SIGNED" ? plan.decidedBy : plan?.status === "CHANGES_REQUESTED" ? `${plan.decidedBy}（要求修改）` : "待签收", plan?.decidedAt ? realWhen(plan.decidedAt) : "由企业管理员或项目协调人签收"],
+  ];
+  const label = !plan ? ["起草中", "warn"] : ({ PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] }[plan.status] || ["起草中", "warn"]);
+  panel.innerHTML = `
+    ${pageHeader(`${safe(data.tenant.name)} / CBAM`, "监测计划", statusChip(`${project.year} · ${label[0]}`, label[1]))}
+    <section class="plan-chain ds-card" aria-label="责任链"><header class="ds-card__head"><h2>谁编制、谁复核、谁签收</h2><span>签收后，系统按计划建立每个季度要收集的材料</span></header>
+      <ol class="plan-chain__steps">${chain.map(([role, who, note], index) => `<li class="${index === 1 && !plan ? "" : ""}"><small>${String(index + 1).padStart(2, "0")} · ${safe(role)}</small><strong>${safe(who)}</strong><span>${safe(note)}</span></li>`).join("")}</ol></section>
+    ${customerMonitoringPlanSection(data, project)}`;
+}
+
+// Deliverables as rows: the package, the plan, verification and where it was sent.
+function realDeliverableRows(data, project, { service = false } = {}) {
+  const cbam = realCbamState(data, project);
+  const plan = realPlanState(data, project)?.published;
+  const verification = realVerification(data, project);
+  const canDownload = realRoles(data).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+  const cell = (label, value) => `<td data-label="${label}">${value}</td>`;
+  const row = (title, sub, who, chip, action) => `<tr class="shared-row">${service ? cell("服务", '<span class="mono">CBAM</span>') : ""}${cell("交付物", `<strong>${safe(title)}</strong><small>${safe(sub)}</small>`)}${cell("接收方 · 更新", `<small>${safe(who)}</small>`)}${cell("状态", chip)}<td>${action}</td></tr>`;
+  const rows = [];
+  const signed = cbam?.review?.current && cbam.review.decision === "APPROVED" && cbam.snapshots?.[0];
+  rows.push(row(`${project.year} 年度 CBAM 交付包`, signed ? `排放数据通报草稿与计算底稿 · 快照第 ${cbam.snapshots[0].revision} 版` : "专家复核签字后生成",
+    signed ? `Lumino 专家 ${cbam.review.reviewer} 签字 · ${realWhen(cbam.review.createdAt)}` : "—",
+    !signed ? statusChip("未就绪", "locked") : !cbam.snapshots[0].current ? statusChip("数据已更正，待重新签字", "warn") : (cbam.approval?.dispatches || []).length ? statusChip(`已发给 ${cbam.approval.dispatches.length} 家进口商`) : cbam.approval?.current ? statusChip(`已由 ${cbam.approval.approvedBy} 批准 · 待发出`, "warn") : statusChip("待审批人批准", "warn"),
+    signed && canDownload ? `<button class="text-button" type="button" data-cbam-deliverable="${safe(project.id)}">下载 Excel</button>` : ""));
+  rows.push(row(`${project.year} 年度监测计划`, plan ? `第 ${plan.revision} 版 · 编制 ${plan.preparedBy}` : "Lumino 起草中", plan?.decidedBy ? `${plan.decidedBy} ${plan.status === "SIGNED" ? "签收" : "要求修改"} · ${realWhen(plan.decidedAt)}` : "企业内部",
+    !plan ? statusChip("起草中", "locked") : plan.status === "SIGNED" ? statusChip("已签收") : statusChip(plan.status === "PUBLISHED" ? "待签收" : "已要求修改", "warn"),
+    `<button class="text-button" type="button" data-customer-view="plan">查看</button>`));
+  rows.push(row("第三方核查报告", verification ? `${verification.verifier}${verification.reportRef ? ` · 报告 ${verification.reportRef}` : ""}` : "专家签字后由 Lumino 发起", verification ? `送核查快照第 ${verification.snapshotRevision} 版` : "核查机构",
+    !verification ? statusChip("未开始", "locked") : verification.status === "CLOSED" ? statusChip({ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion], verification.conclusion === "NOT_VERIFIED" ? "warn" : "") : statusChip("核查中", "warn"),
+    `<button class="text-button" type="button" data-customer-view="cbam-deliverables" data-focus=".verification-panel">查看</button>`));
+  return rows.join("");
+}
+
+// 分配给我: a contributor's materials, nothing else.
+function renderRealAssigned(data, project) {
+  const panel = document.querySelector('[data-customer-view-panel="assigned"]');
+  if (!panel) return;
+  if (!project) { panel.innerHTML = ""; return; }
+  const plans = customerPlanFiles(data, project).map((plan) => ({ ...plan, status: customerPlanStatus(data, plan) }));
+  const open = plans.filter((plan) => plan.status[1] !== "ok" && plan.record.dataItemCode !== "PRECURSOR_SEE");
+  const first = open.find((plan) => !plan.files) || open[0];
+  const row = (plan) => `<li><span class="mono">${safe(customerItemLabel(plan.record.dataItemCode).slice(0, 4))}</span><div><strong>${safe(plan.record.title)}</strong><small>${plan.files ? `已上传 ${plan.files} 个文件` : "尚未上传"}</small></div>${statusChip(plan.status[0], plan.status[1] === "ok" ? "" : plan.status[1] === "danger" ? "danger" : "warn")}</li>`;
+  panel.innerHTML = `
+    ${pageHeader(`${project.year} · 分配给我`, "分配给我的工作", statusChip(`${open.length} 项待处理`, open.length ? "warn" : ""))}
+    <div class="privacy-band"><strong>你当前是数据贡献者</strong><span>可以上传和查看本年度要收集的材料；产品范围、完整计算结果和成员权限由项目协调人管理。上传的数值要由项目协调人具名确认后才算数。</span></div>
+    ${first ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>请上传：${safe(first.record.title)}</strong>
+      <span>直接上传原件（账单、台账、领料单等），Agent 会读出用量并标明在原文第几行；读不出的会提示你。</span></div>
+      <button class="button button--primary" type="button" data-real-upload="${safe(first.record.id)}">上传资料 <span aria-hidden="true">→</span></button></section>` : '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>你负责的材料都已上传</strong><span>项目协调人确认后会在这里显示“已确认”。</span></div></section>'}
+    <section class="panel assigned-list"><div class="panel-head"><div><h2>我的任务</h2><small>${open.length} 项待处理 · ${plans.length - open.length} 项已完成或可选</small></div></div>
+      <ul class="assigned-rows">${open.map(row).join("") || '<li><p class="workbench-quiet">没有待处理的材料。</p></li>'}</ul>
+      ${plans.length - open.length ? `<details><summary>已完成或可选（${plans.length - open.length}）</summary><ul class="assigned-rows">${plans.filter((plan) => !open.includes(plan)).map(row).join("")}</ul></details>` : ""}</section>
+    <div data-real-evidence-slot></div>`;
+}
+
+// 待我审批: what waits for the approver's decision, with what the decision means.
+function renderRealApprovals(data, project) {
+  const panel = document.querySelector('[data-customer-view-panel="approvals"]');
+  if (!panel) return;
+  if (!project) { panel.innerHTML = ""; return; }
+  const cbam = realCbamState(data, project);
+  const signed = cbam?.review?.current && cbam.review.decision === "APPROVED" && cbam.snapshots?.[0];
+  const waiting = signed && cbam.snapshots[0].current && !cbam.approval?.current;
+  const products = (cbam?.estimate?.products || []).filter((item) => item.see !== null && item.see !== undefined);
+  const cost = products.map((item) => item.costs?.[item.costs.length - 1]).filter(Boolean);
+  const perTonne = cost.length ? `每吨产品约 ${cost.map((row) => row.perTonne.toFixed(2)).join(" / ")} 欧元证书成本（${cost[0].quarter} 价格）` : "测算未给出证书成本";
+  const decision = waiting ? `<section class="decision-panel panel"><div class="decision-copy"><small>DECISION · 交付包</small><h2>${safe(project.year)} 年度交付包是否发给进口商？</h2>
+      <p>Lumino 专家 ${safe(cbam.review.reviewer)} 已于 ${safe(realWhen(cbam.review.createdAt))} 复核签字。批准后由项目协调人发给进口商并记录。</p></div>
+      <ul class="decision-points"><li><span aria-hidden="true">€</span><div><strong>成本影响</strong><small>${safe(perTonne)}</small></div></li>
+        <li><span aria-hidden="true">✓</span><div><strong>可以撤回</strong><small>数据之后有更正，需要重新签字和重新批准；旧版本不会被覆盖</small></div></li>
+        <li><span aria-hidden="true">→</span><div><strong>批准后</strong><small>交付包可发给进口商；发给谁、哪天发，由协调人记录</small></div></li></ul>
+      <div class="decision-actions"><button class="button button--secondary" type="button" data-cbam-deliverable="${safe(project.id)}">先下载核对</button></div></section>
+      ${customerDeliverableApproval(data, project, cbam)}` : "";
+  const done = cbam?.approval ? `<li>${statusChip(cbam.approval.current ? "已批准" : "已被新版本替代", cbam.approval.current ? "" : "locked")}<span>${safe(project.year)} 年度交付包 · ${safe(cbam.approval.approvedBy)} 于 ${safe(realWhen(cbam.approval.createdAt))} 批准${cbam.approval.note ? `：${safe(cbam.approval.note)}` : ""}</span></li>` : "";
+  panel.innerHTML = `
+    ${pageHeader(`${project.year} · 内部审批`, "待我审批", statusChip(waiting ? "1 项等待决定" : "没有待审批事项", waiting ? "warn" : ""))}
+    <div class="privacy-band"><strong>职责分离</strong><span>批准只决定这一版能否发给进口商，不会修改数据，也不会覆盖已锁定的历史版本。</span></div>
+    ${decision || `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">审批队列</small><strong>${signed ? "当前版本已批准" : "交付包还没有就绪"}</strong>
+      <span>${signed ? "数据有更正、重新签字后，会再次出现在这里。" : "Lumino 专家复核签字后，交付包会出现在这里等你批准。"}</span></div></section>`}
+    <section class="panel"><div class="panel-head"><h2>已处理</h2></div><ul class="approval-history">${done || '<li><p class="workbench-quiet">还没有审批记录。</p></li>'}</ul></section>`;
+}
+
+// 新建下一年度: what is carried over, what is not, before anything is created.
+function renderRealNewYear(data, project) {
+  const panel = document.querySelector('[data-customer-view-panel="new-year"]');
+  if (!panel) return;
+  const projects = data.projects || [];
+  if (!projects.length) { panel.innerHTML = ""; return; }
+  const latest = [...projects].sort((a, b) => Number(b.year) - Number(a.year))[0];
+  const next = Number(latest.year) + 1;
+  const records = (data.records || []).filter((record) => record.projectId === latest.id);
+  const count = (kind) => records.filter((record) => record.kind === kind).length;
+  const products = records.filter((record) => record.kind === "product");
+  const precursors = products.reduce((sum, item) => sum + (item.precursors || []).length, 0);
+  const outsourced = records.filter((record) => record.kind === "production_link").reduce((sum, link) => sum + (link.outsourced || []).length, 0);
+  const rows = [
+    ["产品与 CN 编码", `${count("product")} 项`, "带入为草稿", "需重新确认年度范围"],
+    ["生产设施", `${count("facility")} 座`, "带入为草稿", "设施主档跨年度沿用"],
+    ["生产关系", `${count("production_link")} 条`, "带入为草稿", "产品与设施的对应"],
+    ["前体", `${precursors} 项`, "带入为草稿", "供应商、原产国可修改"],
+    ["外协工序", `${outsourced} 项`, "带入为草稿", "没有外协也要重新声明"],
+    ["监测计划", "—", "重新编制", "Lumino 按新范围起草，你签收"],
+    ["产量、前体、能源用量", "—", "不复制", "按季度重新收集"],
+    ["快照、测算、复核签字", "—", "不复制", "年度结论始终重新取得"],
+    ["交付、核查结论", "—", "不复制", `${latest.year} 年度的记录保留可查`],
+  ];
+  const tone = (text) => (text === "不复制" ? "locked" : text === "重新编制" ? "warn" : "");
+  panel.innerHTML = `
+    ${pageHeader(`${safe(data.tenant.name)} / CBAM`, `新建 ${next} 年度`, statusChip("创建前预览", "warn"))}
+    <section class="year-setup"><div class="year-step active"><span>01</span><div><small>基线年度</small><strong>使用 ${safe(latest.year)} 的结构，不复制年度数值</strong>
+      <p>设施、产品和工艺作为待确认的草稿带入；产量、能耗、采购量和核算结果不会复制。第二年只需要确认变化。</p></div></div></section>
+    <section class="panel inheritance-panel"><div class="panel-head"><div><h2>${safe(latest.year)} → ${next} 继承清单</h2><span>继承的是可复用的结构；年度事实和结论始终重新取得</span></div>${statusChip("创建前预览", "warn")}</div>
+      <table class="data-table"><thead><tr><th>内容</th><th>${safe(latest.year)} 年度</th><th>${next} 年度</th><th>说明</th></tr></thead>
+        <tbody>${rows.map(([name, size, how, note]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(size)}</td><td>${statusChip(how, tone(how))}</td><td><small>${safe(note)}</small></td></tr>`).join("")}</tbody></table>
+      <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-customer-new-year="${next}" data-previewed="1">创建 ${next} 年度项目</button>
+        <button class="button button--secondary" type="button" data-customer-view="annual">返回年度项目</button></div></section>`;
+}
+
+// 年度项目: the year at a glance, as the demo shows it: how the three lines run together,
+// the scope in numbers, the plan, the team, then the five phases.
+function realAnnualCards(data, project, records, progress) {
+  const count = (kind) => records.filter((record) => record.kind === kind).length;
+  const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
+  const plan = realPlanState(data, project);
+  const cbam = realCbamState(data, project);
+  const names = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
+  const team = (data.team || []).filter((member) => member.active !== false).map((member) => `<li><span class="annual-team__mark" aria-hidden="true">${safe(member.name.slice(0, 1))}</span><div><strong>${safe(member.name)}</strong><small>${safe(member.roles.map((role) => names[role]).filter(Boolean).join(" · "))}</small></div></li>`).join("");
+  const lumino = `<li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.expert || "待指派")}</strong><small>Lumino 制备专家</small></div></li>
+    <li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>尚未建立</strong><small>独立复核（建设中）</small></div></li>`;
+  return `<section class="annual-context ds-card"><small>年度执行</small><strong>范围、监测计划与季度收资同步推进</strong>
+      <p>产品范围与监测计划按变化确认，不阻断首轮收资；${safe(project.year)} 年的数据在 ${Number(project.year) + 1} 年汇总、复核、核查并交付进口商，项目不会在 12 月 31 日自动结束。</p></section>
+    <div class="annual-cards">
+      <article class="ds-card"><header class="ds-card__head"><h2>产品与年度范围</h2>${statusChip(scope ? `第 ${scope.revision} 版${scope.current ? " · 已确认" : " · 有改动待确认"}` : "待确认", scope?.current ? "" : "warn")}</header>
+        <dl class="annual-figures"><div><dt>${count("product")}</dt><dd>产品</dd></div><div><dt>${count("facility")}</dt><dd>生产设施</dd></div><div><dt>${count("production_link")}</dt><dd>生产关系</dd></div></dl>
+        <button class="text-button" type="button" data-customer-view="products">查看产品与范围 →</button></article>
+      <article class="ds-card"><header class="ds-card__head"><h2>监测计划</h2>${statusChip(plan?.signed ? `第 ${plan.signed.revision} 版 · 已签收` : plan?.published ? "待签收" : "起草中", plan?.signed?.current ? "" : "warn")}</header>
+        <p>每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。</p>
+        <button class="text-button" type="button" data-customer-view="plan">查看监测计划 →</button></article>
+      <article class="ds-card"><header class="ds-card__head"><h2>项目团队</h2><span>企业与 Lumino 分工</span></header>
+        <ul class="annual-team">${team}${lumino}</ul></article>
+    </div>
+    <section class="annual-phases">${realPhasePanel(progress)}${realStageDetails(progress)}</section>`;
+}
+
+function renderRealCbamPages(data, project) {
+  renderRealRoadmap(data, project);
+  renderRealPlan(data, project);
+  renderRealAssigned(data, project);
+  renderRealApprovals(data, project);
+  renderRealNewYear(data, project);
+}
+
+document.addEventListener("click", (event) => {
+  const road = event.target.closest("[data-real-road]");
+  if (road && typeof customerPortalData !== "undefined" && customerPortalData) {
+    realRoadPhase = Number(road.dataset.realRoad);
+    renderRealRoadmap(customerPortalData, customerProject());
+  }
+});
+
+// 计算结果 / 成本情景 (the demo's "计算与成本"), from the saved estimate and its comparison
+// with the EU default values. detail is the estimate's own breakdown, kept below.
+const realNumber = (value, digits = 2) => (value === null || value === undefined ? "—" : Number(value).toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits }));
+function realRunCard(data, project, state) {
+  const snapshot = state.snapshots?.[0];
+  const estimate = state.estimate;
+  const review = state.review?.current ? state.review : null;
+  const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+  const calc = progress.stages.find((stage) => stage.id === "07");
+  const [chip, tone, top] = !snapshot ? ["尚未锁定", "locked", ""] : !snapshot.current ? ["输入已变化", "warn", "danger"] : !estimate ? ["待测算", "warn", ""]
+    : review?.decision === "APPROVED" ? ["专家已签字", "", "green"] : review?.decision === "RETURNED" ? ["专家已退回", "warn", "danger"] : ["待专家复核", "warn", ""];
+  const title = !snapshot ? "全年数据确认并选用后，锁定输入快照再测算" : !snapshot.current ? "数据在锁定后有变化，需要重新锁定和测算"
+    : !estimate ? "快照已锁定，可以测算" : review?.decision === "APPROVED" ? "测算已经 Lumino 专家复核签字" : review?.decision === "RETURNED" ? `专家退回：${review.comment}` : "测算已完成，等待 Lumino 专家复核";
+  const desc = estimate ? `快照第 ${snapshot.revision} 版 · ${estimate.createdBy} 于 ${realWhen(estimate.createdAt)} 测算${review ? ` · ${review.reviewer} ${review.decision === "APPROVED" ? "签字" : "退回"} ${realWhen(review.createdAt)}` : ""}` : "测算只用已确认并选用于本年度的数据。";
+  const blockers = calc.state === "OPEN" ? calc.tasks.map((item) => `<li><button type="button" class="cbam-run__blocker" ${item.canAct ? `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"` : "disabled"}>
+      <span class="cbam-run__dot is-danger" aria-hidden="true">!</span><span class="cbam-run__blocker-copy"><strong>${safe(item.title)}</strong><small>${safe(item.canAct ? item.detail : `由${item.who}处理`)}</small></span>
+      <span class="cbam-run__diff"></span><span class="cbam-work__go">${item.canAct ? "去处理 →" : ""}</span></button></li>`).join("") : "";
+  return `<section class="cbam-run ${top === "danger" ? "cbam-run--danger" : top === "green" ? "cbam-run--ok" : ""}" aria-label="当前计算版本">
+    <div class="cbam-run__head"><div class="cbam-run__copy"><span class="cbam-run__meta"><small>当前计算版本</small><b>${snapshot ? `快照 v${snapshot.revision}` : "—"}</b>${statusChip(chip, tone)}</span>
+      <strong>${safe(title)}</strong><span>${safe(desc)}</span></div></div>
+    ${blockers ? `<ul class="cbam-run__blockers">${blockers}</ul>` : ""}</section>`;
+}
+
+function realResultsView(data, project, state, detail) {
+  const facilities = new Map((data.records || []).filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
+  const source = (row) => { const kinds = [...new Set(row.precursors.map((line) => line.source))]; return kinds.length ? kinds.map((kind) => ({ EU_DEFAULT: "前体用欧盟默认值", VERIFIED_SUPPLIER: "前体用供应商核查声明" }[kind] || "前体来源待定")).join("、") : "无外购前体"; };
+  const rows = (state.estimate?.products || []).map((row) => `<tr><td><strong>${safe(row.name)}</strong><small>CN ${safe(row.cnCode)} · ${safe(facilities.get(row.facilityRecordId) || "")}</small></td>
+      <td>${row.output === null ? "—" : `${realNumber(row.output, 0)} t`}</td><td>${row.see === null ? statusChip("未计算", "warn") : `<strong>${realNumber(row.see, 3)}</strong>`}</td>
+      <td><small>${row.see === null ? safe(row.issues.map((issue) => customerEstimateIssues[issue.code] || issue.code).join("；")) : safe(source(row))}</small></td>
+      <td>${row.certificates === null || row.certificates === undefined ? "—" : realNumber(row.certificates, 3)}</td></tr>`).join("");
+  const history = (state.estimateHistory || []).map((item, index) => `<li><div class="cbam-history__row"><b>v${safe(item.snapshotRevision)}</b>
+      <span><strong>快照第 ${safe(item.snapshotRevision)} 版的测算</strong><small>${safe(realWhen(item.createdAt))} · ${safe(item.createdBy)}</small></span>
+      ${statusChip(index === 0 ? "当前" : "已被替代", index === 0 ? "" : "locked")}</div></li>`).join("");
+  return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}
+    ${rows ? `<section class="ds-card real-results" aria-label="单位产品隐含排放"><header class="ds-card__head"><h2>单位产品隐含排放</h2><span>tCO₂e / 吨产品 · 钢铁、铝只计直接排放</span></header>
+      <div class="plan-table"><table class="data-table"><thead><tr><th>产品</th><th>产量</th><th>隐含排放</th><th>依据</th><th>每吨需证书</th></tr></thead><tbody>${rows}</tbody></table></div></section>` : ""}
+    <div class="cbam-results__bottom">
+      <section class="cbam-history ds-card" aria-label="计算版本记录"><header class="ds-card__head"><h2>计算版本记录</h2><span>新计算生成新版本，不覆盖旧结果</span></header>
+        <ul class="cbam-history__list">${history || '<li><p class="workbench-quiet">还没有测算。</p></li>'}</ul></section>
+      <aside class="cbam-results__aside" aria-label="页面说明"><strong>这一页回答什么</strong><p>当前确认的数据下，每个产品每吨的隐含排放是多少、依据是什么。正式结果需经 Lumino 专家复核签字后才进入交付包。</p></aside>
+    </div>
+    <details class="estimate-detail"${state.estimate ? "" : " open"}><summary>测算明细：前体数量、来源与说明</summary>${detail}</details></div>`;
+}
+
+function realCostView(data, project, state) {
+  const scenarios = state.scenarios?.products || [];
+  if (!state.estimate || !scenarios.length) return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${systemStatePanel({ title: "尚无成本情景", reason: "测算完成后，这里把每个产品的结果与欧盟默认值放在一起比较，算出每吨和全年的证书成本差多少。", primary: { label: "查看计算结果", attrs: 'data-customer-tab="data-calculation:results"' } })}</div>`;
+  const latest = (costs) => costs?.[costs.length - 1] || null;
+  const cards = scenarios.map((row) => {
+    const cols = [
+      { name: "纯默认值", tag: "参考口径", tone: "locked", data: row.defaults, note: row.defaults.see === null ? "默认值表没有这一编码" : "欧盟默认值（含加价）" },
+      { name: row.current.precursorDefaults ? "前体默认 + 自身实测" : "自身实测", tag: "当前适用", tone: "", data: row.current, applied: true, note: row.current.precursorDefaults ? `${row.current.precursorDefaults} 项前体用默认值` : "" },
+      { name: "全链路实测", tag: row.fullChain ? "已具备" : "需供应商数据", tone: row.fullChain ? "" : "warn", data: row.fullChain, note: row.fullChain ? "前体都有核查声明" : "前体需要供应商经核查的排放声明" },
+    ];
+    const base = latest(row.defaults.costs);
+    const cell = (col, value, note = "", noteTone = "") => `<div class="cbam-scenario__cell ${col.applied ? "is-applied" : ""}" role="cell"><strong>${value}</strong>${note ? `<small class="${noteTone}">${safe(note)}</small>` : ""}</div>`;
+    const yearCost = (data) => { const cost = latest(data?.costs); return cost && row.output ? cost.perTonne * row.output : null; };
+    const baseYear = yearCost(row.defaults);
+    const lines = [
+      ["单位产品隐含排放", "tCO₂e / t", (col) => cell(col, col.data?.see === null || col.data?.see === undefined ? "—" : realNumber(col.data.see, 3), col.note, col.tone === "warn" ? "is-warn" : "")],
+      ["每吨需证书", "张 / t（扣除免费配额）", (col) => cell(col, col.data?.certificates === null || col.data?.certificates === undefined ? "—" : realNumber(col.data.certificates, 3))],
+      ["每吨证书成本", base ? `€ / t · ${base.quarter} 价格 €${realNumber(base.price)}` : "€ / t", (col) => cell(col, latest(col.data?.costs) ? `€${realNumber(latest(col.data.costs).perTonne)}` : "—")],
+      [`全年证书成本`, row.output ? `× ${realNumber(row.output, 0)} t 产量` : "产量未知", (col, index) => {
+        const value = yearCost(col.data);
+        const delta = value !== null && baseYear !== null && index > 0 ? value - baseYear : null;
+        return cell(col, value === null ? "—" : `€${realNumber(value / 10000, 1)} 万`, index === 0 ? "基准" : delta === null ? "" : `较默认 ${delta <= 0 ? "−" : "+"}€${realNumber(Math.abs(delta) / 10000, 1)} 万`, delta !== null && delta <= 0 ? "is-ok" : "is-warn");
+      }],
+    ];
+    return `<section class="cbam-scenario ds-card" aria-label="三情景对比"><header class="ds-card__head"><h2>三情景同口径对比 · ${safe(row.name)} · CN ${safe(row.cnCode)}</h2><span>${row.output ? `全年产量 ${realNumber(row.output, 0)} t` : ""}</span></header>
+      <div class="cbam-scenario__grid" role="table"><div class="cbam-scenario__corner" role="columnheader">口径</div>
+        ${cols.map((col) => `<div class="cbam-scenario__colhead ${col.applied ? "is-applied" : ""}" role="columnheader"><strong>${safe(col.name)}</strong>${statusChip(col.tag, col.tone)}</div>`).join("")}
+        ${lines.map(([label, unit, render]) => `<div class="cbam-scenario__label" role="rowheader"><span>${safe(label)}</span><small>${safe(unit)}</small></div>${cols.map((col, index) => render(col, index)).join("")}`).join("")}
+      </div></section>`;
+  }).join("");
+  return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${cards}
+    <p class="cbam-scenario__note">证书成本按最近一个已公布季度的证书价格估算，已扣除免费配额，未扣除原产国已付碳价；“纯默认值”按中国的欧盟默认值（含当年加价）。对比用于看清数据质量的价值、决定先向哪家供应商要数据；申报用哪种数值以法规和核查要求为准，不能按成本挑选。内部测算，不构成报价或合规结论；正式结果以 Lumino 专家签字的交付包为准。</p></div>`;
+}
+
+// 材料与数据: progress by kind of data, where confirmed values go, and this page's next step.
+const REAL_DATA_GROUPS = [
+  ["产量", "计算分母", (code) => code === "PRODUCTION_T"],
+  ["前体", "外购钢坯、卷材等", (code) => ["PRECURSOR_T", "PRECURSOR_SEE"].includes(code)],
+  ["能源", "厂内燃料与外协用气", (code) => !["PRODUCTION_T", "PRECURSOR_T", "PRECURSOR_SEE"].includes(code)],
+];
+function realDataOverview(data, project) {
+  const plans = customerPlanFiles(data, project).map((plan) => ({ ...plan, status: customerPlanStatus(data, plan) }));
+  if (!plans.length) return "";
+  const required = plans.filter((plan) => plan.record.dataItemCode !== "PRECURSOR_SEE");
+  const ok = required.filter((plan) => plan.status[1] === "ok").length;
+  const groups = REAL_DATA_GROUPS.map(([name, note, match]) => {
+    const own = required.filter((plan) => match(plan.record.dataItemCode));
+    const done = own.filter((plan) => plan.status[1] === "ok").length;
+    const missing = own.filter((plan) => !plan.files).length;
+    const waiting = own.length - done - missing;
+    return `<div class="data-group${done === own.length && own.length ? " is-done" : ""}"><small>${safe(name)} · ${safe(note)}</small><strong>${done} / ${own.length}</strong>
+      <span>${!own.length ? "无需收集" : done === own.length ? "已齐全" : [missing ? `${missing} 项缺材料` : "", waiting ? `${waiting} 项待确认` : ""].filter(Boolean).join(" · ")}</span></div>`;
+  }).join("");
+  const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+  const dataStage = progress.stages.find((stage) => stage.id === "06");
+  const next = dataStage.state === "OPEN" ? dataStage.tasks.find((item) => item.canAct) || dataStage.tasks[0] : null;
+  const state = realCbamState(data, project);
+  return `<section class="data-overview ds-card" aria-label="本年度材料进度">
+      <header class="ds-card__head"><h2>${safe(project.year)} 年度材料</h2><span>${ok} / ${required.length} 项已确认${plans.length > required.length ? " · 供应商排放声明为可选" : ""}</span></header>
+      <div class="data-groups"><div class="data-group is-all"><small>全部</small><strong>${ok} / ${required.length}</strong><span>${ok === required.length ? "已齐全" : `${required.length - ok} 项未完成`}</span></div>${groups}</div>
+      <ol class="data-flow"><li><b>1</b><div><strong>企业事实 · ${ok}/${required.length} 已确认</strong><small>Agent 读出的数值由具名人员确认，原文件不可修改</small></div></li>
+        <li><b>2</b><div><strong>年度计算 · ${state?.snapshots?.[0] ? `快照第 ${state.snapshots[0].revision} 版${state.snapshots[0].current ? "" : "（输入已变化）"}` : "尚未锁定"}</strong><small>选用于本年度的数据锁定为快照后测算</small></div></li>
+        <li><b>3</b><div><strong>交付包 · ${state?.review?.current && state.review.decision === "APPROVED" ? "专家已签字" : "待专家签字"}</strong><small>签字、审批后发给进口商</small></div></li></ol>
+    </section>
+    ${next ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">本页下一步</small><strong>${safe(next.title)}</strong><span>${safe(next.canAct ? next.detail : `由${next.who}处理`)}</span></div>
+      ${next.canAct ? `<button class="button button--primary" type="button" data-customer-view="${safe(next.view)}" data-focus="${safe(next.focus || "")}">去处理 <span aria-hidden="true">→</span></button>` : ""}</section>` : ""}`;
+}
+
+// 设施与生产路线: per facility, precursor → process (and outsourced steps) → product.
+function realFacilityRoutes(records) {
+  const products = records.filter((record) => record.kind === "product");
+  const links = records.filter((record) => record.kind === "production_link");
+  return records.filter((record) => record.kind === "facility").map((facility) => {
+    const routes = links.filter((link) => link.facilityId === facility.id).map((link) => {
+      const product = products.find((item) => item.id === link.productId);
+      const precursors = (product?.precursors || []).map((item) => `${item.sourcing === "OWN" ? "自产" : item.supplier || "外购"} · CN ${item.cnCode}`).join("、") || (product?.origin === "RESALE" ? "外购转售" : "前体待补充");
+      const outsourced = Array.isArray(link.outsourced) ? (link.outsourced.length ? link.outsourced.map(customerStepLabel).join("、") : "无外协") : "外协未说明";
+      return `<li class="route-row"><span class="route-node">${safe(precursors)}</span><span class="route-arrow" aria-hidden="true">→</span>
+        <span class="route-node is-proc">${safe(link.processSummary || "本厂加工")}<small>外协：${safe(outsourced)}</small></span><span class="route-arrow" aria-hidden="true">→</span>
+        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small></span></li>`;
+    }).join("");
+    return `<article class="route-facility"><header><strong>${safe(facility.name)}</strong><small>${safe(facility.location || "")}</small>${statusChip(routes ? "在本年度范围内" : "未关联产品", routes ? "" : "locked")}</header>
+      <ul class="route-list">${routes || '<li><p class="workbench-quiet">这座设施还没有关联产品，不在本年度范围内。</p></li>'}</ul></article>`;
+  }).join("");
+}
+
+// 导入与变更记录: every named confirmation of the year's scope.
+function realScopeHistory(data, project) {
+  const scope = (data.scope?.states || []).find((item) => item.projectId === project.id);
+  const confirmations = scope?.history || (scope?.confirmation ? [scope.confirmation] : []);
+  const accepted = (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status !== "READY_FOR_REVIEW");
+  const rows = [
+    ...confirmations.map((item) => [item.confirmedAt, `年度范围第 ${item.revision} 版由 ${item.confirmedBy} 确认`, item.current === false ? "已被新版本替代" : "当前版本"]),
+    ...accepted.map((item) => [item.decidedAt || item.updatedAt || item.createdAt, `Agent 候选「${item.proposal?.name || ""}」${item.status === "ACCEPTED" ? "已采用" : "不采用"}${item.filename ? ` · 来自 ${item.filename}` : ""}`, item.status === "ACCEPTED" ? "已采用" : "不采用"]),
+  ].filter(([at]) => at).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+  if (!rows.length) return "";
+  return `<section class="panel"><div class="panel-head"><div><h2>导入与变更记录</h2><small>年度范围的每次确认和 Agent 候选的处理，按时间倒序</small></div></div>
+    <table class="data-table"><tbody>${rows.map(([at, text, state]) => `<tr><td><small>${safe(new Date(at).toLocaleString("zh-CN", { hour12: false }))}</small></td><td>${safe(text)}</td><td>${statusChip(state, state === "当前版本" || state === "已采用" ? "" : "locked")}</td></tr>`).join("")}</tbody></table></section>`;
+}

@@ -379,6 +379,11 @@ async function portalCbam(session, options = {}) {
         `SELECT e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
          WHERE e.tenant_id = $1 AND e.snapshot_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, [session.tenantId, snapshots[0].id],
       )).rows : [];
+      // Earlier estimates, newest first: every run stays on record.
+      const history = snapshots.length && (await client.query("SELECT to_regclass('cbam_estimates') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        `SELECT e.content_sha256, e.created_at, u.name AS created_by, s.revision FROM cbam_estimates e JOIN users u ON u.id = e.created_by
+         JOIN service_input_snapshots s ON s.id = e.snapshot_id WHERE e.tenant_id = $1 AND s.project_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 10`, [session.tenantId, project.id],
+      )).rows : [];
       // The latest expert review, and whether it still covers the latest snapshot and estimate.
       const review = (await client.query("SELECT to_regclass('cbam_reviews') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
         `SELECT id, decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews
@@ -409,6 +414,7 @@ async function portalCbam(session, options = {}) {
           dispatches: dispatches.map((row) => ({ importer: row.importer, sentOn: row.sent_on, note: row.note, recordedBy: row.recorder_name, createdAt: row.created_at })) } : null,
         review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
           current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
+        estimateHistory: history.map((row) => ({ sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by, snapshotRevision: row.revision })),
         estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,

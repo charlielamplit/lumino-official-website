@@ -234,8 +234,16 @@
     const title = d ? `${d.tenantName} · ${d.year} 年度` : "指派给我的项目";
     $("#main").innerHTML = `<div data-template="T1" class="expert-workbench">${pageHeader("CBAM 复核 · 制备专家", title, `<div class="head-actions">${switcher}</div>`)}
       <p class="expert-note">${due ? `待你处理 ${due} 项。` : "目前没有待你处理的项目。"}只显示指派给你的项目；你的结论记在客户项目里，客户可见。</p>
+      ${projects.length > 0 ? `<section class="expert-queue ds-card" aria-label="判断队列"><header class="ds-card__head"><h2>判断队列</h2><span>指派给你的全部项目 · 最急的在前</span></header>
+        <ul class="cbam-work__list">${projects.map((item) => { const urgent = ["FINDINGS", "FACTORS", "REVIEW", "PLAN", "PLAN_REVISE"].includes(item.attention); return `<li><button type="button" class="cbam-work__row${item.projectId === expertReview.selected ? " is-current" : ""}" data-expert-open="${safe(item.projectId)}">
+          <span class="cbam-work__row-copy"><strong>${safe(item.tenantName)} · ${safe(item.year)} 年度</strong><small>${safe(item.attentionLabel || "")}</small></span>
+          ${statusChip(urgent ? "待你处理" : item.attention === "DONE" ? "已签字" : "等待客户", urgent ? "warn" : item.attention === "DONE" ? "" : "locked")}<span class="cbam-work__go">${item.projectId === expertReview.selected ? "当前" : "打开 →"}</span></button></li>`; }).join("")}</ul></section>` : ""}
       ${body}</div>`;
   }
+  document.addEventListener("click", async (event) => {
+    const open = event.target.closest("[data-expert-open]");
+    if (open && open.dataset.expertOpen !== expertReview.selected) { expertReview.selected = open.dataset.expertOpen; await loadExpertReview(open.dataset.expertOpen); }
+  });
   document.addEventListener("change", async (event) => {
     const select = event.target.closest("[data-expert-switch]");
     if (select) { expertReview.selected = select.value; await loadExpertReview(select.value); }
@@ -411,7 +419,7 @@
     const tableRows = rows.map(({ customer, project }) => `<tr class="shared-row">
       <td data-label="企业"><strong>${safe(customer.name)}</strong>${adminCell(customer)}${customer.leadId ? `<small>来自线索 ${safe(customer.leadId)}</small>` : ""}<button class="text-button ops-view-link" type="button" data-ops-view-tenant="${safe(customer.tenantId)}">只读查看 →</button></td>
       <td data-label="年度">${project ? safe(project.year) : "—"}</td>
-      <td data-label="阶段">${project ? `<strong>${safe(project.stageId)} ${safe(project.stageTitle)}</strong>${project.waitingOn && project.waitingOn !== "—" ? `<small>等${safe(project.waitingOn)}</small>` : ""}` : "<small>客户尚未创建年度项目</small>"}</td>
+      <td data-label="阶段">${project ? `<strong>${safe((window.LuminoCbamProgress?.PHASES || []).find((phase) => phase.stages.includes(project.stageId))?.title || "已完成")}</strong><small>${safe(project.stageId)} ${safe(project.stageTitle)}</small>${project.waitingOn && project.waitingOn !== "—" ? `<small>等${safe(project.waitingOn)}</small>` : ""}` : "<small>客户尚未创建年度项目</small>"}</td>
       <td data-label="专家">${project ? expertSelect(project) : "—"}</td>
       <td data-label="最近动静">${project?.lastActivity ? `${project.idleDays === 0 ? "今天" : `${safe(project.idleDays)} 天前`}${project.idleDays >= 7 && project.stage !== "DONE" ? ` ${statusChip("停滞", "warn")}` : ""}` : "—"}</td></tr>`).join("");
     const link = opsView.link ? `<div class="member-link" role="status"><strong>${safe(opsView.link.title)}</strong><p>把链接发给 ${safe(opsView.link.email)}。只能用一次，${safe(new Date(opsView.link.expiresAt).toLocaleString("zh-CN", { hour12: false }))} 前有效；系统不会代发邮件。</p>

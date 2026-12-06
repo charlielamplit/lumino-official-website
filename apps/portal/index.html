@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261206-polish1">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261207-proto1">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -148,7 +148,7 @@
                 <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传文件</button></div>
               </form>
               <p id="customerEvidenceFeedback" role="status"></p>
-              <ul id="customerEvidenceList"></ul>
+              <details class="evidence-fold" id="customerEvidenceFold"><summary id="customerEvidenceFoldLabel">已上传的资料</summary><ul id="customerEvidenceList"></ul></details>
               <div id="customerFilingPanel"></div>
             </section>
           <div id="customerSectionHolder" hidden>
@@ -180,6 +180,11 @@
           </div>
         </section>
         <section class="customer-portal__page" data-customer-view-panel="annual" aria-label="CBAM 年度项目" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="roadmap" aria-label="CBAM 全年流程" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="plan" aria-label="CBAM 监测计划" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="assigned" aria-label="分配给我" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="approvals" aria-label="待我审批" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="new-year" aria-label="新建年度" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="products" aria-label="CBAM 产品与设施" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="data-calculation" aria-label="CBAM 数据与核算" hidden></section>
         <section class="customer-portal__page" data-customer-view-panel="cbam-deliverables" aria-label="CBAM 报告与交付" hidden></section>
@@ -392,8 +397,8 @@
 
   <div class="agent-runtime-layer" id="agentRuntimeLayer" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-  <script src="../../packages/shared/lead-source.js?v=20261206-polish1" defer></script>
-  <script src="../../packages/shared/auth-store.js?v=20261206-polish1" defer></script>
+  <script src="../../packages/shared/lead-source.js?v=20261207-proto1" defer></script>
+  <script src="../../packages/shared/auth-store.js?v=20261207-proto1" defer></script>
   <script src="../../packages/agent/domain/workflow-engine.js?v=20261027-5" defer></script>
   <script src="../../packages/agent/domain/intake-model.js?v=20261126-agent1" defer></script>
   <script src="../../packages/agent/domain/evidence-store.js?v=20261126-intake1" defer></script>
@@ -403,7 +408,7 @@
   <script src="../../packages/agent/domain/cbam-golden-path.js?v=20261112-1" defer></script>
   <script src="../../packages/agent/domain/data-asset-engine.js?v=20261027-5" defer></script>
   <script src="../../packages/agent/domain/stage-gates.js?v=20261028-4" defer></script>
-  <script src="../../packages/agent/domain/cbam-progress.js?v=20261206-polish1" defer></script>
+  <script src="../../packages/agent/domain/cbam-progress.js?v=20261207-proto1" defer></script>
   <script src="../../packages/agent/domain/cbam-answers.js?v=20261204-r10" defer></script>
   <script src="../../packages/agent/domain/pcf-declaration.js?v=20261028-4" defer></script>
   <script src="../../packages/agent/domain/pcf-boundary.js?v=20261028-4" defer></script>
@@ -418,20 +423,21 @@
   <script src="../../packages/agent/runtime/agent-task-engine.js?v=20261027-5" defer></script>
   <script src="../../packages/agent/runtime/proposal-bridge.js?v=20261027-5" defer></script>
   <script src="../../packages/shared/service-contract.js?v=20261027-6" defer></script>
-  <script src="../../packages/shared/leads-client.js?v=20261206-polish1" defer></script>
-  <script src="../../packages/shared/knowledge-client.js?v=20261206-polish1" defer></script>
+  <script src="../../packages/shared/leads-client.js?v=20261207-proto1" defer></script>
+  <script src="../../packages/shared/knowledge-client.js?v=20261207-proto1" defer></script>
   <script src="/apps/portal/runtime/portal-permissions.js?v=20261028-9" defer></script>
-  <script src="/apps/portal/runtime/portal-config.js?v=20261206-polish1" defer></script>
+  <script src="/apps/portal/runtime/portal-config.js?v=20261207-proto1" defer></script>
   <script src="/apps/portal/runtime/asset-view-model.js?v=20261109-shared1" defer></script>
   <script src="/apps/portal/runtime/shared-center-view-model.js?v=20261109-shared1" defer></script>
-  <script src="/apps/portal/runtime/portal-core.js?v=20261206-polish1" defer></script>
+  <script src="/apps/portal/runtime/portal-core.js?v=20261207-proto1" defer></script>
   <script src="/apps/portal/runtime/agent-catalog.js?v=20261112-agent1" defer></script>
   <script src="/apps/portal/runtime/agent-runtime.js?v=20261112-agent2" defer></script>
-  <script src="/apps/portal/pages/multi-service-pages.js?v=20261204-r10" defer></script>
-  <script src="/apps/portal/pages/customer-pages.js?v=20261204-r12" defer></script>
-  <script src="/apps/portal/pages/role-pages.js?v=20261206-polish1" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261206-polish1" defer></script>
-  <script src="/apps/portal/runtime/tenant-agent.js?v=20261202-agent1" defer></script>
-  <script src="/apps/portal/app.js?v=20261206-polish1" defer></script>
+  <script src="/apps/portal/pages/multi-service-pages.js?v=20261207-proto1" defer></script>
+  <script src="/apps/portal/pages/customer-pages.js?v=20261207-proto1" defer></script>
+  <script src="/apps/portal/pages/real-cbam-pages.js?v=20261207-proto1" defer></script>
+  <script src="/apps/portal/pages/role-pages.js?v=20261207-proto1" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261207-proto1" defer></script>
+  <script src="/apps/portal/runtime/tenant-agent.js?v=20261207-proto1" defer></script>
+  <script src="/apps/portal/app.js?v=20261207-proto1" defer></script>
 </body>
 </html>
