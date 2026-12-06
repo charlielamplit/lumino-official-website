@@ -675,7 +675,7 @@
 
   // Real Lumino staff see only real work; the demo keeps its sample pages.
   const REAL_STAFF_NAV = {
-    ops: [["customers", "◎", "客户与项目"], ["leads", "◉", "线索收件箱"], ["knowledge", "▦", "知识库"]],
+    ops: [["customers", "◎", "客户与项目"], ["leads", "◉", "线索收件箱"], ["admin-system", "∿", "系统状态"], ["knowledge", "▦", "知识库"]],
     sales: [["leads", "◉", "线索收件箱"], ["knowledge", "▦", "知识库"]],
   };
   // The Lumino administrator is the platform super-administrator: the operations view plus platform management.
