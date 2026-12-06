@@ -411,7 +411,7 @@
     const tableRows = rows.map(({ customer, project }) => `<tr class="shared-row">
       <td data-label="企业"><strong>${safe(customer.name)}</strong>${adminCell(customer)}${customer.leadId ? `<small>来自线索 ${safe(customer.leadId)}</small>` : ""}<button class="text-button ops-view-link" type="button" data-ops-view-tenant="${safe(customer.tenantId)}">只读查看 →</button></td>
       <td data-label="年度">${project ? safe(project.year) : "—"}</td>
-      <td data-label="阶段">${project ? `<strong>${safe(project.stageId)} ${safe(project.stageTitle)}</strong><small>等${safe(project.waitingOn)}</small>` : "<small>客户尚未创建年度项目</small>"}</td>
+      <td data-label="阶段">${project ? `<strong>${safe(project.stageId)} ${safe(project.stageTitle)}</strong>${project.waitingOn && project.waitingOn !== "—" ? `<small>等${safe(project.waitingOn)}</small>` : ""}` : "<small>客户尚未创建年度项目</small>"}</td>
       <td data-label="专家">${project ? expertSelect(project) : "—"}</td>
       <td data-label="最近动静">${project?.lastActivity ? `${project.idleDays === 0 ? "今天" : `${safe(project.idleDays)} 天前`}${project.idleDays >= 7 && project.stage !== "DONE" ? ` ${statusChip("停滞", "warn")}` : ""}` : "—"}</td></tr>`).join("");
     const link = opsView.link ? `<div class="member-link" role="status"><strong>${safe(opsView.link.title)}</strong><p>把链接发给 ${safe(opsView.link.email)}。只能用一次，${safe(new Date(opsView.link.expiresAt).toLocaleString("zh-CN", { hour12: false }))} 前有效；系统不会代发邮件。</p>

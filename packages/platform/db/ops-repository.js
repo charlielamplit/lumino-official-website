@@ -34,7 +34,7 @@ async function audit(client, tenantId, staff, action, entityType, entityId, payl
 const STAGES = {
   SCOPE: ["03", "确认年度范围", "客户"], PLAN: ["04", "监测计划", "Lumino 专家"], PLAN_SIGN: ["04", "监测计划签收", "客户"],
   DATA: ["06", "季度数据采集", "客户"], REVIEW: ["07", "专家复核", "Lumino 专家"], RETURNED: ["07", "按退回意见修改", "客户"],
-  APPROVAL: ["08", "批准交付包", "客户"], VERIFY: ["09", "年度核查", "Lumino 专家"], DONE: ["09", "已完成核查", "—"],
+  APPROVAL: ["08", "批准交付包", "客户"], DISPATCH: ["08", "发给进口商并记录", "客户"], VERIFY: ["09", "年度核查", "Lumino 专家"], DONE: ["09", "已完成核查", "—"],
 };
 function stageOf(row) {
   if (!row.scope_confirmed) return "SCOPE";
@@ -44,7 +44,8 @@ function stageOf(row) {
   if (row.review_snapshot !== row.snapshot_id) return "REVIEW";
   if (row.review_decision === "RETURNED") return "RETURNED";
   if (!row.deliverable_approved) return "APPROVAL";
-  return row.verification_status === "CLOSED" ? "DONE" : "VERIFY";
+  if (row.verification_status === "CLOSED") return row.dispatched ? "DONE" : "DISPATCH";
+  return "VERIFY";
 }
 
 async function listCustomers(staff, options = {}) {
@@ -68,6 +69,7 @@ async function listCustomers(staff, options = {}) {
               (SELECT id FROM service_input_snapshots s WHERE s.project_id = p.id ORDER BY revision DESC LIMIT 1) AS snapshot_id,
               r.snapshot_id AS review_snapshot, r.decision AS review_decision,
               EXISTS (SELECT 1 FROM deliverable_approvals d WHERE d.review_id = r.id) AS deliverable_approved,
+              EXISTS (SELECT 1 FROM deliverable_dispatches x JOIN deliverable_approvals d ON d.id = x.approval_id WHERE d.review_id = r.id) AS dispatched,
               (SELECT status FROM verification_cases v WHERE v.project_id = p.id ORDER BY opened_at DESC LIMIT 1) AS verification_status,
               (SELECT max(created_at) FROM audit_events e WHERE e.tenant_id = p.tenant_id) AS last_activity,
               (SELECT json_agg(json_build_object('userId', u.id, 'name', u.name, 'email', u.email, 'assignedBy', a.assigned_by)) FROM service_assignments a JOIN users u ON u.id = a.staff_user_id
