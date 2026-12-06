@@ -863,7 +863,7 @@
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${dataTab === "data" && project ? realDataOverview(data, project) : ""}${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
       ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.

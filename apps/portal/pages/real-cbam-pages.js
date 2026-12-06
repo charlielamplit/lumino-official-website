@@ -398,3 +398,37 @@ function realCostView(data, project, state) {
   return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${cards}
     <p class="cbam-scenario__note">证书成本按最近一个已公布季度的证书价格估算，已扣除免费配额，未扣除原产国已付碳价；“纯默认值”按中国的欧盟默认值（含当年加价）。内部测算，不构成报价或合规结论；正式结果以 Lumino 专家签字的交付包为准。</p></div>`;
 }
+
+// 材料与数据: progress by kind of data, where confirmed values go, and this page's next step.
+const REAL_DATA_GROUPS = [
+  ["产量", "计算分母", (code) => code === "PRODUCTION_T"],
+  ["前体", "外购钢坯、卷材等", (code) => ["PRECURSOR_T", "PRECURSOR_SEE"].includes(code)],
+  ["能源", "厂内燃料与外协用气", (code) => !["PRODUCTION_T", "PRECURSOR_T", "PRECURSOR_SEE"].includes(code)],
+];
+function realDataOverview(data, project) {
+  const plans = customerPlanFiles(data, project).map((plan) => ({ ...plan, status: customerPlanStatus(data, plan) }));
+  if (!plans.length) return "";
+  const required = plans.filter((plan) => plan.record.dataItemCode !== "PRECURSOR_SEE");
+  const ok = required.filter((plan) => plan.status[1] === "ok").length;
+  const groups = REAL_DATA_GROUPS.map(([name, note, match]) => {
+    const own = required.filter((plan) => match(plan.record.dataItemCode));
+    const done = own.filter((plan) => plan.status[1] === "ok").length;
+    const missing = own.filter((plan) => !plan.files).length;
+    const waiting = own.length - done - missing;
+    return `<div class="data-group${done === own.length && own.length ? " is-done" : ""}"><small>${safe(name)} · ${safe(note)}</small><strong>${done} / ${own.length}</strong>
+      <span>${!own.length ? "无需收集" : done === own.length ? "已齐全" : [missing ? `${missing} 项缺材料` : "", waiting ? `${waiting} 项待确认` : ""].filter(Boolean).join(" · ")}</span></div>`;
+  }).join("");
+  const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+  const dataStage = progress.stages.find((stage) => stage.id === "06");
+  const next = dataStage.state === "OPEN" ? dataStage.tasks.find((item) => item.canAct) || dataStage.tasks[0] : null;
+  const state = realCbamState(data, project);
+  return `<section class="data-overview ds-card" aria-label="本年度材料进度">
+      <header class="ds-card__head"><h2>${safe(project.year)} 年度材料</h2><span>${ok} / ${required.length} 项已确认${plans.length > required.length ? " · 供应商排放声明为可选" : ""}</span></header>
+      <div class="data-groups"><div class="data-group is-all"><small>全部</small><strong>${ok} / ${required.length}</strong><span>${ok === required.length ? "已齐全" : `${required.length - ok} 项未完成`}</span></div>${groups}</div>
+      <ol class="data-flow"><li><b>1</b><div><strong>企业事实 · ${ok}/${required.length} 已确认</strong><small>Agent 读出的数值由具名人员确认，原文件不可修改</small></div></li>
+        <li><b>2</b><div><strong>年度计算 · ${state?.snapshots?.[0] ? `快照第 ${state.snapshots[0].revision} 版${state.snapshots[0].current ? "" : "（输入已变化）"}` : "尚未锁定"}</strong><small>选用于本年度的数据锁定为快照后测算</small></div></li>
+        <li><b>3</b><div><strong>交付包 · ${state?.review?.current && state.review.decision === "APPROVED" ? "专家已签字" : "待专家签字"}</strong><small>签字、审批后发给进口商</small></div></li></ol>
+    </section>
+    ${next ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">本页下一步</small><strong>${safe(next.title)}</strong><span>${safe(next.canAct ? next.detail : `由${next.who}处理`)}</span></div>
+      ${next.canAct ? `<button class="button button--primary" type="button" data-customer-view="${safe(next.view)}" data-focus="${safe(next.focus || "")}">去处理 <span aria-hidden="true">→</span></button>` : ""}</section>` : ""}`;
+}
