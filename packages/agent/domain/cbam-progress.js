@@ -211,7 +211,7 @@
     if (state.approval?.current) {
       const sent = state.approval.dispatches || [];
       if (sent.length) return { state: "DONE", summary: `已由 ${state.approval.approvedBy} 批准；${sent.map((item) => `${item.sentOn} 发给 ${item.importer}`).join("，")}`, tasks: [] };
-      const item = { ...task("把交付包发给进口商并记录", `${state.approval.approvedBy} 已批准这一版。发出后记下进口商和发出日期，08 才算完成。`, "cbam-deliverables"), focus: ".deliverable-dispatch" };
+      const item = { ...task("把交付包发给进口商并记录", `${state.approval.approvedBy} 已批准这一版。发出后记下进口商和发出日期，这一步才算完成。`, "cbam-deliverables"), focus: ".deliverable-dispatch" };
       return { state: "OPEN", summary: item.title, tasks: [item] };
     }
     const item = task("批准交付包发给进口商", "审阅 Lumino 专家签字的交付包；批准后由项目协调人发给进口商。", "approvals", state.approvalRoles || ["customer_approver", "customer_owner"]);
@@ -270,6 +270,8 @@
     // Every task says who can do it and names those people in this enterprise.
     const roles = data?.user?.roles || [];
     for (const stage of stages) for (const item of stage.tasks) {
+      // Customers see the phase of the year, not the stage number.
+      item.phaseTitle = (PHASES.find((phase) => phase.stages.includes(stage.id)) || {}).title || stage.title;
       item.roles = item.roles || EDITORS;
       item.who = whoFor(data, item.roles);
       item.canAct = item.roles.some((role) => roles.includes(role));
@@ -280,7 +282,7 @@
     const waitedOn = stages.find((stage) => stage.state === "OPEN" && (stage.id === "09" || (stage.id === "07" && stage.tasks[0]?.returned)));
     const firstOpen = stages.find((stage) => stage.state === "OPEN" && !stage.tasks.every((item) => item.ongoing));
     const current = waitedOn || firstOpen || stages.find((stage) => stage.state === "OPEN") || null;
-    const next = current ? { stageId: current.id, stageTitle: current.title, owner: current.owner, who: current.tasks[0]?.who || current.owner,
+    const next = current ? { stageId: current.id, stageTitle: current.title, phaseTitle: (PHASES.find((phase) => phase.stages.includes(current.id)) || {}).title, owner: current.owner, who: current.tasks[0]?.who || current.owner,
       ...current.tasks[0], canAct: current.tasks[0] ? current.tasks[0].canAct : canEdit } : null;
     // What this person can do now, in stage order; optional work last.
     const mine = stages.filter((stage) => stage.state === "OPEN").flatMap((stage) => stage.tasks.filter((item) => item.canAct)

@@ -270,11 +270,11 @@
     const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
     const { task, company } = customerPersonalNext(progress);
     if (!task && !company) return { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
-    if (task) return { title: task.title, detail: `${task.stageId} ${task.stageTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
+    if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
     // Nothing of theirs in this year: their work in another year comes first.
     const elsewhere = customerMineAll(data, project).find((item) => item.other);
-    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.stageId} ${elsewhere.stageTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, switchTo: elsewhere.projectId };
-    return { title: `${company.stageId} ${company.stageTitle}：${company.title}`, detail: `由${company.who}处理，现在没有需要你做的事。`, view: "cbam", label: "查看进度" };
+    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.phaseTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, switchTo: elsewhere.projectId };
+    return { title: `${company.phaseTitle}：${company.title}`, detail: `由${company.who}处理，现在没有需要你做的事。`, view: "cbam", label: "查看进度" };
   }
 
   // Other years with work still open, so a new year does not hide the old one.
@@ -284,7 +284,7 @@
       const progress = window.LuminoCbamProgress.cbamProgress(data, item.id);
       return { project: item, next: progress.mine?.[0] || progress.next, mine: Boolean(progress.mine?.length) };
     }).filter((item) => item.next);
-    return items.length ? `<div class="other-years">${items.map(({ project: other, next, mine }) => `<p><strong>${safe(other.year)} 年度${mine ? "有等你处理的事" : "还有未完成的事"}：</strong>${safe(next.stageId)} ${safe(next.title)}
+    return items.length ? `<div class="other-years">${items.map(({ project: other, next, mine }) => `<p><strong>${safe(other.year)} 年度${mine ? "有等你处理的事" : "还有未完成的事"}：</strong>${safe(next.title)}
       <button class="text-button" type="button" data-customer-switch-project="${safe(other.id)}">切换到 ${safe(other.year)} 年度 →</button></p>`).join("")}</div>` : "";
   }
 
@@ -331,7 +331,7 @@
     const shown = (items || []).slice(0, limit);
     const years = new Set(shown.map((item) => item.year)).size > 1 || shown.some((item) => item.other);
     return shown.length ? `<ul class="workbench-queue">${shown.map((item) => `<li ${customerTaskAttrs(item)} role="button" tabindex="0">
-        <span class="workbench-queue__code">${years ? `${safe(item.year)} · ` : ""}${safe(item.stageId)}</span>
+        <span class="workbench-queue__code">${years ? `${safe(item.year)} · ` : ""}${safe(item.phaseTitle || item.stageId)}</span>
         <div class="workbench-queue__body"><strong>${safe(item.title)}</strong><small>${item.other ? `${safe(item.year)} 年度 · ` : ""}${safe(item.stageTitle)} · ${safe(item.detail)}</small></div>
         <span class="workbench-queue__go">去处理</span></li>`).join("")}</ul>` : "";
   }
@@ -347,7 +347,7 @@
     const serviceCards = `<button class="workbench-service-card" type="button" data-customer-view="cbam">
       <span class="workbench-service-card__top"><span class="mono workbench-service-card__code">CBAM · 已开通</span><span class="workbench-service-card__meta">${safe(meta)}</span></span>
       <strong>${safe(serviceRegistry.cbam.name)}</strong>
-      <span class="workbench-service-card__foot"><span>${safe(!project ? "从企业年度项目开始" : (() => { const next = window.LuminoCbamProgress?.cbamProgress(data, project.id)?.next; return next ? `当前：${next.stageId} ${next.title}` : "系统内的步骤已完成"; })())}</span><span class="workbench-service-card__go">进入频道 →</span></span>
+      <span class="workbench-service-card__foot"><span>${safe(!project ? "从企业年度项目开始" : (() => { const next = window.LuminoCbamProgress?.cbamProgress(data, project.id)?.next; return next ? `当前：${next.phaseTitle} · ${next.title}` : "全年已完成"; })())}</span><span class="workbench-service-card__go">进入频道 →</span></span>
     </button>`;
     document.querySelector('[data-customer-view-panel="home"]').innerHTML = workbenchMarkup({
       crumb: orgShortName(data.tenant.name), actor: data.user.name, nextAction, queuePreview, serviceCards,
@@ -1006,9 +1006,9 @@
     const go = (view, label, focus = "") => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}" data-focus="${safe(focus || "")}">${safe(label)} <span aria-hidden="true">→</span></button>`;
     const personal = customerPersonalNext(progress);
     const shown = personal.task || personal.company;
-    const companyLine = personal.task && personal.company ? `<small class="next-action__company">企业整体：${safe(personal.company.stageId)} ${safe(personal.company.title)}，由${safe(personal.company.who)}处理。</small>` : "";
+    const companyLine = personal.task && personal.company ? `<small class="next-action__company">企业整体：${safe(personal.company.title)}，由${safe(personal.company.who)}处理。</small>` : "";
     const cbamNext = shown ? `<section class="next-action" aria-labelledby="customerCbamNextTitle">
-      <div class="next-action__copy"><small class="next-action__kicker">${personal.task && personal.company ? "你的下一步" : "下一步"} · ${safe(shown.stageId)} ${safe(shown.stageTitle)}</small>
+      <div class="next-action__copy"><small class="next-action__kicker">${personal.task && personal.company ? "你的下一步" : "下一步"} · ${safe(shown.phaseTitle || shown.stageTitle)}</small>
         <strong id="customerCbamNextTitle">${safe(shown.title)}</strong><span>${safe(shown.detail)}${personal.task ? "" : ` 由${safe(shown.who)}处理。`}</span>${companyLine}</div>
       ${personal.task ? go(shown.view, "去处理", shown.focus) : ""}
     </section>` : `<section class="next-action" aria-labelledby="customerCbamNextTitle"><div class="next-action__copy"><small class="next-action__kicker">下一步</small>
@@ -1217,7 +1217,7 @@
     const all = project ? customerMineAll(data, project) : [];
     const mine = customerMineList(all, 30);
     const mineCount = all.length;
-    const waiting = progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.stageId} ${progress.next.title}，由${progress.next.who}处理。` : "";
+    const waiting = progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.title}，由${progress.next.who}处理。` : "";
     const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>`;
     const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>

@@ -43,7 +43,8 @@
 
   function serviceOverviewFacts(service, tenant = null) {
     if (tenant) {
-      if (service.id !== "cbam") return [["服务状态", "尚未开通"]];
+      // Other services show what they cover; they are opened on request.
+      if (service.id !== "cbam") return [...serviceOverviewFacts(service).filter(([label]) => label === "工作范围" || label === "交付方向"), ["服务状态", "可咨询开通"]];
       const project = tenant.projects?.[0];
       const records = (tenant.records || []).filter((record) => record.projectId === project?.id);
       const count = (kind) => records.filter((record) => record.kind === kind).length;
@@ -96,7 +97,7 @@
     return `<article class="service-overview-card">
       <header>
         <span class="service-overview-card__identity">${serviceOverviewIcon(service)}<span class="service-overview-card__code">${safe(service.code)}</span></span>
-        <button class="service-overview-card__enter" type="button" ${serviceOverviewAction(service, tenant)} aria-label="${tenant && service.id !== "cbam" ? "尚未开通" : `查看${safe(service.name)}`}">${tenant && service.id !== "cbam" ? "尚未开通" : "查看服务"} <span aria-hidden="true">→</span></button>
+        <button class="service-overview-card__enter" type="button" ${serviceOverviewAction(service, tenant)} aria-label="${tenant && service.id !== "cbam" ? "可咨询开通" : `查看${safe(service.name)}`}">${tenant && service.id !== "cbam" ? "可咨询开通" : "查看服务"} <span aria-hidden="true">→</span></button>
       </header>
       <div class="service-overview-card__copy">
         <h3>${safe(service.name)}</h3>

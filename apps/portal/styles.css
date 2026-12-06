@@ -7860,3 +7860,4 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .data-flow div { display: grid; gap: 2px; }
 .data-flow small { color: var(--muted, #5b6b64); }
 @media (max-width: 900px) { .data-groups, .data-flow { grid-template-columns: 1fr 1fr; } }
+.portal--real-customer .workbench-queue__code { white-space: nowrap; font-size: 11px; }
