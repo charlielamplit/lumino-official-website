@@ -409,7 +409,7 @@
         : `<small>${safe(customer.memberCount)} 位成员</small>`;
     };
     const tableRows = rows.map(({ customer, project }) => `<tr class="shared-row">
-      <td data-label="企业"><strong>${safe(customer.name)}</strong>${adminCell(customer)}${customer.leadId ? `<small>来自线索 ${safe(customer.leadId)}</small>` : ""}</td>
+      <td data-label="企业"><strong>${safe(customer.name)}</strong>${adminCell(customer)}${customer.leadId ? `<small>来自线索 ${safe(customer.leadId)}</small>` : ""}<button class="text-button ops-view-link" type="button" data-ops-view-tenant="${safe(customer.tenantId)}">只读查看 →</button></td>
       <td data-label="年度">${project ? safe(project.year) : "—"}</td>
       <td data-label="阶段">${project ? `<strong>${safe(project.stageId)} ${safe(project.stageTitle)}</strong><small>等${safe(project.waitingOn)}</small>` : "<small>客户尚未创建年度项目</small>"}</td>
       <td data-label="专家">${project ? expertSelect(project) : "—"}</td>
@@ -652,10 +652,105 @@
     } catch (error) { feedback.textContent = tenantError(error); }
   });
 
+  // ——— Read-only look at one enterprise (operations and administrators), and the operations log ———
+  const ACTION_LABELS = {
+    "staff.login": "员工登录", "portal.login": "客户登录", "staff.provision": "开通员工（命令行）", "portal.account.provision": "开通账号（命令行）",
+    "portal.evidence.reserve": "上传文件", "portal.evidence.stored": "文件已保存", "portal.evidence.scan": "安全检查", "portal.evidence.scan.retry": "重新安全检查", "portal.evidence.parse": "解析文件",
+    "portal.evidence.extract": "Agent 读取", "portal.evidence.file": "归类文件", "portal.evidence.void": "作废文件", "portal.evidence.download": "下载原件", "portal.evidence.declare_type": "声明资料类型",
+    "expert.evidence.download": "专家打开原件", "portal.candidate.confirm": "确认数值", "portal.candidate.enter": "补录数值", "portal.cbam.binding.confirm": "数值选入本年度",
+    "portal.cbam.snapshot.create": "锁定快照", "portal.cbam.estimate.create": "内部测算", "portal.cbam.review.approve": "专家复核签字", "portal.cbam.review.return": "专家退回",
+    "portal.cbam.fuel_factor.approve": "确定排放因子", "portal.cbam.deliverable.approve": "批准交付包", "portal.cbam.deliverable.dispatch": "记录发给进口商", "portal.cbam.deliverable.download": "下载交付包",
+    "portal.material_request.draft.create": "建立材料计划", "portal.monitoring_plan.draft": "起草监测计划", "portal.monitoring_plan.edit": "修改监测计划", "portal.monitoring_plan.publish": "发布监测计划", "portal.monitoring_plan.sign": "签收监测计划",
+    "portal.project.create": "建立年度项目", "portal.project.record.create": "登记产品或设施", "portal.project.record.update": "修改产品或设施", "portal.scope.candidate.accept": "采用 Agent 候选", "portal.scope.confirm": "确认年度范围",
+    "portal.verification.open": "发起核查", "portal.verification.close": "记录核查结论", "portal.member.password_set": "设置密码", "portal.member.invite": "邀请成员",
+    "portal.service.assign": "指派专家", "portal.service.revoke": "撤销专家", "portal.tenant.rename": "修改企业名称", "portal.precursor.suggest": "前体推算",
+    "lead.create": "新线索", "lead.patch": "处理线索", "ops.customer.create": "开通客户", "ops.customer.admin_link": "生成管理员链接", "ops.tenant.view": "Lumino 只读查看",
+    "admin.staff.create": "新增员工", "admin.staff.roles": "修改员工角色", "admin.staff.disable": "停用员工", "admin.staff.enable": "恢复员工", "admin.staff.link": "生成员工链接",
+    "admin.tenant.suspend": "停用企业", "admin.tenant.restore": "恢复企业", "admin.tenant.agent_on": "开启 Agent", "admin.tenant.agent_off": "关闭 Agent", "admin.tenant.admin_replace": "更换企业管理员",
+  };
+  const actionLabel = (code) => ACTION_LABELS[code] || code;
+  const activityRows = (events, withTenant) => events.map((item) => `<tr><td>${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</td>${withTenant ? `<td>${safe(item.tenant || "—")}</td>` : ""}
+    <td>${safe(item.actor)}${item.actorEmail && item.actor !== item.actorEmail ? `<small>${safe(item.actorEmail)}</small>` : ""}</td><td><strong>${safe(actionLabel(item.action))}</strong><small>${safe(item.action)}</small></td>
+    <td><small>${safe(Object.entries(item.detail || {}).map(([key, value]) => `${key}: ${typeof value === "object" ? JSON.stringify(value) : value}`).join(" · ").slice(0, 160))}</small></td></tr>`).join("");
+  const supportView = { tenantId: null, data: null, error: "" };
+  async function loadCustomerView() {
+    try { supportView.data = await opsApi({ method: "GET" }, `&view=support&tenantId=${encodeURIComponent(supportView.tenantId)}`); supportView.error = ""; }
+    catch (error) { supportView.error = error.message; }
+    if (state.page === "customer-view") renderCustomerView();
+  }
+  function renderCustomerView() {
+    const d = supportView.data;
+    if (!d) {
+      $("#main").innerHTML = `${pageHeader("只读查看", "客户企业")}<p class="muted">${safe(supportView.error || "正在读取…")}</p>`;
+      if (!supportView.error) void loadCustomerView();
+      return;
+    }
+    const w = d.workspace;
+    const project = w.projects?.[0];
+    const progress = project && window.LuminoCbamProgress ? window.LuminoCbamProgress.cbamProgress(w, project.id) : null;
+    const stateLabel = { DONE: ["已完成", ""], OPEN: ["进行中", "warn"], WAITING: ["等待", "muted"], OFFLINE: ["线下进行", "muted"] };
+    const stages = progress ? progress.stages.map((stage) => `<li><span class="mono">${safe(stage.id)}</span><strong>${safe(stage.title)}</strong><small>${safe(stage.summary || "")}</small>${statusChip(...(stateLabel[stage.state] || [stage.state, "muted"]))}</li>`).join("") : "";
+    const open = progress ? progress.stages.flatMap((stage) => (stage.tasks || []).map((task) => `<li><span class="mono">${safe(stage.id)}</span>${safe(task.title)}${task.who ? `<small>由 ${safe(task.who)} 处理</small>` : ""}</li>`)).slice(0, 12).join("") : "";
+    const roleName = { customer_admin: "企业管理员", customer_owner: "负责人", customer_contrib: "资料员", customer_approver: "审批人" };
+    const members = d.members.map((item) => `<tr><td><strong>${safe(item.name)}</strong><small>${safe(item.email)}</small></td><td>${item.roles.map((role) => safe(roleName[role] || role)).join("、")}</td>
+      <td>${!item.active ? statusChip("已停用", "muted") : item.pending ? statusChip("待设置密码", "warn") : statusChip("正常")}</td><td>${item.lastLogin ? safe(new Date(item.lastLogin).toLocaleString("zh-CN", { hour12: false })) : "从未登录"}</td></tr>`).join("");
+    const files = (w.evidence || []).filter((item) => !project || item.projectId === project.id).slice(0, 30).map((item) => {
+      const reading = (w.usage?.extractions || []).find((job) => job.evidenceId === item.id);
+      const status = item.status === "VOIDED" ? "已作废" : item.scanStatus !== "CLEAN" ? ({ QUEUED: "等待安全检查", RUNNING: "安全检查中", REJECTED: "安全检查未通过", FAILED: "安全检查失败" }[item.scanStatus] || item.scanStatus)
+        : item.parseStatus && item.parseStatus !== "SUCCEEDED" ? ({ QUEUED: "等待解析", RUNNING: "解析中", NEEDS_MANUAL_REVIEW: "需人工处理", FAILED: "解析失败" }[item.parseStatus] || item.parseStatus)
+          : reading ? ({ QUEUED: "Agent 读取中", RUNNING: "Agent 读取中", SUCCEEDED: "Agent 已读出", NEEDS_MANUAL_REVIEW: `未读出：${reading.errorCode || ""}`, FAILED: `读取失败：${reading.errorCode || ""}` }[reading.status] || reading.status) : "已解析";
+      return `<tr><td>${safe(item.filename)}</td><td>${safe(String(item.createdAt || "").slice(0, 10))}</td><td>${safe(status)}</td></tr>`;
+    }).join("");
+    $("#main").innerHTML = `${pageHeader("只读查看 · Lumino 支持", d.tenant.name, `<div class="head-actions"><button class="button button--secondary button--sm" type="button" data-ops-view-back>← 返回客户与项目</button></div>`)}
+      <p class="support-note">以只读方式查看客户看到的进度与资料状态，不能修改；本次查看已记录在该企业的操作日志里。${d.tenant.suspended ? " 该企业已停用。" : ""} Agent 读资料：${d.tenant.agentEnabled ? "已开启" : "关闭"}。</p>
+      <div class="support-grid">
+        <section class="panel expert-panel"><div class="panel-head"><div><h2>${project ? `${safe(project.year)} 年度进度` : "尚未建立年度项目"}</h2><small>${progress?.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : project ? "系统内的步骤已完成" : "客户需要先建立年度项目"}</small></div></div>${stages ? `<ul class="annual-stages support-stages">${stages}</ul>` : ""}</section>
+        <section class="panel expert-panel"><div class="panel-head"><div><h2>待办</h2><small>客户各角色当前要处理的事</small></div></div>${open ? `<ul class="support-tasks">${open}</ul>` : '<p class="workbench-quiet">现在没有待办。</p>'}</section>
+      </div>
+      <section class="panel expert-panel"><div class="panel-head"><div><h2>成员</h2></div></div><table class="data-table admin-table"><thead><tr><th>成员</th><th>角色</th><th>状态</th><th>最近登录</th></tr></thead><tbody>${members || '<tr><td colspan="4">无</td></tr>'}</tbody></table></section>
+      <section class="panel expert-panel"><div class="panel-head"><div><h2>文件与处理状态</h2><small>最近 30 份</small></div></div><table class="data-table admin-table"><thead><tr><th>文件</th><th>上传</th><th>状态</th></tr></thead><tbody>${files || '<tr><td colspan="3">还没有上传文件</td></tr>'}</tbody></table></section>
+      <section class="panel expert-panel"><div class="panel-head"><div><h2>最近操作</h2><small>最近 40 条</small></div></div><table class="data-table admin-table"><thead><tr><th>时间</th><th>人员</th><th>动作</th><th>详情</th></tr></thead><tbody>${activityRows(d.activity, false) || '<tr><td colspan="4">无</td></tr>'}</tbody></table></section>`;
+  }
+  const auditView = { events: null, error: "", filters: { tenantId: "", actor: "", action: "", from: "", to: "" } };
+  async function loadAdminAudit() {
+    const q = Object.entries(auditView.filters).filter(([, value]) => value).map(([key, value]) => `&${key}=${encodeURIComponent(value)}`).join("");
+    try { auditView.events = (await opsApi({ method: "GET" }, `&view=audit${q}`)).events; auditView.error = ""; if (!adminView.tenants) adminView.tenants = (await opsApi({ method: "GET" }, "&view=tenants")).tenants; }
+    catch (error) { auditView.error = error.code === "CAPABILITY_FORBIDDEN" ? "只有 Lumino 管理员可以查看全部操作日志。" : error.message; }
+    if (state.page === "admin-audit") renderAdminAudit();
+  }
+  function renderAdminAudit() {
+    if (!auditView.events && !auditView.error) void loadAdminAudit();
+    const f = auditView.filters;
+    const tenants = (adminView.tenants || []).map((item) => `<option value="${safe(item.tenantId)}"${f.tenantId === item.tenantId ? " selected" : ""}>${safe(item.name)}</option>`).join("");
+    $("#main").innerHTML = `${pageHeader("LUMINO 平台管理", "操作日志", '<p class="head-note">平台上每一次确认、下载、开通、停用和查看都记录在这里，不能修改或删除。最多显示 200 条，可按条件筛选。</p>')}
+      <div class="admin-page">
+      <form class="usage-filters audit-filters" data-audit-filter>
+        <label>企业<select name="tenantId"><option value="">全部</option>${tenants}</select></label>
+        <label>人员<input name="actor" value="${safe(f.actor)}" placeholder="姓名或邮箱"></label>
+        <label>动作<select name="action"><option value="">全部</option>${[["admin.", "平台管理"], ["ops.", "运营"], ["expert.", "专家"], ["portal.evidence", "文件"], ["portal.candidate", "数值"], ["portal.cbam", "测算、复核与交付"], ["portal.monitoring_plan", "监测计划"], ["portal.member", "成员"], ["portal.login", "客户登录"], ["staff.login", "员工登录"], ["lead.", "线索"]].map(([value, label]) => `<option value="${value}"${f.action === value ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+        <label>从<input type="date" name="from" value="${safe(f.from)}"></label><label>到<input type="date" name="to" value="${safe(f.to)}"></label>
+        <button class="button button--secondary button--sm" type="submit">筛选</button></form>
+      <section class="panel">${auditView.error ? `<p class="workbench-quiet">${safe(auditView.error)}</p>` : `<table class="data-table admin-table"><thead><tr><th>时间</th><th>企业</th><th>人员</th><th>动作</th><th>详情</th></tr></thead><tbody>${auditView.events ? activityRows(auditView.events, true) || '<tr><td colspan="5">没有符合条件的记录</td></tr>' : '<tr><td colspan="5">读取中…</td></tr>'}</tbody></table>`}</section></div>`;
+  }
+  document.addEventListener("click", async (event) => {
+    const view = event.target.closest("[data-ops-view-tenant]");
+    if (view) { supportView.tenantId = view.dataset.opsViewTenant; supportView.data = null; supportView.error = ""; state.page = "customer-view"; render(); return; }
+    if (event.target.closest("[data-ops-view-back]")) { state.page = "customers"; render(); }
+  });
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-audit-filter]");
+    if (!form) return;
+    event.preventDefault();
+    auditView.filters = Object.fromEntries(["tenantId", "actor", "action", "from", "to"].map((key) => [key, form.elements[key].value.trim()]));
+    auditView.events = null; renderAdminAudit();
+  });
+
   function renderOps() {
     if (state.page === "customers") return renderOpsCustomers();
     if (!state.demoWorkspace && state.page === "admin-staff") return renderAdminStaff();
     if (!state.demoWorkspace && state.page === "admin-tenants") return renderAdminTenants();
+    if (!state.demoWorkspace && state.page === "admin-audit") return renderAdminAudit();
+    if (!state.demoWorkspace && state.page === "customer-view") return renderCustomerView();
     if (!state.demoWorkspace && !["leads", "knowledge"].includes(state.page)) { state.page = "customers"; return renderOpsCustomers(); }
     if (state.page === "leads") return renderLeadsInbox();
     if (state.page === "knowledge") return renderKnowledgeInbox();

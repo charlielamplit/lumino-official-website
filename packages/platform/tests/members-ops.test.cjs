@@ -226,3 +226,26 @@ test("the administrator suspends an enterprise, switches its Agent, and replaces
   const actions = (await db.withClient((client) => client.query("SELECT action FROM audit_events WHERE tenant_id = $1", [tenantId]))).rows.map((row) => row.action);
   for (const action of ["admin.tenant.agent_on", "admin.tenant.agent_off", "admin.tenant.suspend", "admin.tenant.restore", "admin.tenant.admin_replace"]) assert.ok(actions.includes(action), action);
 });
+
+test("operations look at an enterprise read-only, the look is recorded, and the log is searchable", async () => {
+  const boss = await db.resolveOpsSession(await staff(`boss-${suffix}@lumino.tech`));
+  const ops = await db.resolveOpsSession(await staff(`ops-${suffix}@lumino.tech`));
+  const tenantId = session.tenantId;
+  const target = await db.supportSession(ops, { tenantId, requestId: "req-support" });
+  assert.equal(target.readOnly, true);
+  assert.equal(target.viewedBy, ops.userId);
+  // Reads through the customer's own read paths work for the look.
+  assert.ok(Array.isArray((await db.portalWorkspace(target)).projects));
+  assert.ok(Array.isArray(await db.portalMonitoringPlan(target)));
+  assert.ok((await db.supportMembers(ops, { tenantId })).some((row) => row.email === admin.user.email));
+  // Operations see one enterprise's log; the whole log is the administrator's.
+  const mine = await db.auditLog(ops, { tenantId });
+  assert.ok(mine.some((item) => item.action === "ops.tenant.view" && item.actorEmail === `ops-${suffix}@lumino.tech`));
+  await assert.rejects(db.auditLog(ops, {}), { code: "CAPABILITY_FORBIDDEN" });
+  const filtered = await db.auditLog(boss, { action: "ops.tenant", actor: `ops-${suffix}` });
+  assert.ok(filtered.length >= 1 && filtered.every((item) => item.action.startsWith("ops.tenant")));
+  assert.ok(filtered.every((item) => !("requestId" in item.detail)));
+  await assert.rejects(db.auditLog(boss, { from: "2026/12/01" }), { code: "VALIDATION_FAILED" });
+  const sales = await db.authenticateStaff({ email: `sales-${suffix}@lumino.tech`, password: staffPassword });
+  assert.equal(await db.resolveOpsSession(sales.token), null, "sales do not reach the support view");
+});

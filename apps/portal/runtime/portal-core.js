@@ -679,7 +679,7 @@
     sales: [["leads", "◉", "线索收件箱"], ["knowledge", "▦", "知识库"]],
   };
   // The Lumino administrator is the platform super-administrator: the operations view plus platform management.
-  const ADMIN_NAV = [["admin-tenants", "▣", "企业管理"], ["admin-staff", "◎", "员工账号"]];
+  const ADMIN_NAV = [["admin-tenants", "▣", "企业管理"], ["admin-staff", "◎", "员工账号"], ["admin-audit", "✓", "操作日志"]];
   // The signed-in Lumino colleague (real staff session only), with all their roles.
   function realStaffProfile() {
     try {
