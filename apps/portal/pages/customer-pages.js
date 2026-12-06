@@ -1218,7 +1218,12 @@
     const mine = customerMineList(all, 30);
     const mineCount = all.length;
     const waiting = progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.title}，由${progress.next.who}处理。` : "";
-    const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>`;
+    // As in the demo: mine, waiting on others, done.
+    const others = (progress?.stages || []).filter((stage) => stage.state === "OPEN").flatMap((stage) => stage.tasks.filter((item) => !item.canAct && !item.optional));
+    const done = (progress?.stages || []).filter((stage) => stage.state === "DONE");
+    const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>
+      ${others.length ? `<section class="ds-card customer-portal__panel"><h2>等待他人 · ${others.length}</h2><ul class="approval-history">${others.map((item) => `<li>${statusChip(item.phaseTitle, "locked")}<span>${safe(item.title)} · 由${safe(item.who)}处理</span></li>`).join("")}</ul></section>` : ""}
+      ${done.length ? `<details class="ds-card customer-portal__panel task-done"><summary><h2>已完成 · ${done.length}</h2></summary><ul class="approval-history">${done.map((stage) => `<li>${statusChip("已完成")}<span>${safe(stage.title)} · ${safe(stage.summary)}</span></li>`).join("")}</ul></details>` : ""}`;
     const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>
       <td data-label="操作">${canUpload ? `<button class="text-button" type="button" data-customer-plan-upload="${safe(item.record.id)}">${item.files ? "再传一份" : "去上传"}</button>` : ""}</td></tr>`; }).join("");

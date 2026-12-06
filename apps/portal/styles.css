@@ -7874,3 +7874,5 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 @media (max-width: 820px) { .route-row { grid-template-columns: 1fr; } .route-arrow { display: none; } }
 .expert-queue { margin-bottom: var(--space-md, 16px); }
 .cbam-work__row.is-current { background: var(--mint, #e6f4ec); }
+.task-done > summary { cursor: pointer; list-style: none; }
+.task-done > summary h2 { display: inline; }
