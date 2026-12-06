@@ -7861,3 +7861,14 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .data-flow small { color: var(--muted, #5b6b64); }
 @media (max-width: 900px) { .data-groups, .data-flow { grid-template-columns: 1fr 1fr; } }
 .portal--real-customer .workbench-queue__code { white-space: nowrap; font-size: 11px; }
+.route-facility { border-top: 1px solid var(--line); padding: 16px 20px; display: grid; gap: 10px; }
+.route-facility header { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.route-facility header small { color: var(--muted, #5b6b64); }
+.route-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.route-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.route-node { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; background: var(--surface, #fff); }
+.route-node small { color: var(--muted, #5b6b64); font-size: 12px; }
+.route-node.is-proc { background: #f6f8f7; }
+.route-node.is-prod { border-color: var(--green-2, #1d6b45); }
+.route-arrow { color: var(--muted, #5b6b64); }
+@media (max-width: 820px) { .route-row { grid-template-columns: 1fr; } .route-arrow { display: none; } }

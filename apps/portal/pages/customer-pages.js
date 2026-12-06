@@ -846,8 +846,8 @@
           <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerPrecursorForm(data, project, products)}
           <div data-customer-slot="links"></div>${customerScopeOutsourced(data, project, records)}`
       : productTab === "facilities"
-        ? `<section class="panel prod-facilities"><div class="panel-head"><h2>生产设施与路线</h2></div>${facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
-        : systemStatePanel({ title: "尚无导入与变更记录", reason: "产品与设施的变更记录会随正式导入和确认形成。", primary: { label: "查看项目范围", attrs: 'data-customer-view="setup"' } });
+        ? `<section class="panel prod-facilities"><div class="panel-head"><div><h2>生产设施与路线</h2><small>前体 → 本厂工序与外协 → 出口产品；不在本年度范围的设施也列出</small></div></div>${realFacilityRoutes(records) || facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
+        : (project && realScopeHistory(data, project)) || systemStatePanel({ title: "尚无导入与变更记录", reason: "产品与设施的变更记录会随正式导入和确认形成。", primary: { label: "查看项目范围", attrs: 'data-customer-view="setup"' } });
     document.querySelector('[data-customer-view-panel="products"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}${statusChip(`${year} · ${scopeLabel[0]}`, scopeLabel[1])}</div>`)}
       ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ["changes", "导入与变更记录"]], productTab, "产品与设施内部页面", "products")}

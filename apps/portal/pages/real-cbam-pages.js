@@ -432,3 +432,35 @@ function realDataOverview(data, project) {
     ${next ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">本页下一步</small><strong>${safe(next.title)}</strong><span>${safe(next.canAct ? next.detail : `由${next.who}处理`)}</span></div>
       ${next.canAct ? `<button class="button button--primary" type="button" data-customer-view="${safe(next.view)}" data-focus="${safe(next.focus || "")}">去处理 <span aria-hidden="true">→</span></button>` : ""}</section>` : ""}`;
 }
+
+// 设施与生产路线: per facility, precursor → process (and outsourced steps) → product.
+function realFacilityRoutes(records) {
+  const products = records.filter((record) => record.kind === "product");
+  const links = records.filter((record) => record.kind === "production_link");
+  return records.filter((record) => record.kind === "facility").map((facility) => {
+    const routes = links.filter((link) => link.facilityId === facility.id).map((link) => {
+      const product = products.find((item) => item.id === link.productId);
+      const precursors = (product?.precursors || []).map((item) => `${item.sourcing === "OWN" ? "自产" : item.supplier || "外购"} · CN ${item.cnCode}`).join("、") || (product?.origin === "RESALE" ? "外购转售" : "前体待补充");
+      const outsourced = Array.isArray(link.outsourced) ? (link.outsourced.length ? link.outsourced.map(customerStepLabel).join("、") : "无外协") : "外协未说明";
+      return `<li class="route-row"><span class="route-node">${safe(precursors)}</span><span class="route-arrow" aria-hidden="true">→</span>
+        <span class="route-node is-proc">${safe(link.processSummary || "本厂加工")}<small>外协：${safe(outsourced)}</small></span><span class="route-arrow" aria-hidden="true">→</span>
+        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small></span></li>`;
+    }).join("");
+    return `<article class="route-facility"><header><strong>${safe(facility.name)}</strong><small>${safe(facility.location || "")}</small>${statusChip(routes ? "在本年度范围内" : "未关联产品", routes ? "" : "locked")}</header>
+      <ul class="route-list">${routes || '<li><p class="workbench-quiet">这座设施还没有关联产品，不在本年度范围内。</p></li>'}</ul></article>`;
+  }).join("");
+}
+
+// 导入与变更记录: every named confirmation of the year's scope.
+function realScopeHistory(data, project) {
+  const scope = (data.scope?.states || []).find((item) => item.projectId === project.id);
+  const confirmations = scope?.history || (scope?.confirmation ? [scope.confirmation] : []);
+  const accepted = (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status !== "READY_FOR_REVIEW");
+  const rows = [
+    ...confirmations.map((item) => [item.confirmedAt, `年度范围第 ${item.revision} 版由 ${item.confirmedBy} 确认`, item.current === false ? "已被新版本替代" : "当前版本"]),
+    ...accepted.map((item) => [item.decidedAt || item.updatedAt || item.createdAt, `Agent 候选「${item.proposal?.name || ""}」${item.status === "ACCEPTED" ? "已采用" : "不采用"}${item.filename ? ` · 来自 ${item.filename}` : ""}`, item.status === "ACCEPTED" ? "已采用" : "不采用"]),
+  ].filter(([at]) => at).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+  if (!rows.length) return "";
+  return `<section class="panel"><div class="panel-head"><div><h2>导入与变更记录</h2><small>年度范围的每次确认和 Agent 候选的处理，按时间倒序</small></div></div>
+    <table class="data-table"><tbody>${rows.map(([at, text, state]) => `<tr><td><small>${safe(new Date(at).toLocaleString("zh-CN", { hour12: false }))}</small></td><td>${safe(text)}</td><td>${statusChip(state, state === "当前版本" || state === "已采用" ? "" : "locked")}</td></tr>`).join("")}</tbody></table></section>`;
+}
