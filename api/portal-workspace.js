@@ -7,7 +7,7 @@ import energyExtraction from "../packages/platform/energy-extraction.js";
 
 // Whether the Agent reads this tenant's documents; the page says so when it does not.
 function agentExtraction(session) {
-  try { return !session.isDemo && energyExtraction.modelConfig().tenants.includes(session.tenantSlug); } catch { return false; }
+  try { const config = energyExtraction.modelConfig(); return !session.isDemo && (session.agentEnabled || config.tenants.includes(session.tenantSlug)); } catch { return false; }
 }
 
 function sendFile(response, { bytes, filename }) {
@@ -76,6 +76,7 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.view === "advisor") return sendSuccess(response, await platformDb.advisorSummary(staff), { requestId });
       // Platform administration (admin role; checked again in each repository call).
       if (request.method === "GET" && request.query?.view === "staff") return sendSuccess(response, { staff: await platformDb.listStaff(staff) }, { requestId });
+      if (request.method === "GET" && request.query?.view === "tenants") return sendSuccess(response, { tenants: await platformDb.listTenants(staff) }, { requestId });
       if (request.method === "GET") return sendSuccess(response, await platformDb.listCustomers(staff), { requestId });
       const body = request.body || {};
       const result = request.method !== "PATCH" ? null
@@ -87,7 +88,10 @@ export default async function handler(request, response) {
                   : body.operation === "set_staff_roles" ? await platformDb.setStaffRoles(staff, { userId: body.userId, roles: body.roles, requestId })
                     : body.operation === "set_staff_active" ? await platformDb.setStaffActive(staff, { userId: body.userId, active: body.active, requestId })
                       : body.operation === "reissue_staff_link" ? await platformDb.reissueStaffLink(staff, { userId: body.userId, requestId })
-                        : null;
+                        : body.operation === "set_tenant_active" ? await platformDb.setTenantActive(staff, { tenantId: body.tenantId, active: body.active, requestId })
+                          : body.operation === "set_tenant_agent" ? await platformDb.setTenantAgent(staff, { tenantId: body.tenantId, enabled: body.enabled, requestId })
+                            : body.operation === "replace_tenant_admin" ? await platformDb.replaceTenantAdmin(staff, { tenantId: body.tenantId, email: body.email, name: body.name, disableUserId: body.disableUserId || null, requestId })
+                              : null;
       if (result) return sendSuccess(response, result, { requestId });
       return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
     }
@@ -323,7 +327,7 @@ export default async function handler(request, response) {
       agentLog: await platformDb.portalAgentLog(session),
       verification: await platformDb.portalVerification(session),
       monitoringPlan: await platformDb.portalMonitoringPlan(session),
-      capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && suggest.tenants.includes(session.tenantSlug) },
+      capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
     }, { requestId });
   } catch (error) {
     return sendDomainError(response, error, { requestId });

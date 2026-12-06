@@ -112,6 +112,13 @@ test("removing a tenant stops work that was already queued", async () => {
   const identity = { extractorVersion: "test-1", provider: "stub", model: "stub", tenantSlugs: [isolated.slug] };
   assert.equal(await db.enqueueExtractionJobs(identity), 1);
   assert.equal(await db.claimExtractionJob({ ...identity, tenantSlugs: [] }), null);
+  // Switched on for the enterprise by the administrator: read without a server list, and off again stops it.
+  await query("UPDATE tenants SET agent_enabled = true WHERE slug = $1", [isolated.slug]);
+  const claimed = await db.claimExtractionJob({ ...identity, tenantSlugs: [] });
+  assert.ok(claimed);
+  await query("UPDATE extraction_jobs SET status = 'QUEUED', lease_until = NULL WHERE id = $1", [claimed.id]);
+  await query("UPDATE tenants SET agent_enabled = false WHERE slug = $1", [isolated.slug]);
+  assert.equal(await db.claimExtractionJob({ ...identity, tenantSlugs: [] }), null);
   assert.ok(await db.claimExtractionJob(identity));
 });
 

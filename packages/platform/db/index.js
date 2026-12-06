@@ -52,6 +52,7 @@ module.exports = {
   ...members,
   ...ops,
   listStaff: admin.listStaff, createStaff: admin.createStaff, setStaffRoles: admin.setStaffRoles, setStaffActive: admin.setStaffActive, reissueStaffLink: admin.reissueStaffLink,
+  listTenants: admin.listTenants, setTenantActive: admin.setTenantActive, setTenantAgent: admin.setTenantAgent, replaceTenantAdmin: admin.replaceTenantAdmin,
   ...verification,
   ...monitoringPlan,
   portalMasters,

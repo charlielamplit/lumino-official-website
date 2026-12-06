@@ -192,3 +192,37 @@ test("the Lumino administrator manages staff accounts: create, roles, disable, l
   const actions = (await db.withClient((client) => client.query("SELECT action FROM audit_events WHERE entity_id = $1 ORDER BY created_at", [made.userId]))).rows.map((row) => row.action);
   for (const action of ["admin.staff.create", "admin.staff.roles", "admin.staff.disable", "admin.staff.enable", "admin.staff.link"]) assert.ok(actions.includes(action), action);
 });
+
+test("the administrator suspends an enterprise, switches its Agent, and replaces its administrator", async () => {
+  const boss = await db.resolveOpsSession(await staff(`boss-${suffix}@lumino.tech`));
+  const ops = await db.resolveOpsSession(await staff(`ops-${suffix}@lumino.tech`));
+  const owner = await db.provisionPortalAccount({ email: `ten-${suffix}@example.com`, password, name: "原管理员", tenantSlug: `ten-${suffix}`, tenantName: `企业管理测试${suffix}` });
+  const tenantId = owner.tenant.id;
+  await assert.rejects(db.listTenants(ops), { code: "CAPABILITY_FORBIDDEN" });
+  const listed = (await db.listTenants(boss)).find((row) => row.tenantId === tenantId);
+  assert.deepEqual([listed.suspended, listed.agentEnabled, listed.admins.map((item) => item.email)], [false, false, [owner.user.email]]);
+
+  // Agent per enterprise: the customer's session sees the switch.
+  await db.setTenantAgent(boss, { tenantId, enabled: true });
+  assert.equal((await login(owner.user.email)).agentEnabled, true);
+  await db.setTenantAgent(boss, { tenantId, enabled: false });
+
+  // Suspended: open sessions end and nobody signs in; restored: back as before.
+  const open = await db.authenticatePortal({ email: owner.user.email, password });
+  await db.setTenantActive(boss, { tenantId, active: false });
+  assert.equal(await db.resolvePortalSession(open.token), null);
+  await assert.rejects(db.authenticatePortal({ email: owner.user.email, password }));
+  assert.equal((await db.listTenants(boss)).find((row) => row.tenantId === tenantId).suspended, true);
+  await db.setTenantActive(boss, { tenantId, active: true });
+  assert.ok(await login(owner.user.email));
+
+  // A new administrator gets a link; the old one is disabled in the same step.
+  await assert.rejects(db.replaceTenantAdmin(boss, { tenantId, email: `exa-${suffix}@lumino.tech`, name: "x" }), { code: "VALIDATION_FAILED" });
+  const replaced = await db.replaceTenantAdmin(boss, { tenantId, email: `newadmin-${suffix}@example.com`, name: "新管理员", disableUserId: owner.user.id });
+  assert.ok(replaced.link.token);
+  await assert.rejects(db.authenticatePortal({ email: owner.user.email, password }));
+  await db.completeAccountSetup({ token: replaced.link.token, password: "NewAdmin-2026" });
+  assert.deepEqual((await login(`newadmin-${suffix}@example.com`, "NewAdmin-2026")).roles, ["customer_admin"]);
+  const actions = (await db.withClient((client) => client.query("SELECT action FROM audit_events WHERE tenant_id = $1", [tenantId]))).rows.map((row) => row.action);
+  for (const action of ["admin.tenant.agent_on", "admin.tenant.agent_off", "admin.tenant.suspend", "admin.tenant.restore", "admin.tenant.admin_replace"]) assert.ok(actions.includes(action), action);
+});

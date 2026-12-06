@@ -104,6 +104,8 @@ test("the hourly limit holds under parallel requests", async () => {
 test("the feature is off without every setting and refuses other providers", () => {
   const env = { PORTAL_PRECURSOR_SUGGEST_ENABLED: "1", PORTAL_PRECURSOR_SUGGEST_TENANTS: "a", ADVISOR_OPENAI_API_KEY: "k", ADVISOR_OPENAI_BASE_URL: "https://aiberm.com/v1" };
   assert.equal(lib.precursorSuggestConfig(env).enabled, true);
-  for (const key of Object.keys(env)) assert.equal(lib.precursorSuggestConfig({ ...env, [key]: "" }).enabled, false, key);
+  // No server list: still configured; enterprises are switched on one by one by the administrator.
+  assert.equal(lib.precursorSuggestConfig({ ...env, PORTAL_PRECURSOR_SUGGEST_TENANTS: "" }).enabled, true);
+  for (const key of Object.keys(env).filter((name) => name !== "PORTAL_PRECURSOR_SUGGEST_TENANTS")) assert.equal(lib.precursorSuggestConfig({ ...env, [key]: "" }).enabled, false, key);
   for (const url of ["http://aiberm.com/v1", "https://api.openai.com/v1", "https://aiberm.com.evil.test", "https://notaiberm.com"]) assert.equal(lib.precursorSuggestConfig({ ...env, ADVISOR_OPENAI_BASE_URL: url }).enabled, false, url);
 });

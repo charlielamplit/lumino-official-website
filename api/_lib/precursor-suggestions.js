@@ -93,7 +93,7 @@ export function precursorSuggestConfig(env = process.env) {
     const url = new URL(String(env.ADVISOR_OPENAI_BASE_URL || ""));
     allowedHost = url.protocol === "https:" && (url.hostname === "aiberm.com" || url.hostname.endsWith(".aiberm.com"));
   } catch { allowedHost = false; }
-  return { enabled: env.PORTAL_PRECURSOR_SUGGEST_ENABLED === "1" && tenants.length > 0 && allowedHost && Boolean(env.ADVISOR_OPENAI_API_KEY), tenants };
+  return { enabled: env.PORTAL_PRECURSOR_SUGGEST_ENABLED === "1" && allowedHost && Boolean(env.ADVISOR_OPENAI_API_KEY), tenants };
 }
 
 // Sends the CN code, the public catalogue description and the route text only.

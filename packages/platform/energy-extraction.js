@@ -168,7 +168,8 @@ function modelConfig(env = process.env) {
   const base = String(env.ADVISOR_OPENAI_BASE_URL || "").replace(/\/+$/, "");
   const model = env.PORTAL_INTAKE_MODEL || env.ADVISOR_MODEL_SOL;
   const tenants = String(env.PORTAL_EXTRACTION_TENANTS || "").split(",").map((item) => item.trim()).filter(Boolean);
-  if (env.PORTAL_EXTRACTION_ENABLED !== "1" || !tenants.length || !key || !base || !model) {
+  // The server switch and model settings; which enterprises use it is set per enterprise (or listed here).
+  if (env.PORTAL_EXTRACTION_ENABLED !== "1" || !key || !base || !model) {
     throw Object.assign(new Error("Extraction is disabled"), { code: "EXTRACTION_DISABLED" });
   }
   const url = new URL(base);

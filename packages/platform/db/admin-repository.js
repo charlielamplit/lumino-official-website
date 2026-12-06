@@ -132,4 +132,101 @@ async function reissueStaffLink(staff, { userId, requestId = null } = {}, option
   }, options);
 }
 
-module.exports = { STAFF_ROLES, listStaff, createStaff, setStaffRoles, setStaffActive, reissueStaffLink };
+// ——— Enterprises ———
+async function tenantAudit(client, tenantId, staff, action, payload) {
+  await client.query(
+    `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1::uuid, $2, $3, $4, 'tenant', $1::text, $5::jsonb)`,
+    [tenantId, staff.userId, staff.email || null, action, JSON.stringify(payload || {})],
+  );
+}
+
+async function customerTenant(client, tenantId) {
+  if (!UUID.test(String(tenantId || ""))) throw fail("VALIDATION_FAILED", 400, "标识不正确");
+  const lumino = await ensureDefaultTenant(client);
+  const row = (await client.query("SELECT id, name, archived_at, agent_enabled FROM tenants WHERE id = $1 AND id <> $2 AND NOT is_demo FOR UPDATE", [tenantId, lumino.id])).rows[0];
+  if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "没有这个企业");
+  return row;
+}
+
+async function listTenants(staff, options = {}) {
+  requireAdmin(staff);
+  return withClient(async (client) => {
+    const lumino = await ensureDefaultTenant(client);
+    const rows = (await client.query(
+      `SELECT t.id, t.name, t.created_at, t.archived_at, t.agent_enabled,
+              (SELECT count(*)::int FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.is_active AND m.archived_at IS NULL) AS members,
+              (SELECT count(*)::int FROM portal_annual_projects p WHERE p.tenant_id = t.id) AS projects,
+              (SELECT max(created_at) FROM audit_events a WHERE a.tenant_id = t.id) AS last_activity
+       FROM tenants t WHERE NOT t.is_demo AND t.id <> $1 ORDER BY t.archived_at NULLS FIRST, t.name`, [lumino.id],
+    )).rows;
+    const admins = (await client.query(
+      `SELECT m.tenant_id, u.id, u.name, u.email, m.is_active AS active, u.password_hash = $1 AS pending
+       FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+       WHERE 'customer_admin' = ANY(m.roles) AND m.archived_at IS NULL AND u.archived_at IS NULL ORDER BY m.created_at`, [UNUSABLE],
+    )).rows;
+    return rows.map((row) => ({ tenantId: row.id, name: row.name, createdAt: row.created_at, suspended: Boolean(row.archived_at), agentEnabled: row.agent_enabled,
+      members: row.members, projects: row.projects, lastActivity: row.last_activity,
+      admins: admins.filter((item) => item.tenant_id === row.id).map((item) => ({ userId: item.id, name: item.name, email: item.email, active: item.active, pending: item.pending })) }));
+  }, options);
+}
+
+// Suspended: nobody of the enterprise can sign in; its data stays. Restoring brings it back.
+async function setTenantActive(staff, { tenantId, active, requestId = null } = {}, options = {}) {
+  requireAdmin(staff);
+  if (typeof active !== "boolean") throw fail("VALIDATION_FAILED", 400, "标识不正确");
+  return withTransaction(async (client) => {
+    await customerTenant(client, tenantId);
+    await client.query(`UPDATE tenants SET archived_at = ${active ? "NULL" : "now()"}, updated_at = now() WHERE id = $1`, [tenantId]);
+    if (!active) await client.query("UPDATE portal_sessions SET revoked_at = now() WHERE tenant_id = $1 AND revoked_at IS NULL", [tenantId]);
+    await tenantAudit(client, tenantId, staff, active ? "admin.tenant.restore" : "admin.tenant.suspend", { requestId });
+    return { tenantId, suspended: !active };
+  }, options);
+}
+
+// Whether the Agent reads this enterprise's documents (the server-wide switch still applies).
+async function setTenantAgent(staff, { tenantId, enabled, requestId = null } = {}, options = {}) {
+  requireAdmin(staff);
+  if (typeof enabled !== "boolean") throw fail("VALIDATION_FAILED", 400, "标识不正确");
+  return withTransaction(async (client) => {
+    await customerTenant(client, tenantId);
+    await client.query("UPDATE tenants SET agent_enabled = $2, updated_at = now() WHERE id = $1", [tenantId, enabled]);
+    await tenantAudit(client, tenantId, staff, enabled ? "admin.tenant.agent_on" : "admin.tenant.agent_off", { requestId });
+    return { tenantId, agentEnabled: enabled };
+  }, options);
+}
+
+// A new administrator for an enterprise (the contact left, or a second one is needed);
+// the previous one can be disabled in the same step. At least one active admin remains.
+async function replaceTenantAdmin(staff, { tenantId, email, name, disableUserId = null, requestId = null } = {}, options = {}) {
+  requireAdmin(staff);
+  const address = clean(email, 254).toLowerCase();
+  const person = clean(name, 60);
+  if (!EMAIL.test(address) || !person) throw fail("VALIDATION_FAILED", 400, "请填写新管理员的姓名和邮箱");
+  if (disableUserId && !UUID.test(String(disableUserId))) throw fail("VALIDATION_FAILED", 400, "标识不正确");
+  return withTransaction(async (client) => {
+    await customerTenant(client, tenantId);
+    const existing = (await client.query("SELECT id, password_hash <> $2 AS has_password FROM users WHERE email = $1 AND archived_at IS NULL", [address, UNUSABLE])).rows[0];
+    if (existing && (await client.query("SELECT 1 FROM tenant_memberships WHERE user_id = $1 AND roles && $2::text[] AND archived_at IS NULL", [existing.id, STAFF_ROLES])).rowCount) {
+      throw fail("VALIDATION_FAILED", 400, "该邮箱属于 Lumino 员工");
+    }
+    const user = existing || (await client.query("INSERT INTO users (email, password_hash, name) VALUES ($1, $2, $3) RETURNING id", [address, UNUSABLE, person])).rows[0];
+    const member = (await client.query("SELECT roles FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND archived_at IS NULL FOR UPDATE", [tenantId, user.id])).rows[0];
+    if (member) {
+      await client.query(`UPDATE tenant_memberships SET roles = (SELECT array_agg(DISTINCT r) FROM unnest(roles || ARRAY['customer_admin']) r), is_active = true, updated_at = now(), revision = revision + 1
+        WHERE tenant_id = $1 AND user_id = $2`, [tenantId, user.id]);
+    } else {
+      await client.query("INSERT INTO tenant_memberships (tenant_id, user_id, roles) VALUES ($1, $2, ARRAY['customer_admin'])", [tenantId, user.id]);
+    }
+    if (disableUserId) {
+      if (disableUserId === user.id) throw fail("VALIDATION_FAILED", 400, "新旧管理员是同一个人");
+      const old = (await client.query("UPDATE tenant_memberships SET is_active = false, updated_at = now(), revision = revision + 1 WHERE tenant_id = $1 AND user_id = $2 AND archived_at IS NULL RETURNING user_id", [tenantId, disableUserId])).rows[0];
+      if (!old) throw fail("RESOURCE_NOT_FOUND", 404, "原管理员不在这个企业");
+      await client.query("UPDATE portal_sessions SET revoked_at = now() WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL", [tenantId, disableUserId]);
+    }
+    const link = existing?.has_password ? null : await issueLink(client, { tenantId, userId: user.id, purpose: "ONBOARD", createdBy: staff.userId });
+    await tenantAudit(client, tenantId, staff, "admin.tenant.admin_replace", { newAdminEmail: address, disabledUserId: disableUserId, requestId });
+    return { tenantId, userId: user.id, link, existingAccount: Boolean(existing?.has_password) };
+  }, options);
+}
+
+module.exports = { STAFF_ROLES, listStaff, createStaff, setStaffRoles, setStaffActive, reissueStaffLink, listTenants, setTenantActive, setTenantAgent, replaceTenantAdmin };
