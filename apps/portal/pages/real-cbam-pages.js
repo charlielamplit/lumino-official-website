@@ -396,7 +396,7 @@ function realCostView(data, project, state) {
       </div></section>`;
   }).join("");
   return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${cards}
-    <p class="cbam-scenario__note">证书成本按最近一个已公布季度的证书价格估算，已扣除免费配额，未扣除原产国已付碳价；“纯默认值”按中国的欧盟默认值（含当年加价）。内部测算，不构成报价或合规结论；正式结果以 Lumino 专家签字的交付包为准。</p></div>`;
+    <p class="cbam-scenario__note">证书成本按最近一个已公布季度的证书价格估算，已扣除免费配额，未扣除原产国已付碳价；“纯默认值”按中国的欧盟默认值（含当年加价）。对比用于看清数据质量的价值、决定先向哪家供应商要数据；申报用哪种数值以法规和核查要求为准，不能按成本挑选。内部测算，不构成报价或合规结论；正式结果以 Lumino 专家签字的交付包为准。</p></div>`;
 }
 
 // 材料与数据: progress by kind of data, where confirmed values go, and this page's next step.
