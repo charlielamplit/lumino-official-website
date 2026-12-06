@@ -7732,3 +7732,21 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-fold > summary { padding: 14px 20px; font-size: 14px; font-weight: 600; cursor: pointer; }
 .expert-fold[open] > summary { border-bottom: 1px solid var(--line-soft); }
 .expert-fold > .evidence-box { border: 0; border-radius: 0; }
+
+/* Platform administration */
+.admin-page { display: grid; gap: 16px; max-width: var(--content-max); }
+.admin-table td small { display: block; color: var(--muted); font-size: 12px; }
+.admin-table td, .admin-table th { padding: 12px 16px; vertical-align: middle; font-size: 13px; }
+.admin-actions { white-space: nowrap; text-align: right; }
+.admin-actions .text-button + .text-button { margin-left: 12px; }
+.admin-edit td { background: var(--surface-raised, #F6F8F7); }
+.admin-edit form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; font-size: 13px; }
+.admin-role { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; }
+.admin-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 14px 16px; margin: 16px 20px; }
+.admin-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.admin-form input:not([type="checkbox"]) { height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.admin-form fieldset { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; border: 0; }
+.admin-form legend { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.admin-form .ops-feedback { grid-column: 1 / -1; margin: 0; color: var(--danger, #B42318); font-size: 13px; }
+.admin-edit .ops-feedback { color: var(--danger, #B42318); }
+@media (max-width: 900px) { .admin-form { grid-template-columns: minmax(0, 1fr); } }

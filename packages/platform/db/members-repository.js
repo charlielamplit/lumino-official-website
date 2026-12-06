@@ -145,10 +145,15 @@ async function completeAccountSetup({ token, password, requestId = null } = {}, 
     await client.query("UPDATE account_setup_links SET used_at = now() WHERE id = $1", [link.id]);
     await client.query("UPDATE users SET password_hash = $2, updated_at = now(), revision = revision + 1 WHERE id = $1", [link.user_id, hashPassword(secret)]);
     // A reset ends the sessions opened with the old password.
-    if (link.purpose === "RESET") await client.query("UPDATE portal_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [link.user_id]);
+    if (link.purpose === "RESET") {
+      await client.query("UPDATE portal_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [link.user_id]);
+      await client.query("UPDATE staff_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [link.user_id]);
+    }
+    // A Lumino colleague's link: they then sign in as staff, not into a customer workspace.
+    const staff = (await client.query("SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND roles && ARRAY['admin','ops','expert','sales']::text[]", [link.tenant_id, link.user_id])).rowCount > 0;
     await client.query("DELETE FROM portal_login_attempts WHERE email_hash = $1", [crypto.createHash("sha256").update(String(link.email).toLowerCase()).digest("hex")]);
     await audit(client, link.tenant_id, { userId: link.user_id, email: link.email }, "portal.member.password_set", link.user_id, { purpose: link.purpose, requestId });
-    return { email: link.email, tenantId: link.tenant_id };
+    return { email: link.email, tenantId: link.tenant_id, staff };
   }, options);
 }
 

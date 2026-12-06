@@ -501,8 +501,91 @@
     }
   });
 
+  // ——— Platform administration (admin role) ———
+  const adminView = { staff: null, error: "", link: null };
+  const STAFF_ROLE_LABELS = { admin: "管理员", ops: "运营", expert: "CBAM 专家", sales: "商务" };
+  async function loadAdminStaff() {
+    try { adminView.staff = (await opsApi({ method: "GET" }, "&view=staff")).staff; adminView.error = ""; }
+    catch (error) { adminView.error = error.code === "CAPABILITY_FORBIDDEN" ? "只有 Lumino 管理员可以管理员工账号。" : error.message; }
+    if (state.page === "admin-staff") renderAdminStaff();
+  }
+  const roleBoxes = (name, selected = []) => Object.entries(STAFF_ROLE_LABELS).map(([role, label]) => `<label class="admin-role"><input type="checkbox" name="${name}" value="${role}"${selected.includes(role) ? " checked" : ""}> ${label}</label>`).join("");
+  function renderAdminStaff() {
+    if (!adminView.staff && !adminView.error) void loadAdminStaff();
+    const rows = (adminView.staff || []).map((row) => `<tr data-staff-row="${safe(row.userId)}">
+        <td><strong>${safe(row.name)}${row.self ? "（你）" : ""}</strong><small>${safe(row.email)}</small></td>
+        <td>${row.roles.map((role) => `<span class="status-chip">${safe(STAFF_ROLE_LABELS[role] || role)}</span>`).join(" ")}</td>
+        <td>${!row.active ? '<span class="status-chip warn">已停用</span>' : row.pending ? '<span class="status-chip warn">待设置密码</span>' : '<span class="status-chip">正常</span>'}</td>
+        <td>${row.lastLogin ? safe(new Date(row.lastLogin).toLocaleString("zh-CN", { hour12: false })) : "从未登录"}</td>
+        <td>${row.assignments ? `${safe(row.assignments)} 个项目` : "—"}</td>
+        <td class="admin-actions">${row.self ? "" : `<button class="text-button" type="button" data-staff-edit="${safe(row.userId)}">改角色</button>
+          ${row.active ? `<button class="text-button" type="button" data-staff-link="${safe(row.userId)}">${row.pending ? "重新生成链接" : "重置密码"}</button>` : ""}
+          <button class="text-button" type="button" data-staff-active="${safe(row.userId)}" data-active="${row.active ? "0" : "1"}" data-name="${safe(row.name)}" data-assignments="${safe(row.assignments)}">${row.active ? "停用" : "恢复"}</button>`}</td></tr>
+      <tr class="admin-edit" data-staff-editor="${safe(row.userId)}" hidden><td colspan="6"><form data-staff-roles="${safe(row.userId)}"><span>角色：</span>${roleBoxes("roles", row.roles)}<button class="button button--primary button--sm" type="submit">保存角色</button><button class="text-button" type="button" data-staff-edit-cancel>取消</button><span class="ops-feedback" role="status"></span></form></td></tr>`).join("");
+    const link = adminView.link ? `<div class="member-link" role="status"><strong>${safe(adminView.link.note)}</strong><p>链接 72 小时内有效，只能用一次。请私下发给本人，不要发到群里。</p>
+      <div class="member-link__row"><input readonly value="${safe(opsSetupUrl(adminView.link.token))}" aria-label="设置密码链接" data-ops-link-input><button class="button button--secondary button--sm" type="button" data-ops-copy>复制链接</button></div></div>` : "";
+    $("#main").innerHTML = `${pageHeader("LUMINO 平台管理", "员工账号", '<p class="head-note">新员工通过一次性链接自己设置密码。可以给一个人多个角色，登录后在右上角切换。</p>')}
+      <div class="admin-page">
+      ${link}
+      <section class="panel"><div class="panel-head"><div><h2>员工</h2><small>停用后立即退出登录；去掉某个角色也会让他重新登录。</small></div></div>
+        ${adminView.error ? `<p class="workbench-quiet">${safe(adminView.error)}</p>` : `<table class="data-table admin-table"><thead><tr><th>员工</th><th>角色</th><th>状态</th><th>最近登录</th><th>负责的项目</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6">读取中…</td></tr>'}</tbody></table>`}</section>
+      <section class="panel admin-create"><div class="panel-head"><div><h2>新增员工</h2><small>员工邮箱用公司域名（luminoyou.com）。生成链接后由你发给本人。</small></div></div>
+        <form class="admin-form" data-staff-create>
+          <label>姓名<input name="name" maxlength="60" required></label>
+          <label>工作邮箱<input name="email" type="email" maxlength="254" required placeholder="name@luminoyou.com"></label>
+          <fieldset><legend>角色</legend>${roleBoxes("roles", ["ops"])}</fieldset>
+          <div><button class="button button--primary" type="submit">新增并生成链接</button></div>
+          <p class="ops-feedback" role="status"></p></form></section>
+      </div>`;
+  }
+  const staffError = (error) => ({ CONFLICT: "这个员工账号已存在", VALIDATION_FAILED: error.message, CAPABILITY_FORBIDDEN: "只有 Lumino 管理员可以操作" })[error.code] || error.message;
+  document.addEventListener("submit", async (event) => {
+    const create = event.target.closest("[data-staff-create]");
+    const roles = event.target.closest("[data-staff-roles]");
+    if (!create && !roles) return;
+    event.preventDefault();
+    const form = create || roles;
+    const feedback = form.querySelector(".ops-feedback");
+    const picked = [...form.querySelectorAll('input[name="roles"]:checked')].map((input) => input.value);
+    if (!picked.length) { feedback.textContent = "请至少选择一个角色。"; return; }
+    try {
+      if (create) {
+        const name = form.elements.name.value.trim(); const email = form.elements.email.value.trim();
+        if (!window.confirm(`新增员工 ${name}（${email}），角色：${picked.map((role) => STAFF_ROLE_LABELS[role]).join("、")}？`)) return;
+        const result = await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "create_staff", name, email, roles: picked }) });
+        adminView.link = { token: result.link.token, note: `已新增 ${name}。把下面的链接发给本人设置密码` };
+      } else {
+        await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "set_staff_roles", userId: roles.dataset.staffRoles, roles: picked }) });
+        toast("角色已更新；他需要重新登录。");
+      }
+      adminView.staff = null; await loadAdminStaff(); window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (error) { feedback.textContent = staffError(error); }
+  });
+  document.addEventListener("click", async (event) => {
+    if (state.page !== "admin-staff") return;
+    const edit = event.target.closest("[data-staff-edit]");
+    if (edit) { const row = document.querySelector(`[data-staff-editor="${edit.dataset.staffEdit}"]`); if (row) row.hidden = !row.hidden; return; }
+    if (event.target.closest("[data-staff-edit-cancel]")) { event.target.closest("tr").hidden = true; return; }
+    const linkButton = event.target.closest("[data-staff-link]");
+    if (linkButton) {
+      if (!window.confirm("生成新的一次性链接？之前发出的链接会失效；重置密码后他需要用新密码登录。")) return;
+      try { const result = await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "reissue_staff_link", userId: linkButton.dataset.staffLink }) }); adminView.link = { token: result.link.token, note: "新的链接已生成，发给本人" }; renderAdminStaff(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+      catch (error) { toast(staffError(error)); }
+      return;
+    }
+    const activeButton = event.target.closest("[data-staff-active]");
+    if (activeButton) {
+      const on = activeButton.dataset.active === "1";
+      const open = Number(activeButton.dataset.assignments || 0);
+      if (!window.confirm(on ? `恢复 ${activeButton.dataset.name} 的账号？` : `停用 ${activeButton.dataset.name}？停用后立即退出登录。${open ? `他还负责 ${open} 个项目，请到“客户与项目”改派专家。` : ""}`)) return;
+      try { await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "set_staff_active", userId: activeButton.dataset.staffActive, active: on }) }); adminView.staff = null; await loadAdminStaff(); }
+      catch (error) { toast(staffError(error)); }
+    }
+  });
+
   function renderOps() {
     if (state.page === "customers") return renderOpsCustomers();
+    if (!state.demoWorkspace && state.page === "admin-staff") return renderAdminStaff();
     if (!state.demoWorkspace && !["leads", "knowledge"].includes(state.page)) { state.page = "customers"; return renderOpsCustomers(); }
     if (state.page === "leads") return renderLeadsInbox();
     if (state.page === "knowledge") return renderKnowledgeInbox();

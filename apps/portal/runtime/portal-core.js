@@ -678,8 +678,28 @@
     ops: [["customers", "◎", "客户与项目"], ["leads", "◉", "线索收件箱"], ["knowledge", "▦", "知识库"]],
     sales: [["leads", "◉", "线索收件箱"], ["knowledge", "▦", "知识库"]],
   };
+  // The Lumino administrator is the platform super-administrator: the operations view plus platform management.
+  const ADMIN_NAV = [["admin-staff", "◎", "员工账号"]];
+  // The signed-in Lumino colleague (real staff session only), with all their roles.
+  function realStaffProfile() {
+    try {
+      const store = window.LuminoAuthStore;
+      if (!store?.getItem("lumino-staff-session-token")) return null;
+      const profile = JSON.parse(store.getItem("lumino-staff-profile") || "null");
+      return profile ? { ...profile, roles: Array.isArray(profile.roles) && profile.roles.length ? profile.roles : [profile.role] } : null;
+    } catch (_) { return null; }
+  }
+  const isStaffAdmin = () => !state.demoWorkspace && Boolean(realStaffProfile()?.roles.includes("admin"));
+  // The views a colleague can switch between: administrators and operations share one.
+  function staffViews(profile = realStaffProfile()) {
+    if (!profile) return [];
+    const has = (role) => profile.roles.includes(role);
+    return [has("admin") || has("ops") ? "ops" : null, has("expert") ? "expert" : null, has("sales") && !has("admin") && !has("ops") ? "sales" : null].filter(Boolean);
+  }
+  window.LuminoStaffViews = staffViews;
   function roleNav(role = state.role) {
     const nav = roleConfig[role]?.nav || [];
+    if (!state.demoWorkspace && role === "ops" && isStaffAdmin()) return [...REAL_STAFF_NAV.ops, ...ADMIN_NAV];
     if (!state.demoWorkspace && REAL_STAFF_NAV[role]) return REAL_STAFF_NAV[role];
     if (role !== "expert") return nav;
     return state.demoWorkspace ? nav.filter(([id]) => id !== "cbam-reviews") : nav.filter(([id]) => id === "cbam-reviews");
@@ -849,7 +869,18 @@
     }
     $("#profileName").textContent = staffName || config.name;
     $("#profileInitial").textContent = staffName ? staffName.slice(0, 1) : config.initial;
-    $("#profileRole").textContent = config.title;
+    $("#profileRole").textContent = staffName && state.role === "ops" && isStaffAdmin() ? "平台管理员" : config.title;
+    // Real colleagues with several roles switch views here; the demo role list is for the demo workspace only.
+    const views = state.demoWorkspace ? [] : staffViews();
+    const roleWrap = $("#staffRoleWrap");
+    if (roleWrap) {
+      roleWrap.hidden = views.length < 2;
+      const profile = realStaffProfile();
+      const label = { ops: profile?.roles.includes("admin") ? "管理员 / 运营" : "运营", expert: "CBAM 专家", sales: "商务" };
+      $("#staffRoleSelect").innerHTML = views.map((view) => `<option value="${view}"${view === state.role ? " selected" : ""}>${label[view]}</option>`).join("");
+    }
+    const demoRole = $("#roleSelect")?.closest("label");
+    if (demoRole) demoRole.hidden = !state.demoWorkspace;
     /* 期间切换：仅 CBAM 服务频道显示；通用页（工作台/任务/资产/交付/服务目录）与设置页隐藏 */
     const showPeriod = isCustomer()
       && state.currentService === "cbam"
@@ -981,7 +1012,7 @@
       sidebar.hidden = false;
       rail.innerHTML = roleNav(state.role).map(([id, icon, label]) => {
         const known = { "◉": "circle-dot", "▣": "layout-grid", "✓": "list-checks", "!": "triangle-alert", "□": "package-check", "∿": "chart-no-axes-column", "◎": "users", "→": "route", "◇": "factory", "▦": "table-2" };
-        return railButton(id, known[icon] || "circle", label, { short: ({ "客户与项目": "客户", "线索收件箱": "线索", "订单履约": "履约", "状态与责任": "状态", "项目组合": "组合", "交接中心": "交接", "SLA 与阻塞": "SLA", "资源与异常": "资源", "报价与合同": "报价", "客户关系": "客户" })[label] || (label.length > 4 ? label.slice(0, 4) : label) });
+        return railButton(id, known[icon] || "circle", label, { short: ({ "客户与项目": "客户", "线索收件箱": "线索", "员工账号": "员工", "企业管理": "企业", "操作日志": "日志", "系统状态": "系统", "订单履约": "履约", "状态与责任": "状态", "项目组合": "组合", "交接中心": "交接", "SLA 与阻塞": "SLA", "资源与异常": "资源", "报价与合同": "报价", "客户关系": "客户" })[label] || (label.length > 4 ? label.slice(0, 4) : label) });
       }).join("");
       channel.hidden = false;
       channel.innerHTML = `<p class="sidebar-channel__eyebrow">${["importer", "verifier", "supplier"].includes(state.role) ? "共享空间" : "工作队列"}</p><strong>${safe(config.title)}</strong><span>${safe(config.company)}</span>`;

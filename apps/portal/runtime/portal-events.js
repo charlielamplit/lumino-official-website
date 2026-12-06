@@ -73,6 +73,7 @@
         email: payload.email,
         name: payload.name,
         role: payload.role,
+        roles: Array.isArray(payload.roles) ? payload.roles : [payload.role],
       }));
     } catch (_) {}
     state.publicLeads = [];
@@ -1195,6 +1196,18 @@
     button.disabled = true;
     try {
       const session = await portalCustomerApi("/api/portal-login", { method: "POST", body: { setupToken: setupLinkToken, password } });
+      if (session.staff) {
+        // A Lumino colleague: sign in with the new password on the staff login.
+        const url = new URL(window.location.href);
+        url.searchParams.delete("setup");
+        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+        $("#setupPasswordForm").hidden = true;
+        $("#loginForm").hidden = false;
+        const emailInput = $("#loginEmail");
+        if (emailInput) { emailInput.value = session.email; emailInput.dispatchEvent(new Event("input", { bubbles: true })); }
+        toast("密码已设置。请用员工邮箱和新密码登录。");
+        return;
+      }
       const url = new URL(window.location.href);
       url.searchParams.delete("setup");
       window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
@@ -2488,6 +2501,14 @@
       return;
     }
     openDrawer("record-detail", { title: isCustomer() ? "当前企业" : "当前工作区", object: isCustomer() ? state.organization.name : roleConfig[state.role].company, status: "由账号与授权决定", description: "正式产品会在这里切换你有权访问的企业或工作区；当前原型固定展示一个上下文。" });
+  });
+  // A Lumino colleague with several roles switches between the operations and expert views.
+  $("#staffRoleSelect")?.addEventListener("change", (event) => {
+    const role = event.target.value;
+    $("#accountMenu").hidden = true;
+    login(role, { demo: false });
+    try { LuminoAuthStore.setItem("lumino-portal-session-role", role); } catch (_) {}
+    render();
   });
   $("#roleSelect").addEventListener("change", (event) => {
     state.role = event.target.value;

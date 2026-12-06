@@ -10,6 +10,7 @@ const scope = require("./scope-repository");
 const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
 const review = require("./review-repository");
+const admin = require("./admin-repository");
 const members = require("./members-repository");
 const ops = require("./ops-repository");
 const verification = require("./verification-repository");
@@ -50,6 +51,7 @@ module.exports = {
   ...review,
   ...members,
   ...ops,
+  listStaff: admin.listStaff, createStaff: admin.createStaff, setStaffRoles: admin.setStaffRoles, setStaffActive: admin.setStaffActive, reissueStaffLink: admin.reissueStaffLink,
   ...verification,
   ...monitoringPlan,
   portalMasters,
