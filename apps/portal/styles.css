@@ -7872,3 +7872,5 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .route-node.is-prod { border-color: var(--green-2, #1d6b45); }
 .route-arrow { color: var(--muted, #5b6b64); }
 @media (max-width: 820px) { .route-row { grid-template-columns: 1fr; } .route-arrow { display: none; } }
+.expert-queue { margin-bottom: var(--space-md, 16px); }
+.cbam-work__row.is-current { background: var(--mint, #e6f4ec); }
