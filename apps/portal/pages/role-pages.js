@@ -664,7 +664,7 @@
     "portal.project.create": "建立年度项目", "portal.project.record.create": "登记产品或设施", "portal.project.record.update": "修改产品或设施", "portal.scope.candidate.accept": "采用 Agent 候选", "portal.scope.confirm": "确认年度范围",
     "portal.verification.open": "发起核查", "portal.verification.close": "记录核查结论", "portal.member.password_set": "设置密码", "portal.member.invite": "邀请成员",
     "portal.service.assign": "指派专家", "portal.service.revoke": "撤销专家", "portal.tenant.rename": "修改企业名称", "portal.precursor.suggest": "前体推算",
-    "lead.create": "新线索", "lead.patch": "处理线索", "ops.customer.create": "开通客户", "ops.customer.admin_link": "生成管理员链接", "ops.tenant.view": "Lumino 只读查看",
+    "lead.create": "新线索", "lead.patch": "处理线索", "ops.customer.create": "开通客户", "ops.customer.admin_link": "生成管理员链接", "ops.tenant.view": "Lumino 只读查看", "ops.job.retry": "重试后台任务",
     "admin.staff.create": "新增员工", "admin.staff.roles": "修改员工角色", "admin.staff.disable": "停用员工", "admin.staff.enable": "恢复员工", "admin.staff.link": "生成员工链接",
     "admin.tenant.suspend": "停用企业", "admin.tenant.restore": "恢复企业", "admin.tenant.agent_on": "开启 Agent", "admin.tenant.agent_off": "关闭 Agent", "admin.tenant.admin_replace": "更换企业管理员",
   };
@@ -745,11 +745,56 @@
     auditView.events = null; renderAdminAudit();
   });
 
+  // ——— System state: is background work flowing, what failed, retry ———
+  const systemView = { data: null, error: "" };
+  async function loadAdminSystem() {
+    try { systemView.data = await opsApi({ method: "GET" }, "&view=system"); systemView.error = ""; }
+    catch (error) { systemView.error = error.message; }
+    if (state.page === "admin-system") renderAdminSystem();
+  }
+  const minutesAgo = (value) => value ? Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 60000)) : null;
+  const ageText = (minutes) => minutes === null ? "—" : minutes < 60 ? `${minutes} 分钟` : minutes < 1440 ? `${Math.round(minutes / 60)} 小时` : `${Math.round(minutes / 1440)} 天`;
+  const JOB_STATUS = { CLEAN: "通过", SUCCEEDED: "成功", FAILED: "失败", REJECTED: "未通过（疑似病毒）", NEEDS_MANUAL_REVIEW: "需人工补录", QUEUED: "排队", RUNNING: "进行中" };
+  function renderAdminSystem() {
+    if (!systemView.data && !systemView.error) void loadAdminSystem();
+    const d = systemView.data;
+    const cards = d ? Object.entries(d.stages).map(([key, stage]) => {
+      const waitMin = minutesAgo(stage.oldestWaiting);
+      const stuck = stage.waiting > 0 && waitMin !== null && waitMin >= 10;
+      const done = Object.entries(stage.counts).filter(([status]) => !["QUEUED", "RUNNING"].includes(status)).map(([status, n]) => `${JOB_STATUS[status] || status} ${n}`).join(" · ") || "无";
+      return `<article class="system-card${stuck ? " is-warn" : ""}"><h3>${safe(stage.label)}</h3>
+        <p><strong>${safe(stage.waiting)}</strong> 个等待中${stage.waiting ? `，最早的已等 ${ageText(waitMin)}` : ""}</p>
+        <small>近 7 天：${safe(done)}</small><small>最近完成：${stage.lastFinished ? `${ageText(minutesAgo(stage.lastFinished))}前` : "—"}</small>
+        ${stuck ? '<p class="system-warn">等待超过 10 分钟：后台处理程序可能停了，请检查服务器上的 Worker。</p>' : ""}</article>`;
+    }).join("") : "";
+    const problems = d ? Object.entries(d.stages).flatMap(([key, stage]) => stage.problems.map((item) => ({ ...item, key, label: stage.label })))
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))).map((item) => `<tr><td>${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</td><td>${safe(item.tenant)}</td><td>${safe(item.filename)}</td>
+        <td>${safe(item.label)}</td><td>${statusChip(JOB_STATUS[item.status] || item.status, "warn")}<small>${safe(item.errorCode || "")} · 第 ${safe(item.attempts)} 次</small></td>
+        <td>${item.status === "FAILED" ? `<button class="text-button" type="button" data-retry-job="${safe(item.jobId)}" data-stage="${safe(item.key)}">重试</button>` : '<small class="muted">由客户补录或重传</small>'}</td></tr>`).join("") : "";
+    const outbox = d ? Object.entries(d.outbox).map(([status, n]) => `${({ pending: "待发送", sent: "已发送", failed: "失败", dead: "放弃" })[status] || status} ${n}`).join(" · ") || "无" : "";
+    $("#main").innerHTML = `${pageHeader("LUMINO 平台管理", "系统状态", `<div class="head-actions"><button class="button button--secondary button--sm" type="button" data-system-refresh>刷新</button></div>`)}
+      <div class="admin-page">
+      ${systemView.error ? `<section class="panel"><p class="workbench-quiet">${safe(systemView.error)}</p></section>` : !d ? '<section class="panel"><p class="workbench-quiet">读取中…</p></section>' : `
+      <div class="system-cards">${cards}<article class="system-card"><h3>线索通知（企业微信）</h3><p><strong>${safe(d.outbox.pending || 0)}</strong> 条待发送</p><small>近 7 天：${safe(outbox)}</small></article></div>
+      <section class="panel"><div class="panel-head"><div><h2>近 7 天未完成的处理</h2><small>“失败”多为模型服务或网络临时问题，可重试；“需人工补录”是资料本身读不出（扫描件、照片等），由客户对照原件补录；“未通过”的文件不会被读取。</small></div></div>
+        <table class="data-table admin-table"><thead><tr><th>时间</th><th>企业</th><th>文件</th><th>环节</th><th>结果</th><th></th></tr></thead><tbody>${problems || '<tr><td colspan="6">没有</td></tr>'}</tbody></table></section>
+      <p class="expert-note">更新于 ${safe(new Date(d.at).toLocaleString("zh-CN", { hour12: false }))}</p>`}</div>`;
+  }
+  document.addEventListener("click", async (event) => {
+    if (state.page !== "admin-system") return;
+    if (event.target.closest("[data-system-refresh]")) { systemView.data = null; renderAdminSystem(); return; }
+    const retry = event.target.closest("[data-retry-job]");
+    if (!retry) return;
+    try { await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "retry_job", stage: retry.dataset.stage, jobId: retry.dataset.retryJob }) }); toast("已重新排队"); systemView.data = null; await loadAdminSystem(); }
+    catch (error) { toast(error.message); }
+  });
+
   function renderOps() {
     if (state.page === "customers") return renderOpsCustomers();
     if (!state.demoWorkspace && state.page === "admin-staff") return renderAdminStaff();
     if (!state.demoWorkspace && state.page === "admin-tenants") return renderAdminTenants();
     if (!state.demoWorkspace && state.page === "admin-audit") return renderAdminAudit();
+    if (!state.demoWorkspace && state.page === "admin-system") return renderAdminSystem();
     if (!state.demoWorkspace && state.page === "customer-view") return renderCustomerView();
     if (!state.demoWorkspace && !["leads", "knowledge"].includes(state.page)) { state.page = "customers"; return renderOpsCustomers(); }
     if (state.page === "leads") return renderLeadsInbox();

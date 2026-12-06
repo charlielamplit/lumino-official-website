@@ -289,4 +289,60 @@ async function auditLog(staff, { tenantId = null, actor = "", action = "", from 
     detail: Object.fromEntries(Object.entries(row.payload || {}).filter(([key]) => key !== "requestId").slice(0, 6)) })), options);
 }
 
-module.exports = { STAFF_ROLES, listStaff, createStaff, setStaffRoles, setStaffActive, reissueStaffLink, listTenants, setTenantActive, setTenantAgent, replaceTenantAdmin, supportSession, supportMembers, auditLog };
+// ——— System state: background work (security scan, parsing, Agent reading, lead notices) ———
+const STAGES = {
+  scan: { table: "evidence_processing_jobs", extra: "AND j.stage = 'SCAN'", ok: ["CLEAN"], bad: ["FAILED", "REJECTED"], label: "安全检查" },
+  parse: { table: "evidence_parse_jobs", extra: "", ok: ["SUCCEEDED"], bad: ["FAILED", "NEEDS_MANUAL_REVIEW"], label: "解析" },
+  extract: { table: "extraction_jobs", extra: "", ok: ["SUCCEEDED"], bad: ["FAILED", "NEEDS_MANUAL_REVIEW"], label: "Agent 读取" },
+};
+
+async function systemStatus(staff, options = {}) {
+  if (!staff?.roles?.some((role) => OPS_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "由 Lumino 运营或管理员查看");
+  return withClient(async (client) => {
+    const stages = {};
+    for (const [key, stage] of Object.entries(STAGES)) {
+      const counts = Object.fromEntries((await client.query(
+        `SELECT j.status, count(*)::int AS n FROM ${stage.table} j WHERE j.created_at > now() - interval '7 days' ${stage.extra} GROUP BY j.status`,
+      )).rows.map((row) => [row.status, row.n]));
+      const waiting = (await client.query(
+        `SELECT count(*)::int AS n, min(j.created_at) AS oldest FROM ${stage.table} j WHERE j.status IN ('QUEUED', 'RUNNING') ${stage.extra}`,
+      )).rows[0];
+      const last = (await client.query(`SELECT max(j.finished_at) AS at FROM ${stage.table} j WHERE j.finished_at IS NOT NULL ${stage.extra}`)).rows[0].at;
+      const problems = (await client.query(
+        `SELECT j.id, j.status, j.error_code, j.attempts, coalesce(j.finished_at, j.updated_at) AS at, e.filename, t.name AS tenant
+         FROM ${stage.table} j JOIN portal_evidence e ON e.id = j.evidence_id JOIN tenants t ON t.id = j.tenant_id
+         WHERE j.status = ANY($1::text[]) AND j.created_at > now() - interval '7 days' AND NOT t.is_demo ${stage.extra}
+         ORDER BY coalesce(j.finished_at, j.updated_at) DESC LIMIT 30`, [stage.bad],
+      )).rows.map((row) => ({ jobId: row.id, status: row.status, errorCode: row.error_code, attempts: row.attempts, at: row.at, filename: row.filename, tenant: row.tenant }));
+      stages[key] = { label: stage.label, counts, waiting: waiting.n, oldestWaiting: waiting.oldest, lastFinished: last, problems };
+    }
+    const outbox = Object.fromEntries((await client.query(
+      "SELECT status, count(*)::int AS n FROM outbox_events WHERE created_at > now() - interval '7 days' GROUP BY status",
+    )).rows.map((row) => [row.status, row.n]));
+    return { stages, outbox, at: new Date().toISOString() };
+  }, options);
+}
+
+// A failed job back in the queue (not a file that needs a person, and not a tampered one).
+async function retryJob(staff, { stage, jobId, requestId = null } = {}, options = {}) {
+  if (!staff?.roles?.some((role) => OPS_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "由 Lumino 运营或管理员操作");
+  const target = STAGES[stage];
+  if (!target || !UUID.test(String(jobId || ""))) throw fail("VALIDATION_FAILED", 400, "标识不正确");
+  return withTransaction(async (client) => {
+    const notBefore = stage === "scan" ? "" : ", not_before = now()";
+    const row = (await client.query(
+      `UPDATE ${target.table} j SET status = 'QUEUED', error_code = NULL, lease_until = NULL, finished_at = NULL, updated_at = now()${notBefore}
+       FROM tenants t WHERE j.id = $1 AND t.id = j.tenant_id AND NOT t.is_demo AND j.status = 'FAILED'
+         AND j.error_code IS DISTINCT FROM 'OBJECT_INTEGRITY_MISMATCH' AND j.error_code IS DISTINCT FROM 'DERIVATIVE_INTEGRITY_MISMATCH' ${target.extra}
+       RETURNING j.tenant_id, j.evidence_id`, [jobId],
+    )).rows[0];
+    if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "这个任务不能重试（不是失败状态，或文件校验不一致）");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1, $2, $3, 'ops.job.retry', 'portal_evidence', $4, $5::jsonb)`,
+      [row.tenant_id, staff.userId, staff.email || null, String(row.evidence_id), JSON.stringify({ stage, jobId, requestId })],
+    );
+    return { jobId, stage, status: "QUEUED" };
+  }, options);
+}
+
+module.exports = { STAFF_ROLES, listStaff, createStaff, setStaffRoles, setStaffActive, reissueStaffLink, listTenants, setTenantActive, setTenantAgent, replaceTenantAdmin, supportSession, supportMembers, auditLog, systemStatus, retryJob };

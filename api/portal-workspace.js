@@ -77,6 +77,7 @@ export default async function handler(request, response) {
       // Platform administration (admin role; checked again in each repository call).
       if (request.method === "GET" && request.query?.view === "staff") return sendSuccess(response, { staff: await platformDb.listStaff(staff) }, { requestId });
       if (request.method === "GET" && request.query?.view === "tenants") return sendSuccess(response, { tenants: await platformDb.listTenants(staff) }, { requestId });
+      if (request.method === "GET" && request.query?.view === "system") return sendSuccess(response, await platformDb.systemStatus(staff), { requestId });
       if (request.method === "GET" && request.query?.view === "audit") {
         const q = request.query;
         return sendSuccess(response, { events: await platformDb.auditLog(staff, { tenantId: q.tenantId || null, actor: q.actor || "", action: q.action || "", from: q.from || null, to: q.to || null }) }, { requestId });
@@ -113,6 +114,7 @@ export default async function handler(request, response) {
                       : body.operation === "reissue_staff_link" ? await platformDb.reissueStaffLink(staff, { userId: body.userId, requestId })
                         : body.operation === "set_tenant_active" ? await platformDb.setTenantActive(staff, { tenantId: body.tenantId, active: body.active, requestId })
                           : body.operation === "set_tenant_agent" ? await platformDb.setTenantAgent(staff, { tenantId: body.tenantId, enabled: body.enabled, requestId })
+                            : body.operation === "retry_job" ? await platformDb.retryJob(staff, { stage: body.stage, jobId: body.jobId, requestId })
                             : body.operation === "replace_tenant_admin" ? await platformDb.replaceTenantAdmin(staff, { tenantId: body.tenantId, email: body.email, name: body.name, disableUserId: body.disableUserId || null, requestId })
                               : null;
       if (result) return sendSuccess(response, result, { requestId });

@@ -222,6 +222,20 @@ test("provider outages retry three times and every attempt is recorded", async (
   assert.equal(await processExtractionJob(db, store, down), null);
   const rows = await query("SELECT j.status AS job, x.status, x.attempt FROM extraction_jobs j JOIN extraction_executions x ON x.job_id = j.id WHERE j.evidence_id = $1 ORDER BY x.attempt", [file.id]);
   assert.deepEqual(rows.map((row) => [row.job, row.status, row.attempt]), [["FAILED", "FAILED", 1], ["FAILED", "FAILED", 2], ["FAILED", "FAILED", 3]]);
+
+  // Operations see the failure on the system page and put it back in the queue; it then runs again.
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `sysops-${suffix}@lumino.tech:Sysops-${suffix}-2026!:ops:运营`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const ops = await db.resolveOpsSession((await db.authenticateStaff({ email: `sysops-${suffix}@lumino.tech`, password: `Sysops-${suffix}-2026!` })).token);
+  const status = await db.systemStatus(ops);
+  const problem = status.stages.extract.problems.find((item) => item.filename === file.filename);
+  assert.deepEqual([problem.status, problem.errorCode, problem.attempts], ["FAILED", "PROVIDER_UNAVAILABLE", 3]);
+  await db.retryJob(ops, { stage: "extract", jobId: problem.jobId });
+  await assert.rejects(db.retryJob(ops, { stage: "extract", jobId: problem.jobId }), { code: "RESOURCE_NOT_FOUND" }, "only a failed job is retried");
+  assert.equal((await processExtractionJob(db, store, down)).errorCode, "PROVIDER_UNAVAILABLE", "it runs again");
+  assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'ops.job.retry' AND entity_id = $1", [file.id]))[0].n, 1);
 });
 
 test("a lost lease cannot write candidates", async () => {
