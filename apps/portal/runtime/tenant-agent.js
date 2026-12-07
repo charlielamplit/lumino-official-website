@@ -77,6 +77,28 @@
       const rows = (state?.estimate?.products || []).map((item) => [item.name || item.cnCode || "产品", item.see === null || item.see === undefined ? "不出数" : `${item.see} tCO₂e/t`, (item.issues || []).length ? `${item.issues.length} 个问题` : "—"]);
       return table("内部测算", ["产品", "单位产品排放", "说明"], rows, state?.snapshots?.[0] ? `输入快照第 ${state.snapshots[0].revision} 版` : "尚未锁定快照");
     }
+    if (stageId === "04") {
+      const plan = (d.monitoringPlan || []).find((item) => item.projectId === p.id)?.published;
+      if (!plan) return '<p class="rt-right__hint">Lumino 正在起草监测计划。</p>';
+      const items = plan.content.sections.find((section) => section.id === "data")?.items || [];
+      return table("监测计划 · 你需要提供的材料", ["设施", "材料", "负责人"], items.map((item) => [item.facilityName, item.title, item.owner || "待指定"]),
+        `第 ${plan.revision} 版 · ${{ PUBLISHED: "待签收", CHANGES_REQUESTED: "已要求修改", SIGNED: "已签收" }[plan.status] || plan.status}`);
+    }
+    if (stageId === "08") {
+      const state = (d.cbam || []).find((item) => item.projectId === p.id);
+      const rows = [
+        ["专家签字", state?.review?.current && state.review.decision === "APPROVED" ? `${state.review.reviewer} 已签字` : "等待"],
+        ["内部审批", state?.approval?.current ? `${state.approval.approvedBy} 已批准` : "等待"],
+        ...((state?.approval?.dispatches || []).map((row) => ["发给进口商", `${row.sentOn} · ${row.importer}`])),
+      ];
+      return table("交付包", ["环节", "状态"], rows);
+    }
+    if (stageId === "09") {
+      const current = (d.verification || []).find((item) => item.projectId === p.id)?.case;
+      if (!current) return '<p class="rt-right__hint">专家签字后由 Lumino 发起第三方核查。</p>';
+      return table("第三方核查发现", ["编号", "内容", "状态"], current.findings.map((item) => [item.ref, item.text, { OPEN: "待回复", ANSWERED: "已回复", CLOSED: "已关闭" }[item.status] || item.status]),
+        current.status === "CLOSED" ? `结论：${{ VERIFIED: "通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[current.conclusion]} · 报告 ${current.reportRef}` : `核查进行中 · ${current.verifier}`);
+    }
     return `<p class="rt-right__hint">这一阶段在系统中还没有产物。</p>`;
   }
 
@@ -198,6 +220,9 @@
   });
   document.addEventListener("keydown", (event) => { if (ui.open && event.key === "Escape") close(); });
 
-  window.LuminoTenantAgent = { open, close, refresh: () => { if (ui.open) render(); }, button: (stageId = "") =>
+  window.LuminoTenantAgent = { open, close, refresh: () => { if (ui.open) render(); },
+    // In the top bar on every page, like the demo workspace.
+    topbar: () => '<button type="button" class="agent-topbar-btn" data-tenant-agent="open" data-stage="" title="Lumino Agent"><span class="agent-topbar-btn__icon" aria-hidden="true">✦</span>Agent</button>',
+    button: (stageId = "") =>
     `<button type="button" class="button button--secondary button--sm agent-page-cta" data-tenant-agent="open" data-stage="${esc(stageId)}"><span aria-hidden="true">✦</span> 用 Agent 完成</button>` };
 })();

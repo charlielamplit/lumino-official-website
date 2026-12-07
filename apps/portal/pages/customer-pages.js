@@ -270,11 +270,11 @@
     const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
     const { task, company } = customerPersonalNext(progress);
     if (!task && !company) return { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
-    if (task) return { title: task.title, detail: `${task.stageId} ${task.stageTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
+    if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
     // Nothing of theirs in this year: their work in another year comes first.
     const elsewhere = customerMineAll(data, project).find((item) => item.other);
-    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.stageId} ${elsewhere.stageTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, switchTo: elsewhere.projectId };
-    return { title: `${company.stageId} ${company.stageTitle}：${company.title}`, detail: `由${company.who}处理，现在没有需要你做的事。`, view: "cbam", label: "查看进度" };
+    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.phaseTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, switchTo: elsewhere.projectId };
+    return { title: `${company.phaseTitle}：${company.title}`, detail: `由${company.who}处理，现在没有需要你做的事。`, view: "cbam", label: "查看进度" };
   }
 
   // Other years with work still open, so a new year does not hide the old one.
@@ -284,7 +284,7 @@
       const progress = window.LuminoCbamProgress.cbamProgress(data, item.id);
       return { project: item, next: progress.mine?.[0] || progress.next, mine: Boolean(progress.mine?.length) };
     }).filter((item) => item.next);
-    return items.length ? `<div class="other-years">${items.map(({ project: other, next, mine }) => `<p><strong>${safe(other.year)} 年度${mine ? "有等你处理的事" : "还有未完成的事"}：</strong>${safe(next.stageId)} ${safe(next.title)}
+    return items.length ? `<div class="other-years">${items.map(({ project: other, next, mine }) => `<p><strong>${safe(other.year)} 年度${mine ? "有等你处理的事" : "还有未完成的事"}：</strong>${safe(next.title)}
       <button class="text-button" type="button" data-customer-switch-project="${safe(other.id)}">切换到 ${safe(other.year)} 年度 →</button></p>`).join("")}</div>` : "";
   }
 
@@ -331,7 +331,7 @@
     const shown = (items || []).slice(0, limit);
     const years = new Set(shown.map((item) => item.year)).size > 1 || shown.some((item) => item.other);
     return shown.length ? `<ul class="workbench-queue">${shown.map((item) => `<li ${customerTaskAttrs(item)} role="button" tabindex="0">
-        <span class="workbench-queue__code">${years ? `${safe(item.year)} · ` : ""}${safe(item.stageId)}</span>
+        <span class="workbench-queue__code">${years ? `${safe(item.year)} · ` : ""}${safe(item.phaseTitle || item.stageId)}</span>
         <div class="workbench-queue__body"><strong>${safe(item.title)}</strong><small>${item.other ? `${safe(item.year)} 年度 · ` : ""}${safe(item.stageTitle)} · ${safe(item.detail)}</small></div>
         <span class="workbench-queue__go">去处理</span></li>`).join("")}</ul>` : "";
   }
@@ -347,7 +347,7 @@
     const serviceCards = `<button class="workbench-service-card" type="button" data-customer-view="cbam">
       <span class="workbench-service-card__top"><span class="mono workbench-service-card__code">CBAM · 已开通</span><span class="workbench-service-card__meta">${safe(meta)}</span></span>
       <strong>${safe(serviceRegistry.cbam.name)}</strong>
-      <span class="workbench-service-card__foot"><span>${safe(!project ? "从企业年度项目开始" : (() => { const next = window.LuminoCbamProgress?.cbamProgress(data, project.id)?.next; return next ? `当前：${next.stageId} ${next.title}` : "系统内的步骤已完成"; })())}</span><span class="workbench-service-card__go">进入频道 →</span></span>
+      <span class="workbench-service-card__foot"><span>${safe(!project ? "从企业年度项目开始" : (() => { const next = window.LuminoCbamProgress?.cbamProgress(data, project.id)?.next; return next ? `当前：${next.phaseTitle} · ${next.title}` : "全年已完成"; })())}</span><span class="workbench-service-card__go">进入频道 →</span></span>
     </button>`;
     document.querySelector('[data-customer-view-panel="home"]').innerHTML = workbenchMarkup({
       crumb: orgShortName(data.tenant.name), actor: data.user.name, nextAction, queuePreview, serviceCards,
@@ -787,7 +787,8 @@
     }).join("");
     const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
     // The results and cost tabs show the estimate itself: each product's embedded emissions and certificate cost.
-    if (view !== "data") return state.estimate ? estimateView : "";
+    if (view === "results") return realResultsView(customerPortalData, project, state, estimateView);
+    if (view === "cost") return realCostView(customerPortalData, project, state);
     const bindable = canEdit ? facts.filter((fact) => !bound.has(fact.id) && isLinked(fact) && !customerUnverified(fact)) : [];
     const bindBatch = bindable.length > 1 ? `<div class="batch-bar"><button class="button button--primary" type="button" data-cbam-bind-all="${safe(JSON.stringify(bindable.map((fact) => [fact.id, fact.versionId])))}">全部用于 ${safe(project.year)} CBAM（${bindable.length} 条已确认数据）</button></div>` : "";
     const table = groupRows ? `${bindBatch}${usageFilters}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="CBAM 数据输入"><table><thead><tr><th>数据</th><th>设施</th><th>CBAM 使用</th><th></th></tr></thead><tbody>${groupRows}</tbody></table></section>` : "";
@@ -828,12 +829,11 @@
     ] : [];
     const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, statusChip(progress ? `${progress.stages.filter((stage) => stage.state === "DONE").length}/10 已完成` : "待建立", progress?.next ? "warn" : ""))}
+      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
       <section class="annual-real">
         ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
           <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
-        <section class="panel annual-panel"><div class="panel-head"><div><h2>00–09 进度</h2><small>${progress.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : "系统内的步骤已完成"}</small></div>
-          <button class="text-button" type="button" data-customer-view="cbam">去当前工作 →</button></div><ul class="annual-stages">${stageRows}</ul></section>`
+        ${realAnnualCards(data, project, records, progress)}`
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section>`;
 
@@ -846,8 +846,8 @@
           <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerPrecursorForm(data, project, products)}
           <div data-customer-slot="links"></div>${customerScopeOutsourced(data, project, records)}`
       : productTab === "facilities"
-        ? `<section class="panel prod-facilities"><div class="panel-head"><h2>生产设施与路线</h2></div>${facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
-        : systemStatePanel({ title: "尚无导入与变更记录", reason: "产品与设施的变更记录会随正式导入和确认形成。", primary: { label: "查看项目范围", attrs: 'data-customer-view="setup"' } });
+        ? `<section class="panel prod-facilities"><div class="panel-head"><div><h2>生产设施与路线</h2><small>前体 → 本厂工序与外协 → 出口产品；不在本年度范围的设施也列出</small></div></div>${realFacilityRoutes(records) || facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
+        : (project && realScopeHistory(data, project)) || systemStatePanel({ title: "尚无导入与变更记录", reason: "产品与设施的变更记录会随正式导入和确认形成。", primary: { label: "查看项目范围", attrs: 'data-customer-view="setup"' } });
     document.querySelector('[data-customer-view-panel="products"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}${statusChip(`${year} · ${scopeLabel[0]}`, scopeLabel[1])}</div>`)}
       ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ["changes", "导入与变更记录"]], productTab, "产品与设施内部页面", "products")}
@@ -863,7 +863,7 @@
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${dataTab === "data" && project ? realDataOverview(data, project) : ""}${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
       ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
@@ -878,9 +878,9 @@
     document.querySelector('[data-customer-view-panel="cbam-deliverables"]').innerHTML = `
       <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · ${deliverableRow ? "交付包可下载" : "尚无交付物"}`, deliverableRow ? "" : "warn"))}
         <section class="ds-table shared-list shared-list--deliverables cbam-reports__table" aria-label="CBAM 交付物"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead>
-          <tbody>${deliverableRow || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无 CBAM 交付文件", reason: "最新测算经 Lumino 专家复核签字后，这里可以下载交付包（排放数据通报草稿与计算底稿）。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>
+          <tbody>${project ? realDeliverableRows(data, project, { service: true }) : ""}</tbody></table></section>
+        <p class="deliverable-legend">状态顺序：未就绪 → 专家签字 → 审批人批准 → 发给进口商。记录“已发出”不等于进口商已接收。</p>
         ${deliverableRow ? customerDeliverableApproval(data, project, signed) : ""}
-        ${customerMonitoringPlanSection(data, project)}
         ${customerVerificationSection(data, project, records)}
       </div>`;
   }
@@ -1006,14 +1006,24 @@
     const go = (view, label, focus = "") => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}" data-focus="${safe(focus || "")}">${safe(label)} <span aria-hidden="true">→</span></button>`;
     const personal = customerPersonalNext(progress);
     const shown = personal.task || personal.company;
-    const companyLine = personal.task && personal.company ? `<small class="next-action__company">企业整体：${safe(personal.company.stageId)} ${safe(personal.company.title)}，由${safe(personal.company.who)}处理。</small>` : "";
+    const companyLine = personal.task && personal.company ? `<small class="next-action__company">企业整体：${safe(personal.company.title)}，由${safe(personal.company.who)}处理。</small>` : "";
     const cbamNext = shown ? `<section class="next-action" aria-labelledby="customerCbamNextTitle">
-      <div class="next-action__copy"><small class="next-action__kicker">${personal.task && personal.company ? "你的下一步" : "下一步"} · ${safe(shown.stageId)} ${safe(shown.stageTitle)}</small>
+      <div class="next-action__copy"><small class="next-action__kicker">${personal.task && personal.company ? "你的下一步" : "下一步"} · ${safe(shown.phaseTitle || shown.stageTitle)}</small>
         <strong id="customerCbamNextTitle">${safe(shown.title)}</strong><span>${safe(shown.detail)}${personal.task ? "" : ` 由${safe(shown.who)}处理。`}</span>${companyLine}</div>
       ${personal.task ? go(shown.view, "去处理", shown.focus) : ""}
     </section>` : `<section class="next-action" aria-labelledby="customerCbamNextTitle"><div class="next-action__copy"><small class="next-action__kicker">下一步</small>
-        <strong id="customerCbamNextTitle">系统内的步骤已完成</strong><span>后续阶段由 Lumino 在线下推进，完成后会在这里更新。</span></div></section>`;
+        <strong id="customerCbamNextTitle">${progress.phases.done === progress.phases.list.length ? `${safe(project?.year || "")} 年度已全部完成` : "系统内的步骤已完成"}</strong><span>${progress.phases.done === progress.phases.list.length ? "已经专家签字、第三方核查并发给进口商。第二年沿用今年的产品、设施和前体，只需确认变化。" : "后续阶段由 Lumino 在线下推进，完成后会在这里更新。"}</span></div>
+        ${progress.phases.done === progress.phases.list.length && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project?.year) + 1 ? `<button class="button button--primary" type="button" data-customer-view="new-year">准备 ${Number(project.year) + 1} 年度 <span aria-hidden="true">→</span></button>` : ""}</section>`;
     const otherYears = customerOtherYears(data, project);
+    if (project) {
+      $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({
+        org: data.tenant.name,
+        aside: `<div class="head-actions">${window.LuminoTenantAgent?.button(next?.stageId || "") || ""}${statusChip(`${project.year} · ${progress.phases.current ? progress.phases.current.title : "全年完成"}`, next ? "warn" : "")}</div>`,
+        nextAction: cbamNext + otherYears,
+        board: realCbamWorkBoard(data, project, progress),
+      });
+      return;
+    }
     const rows = progress.stages.map((stage) => {
       const [label, tone] = labels[stage.state];
       const more = stage.tasks.slice(1).map((item) => `<small>· ${safe(item.title)}</small>`).join("");
@@ -1208,8 +1218,13 @@
     const all = project ? customerMineAll(data, project) : [];
     const mine = customerMineList(all, 30);
     const mineCount = all.length;
-    const waiting = progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.stageId} ${progress.next.title}，由${progress.next.who}处理。` : "";
-    const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>`;
+    const waiting = progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.title}，由${progress.next.who}处理。` : "";
+    // As in the demo: mine, waiting on others, done.
+    const others = (progress?.stages || []).filter((stage) => stage.state === "OPEN").flatMap((stage) => stage.tasks.filter((item) => !item.canAct && !item.optional));
+    const done = (progress?.stages || []).filter((stage) => stage.state === "DONE");
+    const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>
+      ${others.length ? `<section class="ds-card customer-portal__panel"><h2>等待他人 · ${others.length}</h2><ul class="approval-history">${others.map((item) => `<li>${statusChip(item.phaseTitle, "locked")}<span>${safe(item.title)} · 由${safe(item.who)}处理</span></li>`).join("")}</ul></section>` : ""}
+      ${done.length ? `<details class="ds-card customer-portal__panel task-done"><summary><h2>已完成 · ${done.length}</h2></summary><ul class="approval-history">${done.map((stage) => `<li>${statusChip("已完成")}<span>${safe(stage.title)} · ${safe(stage.summary)}</span></li>`).join("")}</ul></details>` : ""}`;
     const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>
       <td data-label="操作">${canUpload ? `<button class="text-button" type="button" data-customer-plan-upload="${safe(item.record.id)}">${item.files ? "再传一份" : "去上传"}</button>` : ""}</td></tr>`; }).join("");
@@ -1245,8 +1260,8 @@
     });
 
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = listPageShell({
-      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip("0 项交付物", "warn"),
-      body: `<section class="ds-table shared-list shared-list--deliverables" aria-label="交付文件列表"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead><tbody><tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无交付文件", reason: "正式文件会在数据确认、核算与复核后形成。", primary: { label: "查看 CBAM 项目", attrs: 'data-customer-view="cbam"' } })}</td></tr></tbody></table></section>`,
+      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip(`${(data.projects || []).length * 3} 项交付物 · ${(data.projects || []).length} 个年度`),
+      body: `<section class="ds-table shared-list shared-list--deliverables" aria-label="交付文件列表"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead><tbody>${[...(data.projects || [])].sort((a, b) => Number(b.year) - Number(a.year)).map((item) => realDeliverableRows(data, item, { service: true })).join("") || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无交付文件", reason: "正式文件会在数据确认、核算与复核后形成。", primary: { label: "查看 CBAM 项目", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>`,
     });
 
   }

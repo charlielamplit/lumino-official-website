@@ -216,6 +216,52 @@
 
   window.addEventListener("resize", () => window.requestAnimationFrame(alignCustomerRail));
 
+  // The CBAM pages in the order the demo workspace shows them, per role: the administrator
+  // and coordinator see the whole year; a contributor sees what is assigned to them; an
+  // approver sees what waits for a decision. Several roles see the union, in this order.
+  const REAL_CBAM_VIEWS = new Set(["cbam", "annual", "roadmap", "products", "data-calculation", "plan", "cbam-deliverables", "assigned", "approvals"]);
+  const CUSTOMER_ROLE_NAMES = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
+  const customerRoleNames = (roles = []) => ["customer_admin", "customer_owner", "customer_contrib", "customer_approver"].filter((role) => roles.includes(role)).map((role) => CUSTOMER_ROLE_NAMES[role]).join(" · ") || "企业成员";
+  const customerCanEdit = () => (customerPortalData?.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+  function customerCbamNav(roles = []) {
+    if (roles.some((role) => ["customer_admin", "customer_owner"].includes(role))) return [
+      ["cbam", "◉", "当前工作"], ["annual", "○", "年度项目"], ["roadmap", "→", "全年流程"], ["products", "◇", "产品与设施"],
+      ["data-calculation", "▦", "数据与核算"], ["plan", "✓", "监测计划"], ["cbam-deliverables", "□", "报告与交付"],
+      ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
+    ];
+    return [
+      ...(roles.includes("customer_contrib") ? [["assigned", "◉", "分配给我"], ["data-calculation", "▦", "我的材料"]] : []),
+      ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"], ["cbam-deliverables", "□", "合规交付"], ["roadmap", "→", "全年流程"]] : []),
+    ];
+  }
+  // The CBAM page a person lands on: their own work first.
+  function customerCbamHome(roles = []) {
+    if (roles.some((role) => ["customer_admin", "customer_owner"].includes(role))) return "cbam";
+    return roles.includes("customer_contrib") ? "assigned" : roles.includes("customer_approver") ? "approvals" : "cbam";
+  }
+  // The year switch in the top bar: every year the enterprise has, and the next one to create.
+  // The next year can be prepared once the latest year has begun (as in the demo's year switch).
+  function customerNextYear() {
+    const years = (customerPortalData?.projects || []).map((item) => Number(item.year));
+    const latest = years.length ? Math.max(...years) : null;
+    return latest && latest <= new Date().getFullYear() ? latest + 1 : null;
+  }
+  function syncCustomerYearSwitch(project) {
+    const period = $("#projectPeriod");
+    const projects = [...(customerPortalData?.projects || [])].sort((a, b) => Number(b.year) - Number(a.year));
+    period.hidden = !project;
+    $("#quarterSwitch").hidden = true;
+    if (!project) return;
+    const nextYear = customerNextYear();
+    $("#yearSelect").innerHTML = projects.map((item) => `<option value="${safe(item.id)}">${safe(item.year)}</option>`).join("")
+      + (customerCanEdit() && nextYear ? `<option value="new">+ 新建 ${nextYear} 年度</option>` : "");
+    $("#yearSelect").value = project.id;
+    const phases = window.LuminoCbamProgress.cbamProgress(customerPortalData, project.id).phases;
+    const tone = phases.done === phases.list.length ? ["已完成", "done"] : project.status === "ARCHIVED" ? ["已封存", "locked"] : ["进行中", "active"];
+    $("#yearTone").dataset.tone = tone[1];
+    $("#yearTone").querySelector("em").textContent = tone[0];
+  }
+
   function syncRealCustomerShell(view, project) {
     const portal = $("#portal");
     portal.classList.add("portal--real-customer");
@@ -225,9 +271,9 @@
     $("#companyContextLabel").hidden = true;
     $("#profileName").textContent = customerPortalData.user.name;
     $("#profileInitial").textContent = customerPortalData.user.name.slice(0, 1);
-    $("#profileRole").textContent = customerPortalData.user.roles.includes("customer_admin") ? "企业管理员" : "企业成员";
-    $("#projectPeriod").hidden = true;
-    $("#agentTopbarSlot").replaceChildren();
+    $("#profileRole").textContent = customerRoleNames(customerPortalData.user.roles);
+    syncCustomerYearSwitch(project);
+    $("#agentTopbarSlot").innerHTML = project ? window.LuminoTenantAgent?.topbar?.() || "" : "";
     $("#serviceOverviewLayer").hidden = true;
     $("#serviceOverviewLayer").replaceChildren();
     $("#serviceOverviewDock").hidden = true;
@@ -238,8 +284,7 @@
     $("#cmdkResults").replaceChildren();
     $("#agentRuntimeLayer").hidden = true;
     $("#agentRuntimeLayer").replaceChildren();
-    const cbamViews = new Set(["cbam", "annual", "products", "data-calculation", "cbam-deliverables", "setup"]);
-    const inCbam = cbamViews.has(view);
+    const inCbam = REAL_CBAM_VIEWS.has(view) || view === "setup" || view === "new-year";
     const railItems = customerGlobalNav.map(([demoPage, icon, label, short]) => [({ workbench: "home", "shared-tasks": "tasks", "shared-files": "assets", "shared-deliverables": "deliverables" })[demoPage], icon, label, short]);
     const customerRailButton = ([target, icon, label, short]) => railButton(target, icon, label, {
       customerView: target, short, code: target === "cbam" ? "CBAM" : null,
@@ -256,12 +301,10 @@
     document.querySelector(".portal-layout").classList.toggle("portal-layout--rail-only", !showSecondary);
     $("#sidebarChannel").hidden = !showSecondary;
     if (showSecondary) {
-      $("#sidebarChannel").innerHTML = `<p class="sidebar-channel__eyebrow">CBAM · 已开通</p><strong>${safe(serviceRegistry.cbam.name)}</strong><span>${safe(project.year)} 年度项目</span>`;
-      const pageMap = { work: "cbam", "annual-project": "annual", products: "products", "data-calculation": "data-calculation", deliverables: "cbam-deliverables" };
-      $("#roleNav").innerHTML = serviceRegistry.cbam.nav.map(([demoPage, icon, label]) => {
-        const target = pageMap[demoPage];
-        return serviceNavButton(demoPage, icon, label, { customerView: target, active: target === view || (view === "setup" && target === "annual") });
-      }).join("");
+      $("#sidebarChannel").innerHTML = `<p class="sidebar-channel__eyebrow">CBAM · 已开通</p><strong>${safe(serviceRegistry.cbam.name)}</strong><span>${safe(project.year)} 年度项目 · ${safe(customerRoleNames(customerPortalData.user.roles))}</span>`;
+      const active = (target) => target === view || (["setup", "new-year"].includes(view) && target === "annual");
+      $("#roleNav").innerHTML = customerCbamNav(customerPortalData.user.roles).map(([target, icon, label]) =>
+        serviceNavButton(target, icon, label, { customerView: target, active: active(target) })).join("");
     } else $("#roleNav").replaceChildren();
     document.title = `${inCbam ? "CBAM" : view === "members" ? "成员与权限" : "企业工作台"} · Lumino`;
   }
@@ -431,7 +474,7 @@
   }
 
   function setCustomerPortalView(view, focus = false) {
-    const cbamViews = new Set(["cbam", "annual", "products", "data-calculation", "cbam-deliverables"]);
+    const cbamViews = REAL_CBAM_VIEWS;
     // Only the administrator or coordinator creates the year; others wait on the workbench.
     if ((cbamViews.has(view) || view === "setup") && !customerPortalData?.projects?.length
       && !(customerPortalData?.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role))) {
@@ -443,9 +486,13 @@
       setCustomerWorkspaceStep("identity");
       view = "setup";
     }
-    if (!["home", "services", "cbam", "annual", "products", "data-calculation", "cbam-deliverables", "tasks", "assets", "deliverables", "setup", "members"].includes(view)) return;
+    if (!["home", "services", ...REAL_CBAM_VIEWS, "tasks", "assets", "deliverables", "setup", "members", "new-year"].includes(view)) return;
+    if (view === "new-year" && !customerCanEdit()) view = "annual";
     if (view === "members" && !canManageMembers()) view = "home";
+    // People who do not run the project land on their own work when they open CBAM.
+    if (view === "cbam" && !customerCanEdit()) view = customerCbamHome(customerPortalData?.user?.roles);
     customerPortalView = view;
+    placeCustomerEvidence(view);
     if (view === "members") void loadMembers();
     document.querySelectorAll("[data-customer-view-panel]").forEach((panel) => { panel.hidden = panel.dataset.customerViewPanel !== view; });
     const project = customerProject();
@@ -598,12 +645,28 @@
       }
       evidenceList.append(item);
     }
+    // Few files, or files still being read: shown open; a full year of files stays folded.
+    const fileCount = evidenceList.children.length;
+    $("#customerEvidenceFold").hidden = !fileCount;
+    $("#customerEvidenceFold").open = busy || fileCount <= 6;
+    $("#customerEvidenceFoldLabel").textContent = `已上传的资料（${fileCount} 份）${busy ? " · 有资料正在处理" : ""}`;
 
     $("#customerFilingPanel").innerHTML = customerFilingSection(data, project, projectRecords);
     renderTenantGlobalPages(data, project, projectRecords, links);
     stashCustomerSections();
     renderTenantCbamDetails(data, project, projectRecords, counts, customerProductTab, customerDataTab);
     placeCustomerSections();
+    renderRealCbamPages(data, project);
+    placeCustomerEvidence(customerPortalView);
+  }
+
+  // The upload section lives on 当前工作; a contributor uses it from 分配给我.
+  function placeCustomerEvidence(view) {
+    const evidence = document.querySelector(".customer-evidence");
+    const slot = view === "assigned" ? document.querySelector("[data-real-evidence-slot]") : null;
+    if (!evidence) return;
+    if (slot) slot.append(evidence);
+    else if (!evidence.closest('[data-customer-view-panel="cbam"]')) $("#customerCbamWorkFrame").after(evidence);
   }
 
   // Leaving it to the Agent needs no document type and replaces nothing.
@@ -681,6 +744,7 @@
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); }
     catch { controls.forEach((item) => { item.disabled = false; }); }
     $(feedback).textContent = message;
+    return message;
   }
 
   function handleCustomerCbamClick(event) {
@@ -717,11 +781,19 @@
     if (reuse) void runCustomerMasterAction({ method: "PUT", body: { operation: "reuse_masters", projectId: project.id, masterIds: reuse.dataset.masterReuse.split(",") } }, (result) => `已加入 ${result.created.length} 项；用量与材料未复制。${result.conflicts.length ? `另有 ${result.conflicts.length} 项与已有同 CN 产品无法区分，请先补充区分名称和前体。` : ""}`);
     else if (adopt && window.confirm(`将 ${project.year} 年度的这项信息更新为主档最新版？已确认的用量不受影响。`)) {
       void runCustomerMasterAction({ method: "PATCH", body: { operation: "adopt_master", recordId: adopt.dataset.masterAdopt, versionId: adopt.dataset.masterVersion } }, "已采用主档最新版。");
-    } else if (newYear && window.confirm(`创建 ${newYear.dataset.customerNewYear} 年度项目？上一年度的产品、设施、生产关系、前体和外协会带入，作为草稿由你核对后重新确认；用量数据不带入。`)) {
+    } else if (newYear && !newYear.dataset.previewed && !newYear.closest('[data-customer-view-panel="new-year"]')) {
+      setCustomerPortalView("new-year", true);
+    } else if (newYear && (newYear.dataset.previewed || window.confirm(`创建 ${newYear.dataset.customerNewYear} 年度项目？上一年度的产品、设施、生产关系、前体和外协会带入，作为草稿由你核对后重新确认；用量数据不带入。`))) {
+      let created = false;
       void runCustomerMasterAction({ method: "POST", body: { serviceYear: Number(newYear.dataset.customerNewYear), confirmedTenantName: customerPortalData.tenant.name } },
         (result) => `已切换到 ${newYear.dataset.customerNewYear} 年度项目。${result.carried?.carried ? `已带入 ${result.carried.fromYear} 年度的 ${result.carried.records} 项产品与设施、${result.carried.links} 条生产关系；请到“产品与设施”核对后确认年度范围。` : ""}`, (result) => {
           try { window.sessionStorage.setItem("lumino-portal-customer-project", result.project.id); } catch { /* optional */ }
           customerWorkspaceStep = null;
+          created = true;
+        }).then((message) => {
+          // Land on the new year's current work, where its first step is waiting.
+          if (created) setCustomerPortalView("cbam", true);
+          toast(message);
         });
     }
     return Boolean(reuse || adopt || newYear);
@@ -2522,6 +2594,11 @@
     toast(`已切换为${iconLabel(state.role)}。正式产品将由账号权限决定。`);
   });
   $("#yearSelect").addEventListener("change", (event) => {
+    if (customerPortalData) {
+      if (event.target.value === "new") { event.target.value = customerProject()?.id || ""; setCustomerPortalView("new-year", true); }
+      else { selectCustomerProject(event.target.value); toast(`已切换到 ${customerProject()?.year} 年度。`); }
+      return;
+    }
     if (event.target.value === "new") {
       state.page = "annual-setup";
       render();
