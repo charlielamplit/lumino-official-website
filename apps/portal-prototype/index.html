@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#0E7A52">
+  <title>原型 · 设计参考 · Lumino</title>
+  <meta name="description" content="Lumino 多服务企业工作门户。">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
+  <link rel="stylesheet" href="/apps/portal-prototype/styles.css?v=20261207-proto2">
+</head>
+<body>
+<!-- Frozen prototype (2026-12-07, commit 4487ac3). Design reference only: do not edit. The product is apps/portal. -->
+<style>
+  .prototype-band { position: sticky; top: 0; z-index: 9999; padding: 8px 16px; background: #7a4b00; color: #fff; font: 600 14px/1.4 system-ui, sans-serif; text-align: center; }
+  .prototype-band a { color: #fff; }
+  #loginForm, .login-divider { display: none !important; }
+</style>
+<div class="prototype-band" role="note">原型 · 设计参考，不是产品。内容为样例，冻结于 2026-12-07，不再修改。产品请用 <a href="/portal/">企业工作门户</a>。</div>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <main class="login-screen" id="loginScreen" data-login-step="email">
+    <header class="login-header">
+      <a class="brand" href="/apps/site/home.html" aria-label="返回 Lumino 官网">
+        <img src="/apps/site/site/assets/brand/mark-128.png" width="44" height="32" alt="">
+        <span>LUMiNO</span>
+      </a>
+      <nav aria-label="登录页导航">
+        <a href="/apps/site/knowledge/">帮助中心</a>
+        <a href="/calculator">免费试算</a>
+        <a href="/apps/site/home.html">返回官网 <span aria-hidden="true">↗</span></a>
+      </nav>
+    </header>
+    <section class="login-story" aria-labelledby="loginTitle">
+      <div class="story-copy">
+        <p class="eyebrow">LUMINO 企业工作门户</p>
+        <h1 id="loginTitle"><span class="story-title-line">让合规工作清晰可控</span><span class="story-title-line story-title-line--accent">让每次交付有据可查</span></h1>
+        <p>从企业数据、协作任务到核算与交付，Lumino 帮助团队在清晰边界内完成每一步。</p>
+      </div>
+      <div class="trust-note">
+        <span aria-hidden="true">✓</span>
+        <p><strong>企业工作区</strong><br>登录后先进入工作台；首次使用 CBAM 时再建立年度项目。</p>
+      </div>
+    </section>
+
+    <section class="login-panel" aria-label="登录">
+      <div class="login-box">
+        <div class="import-notice" id="importNotice" hidden></div>
+
+        <form id="loginForm" data-step="email">
+          <div class="login-step" data-step-panel="email">
+            <h2 id="loginPanelTitle">登录工作门户</h2>
+            <p class="muted" id="loginPanelHint">使用已开通的企业或员工账号</p>
+            <label>工作邮箱<input id="loginEmail" type="email" autocomplete="username" required placeholder="name@company.com"></label>
+            <p class="login-email-hint" id="loginEmailHint" aria-live="polite"></p>
+            <button class="button button--primary button--large login-continue" type="submit">继续 <span aria-hidden="true">→</span></button>
+            <div class="login-alt-divider" aria-hidden="true"><span>其他方式</span></div>
+            <div class="login-alt-actions">
+              <button class="button button--secondary" type="button" id="activateInvite">账号开通说明</button>
+              <button class="button button--secondary" type="button" id="forgotPassword">忘记密码</button>
+            </div>
+            <label class="demo-role-select">
+              <span>演示工作区 · 选择角色查看样例数据</span>
+              <select id="demoRoleSelect" aria-label="选择演示角色">
+                <option value="">选择角色…</option>
+                <optgroup label="客户企业">
+                  <option value="customer_owner">项目协调人</option>
+                  <option value="customer_admin">企业管理员</option>
+                  <option value="customer_contrib">数据贡献者</option>
+                  <option value="customer_approver">内部审批人</option>
+                </optgroup>
+                <optgroup label="Lumino 服务团队">
+                  <option value="expert">CBAM 制备专家</option>
+                  <option value="reviewer">独立复核专家</option>
+                  <option value="ops">运营 / 客户成功</option>
+                  <option value="sales">商务 / 销售</option>
+                </optgroup>
+                <optgroup label="外部协作">
+                  <option value="importer">欧盟进口商</option>
+                  <option value="verifier">第三方核查员</option>
+                  <option value="supplier">前体供应商</option>
+                </optgroup>
+              </select>
+            </label>
+          </div>
+          <div class="login-step" data-step-panel="setup" hidden>
+            <p class="login-email-chip"><span id="setupEmailLabel"></span> <button class="link-button" type="button" data-login-back>更换</button></p>
+            <h2>账号尚未开通</h2>
+            <p class="muted login-step-copy">企业账号需要由管理员开通。开通后先进入工作台，再从 CBAM 服务启动年度项目。</p>
+            <ol class="customer-setup-steps">
+              <li><strong>验证账号与企业权限</strong><span>使用企业邀请或由管理员分配的账号。</span></li>
+              <li><strong>确认企业基础资料</strong><span>核对企业名称、生产设施与项目负责人。</span></li>
+              <li><strong>按需启动 CBAM 年度项目</strong><span>从工作台进入 CBAM 服务，确认年度与产品范围。</span></li>
+            </ol>
+            <p class="login-email-hint login-email-hint--muted">请先向企业管理员或 Lumino 取得账号。登录后可确认企业名称并创建年度项目；此说明页不收集企业资料。</p>
+            <button class="button button--secondary button--large login-continue" type="button" data-login-back>返回入口</button>
+          </div>
+          <div class="login-step" data-step-panel="password" hidden>
+            <p class="login-email-chip"><span id="passwordEmailLabel"></span> <button class="link-button" type="button" data-login-back>更换</button></p>
+            <h2>输入密码</h2>
+            <label>密码<input id="loginPassword" type="password" autocomplete="current-password" minlength="6" placeholder="输入员工账号密码"></label>
+            <div class="login-options"><label class="check" title="同一浏览器的所有标签页共用登录；公用电脑请取消勾选"><input type="checkbox" id="loginKeep" checked> 在此设备保持登录</label><button class="link-button" type="button" id="forgotPasswordInline">忘记密码</button></div>
+            <p class="login-email-hint login-email-hint--muted">首次登录请先打开企业管理员发给你的“设置密码”链接。</p>
+            <p class="login-email-hint login-session-note" id="loginSessionNote" role="status" hidden></p>
+            <p class="login-email-hint is-error" id="loginPasswordError" role="alert" hidden></p>
+            <button class="button button--primary button--large login-continue" type="submit">登录</button>
+          </div>
+          <div class="login-step" data-step-panel="tenant" hidden>
+            <p class="login-email-chip"><span id="tenantEmailLabel"></span> <button class="link-button" type="button" data-login-back>更换</button></p>
+            <h2>选择企业</h2>
+            <p class="login-email-hint login-email-hint--muted">这个账号属于多家企业。每家企业的数据相互独立，进入后可以退出再选另一家。</p>
+            <fieldset class="login-tenants" id="loginTenants"></fieldset>
+            <p class="login-email-hint is-error" id="loginTenantError" role="alert" hidden></p>
+            <button class="button button--primary button--large login-continue" type="submit">进入</button>
+          </div>
+        </form>
+        <form id="setupPasswordForm" class="setup-password" hidden>
+          <h2>设置密码</h2>
+          <div class="setup-signed-in" id="setupSignedIn" hidden>
+            <p>这个浏览器当前已登录<strong id="setupSignedInWho"></strong>。打开这个链接会退出当前登录。如果你只是想检查链接，请把它发给对方，由对方打开。</p>
+            <div class="action-bar"><button class="button button--primary" type="button" id="setupSignedInContinue">退出当前登录并继续</button><a class="button button--secondary" href="/portal/">返回工作台</a></div>
+          </div>
+          <p class="muted" id="setupPasswordWho">正在核对链接…</p>
+          <label>新密码<input id="setupPassword" type="password" autocomplete="new-password" minlength="10" maxlength="128" required placeholder="至少 10 位，含字母和数字"></label>
+          <label>再输入一次<input id="setupPasswordAgain" type="password" autocomplete="new-password" minlength="10" maxlength="128" required></label>
+          <p class="login-email-hint is-error" id="setupPasswordError" role="alert" hidden></p>
+          <button class="button button--primary button--large login-continue" type="submit">设置并进入</button>
+          <p class="login-email-hint login-email-hint--muted">链接只能用一次，72 小时内有效。失效后请企业管理员重新生成。</p>
+        </form>
+      </div>
+    </section>
+    <footer class="login-footer">
+      <span>演示工作区使用固定样例数据 · 企业账号使用独立项目数据</span>
+      <span>隐私政策 · 服务条款 · 安全说明</span>
+      <span class="footer-icp" data-icp hidden></span>
+    </footer>
+    <script src="/apps/site/site/icp.js" defer></script>
+  </main>
+
+  <div id="customerPages" hidden>
+        <section class="customer-portal__page" data-customer-view-panel="home" aria-label="工作台"></section>
+        <section class="customer-portal__page" data-customer-view-panel="services" aria-label="服务目录" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="cbam" aria-label="CBAM 当前工作" hidden>
+          <div id="customerCbamWorkFrame"></div>
+          <section class="customer-portal__panel customer-evidence" aria-labelledby="customerEvidenceTitle">
+              <h2 id="customerEvidenceTitle">上传资料</h2>
+              <p id="customerEvidenceHint">先建立材料计划草稿。文件只与所选设施和季度关联，不会自动确认为申报数据。</p>
+              <form id="customerEvidenceForm" hidden>
+                <label>对应材料计划<select name="materialRequestId" required></select></label>
+                <label>原文件，可一次选多个（PDF、XLSX、JPG、PNG、TXT、CSV，每个最多 3 MiB）<input name="evidenceFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" multiple required></label>
+                <label>资料种类（由上传者声明，仍需核验）<select name="declaredDocumentType"><option value="UNCLASSIFIED">暂不确定</option><option value="ENERGY_INVOICE">能源账单</option><option value="METER_RECORD">仪表读数</option><option value="USAGE_LEDGER">用量台账</option><option value="PRODUCTION_RECORD">排产或生产记录</option><option value="CUSTOMS_EXPORT">海关出口单据</option><option value="PURCHASE_INVOICE">采购发票</option><option value="GOODS_RECEIPT">入库单</option><option value="MATERIAL_ISSUE">生产领料单</option><option value="CONTRACTOR_BATCH_RECORD">外协厂批次计量记录</option><option value="CONTRACTOR_CONFIRMATION">外协厂年度数据确认函</option><option value="SUPPLIER_DECLARATION">供应商排放声明</option><option value="VERIFICATION_REPORT">第三方核查报告</option><option value="OTHER">其他资料</option></select></label>
+                <label>文件关系<select name="supersedesEvidenceId"><option value="">新增资料，不替代已有文件</option></select></label>
+                <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">上传文件</button></div>
+              </form>
+              <p id="customerEvidenceFeedback" role="status"></p>
+              <details class="evidence-fold" id="customerEvidenceFold"><summary id="customerEvidenceFoldLabel">已上传的资料</summary><ul id="customerEvidenceList"></ul></details>
+              <div id="customerFilingPanel"></div>
+            </section>
+          <div id="customerSectionHolder" hidden>
+          <section class="customer-portal__panel customer-portal__next" id="customerProductionLinksSection" aria-labelledby="customerProductionLinksTitle">
+            <div><small>03 年度范围 · 生产关系</small><h2 id="customerProductionLinksTitle">哪些设施生产哪些产品？</h2><p>先把已选产品与实际生产设施对应起来，并补充主要工艺或外购前体。后续材料准备才能指向正确对象。</p></div>
+            <p id="customerProductionLinksHint"></p>
+            <form id="customerProductionLinkForm" hidden>
+              <label>产品 / CN 码<select name="productId" required></select></label>
+              <label>实际生产设施<select name="facilityId" required></select></label>
+              <label class="customer-portal__wide-field">主要工艺或外购前体（可稍后补充）<textarea name="processSummary" rows="3" maxlength="500" placeholder="例如：本厂轧制；上游钢坯外购，供应商资料待确认"></textarea></label>
+              <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">保存生产关系</button><button class="button button--secondary" type="button" id="customerProductionLinkCancel" hidden>取消修改</button></div>
+            </form>
+            <p id="customerProductionLinkFeedback" role="status"></p>
+            <ul id="customerProductionLinksList"></ul>
+            <button type="button" class="text-button" id="customerProductionLinksSetup" data-customer-view="setup" hidden>先补充产品与设施 →</button>
+          </section>
+          <section class="customer-portal__panel customer-portal__next" id="customerMaterialPlanSection" aria-labelledby="customerMaterialPlanTitle">
+            <div><small>06 季度数据 · 补建材料计划</small><h2 id="customerMaterialPlanTitle">手工建立材料计划</h2><p>签收监测计划后，系统会按计划自动建立材料计划。这里只用于补建计划中没有的资料。</p></div>
+            <p id="customerMaterialPlanHint"></p>
+            <form id="customerMaterialPlanForm" hidden>
+              <label>生产设施<select name="facilityId" required></select></label>
+              <label>季度<select name="quarter" required><option value="">请选择季度</option><option value="1">Q1</option><option value="2">Q2</option><option value="3">Q3</option><option value="4">Q4</option></select></label>
+              <label>资料类型<select name="dataItemCode" required><option value="NATURAL_GAS_NM3">天然气用量</option><option value="ANTHRACITE_T">无烟煤用量</option><option value="BITUMINOUS_T">烟煤用量</option><option value="COAL_T">煤用量（煤种不明或其他）</option><option value="COKE_T">焦炭用量</option><option value="DIESEL_L">柴油用量</option><option value="LPG_T">液化石油气用量</option><option value="PRODUCTION_T">产量</option><option value="PRECURSOR_T">前体采购与领用</option><option value="PRECURSOR_SEE">供应商排放声明（按年）</option><option value="OUTSOURCED_GAS_NM3">外协工序用气（按年）</option></select></label>
+              <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">加入材料计划</button></div>
+            </form>
+            <p id="customerMaterialPlanFeedback" role="status"></p>
+            <ul id="customerMaterialPlanList"></ul>
+          </section>
+          </div>
+        </section>
+        <section class="customer-portal__page" data-customer-view-panel="annual" aria-label="CBAM 年度项目" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="roadmap" aria-label="CBAM 全年流程" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="plan" aria-label="CBAM 监测计划" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="assigned" aria-label="分配给我" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="approvals" aria-label="待我审批" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="new-year" aria-label="新建年度" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="products" aria-label="CBAM 产品与设施" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="data-calculation" aria-label="CBAM 数据与核算" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="cbam-deliverables" aria-label="CBAM 报告与交付" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="tasks" aria-label="我的任务" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="assets" aria-label="数据资产" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="deliverables" aria-label="交付中心" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="members" aria-label="成员与权限" hidden></section>
+        <section class="customer-portal__page" data-customer-view-panel="setup" aria-labelledby="customerWorkspaceTitle" hidden>
+          <div class="customer-workspace__body">
+      <small>CBAM 项目设置</small>
+      <h1 id="customerWorkspaceTitle">启动 CBAM 年度项目</h1>
+      <p id="customerWorkspaceIntro"></p>
+      <nav class="customer-setup-nav" id="customerSetupNav" aria-label="项目设置步骤">
+        <button type="button" data-customer-step="identity" aria-controls="customerIdentityStep"><span>01</span><strong>企业与年度</strong><small data-customer-step-status="identity">待确认</small></button>
+        <button type="button" data-customer-step="product" aria-controls="customerProductStep"><span>02</span><strong>产品与 CN 码</strong><small data-customer-step-status="product">待设置</small></button>
+        <button type="button" data-customer-step="facility" aria-controls="customerFacilityStep"><span>03</span><strong>生产设施</strong><small data-customer-step-status="facility">待设置</small></button>
+        <button type="button" data-customer-step="review" aria-controls="customerOverviewStep"><span>04</span><strong>确认并进入</strong><small data-customer-step-status="review">待确认</small></button>
+      </nav>
+      <form id="customerSetupForm" class="customer-workspace__card" hidden>
+        <div class="customer-workspace__step-head"><small>第一步 · 确认项目归属</small><h2>这是谁的哪一年度项目？</h2><p>先核对企业名称与年度。下一步再选择产品范围；此处不需要准备排放数据。</p></div>
+        <label>企业名称<input id="customerTenantName" type="text" minlength="2" maxlength="120" required></label>
+        <label>项目年度<select id="customerServiceYear" required><option value="2026">2026</option><option value="2027">2027</option></select></label>
+        <label class="customer-workspace__check"><input id="customerTenantConfirmed" type="checkbox" required>我已核对企业名称</label>
+        <button class="button button--primary" type="submit">创建项目，继续选择产品 →</button>
+        <p id="customerSetupError" role="alert" hidden></p>
+      </form>
+      <section id="customerProjectSummary" class="customer-workspace__card" hidden aria-live="polite">
+        <p id="customerProjectDetail" class="customer-workspace__project-context"></p>
+        <div class="customer-workspace__steps">
+          <section class="customer-workspace__step" id="customerIdentityStep" data-customer-step-panel="identity" aria-labelledby="customerIdentityTitle">
+            <div class="customer-workspace__step-head"><small>第一步 · 企业与年度</small><h3 id="customerIdentityTitle">确认项目归属</h3><p>请核对企业名称和年度。名称有误时点击编辑；调整后不会改变已保存的项目范围。</p></div>
+            <div class="customer-workspace__tenant-display" id="customerTenantDisplay"><span id="customerTenantDisplayName"></span><button class="text-button" type="button" id="customerTenantEditButton">编辑</button></div>
+            <form id="customerTenantEditForm" class="customer-workspace__tenant-edit" hidden>
+              <label>企业名称<input name="tenantName" type="text" minlength="2" maxlength="120" required></label>
+              <button class="text-button" type="submit">保存</button>
+              <button class="text-button" type="button" id="customerTenantEditCancel">取消</button>
+              <p role="alert" hidden></p>
+            </form>
+            <div class="customer-workspace__step-actions"><button type="button" class="button button--primary" data-customer-step-target="product">继续选择产品 →</button></div>
+          </section>
+          <section class="customer-workspace__step" id="customerProductStep" data-customer-step-panel="product" aria-labelledby="customerProductTitle">
+            <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span id="customerProductCount"></span></h3><p>产品范围决定后续要收集哪些工厂和材料数据。企业内部产品名称可以稍后补充。</p></div>
+            <form class="scope-upload customer-setup-upload" data-scope-upload>
+              <p><strong>有出口报关单、发运台账或产品清单？</strong>上传后由 Agent 读出出口欧盟的产品和 CN 编码候选，在“产品与设施”页逐条采用，不用从零查找。</p>
+              <label>资料种类<select name="declaredDocumentType"><option value="CUSTOMS_EXPORT">出口报关单</option><option value="SHIPMENT_LEDGER">发运台账</option><option value="PRODUCT_LIST">产品清单</option><option value="BILL_OF_MATERIALS">物料清单（BOM）</option></select></label>
+              <label>原文件（PDF、XLSX、TXT、CSV，最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
+              <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">上传，由 Agent 识别</button></div>
+              <p role="status"></p>
+            </form>
+            <p class="customer-cn__guide">也可以直接搜索并连续选择多个 CN 码，或批量粘贴已有清单。最终归类请按企业报关资料核对。</p>
+            <div id="customerCnPicker" class="customer-cn">
+              <label class="customer-cn__search">搜索 CN 目录<input id="customerCnSearch" type="search" autocomplete="off" placeholder="输入 CN 码、中文或英文品名" aria-controls="customerCnResults"></label>
+              <p id="customerCnSearchStatus" role="status">正在加载 CN 目录…</p>
+              <ul id="customerCnResults" class="customer-cn__results" aria-label="CN 码候选"></ul>
+              <details class="customer-cn__paste"><summary>已有 CN 码清单？批量粘贴</summary>
+                <label>每行一个完整编码，也可用逗号分隔<textarea id="customerCnPaste" rows="3" placeholder="例如：72085120, 72189980"></textarea></label>
+                <button id="customerCnPasteAdd" class="button button--secondary" type="button">加入待保存清单</button>
+                <p id="customerCnPasteFeedback" role="status"></p>
+              </details>
+              <div class="customer-cn__selection" id="customerCnSelection" hidden><strong>待保存 <span id="customerCnSelectedCount">0</span> 个 CN 码</strong><ul id="customerCnSelected" aria-label="待保存 CN 码"></ul><button id="customerCnSave" class="button button--primary" type="button" disabled>保存所选产品</button></div>
+              <p id="customerCnSaveFeedback" role="status"></p>
+            </div>
+            <ul id="customerProductList" class="customer-workspace__records"></ul>
+            <details id="customerProductManual" class="customer-cn__manual"><summary>需要自定义企业内部产品名称？单项补充或修改</summary>
+              <p>从目录选码后会先使用目录名称；企业内部名称可以在此修改。若已有具体产品名，也可逐项填写。</p>
+              <form data-customer-record="product">
+                <label>企业内部产品名称<input name="name" required maxlength="120" placeholder="例如：热轧钢板 A 型"></label>
+                <label>CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions" placeholder="8 位或目录中的 10 位编码"></label>
+                <datalist id="customerCnOptions"></datalist>
+                <button class="button button--primary" type="submit">保存产品</button>
+                <button class="button button--secondary" type="button" data-customer-cancel hidden>取消修改</button>
+                <p role="alert" hidden></p>
+              </form>
+            </details>
+            <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="identity">← 返回企业信息</button><button type="button" class="button button--primary" data-customer-step-target="facility">继续登记生产设施 →</button></div>
+          </section>
+          <section class="customer-workspace__step" id="customerFacilityStep" data-customer-step-panel="facility" aria-labelledby="customerFacilityTitle">
+            <div class="customer-workspace__step-head"><small>第三步 · 生产地点</small><h3 id="customerFacilityTitle">生产设施 <span id="customerFacilityCount"></span></h3><p>填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。</p></div>
+            <ul id="customerFacilityList" class="customer-workspace__records"></ul>
+            <form data-customer-record="facility">
+              <label>设施名称<input name="name" required maxlength="120" placeholder="例如：上海一厂"></label>
+              <label>所在地<input name="location" required maxlength="120" placeholder="例如：中国上海"></label>
+              <button class="button button--primary" type="submit">保存设施</button>
+              <button class="button button--secondary" type="button" data-customer-cancel hidden>取消修改</button>
+              <p role="alert" hidden></p>
+            </form>
+            <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="product">← 返回产品范围</button><button type="button" class="button button--primary" data-customer-step-target="review">核对范围并进入项目 →</button></div>
+          </section>
+          <section class="customer-workspace__step" id="customerOverviewStep" data-customer-step-panel="review" aria-labelledby="customerOverviewTitle">
+            <div class="customer-workspace__step-head"><small>第四步 · 核对范围</small><h3 id="customerOverviewTitle">项目基础信息</h3><p id="customerOverviewHint"></p></div>
+            <div class="customer-workspace__overview"><button type="button" data-customer-step-target="product"><strong id="customerOverviewProducts">0</strong><span>产品与 CN 码</span><small>查看或补充 →</small></button><button type="button" data-customer-step-target="facility"><strong id="customerOverviewFacilities">0</strong><span>生产设施</span><small>查看或补充 →</small></button></div>
+            <p class="customer-workspace__review-note">进入项目后可在工作台继续查看范围和待办。材料需求要结合生产工艺、能源与前体路径确定；此处无需猜测材料名称或填写一个邮箱。</p>
+            <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="facility">← 返回生产设施</button><button type="button" class="button button--primary" id="customerCompleteSetup" data-customer-view="cbam">完成引导，进入 CBAM 项目 →</button></div>
+          </section>
+        </div>
+      </section>
+          </div>
+        </section>
+  </div>
+
+  <div class="portal" id="portal" hidden>
+    <header class="topbar">
+      <button class="mobile-menu" id="mobileMenu" type="button" aria-label="打开导航" aria-expanded="false">☰</button>
+      <div class="topbar-brand">
+        <a class="brand" href="/apps/site/home.html" aria-label="返回 Lumino 官网"><img src="/apps/site/site/assets/brand/mark-128.png" width="44" height="32" alt=""><span>LUMiNO</span></a>
+      </div>
+      <span class="demo-workspace-label" id="demoWorkspaceLabel" hidden>演示工作区 · 样例数据</span>
+      <button class="company-switch" type="button" title="切换工作区">
+        <span class="company-switch__mark" id="companyMark" aria-hidden="true">华</span>
+        <span class="company-switch__copy"><strong id="companyName">华星钢铁有限公司</strong><small id="companyContextLabel" hidden></small></span>
+        <span aria-hidden="true">⌄</span>
+      </button>
+      <div class="topbar-spacer" aria-hidden="true"></div>
+      <button class="cmdk-trigger" id="cmdkTrigger" type="button" aria-haspopup="dialog" aria-controls="cmdkDialog">
+        <i class="topbar-icon topbar-icon--search" aria-hidden="true"></i>
+        <span>搜索对象或跳转</span><kbd>⌘K</kbd>
+      </button>
+      <div class="project-period" id="projectPeriod" hidden aria-label="当前项目期间">
+        <label class="year-switch">
+          <small>年度</small>
+          <select id="yearSelect" aria-label="年度项目"></select>
+          <span class="project-period__tone" id="yearTone"><i aria-hidden="true"></i><em>进行中</em></span>
+        </label>
+        <span class="project-period__sep" aria-hidden="true"></span>
+        <label class="quarter-switch" id="quarterSwitch">
+          <small>季度</small>
+          <select id="quarterSelect" aria-label="季度数据包"><option value="Q1">Q1</option><option value="Q2">Q2</option><option value="Q3">Q3</option><option value="Q4">Q4</option></select>
+        </label>
+        <span class="project-period__chevron" aria-hidden="true"></span>
+      </div>
+      <div class="topbar-actions">
+        <span id="agentTopbarSlot"></span>
+        <button class="icon-button" type="button" aria-label="通知" id="notifButton"><i class="topbar-icon topbar-icon--bell" aria-hidden="true"></i><span class="notification-dot" aria-hidden="true">3</span></button>
+        <button class="icon-button" type="button" data-drawer="resources" data-drawer-label="资源中心" aria-label="帮助"><i class="topbar-icon topbar-icon--help" aria-hidden="true"></i></button>
+        <div class="account-menu">
+          <button class="profile-button" id="profileButton" type="button" aria-haspopup="menu" aria-expanded="false"><span id="profileInitial">周</span><span><strong id="profileName">周岚</strong><small id="profileRole">项目协调人</small></span><span aria-hidden="true">⌄</span></button>
+          <div class="account-menu__panel" id="accountMenu" hidden role="menu">
+            <button type="button" role="menuitem" data-account-action="settings" data-settings-section="members">企业设置</button>
+            <button type="button" role="menuitem" data-account-action="workspace">切换工作区</button>
+            <label class="account-menu__role" role="none">
+              <span>演示角色</span>
+              <select id="roleSelect" aria-label="切换演示角色">
+                <optgroup label="客户企业">
+                  <option value="customer_admin">企业管理员</option>
+                  <option value="customer_owner">项目协调人</option>
+                  <option value="customer_contrib">数据贡献者</option>
+                  <option value="customer_approver">内部审批人</option>
+                </optgroup>
+                <optgroup label="Lumino 服务团队">
+                  <option value="expert">CBAM 制备专家</option>
+                  <option value="reviewer">独立复核专家</option>
+                  <option value="ops">运营 / 客户成功</option>
+                  <option value="sales">商务 / 销售</option>
+                </optgroup>
+                <optgroup label="外部协作方">
+                  <option value="importer">欧盟进口商 / 申报人</option>
+                  <option value="verifier">第三方核查员</option>
+                  <option value="supplier">前体供应商</option>
+                </optgroup>
+                <optgroup label="平台治理">
+                  <option value="support">平台支持</option>
+                  <option value="platform_admin">平台管理员</option>
+                </optgroup>
+              </select>
+            </label>
+            <label class="account-menu__role" role="none" id="staffRoleWrap" hidden>
+              <span>切换角色</span>
+              <select id="staffRoleSelect" aria-label="切换角色"></select>
+            </label>
+            <button type="button" role="menuitem" id="logoutButton">退出登录</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="portal-layout">
+      <aside class="shell-rail" id="shellRail" aria-label="全局导航"></aside>
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-channel" id="sidebarChannel" hidden></div>
+        <nav id="roleNav" aria-label="频道导航"></nav>
+        <div class="sidebar-foot" hidden>
+          <button class="settings-entry" id="settingsButton" type="button" hidden><span aria-hidden="true">⚙</span><span><strong>企业设置</strong><small>企业、设施与长期主档</small></span></button>
+        </div>
+      </aside>
+      <main class="workspace" id="main" tabindex="-1"></main>
+    </div>
+    <section class="service-overview-layer" id="serviceOverviewLayer" hidden aria-label="服务总览"></section>
+    <button class="service-overview-dock" id="serviceOverviewDock" type="button" hidden data-service-overview="open" aria-label="展开服务总览">
+      <span class="service-overview-dock__mark" aria-hidden="true">L</span>
+      <span>服务总览</span>
+      <i aria-hidden="true">6</i>
+    </button>
+  </div>
+
+  <div class="cmdk-layer" id="cmdkLayer" hidden>
+    <button class="cmdk-backdrop" id="cmdkBackdrop" type="button" aria-label="关闭搜索"></button>
+    <div class="cmdk-dialog" id="cmdkDialog" role="dialog" aria-modal="true" aria-label="搜索对象或跳转">
+      <input id="cmdkInput" type="search" placeholder="输入页面、任务或资产名称" autocomplete="off">
+      <div class="cmdk-results" id="cmdkResults" role="listbox"></div>
+    </div>
+  </div>
+
+  <div class="drawer-layer" id="drawerLayer" hidden>
+    <button class="drawer-backdrop" id="drawerBackdrop" type="button" aria-label="关闭侧栏"></button>
+    <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" tabindex="-1">
+      <header class="drawer-head"><div><p id="drawerEyebrow">DETAIL</p><h2 id="drawerTitle">详情</h2></div><button class="drawer-close" id="drawerClose" type="button" aria-label="关闭">×</button></header>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+  </div>
+
+  <div class="agent-runtime-layer" id="agentRuntimeLayer" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="./vendor/packages/shared/lead-source.js?v=20261207-proto2" defer></script>
+  <script src="./vendor/packages/shared/auth-store.js?v=20261207-proto2" defer></script>
+  <script src="./vendor/packages/agent/domain/workflow-engine.js?v=20261027-5" defer></script>
+  <script src="./vendor/packages/agent/domain/intake-model.js?v=20261126-agent1" defer></script>
+  <script src="./vendor/packages/agent/domain/evidence-store.js?v=20261126-intake1" defer></script>
+  <script src="./vendor/packages/agent/domain/energy-invoice-extractor.js?v=20261126-agent1" defer></script>
+  <script src="./vendor/packages/agent/domain/annual-project-view-model.js?v=20261116-1" defer></script>
+  <script src="./vendor/packages/agent/domain/agent-context.js?v=20261116-1" defer></script>
+  <script src="./vendor/packages/agent/domain/cbam-golden-path.js?v=20261112-1" defer></script>
+  <script src="./vendor/packages/agent/domain/data-asset-engine.js?v=20261027-5" defer></script>
+  <script src="./vendor/packages/agent/domain/stage-gates.js?v=20261028-4" defer></script>
+  <script src="./vendor/packages/agent/domain/cbam-progress.js?v=20261207-proto2" defer></script>
+  <script src="./vendor/packages/agent/domain/cbam-answers.js?v=20261204-r10" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-declaration.js?v=20261028-4" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-boundary.js?v=20261028-4" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-template.js?v=20261028-4" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-inventory.js?v=20261110-pcfval1" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-factor-catalog.js?v=20261028-9" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-factor-matcher.js?v=20261028-9" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-factors.js?v=20261028-9" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-calculation.js?v=20261028-10" defer></script>
+  <script src="./vendor/packages/agent/domain/pcf-report-lock.js?v=20261028-10" defer></script>
+  <script src="./vendor/packages/agent/runtime/capability-catalog.js?v=20261027-5" defer></script>
+  <script src="./vendor/packages/agent/runtime/agent-task-engine.js?v=20261027-5" defer></script>
+  <script src="./vendor/packages/agent/runtime/proposal-bridge.js?v=20261027-5" defer></script>
+  <script src="./vendor/packages/shared/service-contract.js?v=20261027-6" defer></script>
+  <script src="./vendor/packages/shared/leads-client.js?v=20261207-proto2" defer></script>
+  <script src="./vendor/packages/shared/knowledge-client.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/runtime/portal-permissions.js?v=20261028-9" defer></script>
+  <script src="/apps/portal-prototype/runtime/portal-config.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/runtime/asset-view-model.js?v=20261109-shared1" defer></script>
+  <script src="/apps/portal-prototype/runtime/shared-center-view-model.js?v=20261109-shared1" defer></script>
+  <script src="/apps/portal-prototype/runtime/portal-core.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/runtime/agent-catalog.js?v=20261112-agent1" defer></script>
+  <script src="/apps/portal-prototype/runtime/agent-runtime.js?v=20261112-agent2" defer></script>
+  <script src="/apps/portal-prototype/pages/multi-service-pages.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/pages/customer-pages.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/pages/real-cbam-pages.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/pages/role-pages.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/runtime/portal-events.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/runtime/tenant-agent.js?v=20261207-proto2" defer></script>
+  <script src="/apps/portal-prototype/app.js?v=20261207-proto2" defer></script>
+</body>
+</html>
