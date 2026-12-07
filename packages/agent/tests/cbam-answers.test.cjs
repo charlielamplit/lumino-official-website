@@ -10,13 +10,13 @@ const estimate = { dataPack: "默认值数据包 v2", products: [
   { name: "冷轧钢板", facilityRecordId: "f1", output: 3280, see: null, precursors: [], issues: [{ code: "FUEL_FACTOR_NOT_APPROVED" }] },
 ] };
 const data = { records, cbam: [{ projectId: P, estimate, coverage: [{ facilityRecordId: "f1", dataItemCode: "NATURAL_GAS_NM3", coveredDays: 181, daysInYear: 365 }], missingFactors: ["NATURAL_GAS_NM3"] }] };
-const progress = { next: { stageId: "06", stageTitle: "季度数据采集", title: "确认 6 条待确认数据", detail: "读出或补录的数值要由具名人员核对后才算数。", view: "assets", canAct: true, owner: "协调人" },
+const progress = { next: { stageId: "06", stageTitle: "季度数据采集", phaseTitle: "季度数据循环", title: "确认 6 条待确认数据", detail: "读出或补录的数值要由具名人员核对后才算数。", view: "assets", canAct: true, owner: "协调人" },
   stages: [{ id: "03", title: "确认年度范围", state: "DONE", summary: "已确认", tasks: [] }, { id: "06", title: "季度数据采集", state: "OPEN", summary: "确认 6 条待确认数据", tasks: [{ title: "确认 6 条待确认数据" }] }] };
 const ask = (q) => answer(data, P, q, { progress, issueLabel: (code) => ({ FUEL_FACTOR_NOT_APPROVED: "排放因子尚未由 Lumino 专家确定" })[code] || code, itemLabel: (code) => ({ NATURAL_GAS_NM3: "天然气" })[code] || code });
 
 test("the next step and what is missing come from the enterprise's own progress", () => {
   const next = ask("下一步做什么？");
-  assert.equal(next.lines[0], "下一步：06 季度数据采集 · 确认 6 条待确认数据");
+  assert.equal(next.lines[0], "下一步：季度数据循环 · 确认 6 条待确认数据");
   assert.deepEqual(next.actions, [{ label: "去处理", view: "assets" }]);
   const missing = ask("还缺什么？");
   assert.ok(missing.lines.includes("06 · 确认 6 条待确认数据"));
@@ -49,9 +49,9 @@ test("anything else is said to be out of reach, and nothing is invented", () => 
 
 test("someone who cannot do the enterprise's next step hears their own first", () => {
   const theirs = { ...progress, next: { ...progress.next, canAct: false, who: "吴管理（企业管理员）" },
-    mine: [{ stageId: "06", stageTitle: "季度数据采集", title: "上传 2 项材料计划的文件", detail: "每项材料计划至少要有一份原始单据。", view: "tasks" }] };
+    mine: [{ stageId: "06", stageTitle: "季度数据采集", phaseTitle: "季度数据循环", title: "上传 2 项材料计划的文件", detail: "每项材料计划至少要有一份原始单据。", view: "tasks" }] };
   const reply = answer(data, P, "下一步做什么？", { progress: theirs });
-  assert.equal(reply.lines[0], "你的下一步：06 季度数据采集 · 上传 2 项材料计划的文件");
-  assert.equal(reply.lines[2], "企业整体的下一步：06 确认 6 条待确认数据，由吴管理（企业管理员）处理。");
+  assert.equal(reply.lines[0], "你的下一步：季度数据循环 · 上传 2 项材料计划的文件");
+  assert.equal(reply.lines[2], "企业整体的下一步：季度数据循环 · 确认 6 条待确认数据，由吴管理（企业管理员）处理。");
   assert.deepEqual(reply.actions, [{ label: "去处理", view: "tasks" }]);
 });

@@ -5,6 +5,7 @@ import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 import energyExtraction from "../packages/platform/energy-extraction.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
+import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
 
 // Each estimate next to the EU default value for the same goods (the cost scenarios).
 async function withScenarios(states) {
@@ -29,6 +30,24 @@ function sendFile(response, { bytes, filename }) {
 function bearerToken(request) {
   const header = String(request.headers?.authorization || "");
   return /^Bearer ([A-Za-z0-9_-]{32,})$/.exec(header)?.[1] || null;
+}
+
+// What an enterprise member sees: the page and the Agent read exactly this.
+async function customerWorkspace(session) {
+  const evidenceUpload = evidenceConfigured();
+  const suggest = precursorSuggestConfig();
+  return {
+      ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
+      usage: await platformDb.portalUsage(session),
+      masters: await platformDb.portalMasters(session),
+      cbam: await withScenarios(await platformDb.portalCbam(session)),
+      scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
+      filing: { candidates: await platformDb.listFilingCandidates(session) },
+      agentLog: await platformDb.portalAgentLog(session),
+      verification: await platformDb.portalVerification(session),
+      monitoringPlan: await platformDb.portalMonitoringPlan(session),
+      capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), agentAsk: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
+  };
 }
 
 export default async function handler(request, response) {
@@ -130,6 +149,16 @@ export default async function handler(request, response) {
     }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    // The Agent answers with the model only where the enterprise's Agent switch is on (the same
+    // consent as reading its files); otherwise the page answers by rule.
+    if (request.method === "POST" && request.body?.operation === "ask_agent") {
+      const question = String(request.body?.question || "").trim();
+      if (!question || question.length > 500) return sendError(response, "VALIDATION_FAILED", { requestId });
+      if (!agentExtraction(session)) return sendSuccess(response, { mode: "rules_only" }, { requestId });
+      const result = await askTenantAgent({ data: await customerWorkspace(session), projectId: request.body?.projectId || null, question,
+        history: Array.isArray(request.body?.history) ? request.body.history : [] });
+      return sendSuccess(response, { mode: "model", ...result }, { requestId });
+    }
     if (request.method === "GET" && request.query?.view === "members") {
       return sendSuccess(response, { members: await platformDb.listMembers(session) }, { requestId });
     }
@@ -348,20 +377,7 @@ export default async function handler(request, response) {
       }
       return sendError(response, "VALIDATION_FAILED", { requestId });
     }
-    const evidenceUpload = evidenceConfigured();
-    const suggest = precursorSuggestConfig();
-    return sendSuccess(response, {
-      ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
-      usage: await platformDb.portalUsage(session),
-      masters: await platformDb.portalMasters(session),
-      cbam: await withScenarios(await platformDb.portalCbam(session)),
-      scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
-      filing: { candidates: await platformDb.listFilingCandidates(session) },
-      agentLog: await platformDb.portalAgentLog(session),
-      verification: await platformDb.portalVerification(session),
-      monitoringPlan: await platformDb.portalMonitoringPlan(session),
-      capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
-    }, { requestId });
+    return sendSuccess(response, await customerWorkspace(session), { requestId });
   } catch (error) {
     return sendDomainError(response, error, { requestId });
   }

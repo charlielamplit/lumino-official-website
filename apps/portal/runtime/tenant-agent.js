@@ -131,7 +131,7 @@
         ? `<span class="rt-log-row"><b>Agent</b><span>${esc(LOG_LABELS[entry.action])} · ${esc(entry.filename)} · ${esc(JOB_STATUS[entry.status] || entry.status)}<small>${esc(when(entry.at))}</small></span></span>`
         : `<span class="rt-log-row"><b>${esc(entry.actor)}</b><span>${esc(LOG_LABELS[entry.action] || entry.action)}${entry.item ? ` · ${esc(itemLabel(entry.item))}` : ""}${entry.revision ? ` · 第 ${esc(entry.revision)} 版` : ""}<small>${esc(when(entry.at))}</small></span></span>`).join("")
         || '<span class="rt-log-row"><b>就绪</b><span>还没有记录</span></span>'}</div>
-        <div class="rt-wont"><strong>Agent 不会做的事</strong>采用候选、确认归类、确认用量、确认年度范围、锁定快照、专家复核和对外交付，都只能由有权限的人完成。</div>`;
+        <div class="rt-wont"><strong>Agent 不会自作主张</strong>归类、确认数值、选用、锁定快照、签收计划、批准交付，只有你点“执行”并确认后，Agent 才以你的名义提交；专家复核和第三方核查只能由相应人员完成。</div>`;
     }
     return `<aside class="rt-right"><div class="rt-tabs" role="tablist">${tabs.map(([id, label, badge]) => `<button type="button" role="tab" aria-selected="${ui.tab === id}" class="${ui.tab === id ? "is-on" : ""}" data-tenant-agent="tab" data-tab="${id}">${esc(label)}${badge ? `<span class="rt-tab-badge">${esc(badge)}</span>` : ""}</button>`).join("")}</div>
       <div class="rt-right__body" role="tabpanel">${body}</div></aside>`;
@@ -161,6 +161,9 @@
       <section class="tenant-agent-now"><h3>现在的情况</h3>${tasks ? "" : `<p>${esc(stage.summary)}</p>`}
         ${stage.state === "OFFLINE" ? "<p>这一阶段暂由 Lumino 在系统外完成，完成后会在这里更新。</p>" : tasks ? `<ul class="tenant-agent-tasks">${tasks}</ul>` : ""}
         <button type="button" class="button button--primary" data-tenant-agent="go" data-view="${esc(guide.view)}">在页面上处理</button></section>
+      ${doable().length ? `<section class="tenant-agent-now tenant-agent-do"><h3>Agent 可以替你做</h3><p>每一项都会先请你确认，并以你的名义记录。</p>
+        <ul class="tenant-agent-tasks">${doable().map((item, index) => `<li><span><strong>${esc(item.label)}</strong><small>${esc(item.note)}</small></span>
+          <button type="button" class="button button--primary button--sm" data-tenant-agent="act" data-index="${index}">执行</button></li>`).join("")}</ul></section>` : ""}
 `;
     // Questions answered from the enterprise's own data only; no model is asked.
     const thread = ui.chat.map((turn) => `<div class="tenant-agent-turn"><p class="tenant-agent-q">${esc(turn.q)}</p><div class="tenant-agent-a">
@@ -171,7 +174,7 @@
     const ask = `<div class="tenant-agent-ask-box">${thread ? `<div class="tenant-agent-thread" aria-live="polite">${thread}</div>` : ""}<div class="tenant-agent-chips">${chips}</div>
       <form class="tenant-agent-ask" data-tenant-agent-form><input type="text" name="q" maxlength="200" autocomplete="off" placeholder="问：下一步做什么？还缺什么？某产品为什么没有结果？" aria-label="向 Agent 提问">
         <button type="submit" class="button button--secondary">发送</button></form>
-      <small class="tenant-agent-note">只根据本企业已保存的数据回答，不调用外部模型；开放问答在模型数据条款确认后开启。</small></div>`;
+      <small class="tenant-agent-note">${d.capabilities?.agentAsk ? "常见问题按本企业数据直接回答；其他问题交给模型，模型只看到本企业的进度与测算摘要，回答需你核对。" : "只根据本企业已保存的数据回答，不调用外部模型；企业开通 Agent 后可开放提问。"}</small></div>`;
     layer.hidden = false;
     layer.className = "agent-runtime-layer is-modal";
     layer.innerHTML = `<button type="button" class="rt-backdrop" data-tenant-agent="close" aria-label="关闭 Agent"></button>
@@ -185,17 +188,65 @@
     layer.querySelector(".rt-close")?.focus();
   }
 
-  function ask(question) {
+  // Known questions are answered by rule from the enterprise's data; others go to the model
+  // when the enterprise's Agent is switched on (api ask_agent), with its own data only.
+  async function ask(question) {
     const q = String(question || "").trim();
     if (!q || !window.LuminoCbamAnswers) return;
     const d = data();
     const p = project();
     const a = window.LuminoCbamAnswers.answer(d, p.id, q, { progress: window.LuminoCbamProgress.cbamProgress(d, p.id),
       issueLabel: (code) => (typeof customerEstimateIssues !== "undefined" && customerEstimateIssues[code]) || code, itemLabel });
-    ui.chat = [...ui.chat, { q, a }].slice(-6);
+    const useModel = a.unknown && d.capabilities?.agentAsk;
+    const turn = { q, a: useModel ? { lines: ["正在查看你们的进度和数据……"], actions: [], source: "" } : a };
+    ui.chat = [...ui.chat, turn].slice(-6);
+    showThread();
+    if (!useModel) return;
+    try {
+      const history = ui.chat.slice(0, -1).flatMap((item) => [{ me: true, text: item.q }, { me: false, text: item.a.lines.join("\n") }]);
+      const result = await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey), method: "POST",
+        body: { operation: "ask_agent", question: q, projectId: p.id, history } });
+      turn.a = result.mode === "model"
+        ? { lines: String(result.answer).split(/\n+/).filter(Boolean), actions: [], source: "Lumino Agent · 模型回答，依据本企业的进度与测算摘要；请核对后再行动。" }
+        : a;
+    } catch (error) {
+      turn.a = { lines: ["模型暂时没有回答，请稍后再试。", ...a.lines.slice(0, 1)], actions: [], source: error.message || "" };
+    }
+    showThread();
+  }
+  function showThread() {
     render();
     document.querySelector(".tenant-agent-thread")?.lastElementChild?.scrollIntoView({ block: "nearest" });
     document.querySelector("[data-tenant-agent-form] input")?.focus();
+  }
+
+  // What the Agent can do for this person now: the same buttons the pages show, so the
+  // page's own confirmation ("以你的名义……") and permissions apply.
+  const DOABLE = [
+    ["[data-filing-all]", "按 Agent 建议全部归类", "确认后 Agent 开始读出用量"],
+    ["[data-candidate-all]", "确认全部待确认数值", "每条都已标明原文出处；有疑问的请到页面逐条核对"],
+    ["[data-cbam-bind-all]", "把已确认数据全部选用于本年度", "选用后才参与核算"],
+    ["[data-cbam-snapshot]", "锁定输入快照", "固定本次核算用的数据版本"],
+    ["[data-cbam-estimate]", "按最新快照测算", "算出每个产品的隐含排放与证书成本"],
+    ['[data-plan-decision="sign"]', "签收监测计划", "签收后系统按计划建立材料清单"],
+    [".deliverable-approval__form", "批准交付包发给进口商", "批准后由协调人发出"],
+  ];
+  function doable() {
+    return DOABLE.map(([selector, label, note]) => ({ el: [...document.querySelectorAll(`#main ${selector}`)].find((item) => !item.disabled), label, note })).filter((item) => item.el);
+  }
+  function act(index) {
+    const item = doable()[Number(index)];
+    if (!item) return;
+    if (item.el.tagName === "FORM") item.el.requestSubmit(); else item.el.click();
+  }
+  // Items waiting for a person, for the badge on the Agent button.
+  function waiting() {
+    const d = data();
+    const p = project();
+    if (!d || !p) return 0;
+    return (d.scope?.candidates || []).filter((item) => item.projectId === p.id && item.status === "READY_FOR_REVIEW").length
+      + (d.filing?.candidates || []).filter((item) => item.projectId === p.id && item.ordinal === 1).length
+      + (d.usage?.candidates || []).filter((item) => item.projectId === p.id).length;
   }
 
   function open(stageId = null) { ui.open = true; ui.stageId = stageId; ui.tab = "chg"; render(); }
@@ -209,20 +260,23 @@
     if (action === "close") close();
     if (action === "stage") { ui.stageId = el.dataset.stage; render(); }
     if (action === "tab") { ui.tab = el.dataset.tab; render(); }
-    if (action === "ask") ask(el.dataset.question);
+    if (action === "ask") void ask(el.dataset.question);
+    if (action === "act") act(el.dataset.index);
     if (action === "go") { close(); if (typeof setCustomerPortalView === "function") setCustomerPortalView(el.dataset.view, true); if (el.dataset.focus && typeof focusCustomerSection === "function") focusCustomerSection(el.dataset.focus); }
   });
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-tenant-agent-form]");
     if (!form) return;
     event.preventDefault();
-    ask(form.elements.q.value);
+    void ask(form.elements.q.value);
   });
   document.addEventListener("keydown", (event) => { if (ui.open && event.key === "Escape") close(); });
 
-  window.LuminoTenantAgent = { open, close, refresh: () => { if (ui.open) render(); },
+  window.LuminoTenantAgent = { open, close,
+    // Data reloaded: the dialog and the badge on the Agent button follow.
+    refresh: () => { if (ui.open) render(); const slot = document.getElementById("agentTopbarSlot"); if (slot?.firstElementChild?.matches(".agent-topbar-btn")) slot.innerHTML = window.LuminoTenantAgent.topbar(); },
     // In the top bar on every page, like the demo workspace.
-    topbar: () => '<button type="button" class="agent-topbar-btn" data-tenant-agent="open" data-stage="" title="Lumino Agent"><span class="agent-topbar-btn__icon" aria-hidden="true">✦</span>Agent</button>',
+    topbar: () => { const count = waiting(); return `<button type="button" class="agent-topbar-btn${count ? " is-live" : ""}" data-tenant-agent="open" data-stage="" title="Lumino Agent${count ? `：${count} 项等你确认` : ""}"><span class="agent-topbar-btn__icon" aria-hidden="true">✦</span>Agent${count ? `<span class="agent-topbar-btn__count">${count}</span>` : ""}</button>`; },
     button: (stageId = "") =>
     `<button type="button" class="button button--secondary button--sm agent-page-cta" data-tenant-agent="open" data-stage="${esc(stageId)}"><span aria-hidden="true">✦</span> 用 Agent 完成</button>` };
 })();

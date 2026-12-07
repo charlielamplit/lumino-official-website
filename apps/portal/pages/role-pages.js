@@ -588,7 +588,7 @@
         <td><strong>${safe(row.name)}</strong><small>${safe(row.members)} 位成员 · ${safe(row.projects)} 个年度项目</small></td>
         <td class="admin-admins">${admins}</td>
         <td>${row.lastActivity ? safe(new Date(row.lastActivity).toLocaleDateString("zh-CN")) : "—"}</td>
-        <td><button class="admin-switch${row.agentEnabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${row.agentEnabled}" data-tenant-agent="${safe(row.tenantId)}" data-on="${row.agentEnabled ? "1" : "0"}" data-name="${safe(row.name)}"${row.suspended ? " disabled" : ""}><span></span>${row.agentEnabled ? "已开启" : "关闭"}</button></td>
+        <td><button class="admin-switch${row.agentEnabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${row.agentEnabled}" data-admin-agent="${safe(row.tenantId)}" data-on="${row.agentEnabled ? "1" : "0"}" data-name="${safe(row.name)}"${row.suspended ? " disabled" : ""}><span></span>${row.agentEnabled ? "已开启" : "关闭"}</button></td>
         <td>${row.suspended ? '<span class="status-chip warn">已停用</span>' : '<span class="status-chip">正常</span>'}</td>
         <td class="admin-actions">${row.suspended ? "" : `<button class="text-button" type="button" data-tenant-admin-edit="${safe(row.tenantId)}">更换管理员</button>`}
           <button class="text-button" type="button" data-tenant-active="${safe(row.tenantId)}" data-active="${row.suspended ? "1" : "0"}" data-name="${safe(row.name)}">${row.suspended ? "恢复" : "停用"}</button></td></tr>
@@ -610,11 +610,11 @@
     const edit = event.target.closest("[data-tenant-admin-edit]");
     if (edit) { const row = document.querySelector(`[data-tenant-editor="${edit.dataset.tenantAdminEdit}"]`); if (row) row.hidden = !row.hidden; return; }
     if (event.target.closest("[data-staff-edit-cancel]")) { event.target.closest("tr").hidden = true; return; }
-    const agent = event.target.closest("[data-tenant-agent]");
+    const agent = event.target.closest("[data-admin-agent]");
     if (agent) {
       const on = agent.dataset.on !== "1";
-      if (!window.confirm(on ? `为 ${agent.dataset.name} 开启 Agent？开启后会把该企业上传的资料文字发给模型服务商读取。请确认已取得客户同意、模型数据条款已确认。` : `关闭 ${agent.dataset.name} 的 Agent？之后的资料需要手工录入数值。`)) return;
-      try { await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "set_tenant_agent", tenantId: agent.dataset.tenantAgent, enabled: on }) }); adminView.tenants = null; await loadAdminTenants(); }
+      if (!window.confirm(on ? `为 ${agent.dataset.name} 开启 Agent？开启后，该企业上传的资料文字会发给模型服务商读取，Agent 回答开放问题时也会把该企业的进度与测算摘要发给模型。请确认已取得客户同意、模型数据条款已确认。` : `关闭 ${agent.dataset.name} 的 Agent？之后的资料需要手工录入数值。`)) return;
+      try { await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "set_tenant_agent", tenantId: agent.dataset.adminAgent, enabled: on }) }); adminView.tenants = null; await loadAdminTenants(); }
       catch (error) { toast(tenantError(error)); }
       return;
     }
