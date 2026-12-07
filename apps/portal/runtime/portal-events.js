@@ -2404,6 +2404,37 @@
     panel.hidden = true;
     $("#profileButton")?.setAttribute("aria-expanded", "false");
   }
+  async function resetLocalDemo() {
+    if (!localDemoPreview || !isStaffAdmin()) return;
+    if (!window.confirm("恢复演示初始状态？本次演示中的项目、上传和确认操作都会清空，所有账号需要重新登录。")) return;
+    const notice = $("#demoResetNotice");
+    notice.textContent = "正在恢复演示初始状态，请勿关闭此页面…";
+    notice.hidden = false;
+    try {
+      const token = LuminoAuthStore.getItem("lumino-staff-session-token");
+      const response = await fetch("/api/local-demo-reset", {
+        method: "POST", headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error("重置未启动，请使用平台管理员账号重试。");
+      const { generation } = await response.json();
+      clearStaffSession();
+      logout();
+      setLoginStep("email");
+      for (let attempt = 0; attempt < 70; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        try {
+          const ready = await fetch("/api/local-demo-reset/ready", { cache: "no-store" });
+          if (ready.ok && (await ready.json()).generation !== generation) {
+            window.location.replace("/portal/");
+            return;
+          }
+        } catch (_) { /* The local site is restarting. */ }
+      }
+      throw new Error("未能确认恢复完成，请联系演示负责人检查本地服务。");
+    } catch (error) {
+      notice.textContent = error.message || "恢复未完成，请联系演示负责人。";
+    }
+  }
   $("#profileButton")?.addEventListener("click", (event) => {
     event.stopPropagation();
     const panel = $("#accountMenu");
@@ -2411,10 +2442,18 @@
     const open = panel.hidden;
     panel.hidden = !open;
     $("#profileButton").setAttribute("aria-expanded", String(open));
+    const resetButton = $("#demoResetButton");
+    resetButton.hidden = true;
+    if (open && localDemoPreview && isStaffAdmin()) {
+      fetch("/api/local-demo-reset/ready", { cache: "no-store" })
+        .then((response) => { if (response.ok && !panel.hidden) resetButton.hidden = false; })
+        .catch(() => {});
+    }
   });
   $("#accountMenu")?.addEventListener("click", (event) => {
-    const item = event.target.closest("[data-account-action], #logoutButton");
+    const item = event.target.closest("[data-account-action], #logoutButton, #demoResetButton");
     if (!item) return;
+    if (item.id === "demoResetButton") { closeAccountMenu(); void resetLocalDemo(); return; }
     if (item.id === "logoutButton") { closeAccountMenu(); clearStaffSession(); void revokePortalCustomerSession(); logout(); setLoginStep("email"); return; }
     if (item.dataset.accountAction === "workspace") {
       closeAccountMenu();

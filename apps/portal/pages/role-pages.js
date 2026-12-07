@@ -374,7 +374,7 @@
 
   // Lumino operations: every customer and annual project, where it stands and who it waits
   // on, opening a new customer with a one-time setup link, and the expert for each project.
-  const opsView = { data: null, error: "", link: null, prefill: null };
+  const opsView = { data: null, error: "", link: null, prefill: null, token: null };
   async function opsApi(init = {}, query = "") {
     const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
     const response = await fetch(`/api/portal-workspace?as=ops${query}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
@@ -384,12 +384,25 @@
   }
   const opsError = (error, meanings) => meanings[error.code] || error.message;
   async function loadOpsCustomers() {
-    try { opsView.data = await opsApi(); opsView.error = ""; }
-    catch (error) { opsView.error = error.code === "AUTH_REQUIRED" ? "请用 Lumino 运营账号登录。" : error.message; }
+    const token = opsView.token;
+    try {
+      const data = await opsApi();
+      if (opsView.token !== token) return;
+      opsView.data = data; opsView.error = "";
+    } catch (error) {
+      if (opsView.token !== token) return;
+      opsView.error = error.code === "AUTH_REQUIRED" ? "请用 Lumino 运营账号登录。" : error.message;
+    }
     if (state.page === "customers") renderOpsCustomers();
   }
   const opsSetupUrl = (token) => `${window.location.origin}${window.location.pathname}?setup=${encodeURIComponent(token)}`;
   function renderOpsCustomers() {
+    const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
+    if (opsView.token !== token) {
+      opsView.token = token;
+      opsView.data = null;
+      opsView.error = "";
+    }
     const d = opsView.data;
     if (!d) {
       $("#main").innerHTML = `${pageHeader("客户与项目", "客户与项目")}<p class="muted">${safe(opsView.error || "正在读取…")}</p>`;

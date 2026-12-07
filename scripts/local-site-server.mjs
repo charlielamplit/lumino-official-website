@@ -8,11 +8,65 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.argv[2] || process.env.PORT || 4174);
+const serverGeneration = Math.random().toString(36).slice(2);
+const localDemoReset = process.env.LOCAL_DEMO_RESET_ENABLED === "1" && port === 4180;
+const require = createRequire(import.meta.url);
+let resetRequested = false;
+
+async function handleLocalDemoReset(request, response, pathname) {
+  if (!localDemoReset || request.headers.host !== `127.0.0.1:${port}`
+    || request.socket.remoteAddress !== "127.0.0.1") {
+    response.status(404).json({ error: "not_found" });
+    return;
+  }
+  if (pathname === "/api/local-demo-reset/ready" && request.method === "GET") {
+    response.json({ ready: true, generation: serverGeneration });
+    return;
+  }
+  if (pathname !== "/api/local-demo-reset" || request.method !== "POST"
+    || request.headers.origin !== `http://127.0.0.1:${port}`) {
+    response.status(403).json({ error: "local_only" });
+    return;
+  }
+  const token = String(request.headers.authorization || "").match(/^Bearer (\S+)$/)?.[1];
+  const db = require("../packages/platform/db/index.js");
+  const actor = token ? await db.resolveSession(token) : null;
+  if (!actor?.roles?.includes("admin")) {
+    response.status(actor ? 403 : 401).json({ error: "admin_required" });
+    return;
+  }
+  if (resetRequested) {
+    response.status(409).json({ error: "reset_in_progress" });
+    return;
+  }
+  const kit = process.env.LOCAL_DEMO_KIT;
+  if (!kit || !fs.existsSync(path.join(kit, "start.sh"))) {
+    response.status(503).json({ error: "reset_unavailable" });
+    return;
+  }
+  resetRequested = true;
+  response.status(202).json({ resetting: true, generation: serverGeneration });
+  setTimeout(() => {
+    try {
+      const log = fs.openSync(path.join(kit, "run", "logs", "reset.log"), "a");
+      const child = spawn("/bin/zsh", [path.join(kit, "start.sh")], {
+        cwd: kit, detached: true, stdio: ["ignore", log, log],
+      });
+      child.on("error", (error) => console.error("[local-demo-reset]", error));
+      child.unref();
+      fs.closeSync(log);
+    } catch (error) {
+      console.error("[local-demo-reset]", error);
+    }
+  }, 100);
+}
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -208,6 +262,10 @@ const server = http.createServer(async (request, response) => {
   wrapResponse(response);
   const url = new URL(request.url || "/", `http://${request.headers.host || `127.0.0.1:${port}`}`);
   try {
+    if (url.pathname === "/api/local-demo-reset" || url.pathname === "/api/local-demo-reset/ready") {
+      await handleLocalDemoReset(request, response, url.pathname);
+      return;
+    }
     const apiFile = apiRoutes[url.pathname];
     if (apiFile) {
       if (url.pathname.startsWith("/api/portal-intake-") && (

@@ -354,6 +354,7 @@
               <span>切换角色</span>
               <select id="staffRoleSelect" aria-label="切换角色"></select>
             </label>
+            <button type="button" role="menuitem" id="demoResetButton" hidden>恢复演示初始状态</button>
             <button type="button" role="menuitem" id="logoutButton">退出登录</button>
           </div>
         </div>
@@ -396,6 +397,7 @@
   </div>
 
   <div class="agent-runtime-layer" id="agentRuntimeLayer" hidden></div>
+  <div class="demo-reset-notice" id="demoResetNotice" role="status" aria-live="polite" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
   <script src="../../packages/shared/lead-source.js?v=20261207-proto2" defer></script>
   <script src="../../packages/shared/auth-store.js?v=20261207-proto2" defer></script>
