@@ -611,11 +611,33 @@ async function createPortalAnnualProject(session, { serviceYear, confirmedTenant
       `SELECT id, service_year, status, revision, created_at FROM portal_annual_projects WHERE tenant_id = $1 AND service_year = $2`,
       [session.tenantId, year],
     )).rows[0];
-    if (created) await client.query(
-      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
-       VALUES ($1, $2, $3, 'portal.project.create', 'portal_annual_project', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ serviceYear: year, requestId })],
-    );
+    if (created) {
+      await client.query(
+        `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+         VALUES ($1, $2, $3, 'portal.project.create', 'portal_annual_project', $4, $5::jsonb)`,
+        [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ serviceYear: year, requestId })],
+      );
+      if (process.env.PORTAL_AUTO_ASSIGN_SOLE_EXPERT === "1") {
+        const experts = (await client.query(
+          `SELECT DISTINCT u.id FROM users u JOIN tenant_memberships m ON m.user_id = u.id
+           WHERE 'expert' = ANY(m.roles) AND m.is_active AND m.archived_at IS NULL
+             AND u.is_active AND u.archived_at IS NULL LIMIT 2`,
+        )).rows;
+        if (experts.length === 1) {
+          const assigned = (await client.query(
+            `INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+             VALUES ($1, $2, $3, 'EXPERT', 'system:sole_expert')
+             ON CONFLICT (project_id, staff_user_id, role) WHERE revoked_at IS NULL DO NOTHING RETURNING id`,
+            [session.tenantId, row.id, experts[0].id],
+          )).rows[0];
+          if (assigned) await client.query(
+            `INSERT INTO audit_events (tenant_id, action, entity_type, entity_id, payload)
+             VALUES ($1, 'portal.service.assign', 'service_assignment', $2, $3::jsonb)`,
+            [session.tenantId, assigned.id, JSON.stringify({ projectId: row.id, role: "EXPERT", assignedBy: "system:sole_expert" })],
+          );
+        }
+      }
+    }
     return { id: row.id, year: row.service_year, status: row.status, revision: row.revision, createdAt: row.created_at, created };
   }, options);
 }
