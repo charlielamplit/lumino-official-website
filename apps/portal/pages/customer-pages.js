@@ -347,7 +347,7 @@
     const serviceCards = `<button class="workbench-service-card" type="button" data-customer-view="cbam">
       <span class="workbench-service-card__top"><span class="mono workbench-service-card__code">CBAM · 已开通</span><span class="workbench-service-card__meta">${safe(meta)}</span></span>
       <strong>${safe(serviceRegistry.cbam.name)}</strong>
-      <span class="workbench-service-card__foot"><span>${safe(project ? "项目范围持续完善中" : "从企业年度项目开始")}</span><span class="workbench-service-card__go">进入频道 →</span></span>
+      <span class="workbench-service-card__foot"><span>${safe(!project ? "从企业年度项目开始" : (() => { const next = window.LuminoCbamProgress?.cbamProgress(data, project.id)?.next; return next ? `当前：${next.stageId} ${next.title}` : "系统内的步骤已完成"; })())}</span><span class="workbench-service-card__go">进入频道 →</span></span>
     </button>`;
     document.querySelector('[data-customer-view-panel="home"]').innerHTML = workbenchMarkup({
       crumb: orgShortName(data.tenant.name), actor: data.user.name, nextAction, queuePreview, serviceCards,

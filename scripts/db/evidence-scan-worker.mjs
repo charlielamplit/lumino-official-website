@@ -5,6 +5,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { createCosEvidenceStore, evidenceConfigured } from "../../api/_lib/portal-evidence-cos.js";
 
+// How long an idle worker waits before looking for work again (default 5 s).
+const IDLE_MS = Math.min(Math.max(Number(process.env.WORKER_IDLE_MS) || 5000, 500), 60000);
+
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const db = require(path.join(root, "packages/platform/db/index.js"));
@@ -40,7 +43,7 @@ async function main() {
   do {
     const processed = await processOne(store);
     if (once) break;
-    if (!processed) await new Promise((resolve) => setTimeout(resolve, 5000));
+    if (!processed) await new Promise((resolve) => setTimeout(resolve, IDLE_MS));
   } while (true);
 }
 
