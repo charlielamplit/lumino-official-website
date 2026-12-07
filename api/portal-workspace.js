@@ -328,6 +328,13 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.voidExportShipment(session, { shipmentId: request.body?.shipmentId,
           reason: request.body?.reason, requestId }), { requestId });
       }
+      if (request.body?.operation === "review_shipment_evidence") {
+        return sendSuccess(response, await platformDb.reviewShipmentEvidence(session, { shipmentId: request.body?.shipmentId,
+          evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
+          observedRef: request.body?.observedRef, observedCnCode: request.body?.observedCnCode,
+          observedQuantity: request.body?.observedQuantity, observedUnit: request.body?.observedUnit,
+          requestId }), { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "save_product_scope") {
         return sendSuccess(response, await platformDb.saveProductScopeStatement(session, { projectId: request.body?.projectId,
           decision: request.body?.decision, productId: request.body?.productId, name: request.body?.name,

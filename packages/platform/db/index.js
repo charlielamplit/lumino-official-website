@@ -8,6 +8,7 @@ const evidenceParse = require("./evidence-parse-repository");
 const extraction = require("./extraction-repository");
 const scope = require("./scope-repository");
 const productScope = require("./product-scope-repository");
+const shipmentEvidenceReview = require("./shipment-evidence-review-repository");
 const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
 const review = require("./review-repository");
@@ -48,6 +49,7 @@ module.exports = {
   ...extraction,
   ...scope,
   ...productScope,
+  ...shipmentEvidenceReview,
   ...filing,
   ...agentLog,
   ...review,
