@@ -24,7 +24,7 @@ function realQuarters(data, project) {
     const statuses = own.map((plan) => customerPlanStatus(data, plan));
     const ok = statuses.filter(([, tone]) => tone === "ok").length;
     const started = own.filter((plan) => plan.files).length;
-    const label = !own.length ? "无材料计划" : ok === own.length ? "已确认" : started ? "采集中" : "未开始";
+    const label = !own.length ? "待建立" : ok === own.length ? "已确认" : started ? "采集中" : "未开始";
     const tone = !own.length ? "muted" : ok === own.length ? "ok" : started ? "warn" : "muted";
     return { q: `Q${n}`, total: own.length, ok, started, label, tone, pct: own.length ? Math.round((ok / own.length) * 100) : 0,
       missing: own.filter((plan, index) => statuses[index][1] !== "ok").map((plan) => plan.record.title.replace(/^[^·]*·\s*/, "")) };
@@ -83,8 +83,8 @@ function realCbamWorkBoard(data, project, progress) {
         <ul class="cbam-work__list">${list}</ul>
       </section>
       <aside class="cbam-work__progress ds-card" aria-label="${current.q} 数据包进度">
-        <strong>${current.q} 数据包进度</strong>
-        <span class="cbam-work__pct">${current.pct}%</span>
+        <strong>${current.total ? `${current.q} 数据包进度` : "季度数据包"}</strong>
+        <span class="cbam-work__pct">${current.total ? `${current.pct}%` : "尚未开始"}</span>
         <span class="cbam-work__bar" aria-hidden="true"><i style="width:${current.pct}%"></i></span>
         <p>${safe(note)}</p>
         <ul class="cbam-work__quarters">${quarterRows}</ul>
@@ -199,17 +199,22 @@ function realDeliverableRows(data, project, { service = false } = {}) {
 function renderRealAssigned(data, project) {
   const panel = document.querySelector('[data-customer-view-panel="assigned"]');
   if (!panel) return;
+  // The upload section may sit in this page; put it back before the page is redrawn.
+  const evidence = panel.querySelector(".customer-evidence");
+  if (evidence) document.getElementById("customerCbamWorkFrame")?.after(evidence);
   if (!project) { panel.innerHTML = ""; return; }
   const plans = customerPlanFiles(data, project).map((plan) => ({ ...plan, status: customerPlanStatus(data, plan) }));
   const open = plans.filter((plan) => plan.status[1] !== "ok" && plan.record.dataItemCode !== "PRECURSOR_SEE");
   const first = open.find((plan) => !plan.files) || open[0];
-  const row = (plan) => `<li><span class="mono">${safe(customerItemLabel(plan.record.dataItemCode).slice(0, 4))}</span><div><strong>${safe(plan.record.title)}</strong><small>${plan.files ? `已上传 ${plan.files} 个文件` : "尚未上传"}</small></div>${statusChip(plan.status[0], plan.status[1] === "ok" ? "" : plan.status[1] === "danger" ? "danger" : "warn")}</li>`;
+  const row = (plan) => `<li><span class="mono">${safe(customerItemLabel(plan.record.dataItemCode).slice(0, 4))}</span><div><strong>${safe(plan.record.title)}</strong><small>${plan.files ? `已上传 ${plan.files} 个文件` : "尚未上传"}</small></div>${statusChip(plan.status[0], plan.status[1] === "ok" ? "" : plan.status[1] === "danger" ? "danger" : "warn")}<button class="text-button" type="button" data-real-upload="${safe(plan.record.id)}">${plan.files ? "再传一份" : "去上传"}</button></li>`;
   panel.innerHTML = `
     ${pageHeader(`${project.year} · 分配给我`, "分配给我的工作", statusChip(`${open.length} 项待处理`, open.length ? "warn" : ""))}
     <div class="privacy-band"><strong>你当前是数据贡献者</strong><span>可以上传和查看本年度要收集的材料；产品范围、完整计算结果和成员权限由项目协调人管理。上传的数值要由项目协调人具名确认后才算数。</span></div>
     ${first ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>请上传：${safe(first.record.title)}</strong>
       <span>直接上传原件（账单、台账、领料单等），Agent 会读出用量并标明在原文第几行；读不出的会提示你。</span></div>
-      <button class="button button--primary" type="button" data-real-upload="${safe(first.record.id)}">上传资料 <span aria-hidden="true">→</span></button></section>` : '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>你负责的材料都已上传</strong><span>项目协调人确认后会在这里显示“已确认”。</span></div></section>'}
+      <button class="button button--primary" type="button" data-real-upload="${safe(first.record.id)}">上传资料 <span aria-hidden="true">→</span></button></section>`
+      : !plans.length ? '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>本年度的材料清单还没有建立</strong><span>监测计划签收后，这里会列出要你上传的材料。手上已有账单、台账的，现在也可以直接上传，交给 Agent 判断属于哪一项。</span></div><button class="button button--secondary" type="button" data-real-upload="UNFILED">直接上传 <span aria-hidden="true">→</span></button></section>'
+        : '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>你负责的材料都已上传</strong><span>项目协调人确认后会在这里显示“已确认”。</span></div></section>'}
     <section class="panel assigned-list"><div class="panel-head"><div><h2>我的任务</h2><small>${open.length} 项待处理 · ${plans.length - open.length} 项已完成或可选</small></div></div>
       <ul class="assigned-rows">${open.map(row).join("") || '<li><p class="workbench-quiet">没有待处理的材料。</p></li>'}</ul>
       ${plans.length - open.length ? `<details><summary>已完成或可选（${plans.length - open.length}）</summary><ul class="assigned-rows">${plans.filter((plan) => !open.includes(plan)).map(row).join("")}</ul></details>` : ""}</section>
@@ -314,6 +319,19 @@ function renderRealCbamPages(data, project) {
 }
 
 document.addEventListener("click", (event) => {
+  // 分配给我 → 上传资料: pick that material plan in the upload form below and open the file chooser.
+  const upload = event.target.closest("[data-real-upload]");
+  if (upload) {
+    const form = document.getElementById("customerEvidenceForm");
+    const select = form?.elements.materialRequestId;
+    if (select && [...select.options].some((option) => option.value === upload.dataset.realUpload)) {
+      select.value = upload.dataset.realUpload;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    form?.closest(".customer-evidence")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    form?.elements.evidenceFile?.focus();
+    return;
+  }
   const road = event.target.closest("[data-real-road]");
   if (road && typeof customerPortalData !== "undefined" && customerPortalData) {
     realRoadPhase = Number(road.dataset.realRoad);

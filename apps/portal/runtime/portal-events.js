@@ -240,13 +240,19 @@
     return roles.includes("customer_contrib") ? "assigned" : roles.includes("customer_approver") ? "approvals" : "cbam";
   }
   // The year switch in the top bar: every year the enterprise has, and the next one to create.
+  // The next year can be prepared once the latest year has begun (as in the demo's year switch).
+  function customerNextYear() {
+    const years = (customerPortalData?.projects || []).map((item) => Number(item.year));
+    const latest = years.length ? Math.max(...years) : null;
+    return latest && latest <= new Date().getFullYear() ? latest + 1 : null;
+  }
   function syncCustomerYearSwitch(project) {
     const period = $("#projectPeriod");
     const projects = [...(customerPortalData?.projects || [])].sort((a, b) => Number(b.year) - Number(a.year));
     period.hidden = !project;
     $("#quarterSwitch").hidden = true;
     if (!project) return;
-    const nextYear = projects.length ? Math.max(...projects.map((item) => Number(item.year))) + 1 : null;
+    const nextYear = customerNextYear();
     $("#yearSelect").innerHTML = projects.map((item) => `<option value="${safe(item.id)}">${safe(item.year)}</option>`).join("")
       + (customerCanEdit() && nextYear ? `<option value="new">+ 新建 ${nextYear} 年度</option>` : "");
     $("#yearSelect").value = project.id;
@@ -738,6 +744,7 @@
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); }
     catch { controls.forEach((item) => { item.disabled = false; }); }
     $(feedback).textContent = message;
+    return message;
   }
 
   function handleCustomerCbamClick(event) {
@@ -777,10 +784,16 @@
     } else if (newYear && !newYear.dataset.previewed && !newYear.closest('[data-customer-view-panel="new-year"]')) {
       setCustomerPortalView("new-year", true);
     } else if (newYear && (newYear.dataset.previewed || window.confirm(`创建 ${newYear.dataset.customerNewYear} 年度项目？上一年度的产品、设施、生产关系、前体和外协会带入，作为草稿由你核对后重新确认；用量数据不带入。`))) {
+      let created = false;
       void runCustomerMasterAction({ method: "POST", body: { serviceYear: Number(newYear.dataset.customerNewYear), confirmedTenantName: customerPortalData.tenant.name } },
         (result) => `已切换到 ${newYear.dataset.customerNewYear} 年度项目。${result.carried?.carried ? `已带入 ${result.carried.fromYear} 年度的 ${result.carried.records} 项产品与设施、${result.carried.links} 条生产关系；请到“产品与设施”核对后确认年度范围。` : ""}`, (result) => {
           try { window.sessionStorage.setItem("lumino-portal-customer-project", result.project.id); } catch { /* optional */ }
           customerWorkspaceStep = null;
+          created = true;
+        }).then((message) => {
+          // Land on the new year's current work, where its first step is waiting.
+          if (created) setCustomerPortalView("cbam", true);
+          toast(message);
         });
     }
     return Boolean(reuse || adopt || newYear);
