@@ -9,7 +9,7 @@ const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 test("calculator assets survive Vercel's no-trailing-slash canonical URL", () => {
   const html = read("apps/site/calculator/index.html");
   const app = read("apps/site/calculator/app.js");
-  const portal = read("apps/portal/runtime/portal-core.js");
+  const portal = read("apps/portal/index.html");
   const floatTools = read("apps/site/site/float-tools.js");
   const config = JSON.parse(read("vercel.json"));
 

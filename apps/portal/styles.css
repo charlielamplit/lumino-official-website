@@ -7888,3 +7888,5 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .annual-real .annual-versions td:last-child { width: 72px; text-align: right; }
 .annual-real .annual-versions td { overflow-wrap: anywhere; }
 .annual-real .annual-versions { min-width: 0 !important; }
+.agent-topbar-btn__count { margin-left: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--green-2, #1d6b45); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+.tenant-agent-do { border-top: 1px dashed var(--line); }

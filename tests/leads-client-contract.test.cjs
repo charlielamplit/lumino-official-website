@@ -230,7 +230,8 @@ test("Portal login consumes v1 data and keeps session-expiry recovery wired", ()
   assert.match(eventsSource, /lumino-staff-session-token/);
   assert.match(eventsSource, /lumino:staff-session-expired/);
   assert.match(eventsSource, /revision/);
-  assert.match(eventsSource, /currentLead/);
+  // The lead's revision travels with every change, so a stale page gets a conflict.
+  assert.match(eventsSource, /lead\.id === leadId\)\?\.revision/);
   assert.match(roleSource, /不会用本机缓存冒充服务端数据/);
   assert.doesNotMatch(roleSource, /已合并服务端线索库与本机缓存/);
 });

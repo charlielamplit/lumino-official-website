@@ -415,7 +415,7 @@ test("Portal write path requires revision; stale revision returns 409", async ()
     "utf8",
   );
   assert.match(portalEvents, /revision/);
-  assert.match(portalEvents, /currentLead\?\.revision|currentLead\.revision|revision = currentLead/);
+  assert.match(portalEvents, /lead\.id === leadId\)\?\.revision/);
   assert.match(leadsClient, /revision,/);
   assert.match(leadsClient, /缺少线索版本号/);
 
