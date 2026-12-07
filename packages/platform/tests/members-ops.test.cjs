@@ -24,6 +24,21 @@ test.after(async () => { await db.closePool(); });
 
 const staff = async (email) => (await db.authenticateStaff({ email, password: staffPassword })).token;
 
+test("one importer creates four tenant-scoped quarterly plans exactly once", async () => {
+  const project = await db.createPortalAnnualProject(session, { serviceYear: 2026, confirmedTenantName: admin.tenant.name });
+  const first = await db.addImporter(session, { projectId: project.id, name: " NordWerk  GmbH " });
+  assert.equal(first.created, true);
+  assert.deepEqual(await db.addImporter(session, { projectId: project.id, name: "nordwerk gmbh" }), { id: first.id, created: false });
+  const plans = (await db.portalWorkspace(session)).deliveryPlans;
+  assert.deepEqual(plans.map((item) => item.quarter), [1, 2, 3, 4]);
+  assert.ok(plans.every((item) => item.projectId === project.id && item.importerId === first.id && item.importer === "NordWerk GmbH"));
+  const other = await db.provisionPortalAccount({ email: `other-${suffix}@example.com`, password, name: "另一企业", tenantSlug: `other-${suffix}`, tenantName: "另一企业" });
+  const otherSession = await login(other.user.email);
+  assert.deepEqual((await db.portalWorkspace(otherSession)).deliveryPlans, []);
+  await assert.rejects(db.addImporter(otherSession, { projectId: project.id, name: "Other Importer BV" }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.addImporter(session, { projectId: project.id, name: "x" }), { code: "VALIDATION_FAILED" });
+});
+
 test("an administrator invites a member who sets a password through a one-time link", async () => {
   const email = `contrib-${suffix}@example.com`;
   const invited = await db.inviteMember(session, { email, name: "资料员小王", role: "customer_contrib" });

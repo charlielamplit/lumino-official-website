@@ -171,6 +171,12 @@ async function portalWorkspace(session, options = {}) {
       `SELECT id, service_year, status, revision, created_at FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC`,
       [session.tenantId],
     );
+    const deliveryPlans = await client.query(
+      `SELECT i.id, i.project_id, i.name, p.quarter
+       FROM cbam_importers i JOIN cbam_quarter_packages p ON p.tenant_id = i.tenant_id AND p.project_id = i.project_id AND p.importer_id = i.id
+       WHERE i.tenant_id = $1 ORDER BY i.name, p.quarter`,
+      [session.tenantId],
+    );
     const records = await client.query(
       `SELECT r.id, r.project_id, r.kind, r.payload, r.created_at
        FROM portal_project_records r JOIN portal_annual_projects p ON p.id = r.project_id
@@ -240,6 +246,7 @@ async function portalWorkspace(session, options = {}) {
       origin: origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
         quantity: Number(origin.context?.quantity) > 0 ? Number(origin.context.quantity) : null, year: origin.context?.year || null } : null,
       team,
+      deliveryPlans: deliveryPlans.rows.map((row) => ({ importerId: row.id, projectId: row.project_id, importer: row.name, quarter: row.quarter })),
       voidedEvidence: voided.map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
       user: { name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },

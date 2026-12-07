@@ -639,7 +639,8 @@
       <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · ${deliverableRow ? "交付包可下载" : "尚无交付物"}`, deliverableRow ? "" : "warn"))}
         <section class="ds-table shared-list shared-list--deliverables cbam-reports__table" aria-label="CBAM 交付物"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead>
           <tbody>${project ? realDeliverableRows(data, project, { service: true }) : ""}</tbody></table></section>
-        <p class="deliverable-legend">状态顺序：未就绪 → 专家签字 → 审批人批准 → 发给进口商。记录“已发出”不等于进口商已接收。</p>
+        ${project ? customerDeliveryPlan(data, project) : ""}
+        <p class="deliverable-legend">年度交付物状态：未就绪 → 专家签字 → 审批人批准 → 发给进口商。记录“已发出”不等于进口商已接收。</p>
         ${deliverableRow ? customerDeliverableApproval(data, project, signed) : ""}
         ${customerVerificationSection(data, project, records)}
       </div>`;
@@ -709,6 +710,18 @@
   }
 
   // 08: a named approver releases the signed version to the importer; sending is still done outside.
+  function customerDeliveryPlan(data, project) {
+    const plans = (data.deliveryPlans || []).filter((item) => item.projectId === project.id);
+    const names = [...new Map(plans.map((item) => [item.importerId, item.importer])).entries()];
+    const canAdd = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    return `<section class="panel deliverable-approval"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
+      <p>为每家进口商建立 Q1–Q4 资料位置。现在仅登记交付计划；季度数据包尚未生成、分享或取得回执。下方的年度 Excel 发出记录仍单独管理。</p>
+      ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong> · ${plans.filter((item) => item.importerId === id).map((item) => `Q${item.quarter} 待形成`).join(" · ")}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
+      ${canAdd ? `<form class="deliverable-dispatch__form account-form" data-importer-add="${safe(project.id)}">
+        <label>进口商名称<input name="name" maxlength="200" required placeholder="例如：NordWerk GmbH"></label>
+        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">加入季度交付计划</button></div><p role="status"></p></form>` : ""}</section>`;
+  }
+
   function customerDeliverableApproval(data, project, cbam) {
     const when = (value) => new Date(value).toLocaleString("zh-CN", { hour12: false });
     if (!cbam.snapshots[0].current) return `<section class="panel deliverable-approval"><div class="panel-head"><h2>批准发给进口商</h2>${statusChip("数据已变化", "warn")}</div>

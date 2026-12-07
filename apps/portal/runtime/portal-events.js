@@ -2052,6 +2052,25 @@
 
   // 08: the coordinator records that the approved version was sent, to whom and when.
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-importer-add]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "add_importer", projectId: form.dataset.importerAdd, name: form.elements.name.value.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast(result.created ? "已加入季度交付计划。" : "该进口商已在计划中。");
+    } catch (error) {
+      feedback.textContent = error.message || "登记失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-deliverable-dispatch]");
     if (!form) return;
     event.preventDefault();
