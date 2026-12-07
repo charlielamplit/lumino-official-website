@@ -1033,26 +1033,3 @@
   function cbamSectionTabs(items, current, label, tenantView = "") {
     return `<nav class="cbam-section-tabs" aria-label="${safe(label)}">${items.map(([id, text]) => `<button type="button" class="${current === id ? "is-active" : ""}" ${tenantView ? `data-customer-tab="${safe(tenantView)}:${safe(id)}"` : `data-cbam-section="${safe(id)}"`} aria-current="${current === id ? "page" : "false"}">${safe(text)}</button>`).join("")}</nav>`;
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

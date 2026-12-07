@@ -1019,6 +1019,3 @@
       refreshKnowledgeArticles({ render: true });
     }
   }
-
-
-
