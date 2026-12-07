@@ -2071,6 +2071,47 @@
   });
 
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-export-shipment-add]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "add_export_shipment", projectId: form.dataset.exportShipmentAdd,
+          productId: form.elements.productId.value, importerId: form.elements.importerId.value,
+          shippedOn: form.elements.shippedOn.value, quantityT: form.elements.quantityT.value,
+          sourceRef: form.elements.sourceRef.value.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("发运已登记，待与单据核对。");
+    } catch (error) {
+      feedback.textContent = error.message || "登记失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-export-shipment-void]");
+    if (!button) return;
+    const reason = window.prompt("作废这笔发运记录？原记录会保留备查。请写明原因，例如单据编号填错。");
+    if (reason === null) return;
+    if (reason.trim().length < 2) { toast("请填写至少两个字的作废原因。"); return; }
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "void_export_shipment", shipmentId: button.dataset.exportShipmentVoid, reason: reason.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已作废；如需更正，请重新登记。");
+    } catch (error) {
+      toast(error.message || "作废失败，请重试。");
+      button.disabled = false;
+    }
+  });
+
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-deliverable-dispatch]");
     if (!form) return;
     event.preventDefault();

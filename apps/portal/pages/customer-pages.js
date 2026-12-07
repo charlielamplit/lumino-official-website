@@ -714,12 +714,27 @@
     const plans = (data.deliveryPlans || []).filter((item) => item.projectId === project.id);
     const names = [...new Map(plans.map((item) => [item.importerId, item.importer])).entries()];
     const canAdd = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const products = (data.records || []).filter((item) => item.projectId === project.id && item.kind === "product");
+    const shipments = (data.exportShipments || []).filter((item) => item.projectId === project.id);
+    const active = shipments.filter((item) => !item.voidedAt);
+    const today = new Date().toLocaleDateString("sv-SE");
+    const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
     return `<section class="panel deliverable-approval"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
       <p>为每家进口商建立 Q1–Q4 资料位置。现在仅登记交付计划；季度数据包尚未生成、分享或取得回执。下方的年度 Excel 发出记录仍单独管理。</p>
-      ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong> · ${plans.filter((item) => item.importerId === id).map((item) => `Q${item.quarter} 待形成`).join(" · ")}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
+      ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong> · ${plans.filter((item) => item.importerId === id).map((item) => `Q${item.quarter} ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}待形成`).join(" · ")}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
       ${canAdd ? `<form class="deliverable-dispatch__form account-form" data-importer-add="${safe(project.id)}">
         <label>进口商名称<input name="name" maxlength="200" required placeholder="例如：NordWerk GmbH"></label>
-        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">加入季度交付计划</button></div><p role="status"></p></form>` : ""}</section>`;
+        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">加入季度交付计划</button></div><p role="status"></p></form>` : ""}
+      <h3>出口欧盟发运记录</h3><p>按发运日期归入季度；以下是企业具名填报的数量与单据编号，尚未与原件核对，也不作为已核查申报数值。</p>
+      ${active.length ? `<ul class="deliverable-dispatch__list">${active.map((row) => `<li>${safe(row.shippedOn)} · Q${row.quarter} · <strong>${safe(row.importer)}</strong> · ${safe(row.product)}（${safe(row.cnCode)}）· ${safe(row.quantityT)} 吨 · 单据 ${safe(row.sourceRef)} · ${safe(row.enteredBy)} 登记${canAdd ? ` <button class="text-button" type="button" data-export-shipment-void="${safe(row.id)}" aria-label="作废单据 ${safe(row.sourceRef)} 的发运记录">作废</button>` : ""}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚无已登记发运。</p>'}
+      ${canAdd && names.length && products.length && lastDay >= `${project.year}-01-01` ? `<form class="deliverable-dispatch__form account-form" data-export-shipment-add="${safe(project.id)}">
+        <label>产品<select name="productId" required>${products.map((row) => `<option value="${safe(row.id)}">${safe(row.name)} · ${safe(row.cnCode)}</option>`).join("")}</select></label>
+        <label>进口商<select name="importerId" required>${names.map(([id, name]) => `<option value="${safe(id)}">${safe(name)}</option>`).join("")}</select></label>
+        <label>发运日期<input name="shippedOn" type="date" min="${safe(project.year)}-01-01" max="${lastDay}" required></label>
+        <label>出口数量（吨）<input name="quantityT" type="number" min="0.001" max="999999999" step="0.001" required></label>
+        <label>报关单号或其他单据编号<input name="sourceRef" maxlength="200" required></label>
+        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">登记发运</button></div><p role="status"></p></form>` : ""}
+      ${shipments.some((row) => row.voidedAt) ? `<details><summary>已作废发运记录</summary><ul class="deliverable-dispatch__list">${shipments.filter((row) => row.voidedAt).map((row) => `<li>${safe(row.shippedOn)} · ${safe(row.importer)} · ${safe(row.product)} · ${safe(row.quantityT)} 吨 · ${safe(row.sourceRef)} · ${safe(row.voidedBy)} 作废：${safe(row.voidReason)}</li>`).join("")}</ul></details>` : ""}</section>`;
   }
 
   function customerDeliverableApproval(data, project, cbam) {

@@ -318,6 +318,67 @@ async function cbamDeliverable(actor, { projectId, asExpert = false, requestId =
 
 // The coordinator records that the approved version went to an importer, and when.
 const DISPATCH_ROLES = ["customer_admin", "customer_owner"];
+const uuid = (value) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(value || ""));
+async function addExportShipment(session, { projectId, productId, importerId, shippedOn, quantityT, sourceRef, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  const date = String(shippedOn || "");
+  const parsedDate = new Date(`${date}T00:00:00Z`);
+  const latestLocalDate = new Date(Date.now() + 14 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const quantity = String(quantityT || "").trim();
+  const reference = String(sourceRef || "").replace(/\s+/g, " ").trim();
+  if (![projectId, productId, importerId].every(uuid) || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date || date > latestLocalDate
+    || !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/.test(quantity) || Number(quantity) <= 0
+    || reference.length < 2 || reference.length > 200) throw fail("VALIDATION_FAILED", 400, "请核对发运日期、吨数与单据编号");
+  return withTransaction(async (client) => {
+    const project = (await client.query(
+      `SELECT p.service_year FROM portal_annual_projects p JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
+       WHERE p.id = $1 AND p.tenant_id = $2 FOR UPDATE OF p`,
+      [projectId, session.tenantId, session.userId, DISPATCH_ROLES],
+    )).rows[0];
+    if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或当前账号不能登记发运");
+    if (Number(date.slice(0, 4)) !== project.service_year) throw fail("VALIDATION_FAILED", 400, "发运日期须属于当前年度项目");
+    const row = (await client.query(
+      `INSERT INTO cbam_export_shipments (tenant_id, project_id, product_record_id, importer_id, shipped_on, quantity_t, source_ref, created_by)
+       SELECT $1, $2, r.id, i.id, $5::date, $6::numeric, $7, $8
+       FROM portal_project_records r JOIN cbam_importers i ON i.tenant_id = r.tenant_id AND i.project_id = r.project_id
+       WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND r.kind = 'product' AND i.id = $4
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [session.tenantId, projectId, productId, importerId, date, quantity, reference, session.userId],
+    )).rows[0];
+    if (!row) throw fail("CONFLICT", 409, "产品、进口商不存在，或这笔发运已登记");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.shipment.create', 'cbam_export_shipment', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email || null, row.id, JSON.stringify({ projectId, productId, importerId, shippedOn: date, quantityT: quantity, sourceRef: reference, requestId })],
+    );
+    return { id: row.id };
+  }, options);
+}
+
+async function voidExportShipment(session, { shipmentId, reason, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  const note = String(reason || "").trim();
+  if (!uuid(shipmentId) || note.length < 2 || note.length > 500) throw fail("VALIDATION_FAILED", 400, "请填写作废原因");
+  return withTransaction(async (client) => {
+    const row = (await client.query(
+      `UPDATE cbam_export_shipments s SET voided_by = $3, voided_at = now(), void_reason = $4
+       FROM portal_annual_projects p JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $5::text[]
+       WHERE s.id = $1 AND s.tenant_id = $2 AND s.project_id = p.id AND s.voided_at IS NULL
+       RETURNING s.id, s.project_id`,
+      [shipmentId, session.tenantId, session.userId, note, DISPATCH_ROLES],
+    )).rows[0];
+    if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "发运记录不存在或当前账号不能作废");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.shipment.void', 'cbam_export_shipment', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email || null, row.id, JSON.stringify({ projectId: row.project_id, reason: note, requestId })],
+    );
+    return { id: row.id };
+  }, options);
+}
 async function addImporter(session, { projectId, name, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const importer = String(name || "").replace(/\s+/g, " ").trim();
@@ -388,4 +449,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { approveFuelFactor, addImporter, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable };
+module.exports = { approveFuelFactor, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable };
