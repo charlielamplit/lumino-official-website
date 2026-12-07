@@ -922,17 +922,9 @@
     if (!token) return false;
     try {
       const data = await portalCustomerApi("/api/portal-workspace", { token });
-      if (data.tenant.isDemo) {
-        if (!portalDemoBootstrap) {
-          LuminoAuthStore.setItem("lumino-portal-session-mode", "portal-demo");
-          window.location.reload();
-          return true;
-        }
-        login("customer_owner", { demo: true, sessionMode: "portal-demo", restore: true });
-      } else {
-        showCustomerWorkspace(data);
-        if (focus) setCustomerPortalView(customerPortalView || "home", true);
-      }
+      // Every enterprise, a demo one included, sees the product (docs/pitfalls.md #1).
+      showCustomerWorkspace(data);
+      if (focus) setCustomerPortalView(customerPortalView || "home", true);
       return true;
     } catch (_) {
       clearPortalCustomerSession();
@@ -1100,18 +1092,19 @@
     button.addEventListener("click", () => { pendingCustomerLogin = null; setLoginStep("email", true); });
   });
   if (!localDemoPreview && $("#demoRoleSelect")) $("#demoRoleSelect").closest(".demo-role-select").hidden = true;
+  // 演示工作区: a sample enterprise is the product itself, signed in with its own account
+  // (the email is filled in; the password is still typed). The prototype is a frozen
+  // design reference at its own address and is never part of the product (docs/pitfalls.md #1).
   $("#demoRoleSelect")?.addEventListener("change", (event) => {
     if (!localDemoPreview) return;
-    const role = event.target.value;
-    if (!role || !roleConfig[role]) return;
+    const [kind, value] = String(event.target.value).split(/:(.*)/s);
     event.target.value = "";
-    if (!portalDemoBootstrap) {
-      LuminoAuthStore.setItem("lumino-portal-session-mode", "demo");
-      LuminoAuthStore.setItem("lumino-portal-session-role", role);
-      window.location.reload();
-      return;
+    if (kind === "proto" && value) { window.location.href = `/apps/portal-prototype/?demoRole=${encodeURIComponent(value)}`; return; }
+    if (kind === "sample" && value) {
+      $("#loginEmail").value = value;
+      $("#loginEmail").dispatchEvent(new Event("input", { bubbles: true }));
+      $("#loginForm").requestSubmit();
     }
-    login(role, { demo: true });
   });
   const sendResetToast = () => {
     toast("请企业管理员在“成员与权限”为你重新生成设置密码链接；企业管理员忘记密码请联系 Lumino 服务人员。");

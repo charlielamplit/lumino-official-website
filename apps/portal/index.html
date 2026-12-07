@@ -58,22 +58,27 @@
               <span>演示工作区 · 选择角色查看样例数据</span>
               <select id="demoRoleSelect" aria-label="选择演示角色">
                 <option value="">选择角色…</option>
-                <optgroup label="客户企业">
-                  <option value="customer_owner">项目协调人</option>
-                  <option value="customer_admin">企业管理员</option>
-                  <option value="customer_contrib">数据贡献者</option>
-                  <option value="customer_approver">内部审批人</option>
+                <optgroup label="样例企业 · 真实平台（填入邮箱，再输入演示密码）">
+                  <option value="sample:shenyue@huadong-steel.example">华东精工 · 企业管理员（全年已完成）</option>
+                  <option value="sample:zhengmin@huadong-steel.example">华东精工 · 内部审批人</option>
+                  <option value="sample:zhouting@huadong-steel.example">华东精工 · 数据贡献者</option>
+                  <option value="sample:chenjing@jiangnan-steel.example">江南钢构 · 企业管理员（从头开始）</option>
+                  <option value="sample:zhouming@lumino.tech">Lumino · 平台管理员</option>
+                  <option value="sample:lina@lumino.tech">Lumino · 运营</option>
+                  <option value="sample:wangchen@lumino.tech">Lumino · CBAM 专家</option>
                 </optgroup>
-                <optgroup label="Lumino 服务团队">
-                  <option value="expert">CBAM 制备专家</option>
-                  <option value="reviewer">独立复核专家</option>
-                  <option value="ops">运营 / 客户成功</option>
-                  <option value="sales">商务 / 销售</option>
-                </optgroup>
-                <optgroup label="外部协作">
-                  <option value="importer">欧盟进口商</option>
-                  <option value="verifier">第三方核查员</option>
-                  <option value="supplier">前体供应商</option>
+                <optgroup label="原型 · 设计参考（冻结，不是产品）">
+                  <option value="proto:customer_owner">项目协调人</option>
+                  <option value="proto:customer_admin">企业管理员</option>
+                  <option value="proto:customer_contrib">数据贡献者</option>
+                  <option value="proto:customer_approver">内部审批人</option>
+                  <option value="proto:expert">CBAM 制备专家</option>
+                  <option value="proto:reviewer">独立复核专家</option>
+                  <option value="proto:ops">运营 / 客户成功</option>
+                  <option value="proto:sales">商务 / 销售</option>
+                  <option value="proto:importer">欧盟进口商</option>
+                  <option value="proto:verifier">第三方核查员</option>
+                  <option value="proto:supplier">前体供应商</option>
                 </optgroup>
               </select>
             </label>

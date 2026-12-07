@@ -47,15 +47,17 @@ test("customer entry authenticates separately and never grants a sample workspac
   assert.doesNotMatch(html, /id="customerCnSector"/);
   assert.match(html, /演示工作区 · 选择角色查看样例数据/);
   assert.match(html, /id="demoRoleSelect"/);
+  // 演示工作区: sample enterprises sign in to the product; the prototype opens at its own frozen address.
   const demoSelect = html.match(/<select id="demoRoleSelect"[\s\S]*?<\/select>/)?.[0] || "";
-  const demoOptions = [...demoSelect.matchAll(/<option value="(customer_owner|customer_admin|customer_contrib|customer_approver|expert|reviewer|ops|sales|importer|verifier|supplier)"/g)].map((match) => match[1]);
-  assert.deepEqual(demoOptions, ["customer_owner", "customer_admin", "customer_contrib", "customer_approver", "expert", "reviewer", "ops", "sales", "importer", "verifier", "supplier"]);
+  assert.match(demoSelect, /value="sample:[^"]+@/);
+  assert.equal([...demoSelect.matchAll(/value="proto:/g)].length, 11);
+  assert.match(events, /\/apps\/portal-prototype\/\?demoRole=/);
   assert.doesNotMatch(html, /data-workspace-role=/);
   assert.match(events, /setLoginStep\("password", true\)/);
   assert.match(events, /portalCustomerPasswordLogin\(email, password\)/);
   assert.match(events, /showCustomerWorkspace\(data\)/);
   assert.match(events, /login\(staffRole, \{ demo: false \}\)/);
-  assert.match(events, /login\(role, \{ demo: true \}\)/);
+  assert.doesNotMatch(events, /login\(role, \{ demo: true \}\)/);
   assert.match(core, /lumino-portal-session-mode/);
   assert.match(config, /portalDemoBootstrap \? window\.localStorage/);
   assert.match(boot, /lumino-portal-customer-token/);
