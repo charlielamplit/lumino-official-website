@@ -19,6 +19,5 @@
       login(sessionRole, { restore: true, demo: false });
     }
   }
-  void restoreIntakeRecords().then(() => { if (state.loggedIn) render(); }).catch((error) => toast(error.message || "本地证据恢复失败。"));
   window.addEventListener("online", () => { state.online = true; if (state.loggedIn) render(); toast("网络已恢复，可以继续提交。"); });
   window.addEventListener("offline", () => { state.online = false; if (state.loggedIn) render(); });
