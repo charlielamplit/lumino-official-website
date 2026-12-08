@@ -91,11 +91,11 @@
         ${d.assignmentRole === "REVIEWER" && pending ? `<div class="expert-factor-review" data-project="${safe(d.projectId)}" data-proposal="${safe(pending.id)}">
           <label>复核意见（退回时必填）<input name="note" maxlength="2000"></label><label>同一人制备与复核的原因（兼任时必填）<input name="samePersonReason" maxlength="500"></label>
           <div class="action-bar"><button type="button" class="button button--primary button--sm" data-factor-decision="APPROVED">复核通过</button><button type="button" class="button button--secondary button--sm" data-factor-decision="RETURNED">退回</button></div><p class="expert-review-feedback" role="status"></p></div>` : ""}
-        ${d.assignmentRole === "EXPERT" ? `
+        ${d.assignmentRole === "EXPERT" && !pending ? `
         <label>低位发热量（GJ/${safe(ref.unit || "单位")}）<input name="ncv" inputmode="decimal" value="${safe(set?.ncv || ref.ncv || "")}" required></label>
         <label>排放因子（t CO₂/GJ）<input name="ef" inputmode="decimal" value="${safe(set?.ef || ref.ef || "")}" required></label>
         <label class="expert-factor__source">出处<textarea name="source" rows="2" maxlength="500" required>${safe(set?.source || [ref.ncvNote, ref.efNote].filter(Boolean).join("；"))}</textarea></label>
-        <div class="action-bar"><button class="button button--secondary button--sm" type="submit">${set ? "提出新值" : "提交因子复核"}</button></div>` : ""}<p class="expert-review-feedback" role="status"></p></form>`;
+        <div class="action-bar"><button class="button button--secondary button--sm" type="submit">${set ? "提出新值" : "提交因子复核"}</button></div>` : d.assignmentRole === "EXPERT" && pending ? '<p class="workbench-quiet">这一项正在等待复核人处理；退回后可重新提交。</p>' : ""}<p class="expert-review-feedback" role="status"></p></form>`;
     }).join("");
     return `<div class="evidence-box expert-factors"><h3>燃料与外协用气的排放因子</h3><p>测算用“用量 × 低位发热量 × 排放因子”；厂内燃料按产量分摊到该设施的各产品。确定后客户须重新锁定快照并测算。</p>${rows}</div>`;
   }

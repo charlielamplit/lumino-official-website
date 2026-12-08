@@ -259,9 +259,13 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
     decision: "RETURNED", note: "补充产量方法的证据来源" });
   assert.equal((await customerView()).published, null, "returned plans do not reach the customer");
+  // A reassigned preparer can resubmit a returned draft; the review must use
+  // the submitter's identity, not the person who first created the draft.
+  await query("UPDATE monitoring_plans SET prepared_by = $2 WHERE id = $1", [pending.id, reviewer.userId]);
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, note: "以生产台账为依据" });
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
+  assert.equal(pending.preparedBy, "林一帆");
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
   plan = (await customerView()).published;
   assert.equal(plan.status, "PUBLISHED");

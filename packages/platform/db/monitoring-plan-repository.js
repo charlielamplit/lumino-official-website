@@ -135,8 +135,8 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
     const draft = (await client.query("SELECT id, revision, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
     if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== draft.scope_sha256) throw fail("CONFLICT", 409, "年度范围已有改动，请重新起草");
-    await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2 WHERE id = $1",
-      [draft.id, sha(draft.content)]);
+    await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2, prepared_by = $3, prepared_at = now() WHERE id = $1",
+      [draft.id, sha(draft.content), expert.userId]);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.submit_review", draft.id, { projectId, revision: draft.revision, requestId });
     return { id: draft.id, revision: draft.revision, status: "IN_REVIEW" };
   }, options);

@@ -351,11 +351,17 @@ async function proposeFuelFactor(staff, { projectId, dataItemCode, ncv, ef, sour
   if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const number = (value) => (/^\d+(?:\.\d+)?$/.test(String(value ?? "").trim()) ? String(value).trim() : null);
   const why = String(source ?? "").replace(/\s+/g, " ").trim();
-  if (!FACTOR_ITEMS.includes(dataItemCode) || !number(ncv) || !number(ef) || Number(ncv) <= 0 || Number(ef) <= 0 || Number(ef) >= 1 || why.length < 4 || why.length > 500) {
+  if (!FACTOR_ITEMS.includes(dataItemCode) || !number(ncv) || !number(ef) || Number(ncv) <= 0 || Number(ncv) >= 1000 || Number(ef) <= 0 || Number(ef) >= 1 || why.length < 4 || why.length > 500) {
     throw fail("VALIDATION_FAILED", 400, "请填写低位发热量、排放因子与出处");
   }
   return withTransaction(async (client) => {
     const found = await assignment(client, staff, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const pending = await client.query(
+      `SELECT 1 FROM cbam_fuel_factor_proposals p LEFT JOIN cbam_fuel_factor_reviews r ON r.proposal_id = p.id
+       WHERE p.project_id = $1 AND p.data_item_code = $2 AND r.id IS NULL LIMIT 1`, [projectId, dataItemCode],
+    );
+    if (pending.rowCount) throw fail("CONFLICT", 409, "这一排放因子仍待复核，请先处理当前提案");
     const row = (await client.query(
       `INSERT INTO cbam_fuel_factor_proposals (tenant_id, project_id, data_item_code, ncv_gj, ef_t_per_gj, source, proposed_by, proposer_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
       [found.tenant_id, projectId, dataItemCode, number(ncv), number(ef), why, staff.userId, staff.name || staff.email],

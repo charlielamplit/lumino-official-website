@@ -1613,6 +1613,7 @@ test("fuel counts once the expert sets its factor, and an estimate without numbe
   // The preparer proposes; the reviewer determines whether it enters the calculation.
   await assert.rejects(db.proposeFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "" }), { code: "VALIDATION_FAILED" });
   const first = await db.proposeFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "供气方热值；IPCC 2006 表 1.4" });
+  await assert.rejects(db.proposeFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "供气方热值；IPCC 2006 表 1.4" }), { code: "CONFLICT" });
   assert.deepEqual((await cbam(who)).missingFactors, ["NATURAL_GAS_NM3"], "unreviewed values are excluded");
   await db.reviewFuelFactor(reviewer, { projectId, proposalId: first.id, decision: "RETURNED", note: "请确认发热量对应的供气期间", samePersonReason: "本次仅一名专家在岗" });
   assert.deepEqual((await cbam(who)).missingFactors, ["NATURAL_GAS_NM3"], "returned values are excluded");
