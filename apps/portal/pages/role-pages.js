@@ -41,7 +41,7 @@
   // 09 on the expert side: open the case, record findings, closures and the conclusion.
   function expertVerification(d, cbam, facilities) {
     const current = d.verification;
-    const signed = cbam.review?.current && cbam.review.decision === "APPROVED";
+    const signed = cbam.review?.current && cbam.review.decision === "APPROVED" && !cbam.approvalReturn?.current;
     if (!current || current.status === "CLOSED" && signed && current.snapshotId !== cbam.snapshots?.[0]?.id) {
       const short = (cbam.snapshots?.[0]?.coverage || []).filter((line) => line.coveredDays < line.daysInYear);
       const last = current ? `<p>上次：${safe(verificationConclusion[current.conclusion])} · 报告 ${safe(current.reportRef)}${current.packageFrozen ? ` <button class="text-button" type="button" data-expert-package="${safe(d.projectId)}">下载当时的核查资料包</button>` : ""}</p>` : "";
@@ -208,7 +208,7 @@
       const snapshot = cbam.snapshots?.[0];
       const groups = expertGroups(d, cbam);
       const checks = expertChecks(d, cbam, groups);
-      const canDecide = Boolean(snapshot && cbam.estimate && !cbam.review?.current);
+      const canDecide = Boolean(snapshot && cbam.estimate && (!cbam.review?.current || cbam.approvalReturn?.current));
       const unsigned = (cbam.estimate?.products || []).filter((item) => item.see === null && !item.issues.some((issue) => ["RESALE_PRODUCT", "SECTOR_NOT_SUPPORTED"].includes(issue.code)));
       const history = d.reviews.map((item) => `<li>${safe(new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(item.reviewer)} · ${item.decision === "APPROVED" ? "复核通过并签字" : `退回：${safe(item.comment)}`}</li>`).join("");
       const checkList = checks.length ? `<ul class="expert-checks">${checks.map((item) => `<li class="is-${item.level}"><span>${item.level === "warn" ? "留意" : "提示"}</span>${safe(item.text)}</li>`).join("")}</ul>`
@@ -222,13 +222,14 @@
         <div id="expertFactorsAnchor">${expertFactors(d, cbam)}</div>
         ${d.monitoringPlan?.latest?.status === "SIGNED" ? `<details class="expert-fold"><summary>监测计划 · 第 ${safe(d.monitoringPlan.latest.revision || "")} 版已由客户签收（点开查看全文）</summary>${expertPlan(d)}</details>` : expertPlan(d)}
         ${expertVerification(d, cbam, facilities)}
-        <section class="panel expert-panel expert-decision"><div class="panel-head"><div><h2>复核结论</h2><small>签字后交付包可下载；退回时写明意见，客户可见。</small></div>${cbam.review?.current ? `<span class="status-chip ${cbam.review.decision === "APPROVED" ? "" : "warn"}">${cbam.review.decision === "APPROVED" ? "本版已签字" : "本版已退回"}</span>` : ""}</div>
+        <section class="panel expert-panel expert-decision"><div class="panel-head"><div><h2>复核结论</h2><small>签字后交付包可下载；退回时写明意见，客户可见。</small></div>${cbam.review?.current ? `<span class="status-chip ${cbam.review.decision === "APPROVED" && !cbam.approvalReturn?.current ? "" : "warn"}">${cbam.approvalReturn?.current ? "审批人已退回" : cbam.review.decision === "APPROVED" ? "本版已签字" : "本版已退回"}</span>` : ""}</div>
+          ${cbam.approvalReturn?.current ? `<p>审批人 ${safe(cbam.approvalReturn.returnedBy)} 退回：${safe(cbam.approvalReturn.reason)}。请核对补充内容；如数值未变，重新签字时写明处理结果。</p>` : ""}
           ${history ? `<ul class="expert-history">${history}</ul>` : ""}
           ${cbam.review?.current && cbam.review.decision === "APPROVED" ? `<div class="action-bar"><button class="button button--secondary" type="button" data-expert-deliverable="${safe(d.projectId)}">下载交付包（Excel）</button></div>` : ""}
           ${canDecide && unsigned.length ? `<p class="estimate-review is-warn">${unsigned.length} 项产品没有算出数值（${unsigned.map((item) => safe(item.name)).join("、")}），不能签字。请先确定排放因子，或写明意见退回给客户。</p>` : ""}
           ${canDecide ? `<form class="expert-review-form" data-expert-review="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">
-            <label>复核意见（退回时必填，客户可见）<textarea name="comment" rows="3" maxlength="2000"></textarea></label>
-            <div class="action-bar">${unsigned.length ? "" : '<button class="button button--primary" type="button" data-expert-decision="APPROVED">复核通过并签字</button>'}<button class="button button--secondary" type="button" data-expert-decision="RETURNED">退回给客户</button></div>
+            <label>${cbam.approvalReturn?.current ? "审批退回处理结果（重新签字必填）" : "复核意见（退回时必填，客户可见）"}<textarea name="comment" rows="3" maxlength="2000" ${cbam.approvalReturn?.current ? "required" : ""}></textarea></label>
+            <div class="action-bar">${unsigned.length ? "" : '<button class="button button--primary" type="button" data-expert-decision="APPROVED">复核通过并签字</button>'}${cbam.approvalReturn?.current ? "" : '<button class="button button--secondary" type="button" data-expert-decision="RETURNED">退回给客户</button>'}</div>
             <p class="expert-review-feedback" role="status"></p></form>` : (cbam.review?.current ? "" : '<p class="workbench-quiet">客户锁定快照并完成测算后，在这里签字或退回。</p>')}</section>`;
     }
     const title = d ? `${d.tenantName} · ${d.year} 年度` : "指派给我的项目";
@@ -649,7 +650,7 @@
     "portal.evidence.extract": "Agent 读取", "portal.evidence.file": "归类文件", "portal.evidence.void": "作废文件", "portal.evidence.download": "下载原件", "portal.evidence.declare_type": "声明资料类型",
     "expert.evidence.download": "专家打开原件", "portal.candidate.confirm": "确认数值", "portal.candidate.enter": "补录数值", "portal.cbam.binding.confirm": "数值选入本年度",
     "portal.cbam.snapshot.create": "锁定快照", "portal.cbam.estimate.create": "内部测算", "portal.cbam.review.approve": "专家复核签字", "portal.cbam.review.return": "专家退回",
-    "portal.cbam.fuel_factor.approve": "确定排放因子", "portal.cbam.deliverable.approve": "批准交付包", "portal.cbam.deliverable.dispatch": "记录发给进口商", "portal.cbam.deliverable.download": "下载交付包",
+    "portal.cbam.fuel_factor.approve": "确定排放因子", "portal.cbam.deliverable.approve": "批准交付包", "portal.cbam.deliverable.return": "审批人退回交付包", "portal.cbam.deliverable.dispatch": "记录发给进口商", "portal.cbam.deliverable.download": "下载交付包",
     "portal.material_request.draft.create": "建立材料计划", "portal.monitoring_plan.draft": "起草监测计划", "portal.monitoring_plan.edit": "修改监测计划", "portal.monitoring_plan.publish": "发布监测计划", "portal.monitoring_plan.sign": "签收监测计划",
     "portal.project.create": "建立年度项目", "portal.project.record.create": "登记产品或设施", "portal.project.record.update": "修改产品或设施", "portal.scope.candidate.accept": "采用 Agent 候选", "portal.scope.confirm": "确认年度范围",
     "portal.verification.open": "发起核查", "portal.verification.close": "记录核查结论", "portal.member.password_set": "设置密码", "portal.member.invite": "邀请成员",

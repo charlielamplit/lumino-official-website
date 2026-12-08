@@ -1494,8 +1494,26 @@ test("the enterprise's approver releases the signed deliverable; a newer version
   await assert.rejects(approve(who, reviewId), { code: "CAPABILITY_FORBIDDEN" });
   await assert.rejects(approve(await member(who, "customer_contrib"), reviewId), { code: "CAPABILITY_FORBIDDEN" });
   await assert.rejects(approve(other, reviewId), { code: "CAPABILITY_FORBIDDEN" });
-  await approve(approver, reviewId);
-  await assert.rejects(approve(approver, reviewId), { code: "CONFLICT" });
+  const return_ = (actor, id, reason) => db.returnDeliverable(actor.session, { projectId, reviewId: id, reason });
+  await assert.rejects(return_(approver, reviewId, ""), { code: "VALIDATION_FAILED" });
+  await assert.rejects(return_(who, reviewId, "请补充报关单"), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(return_(other, reviewId, "请补充报关单"), { code: "CAPABILITY_FORBIDDEN" });
+  await return_(approver, reviewId, "请补充报关单并核对产量");
+  assert.equal((await cbam(who)).approvalReturn.reason, "请补充报关单并核对产量");
+  await assert.rejects(db.openVerification(expert, { projectId, verifier: "核查机构" }), /审批人退回/);
+  await assert.rejects(return_(approver, reviewId, "重复退回"), { code: "CONFLICT" });
+  await assert.rejects(approve(approver, reviewId), { code: "CONFLICT" }, "a returned signature cannot be released");
+  await assert.rejects(query("UPDATE deliverable_returns SET reason = 'x' WHERE tenant_id = $1", [who.session.tenantId]), /immutable/);
+  const previous = await cbam(who);
+  await assert.rejects(db.reviewEstimate(expert, { projectId, snapshotId: previous.snapshots[0].id, estimateSha256: previous.estimate.sha256,
+    decision: "APPROVED" }), { code: "CONFLICT" }, "re-signing unchanged numbers needs a resolution note");
+  await db.reviewEstimate(expert, { projectId, snapshotId: previous.snapshots[0].id, estimateSha256: previous.estimate.sha256,
+    decision: "APPROVED", comment: "已检查补充的报关单，原测算数量正确" });
+  const resigned = (await cbam(who)).review.id;
+  assert.equal((await cbam(who)).approvalReturn.current, false);
+  await approve(approver, resigned);
+  await assert.rejects(approve(approver, resigned), { code: "CONFLICT" });
+  await assert.rejects(return_(approver, resigned, "批准后不能再退回"), { code: "CONFLICT" });
   const approved = (await cbam(who)).approval;
   assert.deepEqual([approved.current, approved.note], [true, "已核对出口数量"]);
   await assert.rejects(query("UPDATE deliverable_approvals SET note = 'x' WHERE tenant_id = $1", [who.session.tenantId]), /immutable/);

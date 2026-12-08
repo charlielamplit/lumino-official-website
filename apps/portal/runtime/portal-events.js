@@ -2072,6 +2072,25 @@
     }
   });
 
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-deliverable-return]");
+    if (!form) return;
+    event.preventDefault();
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 2 || !window.confirm("以你的名义退回这一版交付包，请求补充？")) return;
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "return_deliverable", projectId: form.dataset.deliverableReturn, reviewId: form.dataset.review, reason } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) {
+      feedback.textContent = error.code === "REVISION_CONFLICT" ? "交付包已更新或已处理，请刷新后再看。" : error.message || "退回失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
   // 08: the coordinator records that the approved version was sent, to whom and when.
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-importer-add]");

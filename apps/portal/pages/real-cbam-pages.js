@@ -184,7 +184,7 @@ function realDeliverableRows(data, project, { service = false } = {}) {
   const signed = cbam?.review?.current && cbam.review.decision === "APPROVED" && cbam.snapshots?.[0];
   rows.push(row(`${project.year} 年度 CBAM 交付包`, signed ? `排放数据通报草稿与计算底稿 · 快照第 ${cbam.snapshots[0].revision} 版` : "专家复核签字后生成",
     signed ? `Lumino 专家 ${cbam.review.reviewer} 签字 · ${realWhen(cbam.review.createdAt)}` : "—",
-    !signed ? statusChip("未就绪", "locked") : !cbam.snapshots[0].current ? statusChip("数据已更正，待重新签字", "warn") : (cbam.approval?.dispatches || []).length ? statusChip(`已发给 ${cbam.approval.dispatches.length} 家进口商`) : cbam.approval?.current ? statusChip(`已由 ${cbam.approval.approvedBy} 批准 · 待发出`, "warn") : statusChip("待审批人批准", "warn"),
+    !signed ? statusChip("未就绪", "locked") : !cbam.snapshots[0].current ? statusChip("数据已更正，待重新签字", "warn") : cbam.approvalReturn?.current ? statusChip("审批人已退回", "warn") : (cbam.approval?.dispatches || []).length ? statusChip(`已发给 ${cbam.approval.dispatches.length} 家进口商`) : cbam.approval?.current ? statusChip(`已由 ${cbam.approval.approvedBy} 批准 · 待发出`, "warn") : statusChip("待审批人批准", "warn"),
     signed && canDownload ? `<button class="text-button" type="button" data-cbam-deliverable="${safe(project.id)}">下载 Excel</button>` : ""));
   rows.push(row(`${project.year} 年度监测计划`, plan ? `第 ${plan.revision} 版 · 编制 ${plan.preparedBy}` : "Lumino 起草中", plan?.decidedBy ? `${plan.decidedBy} ${plan.status === "SIGNED" ? "签收" : "要求修改"} · ${realWhen(plan.decidedAt)}` : "企业内部",
     !plan ? statusChip("起草中", "locked") : plan.status === "SIGNED" ? statusChip("已签收") : statusChip(plan.status === "PUBLISHED" ? "待签收" : "已要求修改", "warn"),
@@ -228,7 +228,7 @@ function renderRealApprovals(data, project) {
   if (!project) { panel.innerHTML = ""; return; }
   const cbam = realCbamState(data, project);
   const signed = cbam?.review?.current && cbam.review.decision === "APPROVED" && cbam.snapshots?.[0];
-  const waiting = signed && cbam.snapshots[0].current && !cbam.approval?.current;
+  const waiting = signed && cbam.snapshots[0].current && !cbam.approval?.current && !cbam.approvalReturn?.current;
   const products = (cbam?.estimate?.products || []).filter((item) => item.see !== null && item.see !== undefined);
   const cost = products.map((item) => item.costs?.[item.costs.length - 1]).filter(Boolean);
   const perTonne = cost.length ? `每吨产品约 ${cost.map((row) => row.perTonne.toFixed(2)).join(" / ")} 欧元证书成本（${cost[0].quarter} 价格）` : "测算未给出证书成本";
@@ -239,12 +239,12 @@ function renderRealApprovals(data, project) {
         <li><span aria-hidden="true">→</span><div><strong>批准后</strong><small>交付包可发给进口商；发给谁、哪天发，由协调人记录</small></div></li></ul>
       <div class="decision-actions"><button class="button button--secondary" type="button" data-cbam-deliverable="${safe(project.id)}">先下载核对</button></div></section>
       ${customerDeliverableApproval(data, project, cbam)}` : "";
-  const done = cbam?.approval ? `<li>${statusChip(cbam.approval.current ? "已批准" : "已被新版本替代", cbam.approval.current ? "" : "locked")}<span>${safe(project.year)} 年度交付包 · ${safe(cbam.approval.approvedBy)} 于 ${safe(realWhen(cbam.approval.createdAt))} 批准${cbam.approval.note ? `：${safe(cbam.approval.note)}` : ""}</span></li>` : "";
+  const done = `${cbam?.approvalReturn ? `<li>${statusChip(cbam.approvalReturn.current ? "已退回" : "历史退回", "warn")}<span>${safe(cbam.approvalReturn.returnedBy)} 于 ${safe(realWhen(cbam.approvalReturn.createdAt))} 退回：${safe(cbam.approvalReturn.reason)}</span></li>` : ""}${cbam?.approval ? `<li>${statusChip(cbam.approval.current ? "已批准" : "已被新版本替代", cbam.approval.current ? "" : "locked")}<span>${safe(project.year)} 年度交付包 · ${safe(cbam.approval.approvedBy)} 于 ${safe(realWhen(cbam.approval.createdAt))} 批准${cbam.approval.note ? `：${safe(cbam.approval.note)}` : ""}</span></li>` : ""}`;
   panel.innerHTML = `
     ${pageHeader(`${project.year} · 内部审批`, "待我审批", statusChip(waiting ? "1 项等待决定" : "没有待审批事项", waiting ? "warn" : ""))}
     <div class="privacy-band"><strong>职责分离</strong><span>批准只决定这一版能否发给进口商，不会修改数据，也不会覆盖已锁定的历史版本。</span></div>
-    ${decision || `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">审批队列</small><strong>${signed ? "当前版本已批准" : "交付包还没有就绪"}</strong>
-      <span>${signed ? "数据有更正、重新签字后，会再次出现在这里。" : "Lumino 专家复核签字后，交付包会出现在这里等你批准。"}</span></div></section>`}
+    ${decision || `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">审批队列</small><strong>${cbam?.approvalReturn?.current ? "交付包已退回补充" : signed && cbam?.approval?.current ? "当前版本已批准" : "交付包还没有就绪"}</strong>
+      <span>${cbam?.approvalReturn?.current ? `退回原因：${safe(cbam.approvalReturn.reason)}。补充后由专家重新签字，才会再次进入审批队列。` : signed ? "数据有更正、重新签字后，会再次出现在这里。" : "Lumino 专家复核签字后，交付包会出现在这里等你批准。"}</span></div></section>`}
     <section class="panel"><div class="panel-head"><h2>已处理</h2></div><ul class="approval-history">${done || '<li><p class="workbench-quiet">还没有审批记录。</p></li>'}</ul></section>`;
 }
 
@@ -349,9 +349,9 @@ function realRunCard(data, project, state) {
   const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
   const calc = progress.stages.find((stage) => stage.id === "07");
   const [chip, tone, top] = !snapshot ? ["尚未锁定", "locked", ""] : !snapshot.current ? ["输入已变化", "warn", "danger"] : !estimate ? ["待测算", "warn", ""]
-    : review?.decision === "APPROVED" ? ["专家已签字", "", "green"] : review?.decision === "RETURNED" ? ["专家已退回", "warn", "danger"] : ["待专家复核", "warn", ""];
+    : state.approvalReturn?.current ? ["审批人已退回", "warn", "danger"] : review?.decision === "APPROVED" ? ["专家已签字", "", "green"] : review?.decision === "RETURNED" ? ["专家已退回", "warn", "danger"] : ["待专家复核", "warn", ""];
   const title = !snapshot ? "全年数据确认并选用后，锁定输入快照再测算" : !snapshot.current ? "数据在锁定后有变化，需要重新锁定和测算"
-    : !estimate ? "快照已锁定，可以测算" : review?.decision === "APPROVED" ? "测算已经 Lumino 专家复核签字" : review?.decision === "RETURNED" ? `专家退回：${review.comment}` : "测算已完成，等待 Lumino 专家复核";
+    : !estimate ? "快照已锁定，可以测算" : state.approvalReturn?.current ? `审批人退回：${state.approvalReturn.reason}` : review?.decision === "APPROVED" ? "测算已经 Lumino 专家复核签字" : review?.decision === "RETURNED" ? `专家退回：${review.comment}` : "测算已完成，等待 Lumino 专家复核";
   const desc = estimate ? `快照第 ${snapshot.revision} 版 · ${estimate.createdBy} 于 ${realWhen(estimate.createdAt)} 测算${review ? ` · ${review.reviewer} ${review.decision === "APPROVED" ? "签字" : "退回"} ${realWhen(review.createdAt)}` : ""}` : "测算只用已确认并选用于本年度的数据。";
   const blockers = calc.state === "OPEN" ? calc.tasks.map((item) => `<li><button type="button" class="cbam-run__blocker" ${item.canAct ? `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"` : "disabled"}>
       <span class="cbam-run__dot is-danger" aria-hidden="true">!</span><span class="cbam-run__blocker-copy"><strong>${safe(item.title)}</strong><small>${safe(item.canAct ? item.detail : `由${item.who}处理`)}</small></span>
