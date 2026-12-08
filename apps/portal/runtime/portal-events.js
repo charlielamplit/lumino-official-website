@@ -2111,6 +2111,36 @@
     }
   });
 
+  $("#portal")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-review-evidence-download]");
+    if (!button) return;
+    const evidenceId = button.closest("form")?.elements.evidenceId.value;
+    const evidence = (customerPortalData?.evidence || []).find((item) => item.id === evidenceId);
+    if (evidence) downloadCustomerEvidence(evidence, button, $("#shipmentReviewFeedback"));
+  });
+
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-shipment-evidence-review]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "review_shipment_evidence", shipmentId: form.elements.shipmentId.value,
+          evidenceId: form.elements.evidenceId.value, sourceLocator: form.elements.sourceLocator.value.trim(),
+          observedRef: form.elements.observedRef.value.trim(), observedCnCode: form.elements.observedCnCode.value.trim(),
+          observedQuantity: form.elements.observedQuantity.value, observedUnit: form.elements.observedUnit.value } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast(result.matched ? "原件与发运登记逐项一致；已保存具名人工核对记录。" : "原件与发运登记不一致；请核对并更正。");
+    } catch (error) {
+      feedback.textContent = error.message || "核对记录保存失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-product-scope-save]");
     if (!form) return;
