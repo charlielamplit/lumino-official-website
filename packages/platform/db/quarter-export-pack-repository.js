@@ -58,6 +58,12 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
             v.product_cn_code_at_review, u.name AS reviewer_name, e.id AS evidence_id, e.filename,
             e.sha256 AS current_sha256, e.status AS evidence_status, e.declared_document_type,
             scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
+            a.id AS production_assignment_id, a.facility_record_id, a.revision AS production_revision,
+            f.payload->>'name' AS facility_name, au.name AS production_assigned_by,
+            EXISTS (SELECT 1 FROM portal_project_records pl WHERE pl.tenant_id = s.tenant_id
+              AND pl.project_id = s.project_id AND pl.kind = 'production_link'
+              AND pl.payload->>'productId' = s.product_record_id::text
+              AND pl.payload->>'facilityId' = a.facility_record_id::text) AS production_linked,
             EXISTS (SELECT 1 FROM portal_evidence replacement WHERE replacement.tenant_id = s.tenant_id
               AND replacement.supersedes_evidence_id = e.id AND replacement.status = 'STORED') AS replaced
      FROM cbam_export_shipments s
@@ -66,6 +72,11 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
        WHERE v.tenant_id = s.tenant_id AND v.project_id = s.project_id AND v.shipment_id = s.id
        ORDER BY v.reviewed_at DESC, v.id DESC LIMIT 1) v ON true
      LEFT JOIN users u ON u.id = v.reviewed_by
+     LEFT JOIN LATERAL (SELECT * FROM cbam_shipment_production_assignments a
+       WHERE a.tenant_id = s.tenant_id AND a.project_id = s.project_id AND a.shipment_id = s.id
+       ORDER BY a.revision DESC LIMIT 1) a ON true
+     LEFT JOIN portal_project_records f ON f.id = a.facility_record_id AND f.tenant_id = s.tenant_id AND f.project_id = s.project_id
+     LEFT JOIN users au ON au.id = a.assigned_by
      LEFT JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
      LEFT JOIN LATERAL (SELECT status, source_sha256 FROM evidence_processing_jobs
        WHERE evidence_id = e.id AND stage = 'SCAN' ORDER BY created_at DESC, id DESC LIMIT 1) scan ON true
@@ -89,7 +100,13 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
       evidenceId: row.evidence_id || null, evidenceFilename: row.filename || null,
       evidenceSha256: row.evidence_sha256 || null, reviewId: row.review_id || null,
       reviewSourceLocator: row.source_locator || null, reviewSourceLocators: row.source_locators || null,
-      reviewer: row.reviewer_name || null };
+      reviewer: row.reviewer_name || null,
+      productionAssignmentId: row.production_assignment_id || null,
+      productionFacilityId: row.facility_record_id || null,
+      productionFacility: row.facility_name || null,
+      productionRevision: row.production_revision || null,
+      productionAssignedBy: row.production_assigned_by || null,
+      productionCurrent: Boolean(row.production_assignment_id && row.production_linked) };
   });
   return { kind: "EXPORT_EVIDENCE", year: Number(year), quarter: Number(slot.quarter), tenantName, importer: slot.importer,
     importerId, shipments, summary: { shipmentCount: shipments.length, reviewedCount: reviewed, quantityT: tonnes(total),
@@ -139,11 +156,13 @@ function packetSheets(content, meta) {
       ["版本", meta.revision], ["内容校验码 SHA-256", meta.sha256], ["发运笔数", content.summary.shipmentCount],
       ["人工核对一致笔数", content.summary.reviewedCount], ["发运合计吨数", content.summary.quantityT],
       ["说明", content.notice]], widths: [24, 100] },
-    { name: "发运与出处", rows: [["发运日期", "产品", "CN 码", "出口吨数", "单据编号", "核对状态", "报关单文件", "报关单 SHA-256", "原件位置", "核对人", "发运记录 ID", "人工核对记录 ID"],
+    { name: "发运与出处", rows: [["发运日期", "产品", "CN 码", "出口吨数", "单据编号", "核对状态", "报关单文件", "报关单 SHA-256", "原件位置", "核对人", "发运记录 ID", "人工核对记录 ID", "生产设施归属", "归属确认人", "归属版本"],
       ...content.shipments.map((row) => [row.shippedOn, row.product, row.cnCode, row.quantityT, row.sourceRef,
         { MATCHED: "人工逐项一致", MISMATCH: "人工比对不一致", STALE: "原件或产品已变更", UNREVIEWED: "未核对" }[row.status],
-        row.evidenceFilename || "", row.evidenceSha256 || "", row.reviewSourceLocator || "", row.reviewer || "", row.shipmentId, row.reviewId || ""])],
-      widths: [14, 30, 14, 14, 24, 20, 34, 68, 30, 20, 40, 40] },
+        row.evidenceFilename || "", row.evidenceSha256 || "", row.reviewSourceLocator || "", row.reviewer || "", row.shipmentId, row.reviewId || "",
+        row.productionCurrent ? row.productionFacility : row.productionAssignmentId ? "归属已失效" : "待确认",
+        row.productionAssignedBy || "", row.productionRevision || ""])],
+      widths: [14, 30, 14, 14, 24, 20, 34, 68, 30, 20, 40, 40, 24, 20, 12] },
   ];
 }
 

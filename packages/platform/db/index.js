@@ -10,6 +10,7 @@ const scope = require("./scope-repository");
 const productScope = require("./product-scope-repository");
 const shipmentEvidenceReview = require("./shipment-evidence-review-repository");
 const shipmentSource = require("./shipment-source-repository");
+const shipmentProduction = require("./shipment-production-repository");
 const quarterExportPack = require("./quarter-export-pack-repository");
 const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
@@ -53,6 +54,7 @@ module.exports = {
   ...productScope,
   ...shipmentEvidenceReview,
   ...shipmentSource,
+  ...shipmentProduction,
   ...quarterExportPack,
   ...filing,
   ...agentLog,

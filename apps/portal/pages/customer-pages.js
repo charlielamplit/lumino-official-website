@@ -741,6 +741,11 @@
     const products = (data.records || []).filter((item) => item.projectId === project.id && item.kind === "product");
     const shipments = (data.exportShipments || []).filter((item) => item.projectId === project.id);
     const active = shipments.filter((item) => !item.voidedAt);
+    const production = new Map((data.shipmentProduction || []).map((item) => [item.shipmentId, item]));
+    const records = (data.records || []).filter((item) => item.projectId === project.id);
+    const facilityNames = new Map(records.filter((item) => item.kind === "facility").map((item) => [item.id, item.name]));
+    const productionLinks = records.filter((item) => item.kind === "production_link");
+    const cbam = (data.cbam || []).find((item) => item.projectId === project.id);
     const reviews = new Map((data.shipmentReviews || []).map((item) => [item.shipmentId, item]));
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id && item.declaredDocumentType === "CUSTOMS_EXPORT"
       && item.scanStatus === "CLEAN" && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
@@ -782,6 +787,27 @@
       return `<details><summary>查看已确认字段的原文出处</summary><ul>${Object.entries(names)
         .filter(([key]) => sources[key]).map(([key, label]) => `<li>${label} · ${safe(sources[key].ref)}：“${safe(sources[key].quote)}”</li>`).join("")}</ul></details>`;
     };
+    const productionSource = (row) => {
+      const assignment = production.get(row.id);
+      const choices = [...new Set(productionLinks.filter((item) => item.productId === row.productId).map((item) => item.facilityId))]
+        .filter((id) => facilityNames.has(id));
+      const estimate = assignment?.current && cbam?.snapshots?.[0]?.current && cbam?.review?.current
+        && cbam.review.decision === "APPROVED"
+        ? cbam.estimate?.products?.find((item) => item.productRecordId === row.productId
+          && item.facilityRecordId === assignment.facilityId && item.see !== null) : null;
+      const status = !assignment?.id ? "尚未确认生产设施" : !assignment.current
+        ? "设施与产品关系已变更，需重新确认" : estimate
+          ? `当前专家批准测算：${safe(estimate.see)} tCO₂e/t · 快照 ${safe(cbam.snapshots[0].revision)} · SHA-256 ${safe(cbam.estimate.sha256.slice(0, 12))}…`
+          : "设施已确认；尚无适用的当前专家批准排放测算";
+      return `<details class="shipment-production"><summary>生产设施与排放来源 · ${status}</summary>
+        <p>设施归属由企业具名确认。上方强度是项目测算结果，未按这笔发运的实际生产批次或期间核定，当前不计入完整季度排放包。</p>
+        ${assignment?.id ? `<p>由 ${safe(assignment.assignedBy)} 确认 · 第 ${safe(assignment.revision)} 版</p>` : ""}
+        ${canAdd && choices.length ? `<form class="account-form" data-shipment-production-assign="${safe(row.id)}">
+          <input type="hidden" name="expectedRevision" value="${safe(assignment?.revision || 0)}">
+          <label>实际生产设施<select name="facilityId" required>${choices.map((id) => `<option value="${safe(id)}" ${assignment?.facilityId === id ? "selected" : ""}>${safe(facilityNames.get(id))}</option>`).join("")}</select></label>
+          <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">${assignment?.id ? "更新设施归属" : "确认设施归属"}</button></div><p role="status"></p></form>`
+          : !choices.length ? '<p>产品尚未关联生产设施，请先在项目范围中建立产品与设施关系。</p>' : ""}</details>`;
+    };
     const today = new Date().toLocaleDateString("sv-SE");
     const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
     return `<section class="panel deliverable-approval"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
@@ -801,7 +827,7 @@
         <label>进口商名称<input name="name" maxlength="200" required placeholder="例如：NordWerk GmbH"></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">加入季度交付计划</button></div><p role="status"></p></form>` : ""}
       <h3>出口欧盟发运记录</h3><p>按发运日期归入季度。数量由企业登记；下方的原件核对是具名人工比对，不等于海关或第三方核查结论，也不作为已核查申报数值。</p>
-      ${active.length ? `<ul class="deliverable-dispatch__list">${active.map((row) => `<li>${safe(row.shippedOn)} · Q${row.quarter} · <strong>${safe(row.importer)}</strong> · ${safe(row.product)}（${safe(row.cnCode)}）· ${safe(row.quantityT)} 吨 · 单据 ${safe(row.sourceRef)} · ${safe(row.enteredBy)} 登记 · ${safe(reviewLabel(row))}${canAdd ? ` <button class="text-button" type="button" data-export-shipment-void="${safe(row.id)}" aria-label="作废单据 ${safe(row.sourceRef)} 的发运记录">作废</button>` : ""}${reviewSources(row)}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚无已登记发运。</p>'}
+      ${active.length ? `<ul class="deliverable-dispatch__list">${active.map((row) => `<li>${safe(row.shippedOn)} · Q${row.quarter} · <strong>${safe(row.importer)}</strong> · ${safe(row.product)}（${safe(row.cnCode)}）· ${safe(row.quantityT)} 吨 · 单据 ${safe(row.sourceRef)} · ${safe(row.enteredBy)} 登记 · ${safe(reviewLabel(row))}${canAdd ? ` <button class="text-button" type="button" data-export-shipment-void="${safe(row.id)}" aria-label="作废单据 ${safe(row.sourceRef)} 的发运记录">作废</button>` : ""}${productionSource(row)}${reviewSources(row)}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚无已登记发运。</p>'}
       ${canAdd && names.length && products.length && lastDay >= `${project.year}-01-01` ? `<form class="deliverable-dispatch__form account-form" data-export-shipment-add="${safe(project.id)}">
         <label>产品<select name="productId" required>${products.map((row) => `<option value="${safe(row.id)}">${safe(row.name)} · ${safe(row.cnCode)}</option>`).join("")}</select></label>
         <label>进口商<select name="importerId" required>${names.map(([id, name]) => `<option value="${safe(id)}">${safe(name)}</option>`).join("")}</select></label>
