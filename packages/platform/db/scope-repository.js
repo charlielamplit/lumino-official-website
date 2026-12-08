@@ -106,10 +106,18 @@ async function scopeContent(client, tenantId, projectId) {
     [tenantId, projectId],
   )).rows;
   const of = (kind) => rows.filter((row) => row.kind === kind);
+  const statements = (await client.query(
+    `SELECT id, decision, product_record_id, excluded_name, excluded_cn_code, reason
+     FROM cbam_product_scope_statements WHERE tenant_id = $1 AND project_id = $2 AND voided_at IS NULL
+     ORDER BY decision, product_record_id, excluded_cn_code, excluded_name, id`,
+    [tenantId, projectId],
+  )).rows;
   const content = {
     products: of("product").map(({ id, payload }) => ({ id, name: payload.name, cnCode: payload.cnCode, variant: payload.variant || "", origin: payload.origin || "OWN", precursors: payload.precursors || [] })),
     facilities: of("facility").map(({ id, payload }) => ({ id, name: payload.name, location: payload.location })),
     links: of("production_link").map(({ id, payload }) => ({ id, productId: payload.productId, facilityId: payload.facilityId, outsourced: payload.outsourced ?? null })),
+    ...(statements.length ? { productStatements: statements.map((row) => ({ id: row.id, decision: row.decision,
+      productId: row.product_record_id, name: row.excluded_name, cnCode: row.excluded_cn_code, reason: row.reason })) } : {}),
   };
   return { content, sha256: crypto.createHash("sha256").update(JSON.stringify(content)).digest("hex") };
 }

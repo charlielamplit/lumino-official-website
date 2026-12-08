@@ -2112,6 +2112,49 @@
   });
 
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-product-scope-save]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    const decision = form.dataset.productScopeSave;
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "save_product_scope", projectId: form.dataset.projectId, decision,
+          productId: decision === "INCLUDED" ? form.elements.productId.value : null,
+          name: decision === "EXCLUDED" ? form.elements.name.value.trim() : null,
+          cnCode: decision === "EXCLUDED" ? form.elements.cnCode.value.trim() : null,
+          reason: form.elements.reason.value.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("逐产品范围理由已保存；如已确认年度范围，请重新确认。");
+    } catch (error) {
+      feedback.textContent = error.message || "保存失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-product-scope-void]");
+    if (!button) return;
+    const reason = window.prompt("撤回这条范围说明？历史会保留，已确认的年度范围需要重新确认。请填写原因。");
+    if (reason === null) return;
+    if (reason.trim().length < 2) { toast("请填写至少两个字的撤回原因。"); return; }
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "void_product_scope", statementId: button.dataset.productScopeVoid, reason: reason.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已撤回范围说明。");
+    } catch (error) {
+      toast(error.message || "撤回失败，请重试。");
+      button.disabled = false;
+    }
+  });
+
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-deliverable-dispatch]");
     if (!form) return;
     event.preventDefault();

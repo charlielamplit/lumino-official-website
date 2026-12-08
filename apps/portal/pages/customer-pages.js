@@ -597,13 +597,16 @@
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section>`;
 
-    const productRows = products.map((record) => `<div class="prod-row"><div class="prod-row__name"><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small></div>
-      <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${(record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip(scopeLabel[0], scopeLabel[1])}</div></div>`).join("");
+    const productRows = products.map((record) => { const last12 = (data.export12m || []).find((item) => item.productId === record.id && item.projectId === project.id);
+      const reason = (data.productScope || []).find((item) => item.projectId === project.id && item.productId === record.id && item.decision === "INCLUDED");
+      return `<div class="prod-row"><div class="prod-row__name"><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small><small>${reason ? `纳入理由：${safe(reason.reason)}` : "纳入理由待说明"}</small><small>近12个月已登记出口欧盟量：${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</small></div>
+      <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${(record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip(scopeLabel[0], scopeLabel[1])}</div></div>`;
+    }).join("");
     const facilityRows = facilities.map((record) => `<div class="prod-fac"><div class="prod-fac__top"><strong>${safe(record.name)}</strong>${statusChip("已登记")}</div><small class="prod-fac__code">${safe(record.location)}</small><span class="prod-fac__proc">关联 ${links.filter((link) => link.facilityId === record.id).length} 项产品</span></div>`).join("");
     const productContent = productTab === "products"
       ? `${customerScopeConfirmation(data, project, records)}${customerScopeSection(data, project, records)}<section class="panel prod-table"><div class="panel-head"><div><h2>出口欧盟的产品与 CN 编码</h2><small>报关归类仍需企业具名核对。</small></div></div>
           <div class="prod-table__head" aria-hidden="true"><span>产品</span><span>CN Code</span><span>生产配置</span><span>状态</span></div>
-          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerPrecursorForm(data, project, products)}
+          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerProductScope(data, project, products)}${customerPrecursorForm(data, project, products)}
           <div data-customer-slot="links"></div>${customerScopeOutsourced(data, project, records)}`
       : productTab === "facilities"
         ? `<section class="panel prod-facilities"><div class="panel-head"><div><h2>生产设施与路线</h2><small>前体 → 本厂工序与外协 → 出口产品；不在本年度范围的设施也列出</small></div></div>${realFacilityRoutes(records) || facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
@@ -707,6 +710,25 @@
           <p class="scope-candidate__feedback" role="status"></p></div>` : ""}
       </article>`;
     }).join("") || '<p class="workbench-quiet">核查机构尚未提出发现。</p>';
+  }
+
+  function customerProductScope(data, project, products) {
+    if (!project) return "";
+    const statements = (data.productScope || []).filter((item) => item.projectId === project.id);
+    const canEdit = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const period = (data.export12m || []).find((item) => item.projectId === project.id);
+    return `<section class="panel scope-confirm"><div class="panel-head"><div><h2>逐产品范围说明</h2><small>纳入和排除的理由属于本年度项目，不会自动沿用到下一年。</small></div></div>
+      <p>上方已登记的产品纳入本年度范围；不纳入的产品在这里单独说明，不进入本厂排放核算。近 12 个月数量只统计 ${period ? `${safe(period.periodStart)} 至 ${safe(period.periodEnd)}` : "当前期间"} 已登记且未作废的发运；跨年只关联明确沿用的同一产品主档。缺少单据时不能视为全部出口量。</p>
+      ${statements.length ? `<ul class="deliverable-dispatch__list">${statements.map((row) => `<li><strong>${safe(row.name)} · CN ${safe(row.cnCode)}</strong> · ${row.decision === "INCLUDED" ? "纳入" : "不纳入"}：${safe(row.reason)} · ${safe(row.recordedBy)} 说明${canEdit ? ` <button class="text-button" type="button" data-product-scope-void="${safe(row.id)}" aria-label="撤回${safe(row.name)}的范围说明">撤回</button>` : ""}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未记录逐产品理由。</p>'}
+      ${canEdit && products.length ? `<form class="account-form" data-product-scope-save="INCLUDED" data-project-id="${safe(project.id)}">
+        <label>纳入产品<select name="productId" required>${products.map((row) => `<option value="${safe(row.id)}">${safe(row.name)} · ${safe(row.cnCode)}</option>`).join("")}</select></label>
+        <label>纳入理由<input name="reason" minlength="5" maxlength="500" required placeholder="例如：本年度报关单显示发往欧盟"></label>
+        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">保存纳入理由</button></div><p role="status"></p></form>` : ""}
+      ${canEdit ? `<form class="account-form" data-product-scope-save="EXCLUDED" data-project-id="${safe(project.id)}">
+        <label>不纳入的产品名称<input name="name" minlength="2" maxlength="120" required placeholder="例如：钢结构件 B 型"></label>
+        <label>CN 码<input name="cnCode" inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" required placeholder="8 或 10 位 CN 码"></label>
+        <label>不纳入理由<input name="reason" minlength="5" maxlength="500" required placeholder="例如：本年度全部发往东南亚，未出口欧盟"></label>
+        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">记录不纳入理由</button></div><p role="status"></p></form>` : ""}</section>`;
   }
 
   // 08: a named approver releases the signed version to the importer; sending is still done outside.

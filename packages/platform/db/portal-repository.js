@@ -192,6 +192,25 @@ async function portalWorkspace(session, options = {}) {
        WHERE s.tenant_id = $1 ORDER BY s.shipped_on DESC, s.created_at DESC`,
       [session.tenantId],
     );
+    const productScope = await client.query(
+      `SELECT s.id, s.project_id, s.product_record_id, s.excluded_name, s.excluded_cn_code, s.decision, s.reason,
+              s.created_at, u.name AS recorded_by, r.payload->>'name' AS product_name, r.payload->>'cnCode' AS product_cn_code
+       FROM cbam_product_scope_statements s JOIN users u ON u.id = s.created_by
+       LEFT JOIN portal_project_records r ON r.tenant_id = s.tenant_id AND r.project_id = s.project_id AND r.id = s.product_record_id
+       WHERE s.tenant_id = $1 AND s.voided_at IS NULL ORDER BY s.created_at DESC, s.id DESC`,
+      [session.tenantId],
+    );
+    const export12m = await client.query(
+      `SELECT l.project_id, l.record_id, coalesce(sum(s.quantity_t), 0)::text AS quantity_t,
+              count(s.id)::int AS shipment_count, (current_date - interval '12 months')::date::text AS period_start,
+              current_date::text AS period_end
+       FROM project_master_links l JOIN enterprise_masters m ON m.tenant_id = l.tenant_id AND m.id = l.master_id AND m.kind = 'product'
+       LEFT JOIN project_master_links prior ON prior.tenant_id = l.tenant_id AND prior.master_id = l.master_id
+       LEFT JOIN cbam_export_shipments s ON s.tenant_id = l.tenant_id AND s.product_record_id = prior.record_id
+         AND s.voided_at IS NULL AND s.shipped_on BETWEEN (current_date - interval '12 months')::date AND current_date
+       WHERE l.tenant_id = $1 GROUP BY l.project_id, l.record_id ORDER BY l.project_id, l.record_id`,
+      [session.tenantId],
+    );
     const records = await client.query(
       `SELECT r.id, r.project_id, r.kind, r.payload, r.created_at
        FROM portal_project_records r JOIN portal_annual_projects p ON p.id = r.project_id
@@ -268,6 +287,11 @@ async function portalWorkspace(session, options = {}) {
         quantityT: row.quantity_t, sourceRef: row.source_ref, product: row.product_name, cnCode: row.cn_code,
         importer: row.importer_name, enteredBy: row.entered_by, createdAt: row.created_at,
         voidedAt: row.voided_at, voidReason: row.void_reason, voidedBy: row.voided_by })),
+      productScope: productScope.rows.map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
+        name: row.product_name || row.excluded_name, cnCode: row.product_cn_code || row.excluded_cn_code,
+        decision: row.decision, reason: row.reason, recordedBy: row.recorded_by, createdAt: row.created_at })),
+      export12m: export12m.rows.map((row) => ({ projectId: row.project_id, productId: row.record_id, quantityT: row.quantity_t,
+        shipmentCount: row.shipment_count, periodStart: row.period_start, periodEnd: row.period_end })),
       voidedEvidence: voided.map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
       user: { name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
