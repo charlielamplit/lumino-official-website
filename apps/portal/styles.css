@@ -7632,6 +7632,11 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .shipment-review__candidates > ul > li { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
 .shipment-review__candidates li ul { margin: 8px 0; padding-left: 1.2em; font-size: .8125rem; line-height: 1.6; overflow-wrap: anywhere; }
 .shipment-review__candidates .customer-portal__form-actions { margin-top: 10px; }
+.shipment-review__reject { margin-top: 10px; }
+.shipment-review__reject summary { width: fit-content; color: var(--green); cursor: pointer; }
+.shipment-review__reject form { display: grid; gap: 8px; margin-top: 10px; }
+.shipment-review__reject label { display: grid; gap: 6px; font-size: .8125rem; font-weight: 600; }
+.shipment-review__reject textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
 .deliverable-approval details { margin-top: 6px; overflow-wrap: anywhere; }
 .shared-list td small.account-pending { white-space: normal; overflow: visible; text-overflow: clip; }
 @media (max-width: 640px) {

@@ -2121,27 +2121,9 @@
 
   $("#portal")?.addEventListener("click", async (event) => {
     const fill = event.target.closest("[data-shipment-candidate-fill]");
-    const reject = event.target.closest("[data-shipment-candidate-reject]");
-    if (!fill && !reject) return;
-    const candidate = (customerPortalData?.shipmentCandidates || []).find((item) => item.id === (fill || reject).dataset.shipmentCandidateFill
-      || item.id === (fill || reject).dataset.shipmentCandidateReject);
+    if (!fill) return;
+    const candidate = (customerPortalData?.shipmentCandidates || []).find((item) => item.id === fill.dataset.shipmentCandidateFill);
     if (!candidate?.current) return;
-    if (reject) {
-      const reason = window.prompt("为什么拒绝这条报关单字段候选值？请说明原件中的问题。");
-      if (reason === null) return;
-      try {
-        reject.disabled = true;
-        await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey),
-          body: { operation: "reject_shipment_source_candidate", candidateId: candidate.id,
-            expectedRevision: candidate.revision, reason: reason.trim() } });
-        showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
-        toast("候选值已拒绝，原件和操作记录已保留。");
-      } catch (error) {
-        toast(error.code === "CANDIDATE_STALE" ? "候选值已被处理，请刷新页面。" : (error.message || "拒绝候选值失败"));
-        reject.disabled = false;
-      }
-      return;
-    }
     const form = $("[data-shipment-evidence-review]");
     if (!form || (candidate.flags || []).includes("NOT_EU_DESTINATION")) return;
     const proposal = candidate.proposal || {};
@@ -2153,6 +2135,28 @@
     form.elements.expectedRevision.value = candidate.revision;
     form.scrollIntoView({ behavior: "smooth", block: "center" });
     form.elements.sourceLocator.focus({ preventScroll: true });
+  });
+
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-shipment-candidate-reject]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const candidate = (customerPortalData?.shipmentCandidates || []).find((item) => item.id === form.dataset.shipmentCandidateReject);
+    if (!candidate?.current) { feedback.textContent = "候选值已变化，请刷新页面。"; return; }
+    try {
+      button.disabled = true;
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "reject_shipment_source_candidate", candidateId: candidate.id,
+          expectedRevision: candidate.revision, reason: form.elements.reason.value.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("候选值已拒绝，原件和操作记录已保留。");
+    } catch (error) {
+      feedback.textContent = error.code === "CANDIDATE_STALE" ? "候选值已被处理，请刷新页面。" : (error.message || "拒绝候选值失败");
+      button.disabled = false;
+    }
   });
 
   $("#portal")?.addEventListener("input", (event) => {

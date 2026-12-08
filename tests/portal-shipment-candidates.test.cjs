@@ -35,5 +35,6 @@ test("customer sees quoted customs candidates beside the existing named review f
   assert.match(html, /查看已确认字段的原文出处/);
   const blocked = render({ ...data, shipmentCandidates: [{ ...candidate, flags: ["NOT_EU_DESTINATION"] }] }, project);
   assert.doesNotMatch(blocked, /data-shipment-candidate-fill=/);
-  assert.match(blocked, /拒绝候选值/);
+  assert.match(blocked, /data-shipment-candidate-reject="candidate-1"/);
+  assert.match(blocked, /拒绝原因/);
 });

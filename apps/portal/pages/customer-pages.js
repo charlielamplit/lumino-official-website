@@ -759,8 +759,12 @@
           ${field("单位", proposal.observedUnit, locations.unit)}
           ${locations.destination ? field("目的国", locations.destination.quote, locations.destination) : ""}</ul>
           ${(item.flags || []).length ? `<p class="estimate-review is-warn">${(item.flags || []).map((flag) => safe(candidateFlags[flag] || flag)).join("；")}</p>` : ""}
-          <div class="customer-portal__form-actions">${!blocked ? `<button class="button button--secondary button--sm" type="button" data-shipment-candidate-fill="${safe(item.id)}">填入核对表单</button>` : ""}
-            <button class="text-button" type="button" data-shipment-candidate-reject="${safe(item.id)}">拒绝候选值</button></div></li>`;
+          ${!blocked ? `<div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-shipment-candidate-fill="${safe(item.id)}">填入核对表单</button></div>` : ""}
+          <details class="shipment-review__reject"><summary>拒绝候选值</summary>
+            <form data-shipment-candidate-reject="${safe(item.id)}"><label>拒绝原因
+              <textarea name="reason" minlength="2" maxlength="500" rows="2" required placeholder="例如：原件目的国不是欧盟"></textarea></label>
+              <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">确认拒绝</button></div>
+              <p role="status"></p></form></details></li>`;
       }).join("")}</ul></div>` : "";
     const reviewLabel = (row) => {
       const review = reviews.get(row.id);
