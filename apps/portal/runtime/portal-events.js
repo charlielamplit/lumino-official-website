@@ -2114,6 +2114,26 @@
     }
   });
 
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-shipment-production-assign]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "assign_shipment_production", shipmentId: form.dataset.shipmentProductionAssign,
+          facilityId: form.elements.facilityId.value, expectedRevision: Number(form.elements.expectedRevision.value) } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("这笔发运的生产设施归属已记录；排放强度仍需核对适用期间。");
+    } catch (error) {
+      feedback.textContent = error.message || "设施归属保存失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
   $("#portal")?.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-export-shipment-void]");
     if (!button) return;

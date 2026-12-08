@@ -54,3 +54,37 @@ test("quarterly export evidence packet shows version, staleness, and a clear sco
     quarterExportPacks: [{ ...pack, current: true }] }, project);
   assert.doesNotMatch(current, /data-quarter-export-pack-create=/);
 });
+
+test("shipment facility confirmation keeps the annual estimate separate from quarterly emissions", () => {
+  const project = { id: "project-1", year: 2026 };
+  const records = [
+    { id: "product-1", projectId: project.id, kind: "product", name: "钢结构件", cnCode: "73089098" },
+    { id: "facility-1", projectId: project.id, kind: "facility", name: "一厂" },
+    { id: "facility-2", projectId: project.id, kind: "facility", name: "二厂" },
+    { id: "link-1", projectId: project.id, kind: "production_link", productId: "product-1", facilityId: "facility-1" },
+    { id: "link-2", projectId: project.id, kind: "production_link", productId: "product-1", facilityId: "facility-2" },
+  ];
+  const data = { user: { roles: ["customer_owner"] }, records,
+    exportShipments: [{ id: "shipment-1", projectId: project.id, productId: "product-1", shippedOn: "2026-06-12",
+      quarter: 2, importer: "NordWerk GmbH", product: "钢结构件", cnCode: "73089098",
+      quantityT: "12.500", sourceRef: "EXP-2026-004", enteredBy: "企业负责人" }] };
+  const before = render(data, project);
+  assert.match(before, /尚未确认生产设施/);
+  assert.match(before, /data-shipment-production-assign="shipment-1"/);
+  assert.match(before, /一厂/);
+  assert.match(before, /二厂/);
+  assert.doesNotMatch(before, /当前专家批准测算/);
+
+  const assigned = { ...data, shipmentProduction: [{ shipmentId: "shipment-1", facilityId: "facility-1",
+    facility: "一厂", revision: 1, current: true, assignedBy: "企业负责人", id: "assignment-1" }],
+  cbam: [{ projectId: project.id, snapshots: [{ current: true, revision: 3 }],
+    review: { current: true, decision: "APPROVED" }, estimate: { sha256: "a".repeat(64),
+      products: [{ productRecordId: "product-1", facilityRecordId: "facility-1", see: 1.234 }] } }] };
+  const after = render(assigned, project);
+  assert.match(after, /当前专家批准测算：1.234 tCO₂e\/t/);
+  assert.match(after, /未按这笔发运的实际生产批次或期间核定/);
+  assert.match(after, /value="1"/);
+  const stale = render({ ...assigned, cbam: [{ ...assigned.cbam[0], review: { current: false, decision: "APPROVED" } }] }, project);
+  assert.match(stale, /尚无适用的当前专家批准排放测算/);
+  assert.doesNotMatch(stale, /当前专家批准测算/);
+});

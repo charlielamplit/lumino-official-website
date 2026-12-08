@@ -39,6 +39,7 @@ async function customerWorkspace(session) {
   return {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       quarterExportPacks: await platformDb.listQuarterExportPacks(session),
+      shipmentProduction: await platformDb.listShipmentProduction(session),
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
       cbam: await withScenarios(await platformDb.portalCbam(session)),
@@ -327,6 +328,11 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.createQuarterExportPack(session, {
           projectId: request.body?.projectId, importerId: request.body?.importerId,
           quarter: request.body?.quarter, requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "assign_shipment_production") {
+        return sendSuccess(response, await platformDb.assignShipmentProduction(session, {
+          shipmentId: request.body?.shipmentId, facilityId: request.body?.facilityId,
+          expectedRevision: request.body?.expectedRevision, requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "add_export_shipment") {
         return sendSuccess(response, await platformDb.addExportShipment(session, { projectId: request.body?.projectId,
