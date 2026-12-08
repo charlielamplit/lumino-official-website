@@ -38,6 +38,7 @@ async function customerWorkspace(session) {
   const suggest = precursorSuggestConfig();
   return {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
+      quarterExportPacks: await platformDb.listQuarterExportPacks(session),
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
       cbam: await withScenarios(await platformDb.portalCbam(session)),
@@ -171,6 +172,9 @@ export default async function handler(request, response) {
     }
     if (request.method === "GET" && request.query?.export === "deliverable") {
       return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
+    }
+    if (request.method === "GET" && request.query?.export === "quarter_export_pack") {
+      return sendFile(response, await platformDb.quarterExportPackFile(session, { versionId: request.query?.versionId, requestId }));
     }
     if (request.method === "GET" && request.query?.export === "verification") {
       return sendFile(response, await platformDb.verificationPackage(session, { projectId: request.query?.projectId, requestId }));
@@ -318,6 +322,11 @@ export default async function handler(request, response) {
       if (request.body?.operation === "add_importer") {
         return sendSuccess(response, await platformDb.addImporter(session, { projectId: request.body?.projectId,
           name: request.body?.name, requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "create_quarter_export_pack") {
+        return sendSuccess(response, await platformDb.createQuarterExportPack(session, {
+          projectId: request.body?.projectId, importerId: request.body?.importerId,
+          quarter: request.body?.quarter, requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "add_export_shipment") {
         return sendSuccess(response, await platformDb.addExportShipment(session, { projectId: request.body?.projectId,

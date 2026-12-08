@@ -1,0 +1,213 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const { withClient, withTransaction } = require("./pool");
+const { writeXlsx } = require("../xlsx-writer.js");
+
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const EDIT_ROLES = ["customer_admin", "customer_owner"];
+const VIEW_ROLES = [...EDIT_ROLES, "customer_approver"];
+const fail = (code, httpStatus, message) => Object.assign(new Error(message), { code, httpStatus });
+
+function assertActor(actor, value) {
+  if (!actor?.userId || !actor.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (!UUID.test(String(value || ""))) throw fail("VALIDATION_FAILED", 400, "项目或资料包标识不正确");
+}
+
+async function member(client, actor, projectId, roles) {
+  const row = (await client.query(
+    `SELECT p.service_year, t.name AS tenant_name, u.name AS actor_name
+     FROM portal_annual_projects p JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+     JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
+     JOIN users u ON u.id = m.user_id
+     WHERE p.id = $1 AND p.tenant_id = $2`,
+    [projectId, actor.tenantId, actor.userId, roles],
+  )).rows[0];
+  if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或当前账号不能处理资料包");
+  return row;
+}
+
+async function slotFor(client, actor, { projectId, importerId, quarter }, lock = false) {
+  assertActor(actor, projectId);
+  if (!UUID.test(String(importerId || "")) || ![1, 2, 3, 4].includes(Number(quarter))) {
+    throw fail("VALIDATION_FAILED", 400, "请选择进口商和季度");
+  }
+  const row = (await client.query(
+    `SELECT p.id, p.quarter, i.name AS importer
+     FROM cbam_quarter_packages p JOIN cbam_importers i ON i.tenant_id = p.tenant_id AND i.project_id = p.project_id AND i.id = p.importer_id
+     WHERE p.tenant_id = $1 AND p.project_id = $2 AND p.importer_id = $3 AND p.quarter = $4
+     ${lock ? "FOR UPDATE OF p" : ""}`,
+    [actor.tenantId, projectId, importerId, Number(quarter)],
+  )).rows[0];
+  if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "该进口商的季度计划不存在");
+  return row;
+}
+
+const milli = (value) => {
+  const [, whole, fraction = ""] = /^(\d+)(?:\.(\d{1,3}))?$/.exec(String(value)) || [];
+  if (whole === undefined) throw fail("DATA_INVALID", 500, "发运吨数格式不正确");
+  return BigInt(whole) * 1000n + BigInt(fraction.padEnd(3, "0"));
+};
+const tonnes = (value) => `${value / 1000n}.${String(value % 1000n).padStart(3, "0")}`;
+
+async function sourceContent(client, actor, projectId, importerId, slot, year, tenantName) {
+  const rows = (await client.query(
+    `SELECT s.id, s.shipped_on::text AS shipped_on, s.quantity_t::text AS quantity_t, s.source_ref,
+            r.payload->>'name' AS product_name, r.payload->>'cnCode' AS cn_code,
+            v.id AS review_id, v.evidence_sha256, v.source_locator, v.source_locators, v.matched,
+            v.product_cn_code_at_review, u.name AS reviewer_name, e.id AS evidence_id, e.filename,
+            e.sha256 AS current_sha256, e.status AS evidence_status, e.declared_document_type,
+            scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
+            EXISTS (SELECT 1 FROM portal_evidence replacement WHERE replacement.tenant_id = s.tenant_id
+              AND replacement.supersedes_evidence_id = e.id AND replacement.status = 'STORED') AS replaced
+     FROM cbam_export_shipments s
+     JOIN portal_project_records r ON r.id = s.product_record_id AND r.tenant_id = s.tenant_id AND r.project_id = s.project_id
+     LEFT JOIN LATERAL (SELECT * FROM cbam_shipment_evidence_reviews v
+       WHERE v.tenant_id = s.tenant_id AND v.project_id = s.project_id AND v.shipment_id = s.id
+       ORDER BY v.reviewed_at DESC, v.id DESC LIMIT 1) v ON true
+     LEFT JOIN users u ON u.id = v.reviewed_by
+     LEFT JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
+     LEFT JOIN LATERAL (SELECT status, source_sha256 FROM evidence_processing_jobs
+       WHERE evidence_id = e.id AND stage = 'SCAN' ORDER BY created_at DESC, id DESC LIMIT 1) scan ON true
+     WHERE s.tenant_id = $1 AND s.project_id = $2 AND s.importer_id = $3 AND s.voided_at IS NULL
+       AND extract(quarter FROM s.shipped_on) = $4
+     ORDER BY s.shipped_on, s.source_ref, s.id`,
+    [actor.tenantId, projectId, importerId, slot.quarter],
+  )).rows;
+  let total = 0n;
+  let reviewed = 0;
+  const shipments = rows.map((row) => {
+    total += milli(row.quantity_t);
+    const current = row.review_id && row.evidence_status === "STORED" && row.declared_document_type === "CUSTOMS_EXPORT"
+      && row.scan_status === "CLEAN" && row.scan_sha256 === row.current_sha256
+      && row.evidence_sha256 === row.current_sha256 && !row.replaced
+      && row.product_cn_code_at_review === row.cn_code;
+    const status = !row.review_id ? "UNREVIEWED" : !current ? "STALE" : row.matched ? "MATCHED" : "MISMATCH";
+    if (status === "MATCHED") reviewed += 1;
+    return { shipmentId: row.id, shippedOn: row.shipped_on, quantityT: row.quantity_t,
+      sourceRef: row.source_ref, product: row.product_name, cnCode: row.cn_code, status,
+      evidenceId: row.evidence_id || null, evidenceFilename: row.filename || null,
+      evidenceSha256: row.evidence_sha256 || null, reviewId: row.review_id || null,
+      reviewSourceLocator: row.source_locator || null, reviewSourceLocators: row.source_locators || null,
+      reviewer: row.reviewer_name || null };
+  });
+  return { kind: "EXPORT_EVIDENCE", year: Number(year), quarter: Number(slot.quarter), tenantName, importer: slot.importer,
+    importerId, shipments, summary: { shipmentCount: shipments.length, reviewedCount: reviewed, quantityT: tonnes(total),
+      status: shipments.length && reviewed === shipments.length ? "EXPORT_EVIDENCE_READY" : "REVIEW_PENDING" },
+    notice: "仅含企业登记发运与报关单人工核对资料；不含完整季度排放数据，不是 CBAM 申报表或进口商回执。" };
+}
+
+const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
+  : value && typeof value === "object" ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`
+    : JSON.stringify(value);
+const digest = (content) => crypto.createHash("sha256").update(canonical(content)).digest("hex");
+
+async function createQuarterExportPack(actor, { projectId, importerId, quarter, requestId = null } = {}, options = {}) {
+  assertActor(actor, projectId);
+  return withTransaction(async (client) => {
+    await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    const project = await member(client, actor, projectId, EDIT_ROLES);
+    const slot = await slotFor(client, actor, { projectId, importerId, quarter }, true);
+    const content = await sourceContent(client, actor, projectId, importerId, slot, project.service_year, project.tenant_name);
+    if (!content.shipments.length) throw fail("VALIDATION_FAILED", 400, "这一季度尚无发运，不能生成资料包");
+    const sha256 = digest(content);
+    const last = (await client.query(
+      `SELECT id, revision, content_sha256 FROM cbam_quarter_export_pack_versions
+       WHERE tenant_id = $1 AND project_id = $2 AND package_id = $3 ORDER BY revision DESC LIMIT 1`,
+      [actor.tenantId, projectId, slot.id],
+    )).rows[0];
+    if (last?.content_sha256 === sha256) return { id: last.id, revision: last.revision, sha256, created: false };
+    const row = (await client.query(
+      `INSERT INTO cbam_quarter_export_pack_versions
+       (tenant_id, project_id, package_id, revision, content, content_sha256, created_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7) RETURNING id`,
+      [actor.tenantId, projectId, slot.id, (last?.revision || 0) + 1, JSON.stringify(content), sha256, actor.userId],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.quarter_export_pack.create', 'cbam_quarter_export_pack_version', $4, $5::jsonb)`,
+      [actor.tenantId, actor.userId, actor.email || null, row.id, JSON.stringify({ projectId, importerId, quarter: slot.quarter, revision: (last?.revision || 0) + 1, sha256, requestId })],
+    );
+    return { id: row.id, revision: (last?.revision || 0) + 1, sha256, created: true };
+  }, options);
+}
+
+function packetSheets(content, meta) {
+  return [
+    { name: "说明", rows: [["字段", "内容"], ["资料性质", "进口商季度发运与报关单核对资料，不是 CBAM 申报表"],
+      ["企业", content.tenantName], ["进口商", content.importer], ["年度与季度", `${content.year} Q${content.quarter}`],
+      ["版本", meta.revision], ["内容校验码 SHA-256", meta.sha256], ["发运笔数", content.summary.shipmentCount],
+      ["人工核对一致笔数", content.summary.reviewedCount], ["发运合计吨数", content.summary.quantityT],
+      ["说明", content.notice]], widths: [24, 100] },
+    { name: "发运与出处", rows: [["发运日期", "产品", "CN 码", "出口吨数", "单据编号", "核对状态", "报关单文件", "报关单 SHA-256", "原件位置", "核对人", "发运记录 ID", "人工核对记录 ID"],
+      ...content.shipments.map((row) => [row.shippedOn, row.product, row.cnCode, row.quantityT, row.sourceRef,
+        { MATCHED: "人工逐项一致", MISMATCH: "人工比对不一致", STALE: "原件或产品已变更", UNREVIEWED: "未核对" }[row.status],
+        row.evidenceFilename || "", row.evidenceSha256 || "", row.reviewSourceLocator || "", row.reviewer || "", row.shipmentId, row.reviewId || ""])],
+      widths: [14, 30, 14, 14, 24, 20, 34, 68, 30, 20, 40, 40] },
+  ];
+}
+
+async function listQuarterExportPacks(actor, options = {}) {
+  if (!actor?.userId || !actor.tenantId || actor.isDemo) return [];
+  return withTransaction(async (client) => {
+    await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    const rows = (await client.query(
+      `SELECT p.id AS package_id, p.project_id, p.importer_id, p.quarter,
+              i.name AS importer, project.service_year, t.name AS tenant_name,
+              v.id AS version_id, v.revision, v.content, v.content_sha256, v.created_at,
+              u.name AS created_by
+       FROM cbam_quarter_packages p
+       JOIN cbam_importers i ON i.id = p.importer_id AND i.tenant_id = p.tenant_id AND i.project_id = p.project_id
+       JOIN portal_annual_projects project ON project.id = p.project_id AND project.tenant_id = p.tenant_id
+       JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $2
+         AND m.is_active AND m.archived_at IS NULL AND m.roles && $3::text[]
+       LEFT JOIN LATERAL (SELECT * FROM cbam_quarter_export_pack_versions
+         WHERE tenant_id = p.tenant_id AND project_id = p.project_id AND package_id = p.id
+         ORDER BY revision DESC LIMIT 1) v ON true
+       LEFT JOIN users u ON u.id = v.created_by
+       WHERE p.tenant_id = $1 ORDER BY project.service_year DESC, i.name, p.quarter`,
+      [actor.tenantId, actor.userId, VIEW_ROLES],
+    )).rows;
+    const out = [];
+    for (const row of rows) {
+      let current = null;
+      if (row.version_id) {
+        const fresh = await sourceContent(client, actor, row.project_id, row.importer_id,
+          { quarter: row.quarter, importer: row.importer }, row.service_year, row.tenant_name);
+        current = digest(fresh) === row.content_sha256;
+      }
+      out.push({ projectId: row.project_id, importerId: row.importer_id, importer: row.importer,
+        quarter: row.quarter, versionId: row.version_id || null, revision: row.revision || null,
+        sha256: row.content_sha256 || null, createdAt: row.created_at || null, createdBy: row.created_by || null,
+        current, summary: row.content?.summary || null });
+    }
+    return out;
+  }, options);
+}
+
+async function quarterExportPackFile(actor, { versionId, requestId = null } = {}, options = {}) {
+  assertActor(actor, versionId);
+  return withClient(async (client) => {
+    const row = (await client.query(
+      `SELECT v.id, v.project_id, v.revision, v.content, v.content_sha256,
+              p.importer_id, p.quarter
+       FROM cbam_quarter_export_pack_versions v JOIN cbam_quarter_packages p
+         ON p.id = v.package_id AND p.tenant_id = v.tenant_id AND p.project_id = v.project_id
+       WHERE v.id = $1 AND v.tenant_id = $2`, [versionId, actor.tenantId],
+    )).rows[0];
+    if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "资料包版本不存在");
+    const project = await member(client, actor, row.project_id, VIEW_ROLES);
+    if (digest(row.content) !== row.content_sha256) throw fail("DATA_INVALID", 500, "资料包内容校验失败");
+    const bytes = writeXlsx(packetSheets(row.content, { revision: row.revision, sha256: row.content_sha256 }));
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.quarter_export_pack.download', 'cbam_quarter_export_pack_version', $4, $5::jsonb)`,
+      [actor.tenantId, actor.userId, actor.email || null, row.id, JSON.stringify({ projectId: row.project_id, revision: row.revision, sha256: row.content_sha256, requestId })],
+    );
+    const name = row.content.importer.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60);
+    return { bytes, filename: `CBAM发运原件资料包-${name}-${row.content.year}-Q${row.quarter}-v${row.revision}.xlsx` };
+  }, options);
+}
+
+module.exports = { createQuarterExportPack, quarterExportPackFile, listQuarterExportPacks, packetSheets };
