@@ -21,6 +21,17 @@ const store = {
 };
 const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const query = async (sql, values) => (await db.withClient((client) => client.query(sql, values))).rows;
+async function grantReviewer(staff, projectId) {
+  await query(`UPDATE tenant_memberships SET roles = array_append(roles, 'reviewer') WHERE user_id = $1 AND NOT ('reviewer' = ANY(roles))`, [staff.userId]);
+  await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+    SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [projectId, staff.userId]);
+  return { ...staff, roles: [...staff.roles, "reviewer"] };
+}
+async function submitEstimate(who, expert) {
+  const current = await cbam(who);
+  if (!current.estimatePreparation) await db.prepareEstimate(expert, { projectId: current.project.id,
+    snapshotId: current.snapshots[0].id, estimateSha256: current.estimate.sha256 });
+}
 let owner;
 let other;
 let isolated;
@@ -1313,15 +1324,21 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'expert.evidence.download' AND entity_id = $1", [withFile.evidenceId]))[0].n, 1);
   const unassigned = await staff(`other-${suffix}@lumino.tech`);
   await assert.rejects(db.expertEvidence(unassigned, withFile.evidenceId), { code: "RESOURCE_NOT_FOUND" }, "an expert not assigned cannot open the file");
+  await assert.rejects(db.reviewEstimate(expert, { projectId, snapshotId: (await cbam(who)).snapshots[0].id,
+    estimateSha256: (await cbam(who)).estimate.sha256, decision: "APPROVED" }), { code: "CAPABILITY_FORBIDDEN" }, "preparer cannot self-sign without reviewer role");
+  const reviewer = await grantReviewer(unassigned, projectId);
+  await assert.rejects(db.reviewEstimate(reviewer, { projectId, snapshotId: (await cbam(who)).snapshots[0].id,
+    estimateSha256: (await cbam(who)).estimate.sha256, decision: "APPROVED" }), { code: "VALIDATION_FAILED" }, "review requires preparer submission");
+  await submitEstimate(who, expert);
 
   const state = await cbam(who);
   const target = { projectId, snapshotId: state.snapshots[0].id, estimateSha256: state.estimate.sha256 };
-  await assert.rejects(db.reviewEstimate(expert, { ...target, decision: "RETURNED", comment: "" }), { code: "VALIDATION_FAILED" });
-  await assert.rejects(db.reviewEstimate(expert, { ...target, estimateSha256: "0".repeat(64), decision: "APPROVED" }), { code: "CONFLICT" });
-  await db.reviewEstimate(expert, { ...target, decision: "RETURNED", comment: "请补充钢坯供应商声明" });
+  await assert.rejects(db.reviewEstimate(reviewer, { ...target, decision: "RETURNED", comment: "" }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.reviewEstimate(reviewer, { ...target, estimateSha256: "0".repeat(64), decision: "APPROVED" }), { code: "CONFLICT" });
+  await db.reviewEstimate(reviewer, { ...target, decision: "RETURNED", comment: "请补充钢坯供应商声明" });
   await assert.rejects(db.cbamDeliverable(who.session, { projectId }), { code: "VALIDATION_FAILED" }, "returned estimates are not delivered");
-  assert.deepEqual((await cbam(who)).review, { ...(await cbam(who)).review, decision: "RETURNED", reviewer: "王晨", comment: "请补充钢坯供应商声明", current: true });
-  await assert.rejects(db.reviewEstimate(expert, { ...target, decision: "APPROVED" }), { code: "CONFLICT" });
+  assert.deepEqual((await cbam(who)).review, { ...(await cbam(who)).review, decision: "RETURNED", reviewer: "李专家", comment: "请补充钢坯供应商声明", independentReview: true, current: true });
+  await assert.rejects(db.reviewEstimate(reviewer, { ...target, decision: "APPROVED" }), { code: "CONFLICT" });
   await assert.rejects(query("UPDATE cbam_reviews SET decision = 'APPROVED'"), /immutable/);
 
   // The customer changes the inputs: the old review no longer covers them.
@@ -1330,10 +1347,11 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product", record: { name: "热轧钢板（卷）", cnCode: "72085120", precursors: [BILLET] } });
   await snapshot(who);
   assert.equal((await cbam(who)).review.current, false);
-  await assert.rejects(db.reviewEstimate(expert, { ...target, snapshotId: (await cbam(who)).snapshots[0].id, decision: "APPROVED" }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.reviewEstimate(reviewer, { ...target, snapshotId: (await cbam(who)).snapshots[0].id, decision: "APPROVED" }), { code: "VALIDATION_FAILED" });
   await calculate(who);
   const latest = await cbam(who);
-  await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" });
+  await submitEstimate(who, expert);
+  await db.reviewEstimate(reviewer, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" });
   assert.deepEqual([(await cbam(who)).review.decision, (await cbam(who)).review.current], ["APPROVED", true]);
   const actions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.cbam.review.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
   assert.deepEqual(actions, ["portal.cbam.review.return", "portal.cbam.review.approve"]);
@@ -1347,7 +1365,7 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   const book = parseXlsx(file.bytes);
   assert.deepEqual(book.sheets.map((sheet) => sheet.name), ["说明", "产品汇总", "前体", "外协工序", "计算底稿-输入", "年度范围"]);
   const cells = (name) => book.sheets.find((sheet) => sheet.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
-  assert.ok(cells("说明").some((row) => row[0] === "专家复核" && row[1].startsWith("王晨 · 复核通过并签字") && row[1].endsWith("（北京时间）")));
+  assert.ok(cells("说明").some((row) => row[0] === "专家复核" && row[1].startsWith("李专家 · 独立复核 · 复核通过并签字") && row[1].endsWith("（北京时间）")));
   assert.ok(cells("说明").some((row) => row[0] === "企业批准" && row[1] === "尚未经企业批准，仅供审阅，请勿发给进口商"));
   const summary = cells("产品汇总");
   const product = latest.estimate.products[0];
@@ -1372,9 +1390,10 @@ test("verification: Lumino records findings and closure, the customer answers, t
   const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `verify-${suffix}@lumino.tech`, password: staffPassword })).token);
   const projectId = (await cbam(who)).project.id;
   await db.assignExpert({ staffEmail: `verify-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  const reviewer = await grantReviewer(expert, projectId);
   const state = async () => (await db.portalVerification(who.session)).find((item) => item.projectId === projectId).case;
 
-  const sign = async () => { const latest = await cbam(who); await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" }); };
+  const sign = async () => { await submitEstimate(who, expert); const latest = await cbam(who); await db.reviewEstimate(reviewer, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED", samePersonReason: "本次仅一名专家在岗" }); };
   // Only a signed estimate goes to the verifier, and only once the year is covered.
   await assert.rejects(db.openVerification(expert, { projectId, verifier: "某核查机构" }), { code: "VALIDATION_FAILED" });
   await sign();
@@ -1451,13 +1470,15 @@ test("the expert's list puts work first and a new year keeps last year's expert"
   const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `queue-${suffix}@lumino.tech`, password: staffPassword })).token);
   await db.assignExpert({ staffEmail: `queue-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
   const projectId = (await cbam(who)).project.id;
+  const reviewer = await grantReviewer(expert, projectId);
   const mine = async () => (await db.listExpertProjects(expert)).find((item) => item.projectId === projectId);
   assert.equal((await mine()).attention, "WAITING");
   await snapshot(who);
   await calculate(who);
-  assert.deepEqual([(await mine()).attention, (await mine()).attentionLabel], ["REVIEW", "待复核"]);
+  assert.deepEqual([(await mine()).attention, (await mine()).attentionLabel], ["REVIEW", "测算待提交复核"]);
   const latest = await cbam(who);
-  await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" });
+  await submitEstimate(who, expert);
+  await db.reviewEstimate(reviewer, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED", samePersonReason: "本次仅一名专家在岗" });
   assert.equal((await mine()).attention, "DONE");
   await who.state(false);
   assert.equal((await mine()).attention, "STALE");
@@ -1482,7 +1503,8 @@ test("the enterprise's approver releases the signed deliverable; a newer version
   const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `approve-${suffix}@lumino.tech`, password: staffPassword })).token);
   await db.assignExpert({ staffEmail: `approve-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
   const projectId = (await cbam(who)).project.id;
-  const sign = async () => { const latest = await cbam(who); await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" }); return (await cbam(who)).review.id; };
+  const reviewer = await grantReviewer(expert, projectId);
+  const sign = async () => { await submitEstimate(who, expert); const latest = await cbam(who); await db.reviewEstimate(reviewer, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED", samePersonReason: "本次仅一名专家在岗" }); return (await cbam(who)).review.id; };
   const approve = (actor, reviewId) => db.approveDeliverable(actor.session, { projectId, reviewId, note: "已核对出口数量" });
   // Nothing to approve before the expert signs.
   await assert.rejects(approve(who, "00000000-0000-0000-0000-000000000000"), { code: "VALIDATION_FAILED" });
@@ -1505,10 +1527,10 @@ test("the enterprise's approver releases the signed deliverable; a newer version
   await assert.rejects(approve(approver, reviewId), { code: "CONFLICT" }, "a returned signature cannot be released");
   await assert.rejects(query("UPDATE deliverable_returns SET reason = 'x' WHERE tenant_id = $1", [who.session.tenantId]), /immutable/);
   const previous = await cbam(who);
-  await assert.rejects(db.reviewEstimate(expert, { projectId, snapshotId: previous.snapshots[0].id, estimateSha256: previous.estimate.sha256,
-    decision: "APPROVED" }), { code: "CONFLICT" }, "re-signing unchanged numbers needs a resolution note");
-  await db.reviewEstimate(expert, { projectId, snapshotId: previous.snapshots[0].id, estimateSha256: previous.estimate.sha256,
-    decision: "APPROVED", comment: "已检查补充的报关单，原测算数量正确" });
+  await assert.rejects(db.reviewEstimate(reviewer, { projectId, snapshotId: previous.snapshots[0].id, estimateSha256: previous.estimate.sha256,
+    decision: "APPROVED", samePersonReason: "本次仅一名专家在岗" }), { code: "CONFLICT" }, "re-signing unchanged numbers needs a resolution note");
+  await db.reviewEstimate(reviewer, { projectId, snapshotId: previous.snapshots[0].id, estimateSha256: previous.estimate.sha256,
+    decision: "APPROVED", comment: "已检查补充的报关单，原测算数量正确", samePersonReason: "本次仅一名专家在岗" });
   const resigned = (await cbam(who)).review.id;
   assert.equal((await cbam(who)).approvalReturn.current, false);
   await approve(approver, resigned);
@@ -1579,16 +1601,24 @@ test("fuel counts once the expert sets its factor, and an estimate without numbe
   const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `factor-${suffix}@lumino.tech`, password: staffPassword })).token);
   await db.assignExpert({ staffEmail: `factor-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
   const projectId = (await cbam(who)).project.id;
+  const reviewer = await grantReviewer(expert, projectId);
   assert.deepEqual((await cbam(who)).missingFactors, ["NATURAL_GAS_NM3"]);
   assert.equal((await db.listExpertProjects(expert)).find((item) => item.projectId === projectId).attention, "FACTORS");
   await snapshot(who);
   await calculate(who);
   const before = await cbam(who);
   assert.deepEqual([before.estimate.products[0].see, before.estimate.products[0].issues.map((issue) => issue.code)], [null, ["FUEL_FACTOR_NOT_APPROVED"]]);
-  await assert.rejects(db.reviewEstimate(expert, { projectId, snapshotId: before.snapshots[0].id, estimateSha256: before.estimate.sha256, decision: "APPROVED" }), { code: "VALIDATION_FAILED", message: /没有算出数值/ });
-  // Only the assigned expert, with a source.
-  await assert.rejects(db.approveFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "" }), { code: "VALIDATION_FAILED" });
-  await db.approveFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "供气方热值；IPCC 2006 表 1.4" });
+  await submitEstimate(who, expert);
+  await assert.rejects(db.reviewEstimate(reviewer, { projectId, snapshotId: before.snapshots[0].id, estimateSha256: before.estimate.sha256, decision: "APPROVED", samePersonReason: "本次仅一名专家在岗" }), { code: "VALIDATION_FAILED", message: /没有算出数值/ });
+  // The preparer proposes; the reviewer determines whether it enters the calculation.
+  await assert.rejects(db.proposeFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "" }), { code: "VALIDATION_FAILED" });
+  const first = await db.proposeFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "供气方热值；IPCC 2006 表 1.4" });
+  assert.deepEqual((await cbam(who)).missingFactors, ["NATURAL_GAS_NM3"], "unreviewed values are excluded");
+  await db.reviewFuelFactor(reviewer, { projectId, proposalId: first.id, decision: "RETURNED", note: "请确认发热量对应的供气期间", samePersonReason: "本次仅一名专家在岗" });
+  assert.deepEqual((await cbam(who)).missingFactors, ["NATURAL_GAS_NM3"], "returned values are excluded");
+  const proposal = await db.proposeFuelFactor(expert, { projectId, dataItemCode: "NATURAL_GAS_NM3", ncv: "0.038931", ef: "0.0561", source: "供气方热值；IPCC 2006 表 1.4" });
+  await assert.rejects(db.reviewFuelFactor(reviewer, { projectId, proposalId: proposal.id, decision: "APPROVED" }), { code: "VALIDATION_FAILED" });
+  await db.reviewFuelFactor(reviewer, { projectId, proposalId: proposal.id, decision: "APPROVED", samePersonReason: "本次仅一名专家在岗" });
   await assert.rejects(query("UPDATE cbam_fuel_factors SET ncv_gj = 1 WHERE project_id = $1", [projectId]), /immutable/);
   // The factor is locked with the inputs: the old snapshot is no longer current.
   const after = await cbam(who);
@@ -1601,7 +1631,11 @@ test("fuel counts once the expert sets its factor, and an estimate without numbe
   assert.equal(row.see, Number((row.precursors[0].quantity * row.precursors[0].value / 100 + fuel).toFixed(6)));
   assert.deepEqual((await cbam(who)).estimate.fuelFactors.NATURAL_GAS_NM3.approvedBy, "王工");
   const latest = await cbam(who);
-  await db.reviewEstimate(expert, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED" });
+  await submitEstimate(who, expert);
+  await assert.rejects(db.reviewEstimate(reviewer, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256,
+    decision: "APPROVED" }), { code: "VALIDATION_FAILED", message: /同一人/ });
+  await db.reviewEstimate(reviewer, { projectId, snapshotId: latest.snapshots[0].id, estimateSha256: latest.estimate.sha256, decision: "APPROVED", samePersonReason: "本次仅一名专家在岗" });
+  assert.equal((await cbam(who)).review.independentReview, false);
   // The deliverable names the factor and its source.
   const { parseXlsx } = require("../evidence-xlsx.js");
   const book = parseXlsx((await db.cbamDeliverable(who.session, { projectId })).bytes);

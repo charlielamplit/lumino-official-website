@@ -7,7 +7,7 @@ const { withClient, withTransaction } = require("./pool");
 const { ensureDefaultTenant } = require("./identity-repository");
 const { issueLink, UNUSABLE } = require("./members-repository");
 
-const STAFF_ROLES = ["admin", "ops", "expert", "sales"];
+const STAFF_ROLES = ["admin", "ops", "expert", "reviewer", "sales"];
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const CUSTOMER_ROLES = ["customer_admin", "customer_owner", "customer_contrib", "customer_approver"];

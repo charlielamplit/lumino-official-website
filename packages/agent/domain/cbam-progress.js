@@ -156,7 +156,8 @@
     }
     if (review?.decision === "APPROVED") return { tasks: [], summary: `快照第 ${snapshot.revision} 版已由 ${review.reviewer} 复核签字`, done: true };
     if (review?.decision === "RETURNED") return { tasks: [{ ...task("处理专家退回意见", `${review.reviewer}：${review.comment}`, "data-calculation"), returned: true }], summary: "专家已退回" };
-    return { tasks: [], summary: state.missingFactors?.length ? "等待 Lumino 专家确定燃料排放因子，之后重新锁定快照并测算" : "内部测算已完成，等待 Lumino 专家复核" };
+    return { tasks: [], summary: state.missingFactors?.length ? "等待 Lumino 专家确定燃料排放因子，之后重新锁定快照并测算"
+      : state.estimatePreparation ? "制备专家已提交，等待复核人处理" : "内部测算已完成，等待制备专家核对并提交复核" };
   }
 
   // Lumino drafts and publishes the plan; the customer signs the published revision.
@@ -171,6 +172,7 @@
     }
     if (latest?.status === "CHANGES_REQUESTED") return { state: "WAITING", summary: "已要求修改，Lumino 修订中", tasks: [] };
     if (!scope?.confirmation?.current) return { state: "WAITING", summary: "年度范围确认后，Lumino 起草监测计划", tasks: [] };
+    if (plan.reviewing) return { state: "WAITING", summary: "监测计划已提交，等待复核人处理", tasks: [] };
     if (latest) return { state: "WAITING", summary: "年度范围有改动，Lumino 修订监测计划中", tasks: [] };
     const expert = (data.cbam || []).find((item) => item.projectId === project.id)?.expert;
     return { state: "WAITING", summary: expert ? `Lumino 专家 ${expert} 正在起草监测计划` : "等待 Lumino 指派专家起草监测计划；超过 1 个工作日未开始请联系客户成功", tasks: [] };

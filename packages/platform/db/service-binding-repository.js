@@ -386,8 +386,13 @@ async function portalCbam(session, options = {}) {
       )).rows : [];
       // The latest expert review, and whether it still covers the latest snapshot and estimate.
       const review = (await client.query("SELECT to_regclass('cbam_reviews') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
-        `SELECT id, decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews
+        `SELECT id, decision, comment, reviewer_name, preparer_name, same_person_reason, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews
          WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1`, [session.tenantId, project.id],
+      )).rows[0] : null;
+      const preparation = snapshots[0] && estimates[0] ? (await client.query(
+        `SELECT id, prepared_by, preparer_name, created_at FROM cbam_estimate_preparations
+         WHERE tenant_id = $1 AND project_id = $2 AND snapshot_id = $3 AND estimate_sha256 = $4 LIMIT 1`,
+        [session.tenantId, project.id, snapshots[0].id, estimates[0].content_sha256],
       )).rows[0] : null;
       // The enterprise approver's release of the signed version to the importer.
       const approval = review && (await client.query("SELECT to_regclass('deliverable_approvals') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
@@ -410,15 +415,23 @@ async function portalCbam(session, options = {}) {
       const expert = (await client.query("SELECT to_regclass('service_assignments') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
         `SELECT u.name FROM service_assignments a JOIN users u ON u.id = a.staff_user_id WHERE a.project_id = $1 AND a.role = 'EXPERT' AND a.revoked_at IS NULL ORDER BY a.created_at LIMIT 1`, [project.id],
       )).rows[0]?.name || null : null;
+      const assignedReviewer = (await client.query(
+        `SELECT u.name FROM service_assignments a JOIN users u ON u.id = a.staff_user_id
+         WHERE a.project_id = $1 AND a.role = 'REVIEWER' AND a.revoked_at IS NULL ORDER BY a.created_at DESC LIMIT 1`, [project.id],
+      )).rows[0]?.name || null;
       result.push({
         expert,
+        assignedReviewer,
         approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
         approval: approval ? { id: approval.id, approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id,
           dispatches: dispatches.map((row) => ({ importer: row.importer, sentOn: row.sent_on, note: row.note, recordedBy: row.recorder_name, createdAt: row.created_at })) } : null,
         approvalReturn: approvalReturn ? { id: approvalReturn.id, reviewId: approvalReturn.review_id, returnedBy: approvalReturn.returner_name,
           reason: approvalReturn.reason, createdAt: approvalReturn.created_at, current: approvalReturn.review_id === review.id } : null,
-        review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
+        review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name,
+          preparer: review.preparer_name || null, independentReview: review.preparer_name ? !review.same_person_reason : null,
+          samePersonReason: review.same_person_reason || null, createdAt: review.created_at,
           current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
+        estimatePreparation: preparation ? { id: preparation.id, preparedBy: preparation.preparer_name, preparedAt: preparation.created_at } : null,
         estimateHistory: history.map((row) => ({ sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by, snapshotRevision: row.revision })),
         estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,

@@ -3,7 +3,7 @@
 const { withClient, withTransaction } = require("./pool");
 const { portalCbam } = require("./service-binding-repository");
 const { scopeContent } = require("./scope-repository");
-const { assignment } = require("./review-repository");
+const { assignment, assignedStaffProject } = require("./review-repository");
 const { deliverableSheets } = require("../cbam-deliverable.js");
 const { writeXlsx } = require("../xlsx-writer.js");
 const { DATA_ITEMS } = require("../data-items.js");
@@ -88,7 +88,7 @@ async function portalVerification(session, options = {}) {
 }
 
 const projectVerification = (expert, projectId, options = {}) => withClient(async (client) => {
-  const found = await access(client, expert, projectId, { asExpert: true });
+  const found = await assignedStaffProject(client, expert, projectId);
   return caseState(client, found.tenant_id, projectId);
 }, options);
 
