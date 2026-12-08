@@ -315,6 +315,10 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.recordDispatch(session, { projectId: request.body?.projectId, importer: request.body?.importer,
           sentOn: request.body?.sentOn, note: request.body?.note ?? null, requestId }), { requestId, httpStatus: 201 });
       }
+      if (request.body?.operation === "add_importer") {
+        return sendSuccess(response, await platformDb.addImporter(session, { projectId: request.body?.projectId,
+          name: request.body?.name, requestId }), { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "approve_deliverable") {
         return sendSuccess(response, await platformDb.approveDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,
           note: request.body?.note ?? null, requestId }), { requestId });

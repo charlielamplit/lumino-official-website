@@ -318,6 +318,41 @@ async function cbamDeliverable(actor, { projectId, asExpert = false, requestId =
 
 // The coordinator records that the approved version went to an importer, and when.
 const DISPATCH_ROLES = ["customer_admin", "customer_owner"];
+async function addImporter(session, { projectId, name, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  const importer = String(name || "").replace(/\s+/g, " ").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || importer.length < 2 || importer.length > 200) {
+    throw fail("VALIDATION_FAILED", 400, "请填写进口商名称");
+  }
+  return withTransaction(async (client) => {
+    const project = (await client.query(
+      `SELECT p.id FROM portal_annual_projects p JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
+       WHERE p.id = $1 AND p.tenant_id = $2 FOR UPDATE OF p`,
+      [projectId, session.tenantId, session.userId, DISPATCH_ROLES],
+    )).rows[0];
+    if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或当前账号不能设置进口商");
+    const existing = (await client.query(
+      "SELECT id FROM cbam_importers WHERE tenant_id = $1 AND project_id = $2 AND lower(name) = lower($3)",
+      [session.tenantId, projectId, importer],
+    )).rows[0];
+    if (existing) return { id: existing.id, created: false };
+    const row = (await client.query(
+      "INSERT INTO cbam_importers (tenant_id, project_id, name, created_by) VALUES ($1, $2, $3, $4) RETURNING id",
+      [session.tenantId, projectId, importer, session.userId],
+    )).rows[0];
+    await client.query(
+      "INSERT INTO cbam_quarter_packages (tenant_id, project_id, importer_id, quarter) SELECT $1, $2, $3, generate_series(1, 4)",
+      [session.tenantId, projectId, row.id],
+    );
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.importer.create', 'cbam_importer', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email || null, row.id, JSON.stringify({ projectId, name: importer, requestId })],
+    );
+    return { id: row.id, created: true };
+  }, options);
+}
 async function recordDispatch(session, { projectId, importer, sentOn, note = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const name = String(importer ?? "").replace(/\s+/g, " ").trim();
@@ -353,4 +388,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { approveFuelFactor, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable };
+module.exports = { approveFuelFactor, addImporter, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable };
