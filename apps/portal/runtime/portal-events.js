@@ -2119,6 +2119,61 @@
     if (evidence) downloadCustomerEvidence(evidence, button, $("#shipmentReviewFeedback"));
   });
 
+  $("#portal")?.addEventListener("click", async (event) => {
+    const fill = event.target.closest("[data-shipment-candidate-fill]");
+    if (!fill) return;
+    const candidate = (customerPortalData?.shipmentCandidates || []).find((item) => item.id === fill.dataset.shipmentCandidateFill);
+    if (!candidate?.current) return;
+    const form = $("[data-shipment-evidence-review]");
+    if (!form || (candidate.flags || []).includes("NOT_EU_DESTINATION")) return;
+    const proposal = candidate.proposal || {};
+    form.elements.shipmentId.value = proposal.suggestedShipmentId || form.elements.shipmentId.value;
+    form.elements.evidenceId.value = candidate.evidenceId;
+    for (const key of ["sourceLocator", "observedRef", "observedCnCode", "observedQuantity", "observedUnit"])
+      form.elements[key].value = proposal[key] || "";
+    form.elements.candidateId.value = candidate.id;
+    form.elements.expectedRevision.value = candidate.revision;
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+    form.elements.sourceLocator.focus({ preventScroll: true });
+  });
+
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-shipment-candidate-reject]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const candidate = (customerPortalData?.shipmentCandidates || []).find((item) => item.id === form.dataset.shipmentCandidateReject);
+    if (!candidate?.current) { feedback.textContent = "候选值已变化，请刷新页面。"; return; }
+    try {
+      button.disabled = true;
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "reject_shipment_source_candidate", candidateId: candidate.id,
+          expectedRevision: candidate.revision, reason: form.elements.reason.value.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("候选值已拒绝，原件和操作记录已保留。");
+    } catch (error) {
+      feedback.textContent = error.code === "CANDIDATE_STALE" ? "候选值已被处理，请刷新页面。" : (error.message || "拒绝候选值失败");
+      button.disabled = false;
+    }
+  });
+
+  $("#portal")?.addEventListener("input", (event) => {
+    const form = event.target.closest("[data-shipment-evidence-review]");
+    if (form && event.target.name && !["candidateId", "expectedRevision"].includes(event.target.name)) {
+      form.elements.candidateId.value = "";
+      form.elements.expectedRevision.value = "";
+    }
+  });
+  $("#portal")?.addEventListener("change", (event) => {
+    const form = event.target.closest("[data-shipment-evidence-review]");
+    if (form && ["shipmentId", "evidenceId", "observedUnit"].includes(event.target.name)) {
+      form.elements.candidateId.value = "";
+      form.elements.expectedRevision.value = "";
+    }
+  });
+
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-shipment-evidence-review]");
     if (!form) return;
@@ -2132,11 +2187,15 @@
         body: { operation: "review_shipment_evidence", shipmentId: form.elements.shipmentId.value,
           evidenceId: form.elements.evidenceId.value, sourceLocator: form.elements.sourceLocator.value.trim(),
           observedRef: form.elements.observedRef.value.trim(), observedCnCode: form.elements.observedCnCode.value.trim(),
-          observedQuantity: form.elements.observedQuantity.value, observedUnit: form.elements.observedUnit.value } });
+          observedQuantity: form.elements.observedQuantity.value, observedUnit: form.elements.observedUnit.value,
+          candidateId: form.elements.candidateId.value || null,
+          expectedRevision: form.elements.expectedRevision.value || null } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       toast(result.matched ? "原件与发运登记逐项一致；已保存具名人工核对记录。" : "原件与发运登记不一致；请核对并更正。");
     } catch (error) {
-      feedback.textContent = error.message || "核对记录保存失败，请重试。";
+      feedback.textContent = error.code === "CANDIDATE_STALE" ? "候选值或原件已变化，请刷新后重新核对。"
+        : error.code === "CANDIDATE_CHANGED" ? "字段与候选值不同；请手工核对原件后重新提交。"
+          : (error.message || "核对记录保存失败，请重试。");
       button.disabled = false;
     }
   });

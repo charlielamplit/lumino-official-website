@@ -7625,6 +7625,19 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .account-form .customer-portal__form-actions { grid-column: auto; }
 .account-form .shipment-review__attest { display: flex; align-items: center; gap: 8px; }
 .account-form .shipment-review__attest input { width: auto; min-height: 0; }
+.shipment-review__candidates { padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-soft, #f6f8fa); }
+.shipment-review__candidates h4 { margin: 0 0 6px; font-size: .9375rem; }
+.shipment-review__candidates > p { margin: 0 0 12px; color: var(--muted); font-size: .8125rem; }
+.shipment-review__candidates > ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.shipment-review__candidates > ul > li { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
+.shipment-review__candidates li ul { margin: 8px 0; padding-left: 1.2em; font-size: .8125rem; line-height: 1.6; overflow-wrap: anywhere; }
+.shipment-review__candidates .customer-portal__form-actions { margin-top: 10px; }
+.shipment-review__reject { margin-top: 10px; }
+.shipment-review__reject summary { width: fit-content; color: var(--green); cursor: pointer; }
+.shipment-review__reject form { display: grid; gap: 8px; margin-top: 10px; }
+.shipment-review__reject label { display: grid; gap: 6px; font-size: .8125rem; font-weight: 600; }
+.shipment-review__reject textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.deliverable-approval details { margin-top: 6px; overflow-wrap: anywhere; }
 .shared-list td small.account-pending { white-space: normal; overflow: visible; text-overflow: clip; }
 @media (max-width: 640px) {
   .account-list { overflow: visible; }
