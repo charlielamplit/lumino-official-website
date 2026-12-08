@@ -2136,7 +2136,10 @@
             expectedRevision: candidate.revision, reason: reason.trim() } });
         showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
         toast("候选值已拒绝，原件和操作记录已保留。");
-      } catch (error) { toast(error.message || "拒绝候选值失败"); reject.disabled = false; }
+      } catch (error) {
+        toast(error.code === "CANDIDATE_STALE" ? "候选值已被处理，请刷新页面。" : (error.message || "拒绝候选值失败"));
+        reject.disabled = false;
+      }
       return;
     }
     const form = $("[data-shipment-evidence-review]");
@@ -2186,7 +2189,9 @@
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       toast(result.matched ? "原件与发运登记逐项一致；已保存具名人工核对记录。" : "原件与发运登记不一致；请核对并更正。");
     } catch (error) {
-      feedback.textContent = error.message || "核对记录保存失败，请重试。";
+      feedback.textContent = error.code === "CANDIDATE_STALE" ? "候选值或原件已变化，请刷新后重新核对。"
+        : error.code === "CANDIDATE_CHANGED" ? "字段与候选值不同；请手工核对原件后重新提交。"
+          : (error.message || "核对记录保存失败，请重试。");
       button.disabled = false;
     }
   });

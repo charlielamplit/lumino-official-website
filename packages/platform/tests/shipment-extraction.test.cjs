@@ -22,6 +22,17 @@ test("locates quoted customs fields and matches exact tonnes to kilograms", () =
   assert.match(buildShipmentPrompt(segments), /未经信任/);
 });
 
+test("accepts a model Ref containing the exact labelled source line", () => {
+  const verbose = { ...item };
+  for (const key of ["reference", "cnCode", "quantity", "unit", "destination"]) {
+    const ref = item[`${key}Ref`];
+    verbose[`${key}Ref`] = `[${ref}] ${segments.find((segment) => segment.ref === ref).text}`;
+  }
+  assert.equal(validateShipmentItems({ items: [verbose] }, { segments, shipments })[0].proposal.suggestedShipmentId, "shipment-1");
+  assert.throws(() => validateShipmentItems({ items: [{ ...verbose, quantityRef: "[P1L2] invented text" }] },
+    { segments, shipments }), { code: "SOURCE_MISMATCH" });
+});
+
 test("unquoted or unsupported values are not proposals", () => {
   for (const forged of [
     { quantity: "12501" }, { cnCode: "7308909900" }, { reference: "EXP-002" },
