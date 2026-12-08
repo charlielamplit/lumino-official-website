@@ -319,6 +319,15 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.addImporter(session, { projectId: request.body?.projectId,
           name: request.body?.name, requestId }), { requestId, httpStatus: 201 });
       }
+      if (request.body?.operation === "add_export_shipment") {
+        return sendSuccess(response, await platformDb.addExportShipment(session, { projectId: request.body?.projectId,
+          productId: request.body?.productId, importerId: request.body?.importerId, shippedOn: request.body?.shippedOn,
+          quantityT: request.body?.quantityT, sourceRef: request.body?.sourceRef, requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "void_export_shipment") {
+        return sendSuccess(response, await platformDb.voidExportShipment(session, { shipmentId: request.body?.shipmentId,
+          reason: request.body?.reason, requestId }), { requestId });
+      }
       if (request.body?.operation === "approve_deliverable") {
         return sendSuccess(response, await platformDb.approveDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,
           note: request.body?.note ?? null, requestId }), { requestId });

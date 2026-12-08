@@ -37,6 +37,34 @@ test("one importer creates four tenant-scoped quarterly plans exactly once", asy
   assert.deepEqual((await db.portalWorkspace(otherSession)).deliveryPlans, []);
   await assert.rejects(db.addImporter(otherSession, { projectId: project.id, name: "Other Importer BV" }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.addImporter(session, { projectId: project.id, name: "x" }), { code: "VALIDATION_FAILED" });
+
+  const product = await db.createPortalProjectRecord(session, { projectId: project.id, kind: "product", record: { name: "钢结构件", cnCode: "73089098" } });
+  const shipment = { projectId: project.id, productId: product.id, importerId: first.id,
+    shippedOn: "2026-06-12", quantityT: "12.500", sourceRef: "EXP-2026-004" };
+  const added = await db.addExportShipment(session, shipment);
+  let ledger = (await db.portalWorkspace(session)).exportShipments;
+  assert.deepEqual(ledger.filter((row) => row.id === added.id).map((row) => [row.quarter, row.quantityT, row.importer, row.cnCode, row.voidedAt]),
+    [[2, "12.500", "NordWerk GmbH", "73089098", null]]);
+  assert.deepEqual((await db.portalWorkspace(session)).deliveryPlans.filter((row) => row.importerId === first.id).map((row) => row.declaredQuantityT),
+    ["0", "12.500", "0", "0"]);
+  assert.deepEqual((await db.portalWorkspace(otherSession)).exportShipments, []);
+  await assert.rejects(db.addExportShipment(session, shipment), { code: "CONFLICT" });
+  await assert.rejects(db.addExportShipment(otherSession, shipment), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.addExportShipment(session, { ...shipment, shippedOn: "2025-06-12" }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.addExportShipment(session, { ...shipment, quantityT: "0" }), { code: "VALIDATION_FAILED" });
+  const viewerEmail = `ship-viewer-${suffix}@example.com`;
+  const invited = await db.inviteMember(session, { email: viewerEmail, name: "发运查看者", role: "customer_approver" });
+  await db.completeAccountSetup({ token: invited.link.token, password: "ShipmentViewer-2026!" });
+  const viewer = await login(viewerEmail, "ShipmentViewer-2026!");
+  assert.equal((await db.portalWorkspace(viewer)).exportShipments.length, 1);
+  await assert.rejects(db.addExportShipment(viewer, { ...shipment, sourceRef: "EXP-2026-005" }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.voidExportShipment(viewer, { shipmentId: added.id, reason: "无权作废" }), { code: "RESOURCE_NOT_FOUND" });
+  await db.voidExportShipment(session, { shipmentId: added.id, reason: "单据编号填错" });
+  ledger = (await db.portalWorkspace(session)).exportShipments;
+  assert.ok(ledger.find((row) => row.id === added.id).voidedAt);
+  assert.deepEqual([ledger.find((row) => row.id === added.id).voidReason, ledger.find((row) => row.id === added.id).voidedBy], ["单据编号填错", "管理员"]);
+  assert.equal((await db.portalWorkspace(session)).deliveryPlans.find((row) => row.importerId === first.id && row.quarter === 2).declaredQuantityT, "0");
+  assert.ok((await db.addExportShipment(session, shipment)).id !== added.id, "作废后可重新登记，同时保留旧记录");
 });
 
 test("an administrator invites a member who sets a password through a one-time link", async () => {

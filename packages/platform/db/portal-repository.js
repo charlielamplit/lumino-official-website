@@ -172,9 +172,24 @@ async function portalWorkspace(session, options = {}) {
       [session.tenantId],
     );
     const deliveryPlans = await client.query(
-      `SELECT i.id, i.project_id, i.name, p.quarter
+      `SELECT i.id, i.project_id, i.name, p.quarter, count(s.id)::int AS shipment_count,
+              coalesce(sum(s.quantity_t), 0)::text AS declared_quantity_t
        FROM cbam_importers i JOIN cbam_quarter_packages p ON p.tenant_id = i.tenant_id AND p.project_id = i.project_id AND p.importer_id = i.id
-       WHERE i.tenant_id = $1 ORDER BY i.name, p.quarter`,
+       LEFT JOIN cbam_export_shipments s ON s.tenant_id = i.tenant_id AND s.project_id = i.project_id AND s.importer_id = i.id
+         AND extract(quarter FROM s.shipped_on) = p.quarter AND s.voided_at IS NULL
+       WHERE i.tenant_id = $1 GROUP BY i.id, i.project_id, i.name, p.quarter ORDER BY i.name, p.quarter`,
+      [session.tenantId],
+    );
+    const exportShipments = await client.query(
+      `SELECT s.id, s.project_id, s.product_record_id, s.importer_id, s.shipped_on::text AS shipped_on,
+              s.quantity_t::text AS quantity_t, s.source_ref, s.created_at, s.voided_at, s.void_reason,
+              r.payload->>'name' AS product_name, r.payload->>'cnCode' AS cn_code, i.name AS importer_name, u.name AS entered_by, vu.name AS voided_by
+       FROM cbam_export_shipments s
+       JOIN portal_project_records r ON r.tenant_id = s.tenant_id AND r.project_id = s.project_id AND r.id = s.product_record_id
+       JOIN cbam_importers i ON i.tenant_id = s.tenant_id AND i.project_id = s.project_id AND i.id = s.importer_id
+       JOIN users u ON u.id = s.created_by
+       LEFT JOIN users vu ON vu.id = s.voided_by
+       WHERE s.tenant_id = $1 ORDER BY s.shipped_on DESC, s.created_at DESC`,
       [session.tenantId],
     );
     const records = await client.query(
@@ -246,7 +261,13 @@ async function portalWorkspace(session, options = {}) {
       origin: origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
         quantity: Number(origin.context?.quantity) > 0 ? Number(origin.context.quantity) : null, year: origin.context?.year || null } : null,
       team,
-      deliveryPlans: deliveryPlans.rows.map((row) => ({ importerId: row.id, projectId: row.project_id, importer: row.name, quarter: row.quarter })),
+      deliveryPlans: deliveryPlans.rows.map((row) => ({ importerId: row.id, projectId: row.project_id, importer: row.name,
+        quarter: row.quarter, shipmentCount: row.shipment_count, declaredQuantityT: row.declared_quantity_t })),
+      exportShipments: exportShipments.rows.map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
+        importerId: row.importer_id, shippedOn: row.shipped_on, quarter: Math.floor((Number(row.shipped_on.slice(5, 7)) - 1) / 3) + 1,
+        quantityT: row.quantity_t, sourceRef: row.source_ref, product: row.product_name, cnCode: row.cn_code,
+        importer: row.importer_name, enteredBy: row.entered_by, createdAt: row.created_at,
+        voidedAt: row.voided_at, voidReason: row.void_reason, voidedBy: row.voided_by })),
       voidedEvidence: voided.map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
       user: { name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
