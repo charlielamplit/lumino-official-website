@@ -1838,6 +1838,28 @@
         LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM交付包.xlsx");
     } catch (error) { toast(error.message); } finally { button.disabled = false; }
   });
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-quarter-export-pack-create]");
+    if (!button) return;
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "create_quarter_export_pack", projectId: button.dataset.quarterExportPackCreate,
+          importerId: button.dataset.importerId, quarter: Number(button.dataset.quarter) } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast(result.created ? `发运与原件资料包第 ${result.revision} 版已保存。` : "当前内容与已保存版本一致。");
+    } catch (error) { toast(error.message || "资料包生成失败，请重试。"); button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-quarter-export-pack-download]");
+    if (!button) return;
+    try {
+      button.disabled = true;
+      await downloadFile(`/api/portal-workspace?export=quarter_export_pack&versionId=${encodeURIComponent(button.dataset.quarterExportPackDownload)}`,
+        LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM发运原件资料包.xlsx");
+    } catch (error) { toast(error.message || "资料包下载失败，请重试。"); } finally { button.disabled = false; }
+  });
 
   // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.
   $("#portal")?.addEventListener("submit", async (event) => {

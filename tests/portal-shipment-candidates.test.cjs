@@ -38,3 +38,19 @@ test("customer sees quoted customs candidates beside the existing named review f
   assert.match(blocked, /data-shipment-candidate-reject="candidate-1"/);
   assert.match(blocked, /拒绝原因/);
 });
+
+test("quarterly export evidence packet shows version, staleness, and a clear scope boundary", () => {
+  const project = { id: "project-1", year: 2026 };
+  const plan = { projectId: project.id, importerId: "importer-1", importer: "NordWerk GmbH", quarter: 2,
+    shipmentCount: 1, declaredQuantityT: "12.500" };
+  const pack = { ...plan, versionId: "version-1", revision: 2, sha256: "a".repeat(64), current: false,
+    summary: { shipmentCount: 1, reviewedCount: 1, quantityT: "12.500", status: "EXPORT_EVIDENCE_READY" } };
+  const html = render({ user: { roles: ["customer_owner"] }, deliveryPlans: [plan], quarterExportPacks: [pack] }, project);
+  assert.match(html, /不包含完整排放数据/);
+  assert.match(html, /源数据已变化，需生成新版本/);
+  assert.match(html, /data-quarter-export-pack-download="version-1"/);
+  assert.match(html, /data-quarter-export-pack-create="project-1"/);
+  const current = render({ user: { roles: ["customer_owner"] }, deliveryPlans: [plan],
+    quarterExportPacks: [{ ...pack, current: true }] }, project);
+  assert.doesNotMatch(current, /data-quarter-export-pack-create=/);
+});

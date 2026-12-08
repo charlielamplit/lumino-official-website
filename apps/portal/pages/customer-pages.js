@@ -734,6 +734,8 @@
   // 08: a named approver releases the signed version to the importer; sending is still done outside.
   function customerDeliveryPlan(data, project) {
     const plans = (data.deliveryPlans || []).filter((item) => item.projectId === project.id);
+    const packVersions = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project.id)
+      .map((item) => [`${item.importerId}:${item.quarter}`, item]));
     const names = [...new Map(plans.map((item) => [item.importerId, item.importer])).entries()];
     const canAdd = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const products = (data.records || []).filter((item) => item.projectId === project.id && item.kind === "product");
@@ -783,8 +785,18 @@
     const today = new Date().toLocaleDateString("sv-SE");
     const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
     return `<section class="panel deliverable-approval"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
-      <p>为每家进口商建立 Q1–Q4 资料位置。现在仅登记交付计划；季度数据包尚未生成、分享或取得回执。下方的年度 Excel 发出记录仍单独管理。</p>
+      <p>为每家进口商建立 Q1–Q4 交付计划。下方可生成发运与原件资料包；完整季度排放数据包、分享和进口商回执尚未实现。年度 Excel 发出记录仍单独管理。</p>
       ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong> · ${plans.filter((item) => item.importerId === id).map((item) => `Q${item.quarter} ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}待形成`).join(" · ")}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
+      <h3>季度发运与原件资料包</h3><p>按进口商和季度保存发运及报关单核对记录。包内逐笔标示未核对、不一致或已人工核对；即使全部核对，也还不包含完整排放数据，不能作为 CBAM 申报表或进口商回执。</p>
+      ${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).length ?
+        `<ul class="deliverable-dispatch__list">${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).map((item) => {
+          const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
+          return `<li><strong>${safe(item.importer)} · Q${item.quarter}</strong> · ${pack?.versionId
+            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔人工核对一致 · ${pack.current ? "内容与当前发运一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
+            : "尚未生成"}
+            ${pack?.versionId ? `<button class="text-button" type="button" data-quarter-export-pack-download="${safe(pack.versionId)}">下载此版</button>` : ""}
+            ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}</li>`;
+        }).join("")}</ul>` : '<p class="workbench-quiet">登记发运后可生成资料包草稿。</p>'}
       ${canAdd ? `<form class="deliverable-dispatch__form account-form" data-importer-add="${safe(project.id)}">
         <label>进口商名称<input name="name" maxlength="200" required placeholder="例如：NordWerk GmbH"></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">加入季度交付计划</button></div><p role="status"></p></form>` : ""}
