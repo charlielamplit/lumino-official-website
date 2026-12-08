@@ -51,6 +51,8 @@ test("only a clean customs original in this project can support a named comparis
   const matched = await compare(pending.id);
   assert.equal(matched.matched, true, "12.500 tonnes equals 12500 kg");
   assert.deepEqual(await compare(pending.id), { ...matched, unchanged: true });
+  assert.equal((await compare(pending.id, { observedCnCode: "7308909800" })).matched, true,
+    "the customs ten-digit code uses the same CN8 product classification");
   let workspace = await db.portalWorkspace(session);
   assert.equal(workspace.shipmentReviews.find((row) => row.shipmentId === shipment.id).status, "MATCHED");
 

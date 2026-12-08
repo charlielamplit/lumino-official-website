@@ -333,7 +333,13 @@ export default async function handler(request, response) {
           evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
           observedRef: request.body?.observedRef, observedCnCode: request.body?.observedCnCode,
           observedQuantity: request.body?.observedQuantity, observedUnit: request.body?.observedUnit,
+          candidateId: request.body?.candidateId, expectedRevision: request.body?.expectedRevision,
           requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "reject_shipment_source_candidate") {
+        return sendSuccess(response, await platformDb.rejectShipmentSourceCandidate(session, {
+          candidateId: request.body?.candidateId, expectedRevision: request.body?.expectedRevision,
+          reason: request.body?.reason, requestId }), { requestId });
       }
       if (request.body?.operation === "save_product_scope") {
         return sendSuccess(response, await platformDb.saveProductScopeStatement(session, { projectId: request.body?.projectId,

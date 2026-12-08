@@ -742,12 +742,39 @@
     const reviews = new Map((data.shipmentReviews || []).map((item) => [item.shipmentId, item]));
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id && item.declaredDocumentType === "CUSTOMS_EXPORT"
       && item.scanStatus === "CLEAN" && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
+    const candidates = (data.shipmentCandidates || []).filter((item) => item.projectId === project.id && item.current);
+    const candidateFlags = { NOT_EU_DESTINATION: "目的国不是欧盟，请核对原件", DESTINATION_NOT_STATED: "原件未明确目的国，请人工确认",
+      NO_LEDGER_MATCH: "未匹配现有发运登记", MULTIPLE_LEDGER_MATCHES: "匹配多条发运登记，请人工选择" };
+    const candidateList = candidates.length ? `<div class="shipment-review__candidates"><h4>从报关单定位的待核对字段</h4>
+      <p>这些是模型从原件定位的候选值。请下载原件逐项核对，确认后才会计入人工核对记录。</p>
+      <ul class="deliverable-dispatch__list">${candidates.map((item) => {
+        const proposal = item.proposal || {};
+        const locations = item.sourceLocators || {};
+        const field = (label, value, source) => `<li><strong>${label}：</strong>${safe(value || "未找到")} · ${safe(source?.ref || "位置未明")}: “${safe(source?.quote || "无原文摘录")}”</li>`;
+        const blocked = (item.flags || []).includes("NOT_EU_DESTINATION");
+        return `<li><strong>${safe(item.filename)}</strong><ul>
+          ${field("单据编号", proposal.observedRef, locations.reference)}
+          ${field("商品编码", proposal.observedCnCode, locations.cnCode)}
+          ${field("数量", `${proposal.observedQuantity || ""} ${proposal.observedUnit || ""}`, locations.quantity)}
+          ${field("单位", proposal.observedUnit, locations.unit)}
+          ${locations.destination ? field("目的国", locations.destination.quote, locations.destination) : ""}</ul>
+          ${(item.flags || []).length ? `<p class="estimate-review is-warn">${(item.flags || []).map((flag) => safe(candidateFlags[flag] || flag)).join("；")}</p>` : ""}
+          <div class="customer-portal__form-actions">${!blocked ? `<button class="button button--secondary button--sm" type="button" data-shipment-candidate-fill="${safe(item.id)}">填入核对表单</button>` : ""}
+            <button class="text-button" type="button" data-shipment-candidate-reject="${safe(item.id)}">拒绝候选值</button></div></li>`;
+      }).join("")}</ul></div>` : "";
     const reviewLabel = (row) => {
       const review = reviews.get(row.id);
       if (!review) return "待原件核对";
       if (review.status === "STALE") return "原件或产品编码已变更，需重新核对";
       return review.status === "MATCHED" ? `人工逐项一致 · ${review.reviewedBy} · ${review.filename} ${review.sourceLocator}`
         : `与原件不一致 · ${review.reviewedBy} · ${review.filename} ${review.sourceLocator}；请更正登记或重新核对`;
+    };
+    const reviewSources = (row) => {
+      const sources = reviews.get(row.id)?.sourceLocators;
+      if (!sources) return "";
+      const names = { reference: "单据编号", cnCode: "商品编码", quantity: "数量", unit: "单位", destination: "目的国" };
+      return `<details><summary>查看已确认字段的原文出处</summary><ul>${Object.entries(names)
+        .filter(([key]) => sources[key]).map(([key, label]) => `<li>${label} · ${safe(sources[key].ref)}：“${safe(sources[key].quote)}”</li>`).join("")}</ul></details>`;
     };
     const today = new Date().toLocaleDateString("sv-SE");
     const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
@@ -758,7 +785,7 @@
         <label>进口商名称<input name="name" maxlength="200" required placeholder="例如：NordWerk GmbH"></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">加入季度交付计划</button></div><p role="status"></p></form>` : ""}
       <h3>出口欧盟发运记录</h3><p>按发运日期归入季度。数量由企业登记；下方的原件核对是具名人工比对，不等于海关或第三方核查结论，也不作为已核查申报数值。</p>
-      ${active.length ? `<ul class="deliverable-dispatch__list">${active.map((row) => `<li>${safe(row.shippedOn)} · Q${row.quarter} · <strong>${safe(row.importer)}</strong> · ${safe(row.product)}（${safe(row.cnCode)}）· ${safe(row.quantityT)} 吨 · 单据 ${safe(row.sourceRef)} · ${safe(row.enteredBy)} 登记 · ${safe(reviewLabel(row))}${canAdd ? ` <button class="text-button" type="button" data-export-shipment-void="${safe(row.id)}" aria-label="作废单据 ${safe(row.sourceRef)} 的发运记录">作废</button>` : ""}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚无已登记发运。</p>'}
+      ${active.length ? `<ul class="deliverable-dispatch__list">${active.map((row) => `<li>${safe(row.shippedOn)} · Q${row.quarter} · <strong>${safe(row.importer)}</strong> · ${safe(row.product)}（${safe(row.cnCode)}）· ${safe(row.quantityT)} 吨 · 单据 ${safe(row.sourceRef)} · ${safe(row.enteredBy)} 登记 · ${safe(reviewLabel(row))}${canAdd ? ` <button class="text-button" type="button" data-export-shipment-void="${safe(row.id)}" aria-label="作废单据 ${safe(row.sourceRef)} 的发运记录">作废</button>` : ""}${reviewSources(row)}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚无已登记发运。</p>'}
       ${canAdd && names.length && products.length && lastDay >= `${project.year}-01-01` ? `<form class="deliverable-dispatch__form account-form" data-export-shipment-add="${safe(project.id)}">
         <label>产品<select name="productId" required>${products.map((row) => `<option value="${safe(row.id)}">${safe(row.name)} · ${safe(row.cnCode)}</option>`).join("")}</select></label>
         <label>进口商<select name="importerId" required>${names.map(([id, name]) => `<option value="${safe(id)}">${safe(name)}</option>`).join("")}</select></label>
@@ -767,7 +794,9 @@
         <label>报关单号或其他单据编号<input name="sourceRef" maxlength="200" required></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">登记发运</button></div><p role="status"></p></form>` : ""}
       ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、CN 码、数量和页码或行号。系统与发运登记逐项比较；不一致时请更正登记或重新核对。需要上传原件时，可在 CBAM 当前工作的资料入口选择“出口报关单”。</p>
+        ${candidateList}
         ${evidence.length && data.capabilities?.evidenceUpload ? `<form class="deliverable-dispatch__form account-form" data-shipment-evidence-review>
+          <input type="hidden" name="candidateId"><input type="hidden" name="expectedRevision">
           <label>待核对发运<select name="shipmentId" required>${active.map((row) => `<option value="${safe(row.id)}">${safe(row.shippedOn)} · ${safe(row.product)} · ${safe(row.sourceRef)} · ${safe(row.quantityT)} 吨</option>`).join("")}</select></label>
           <label>报关单原件<select name="evidenceId" required>${evidence.map((item) => `<option value="${safe(item.id)}">${safe(item.filename)} · 第 ${safe(item.version)} 份</option>`).join("")}</select></label>
           <div class="customer-portal__form-actions"><button class="button button--secondary" type="button" data-review-evidence-download>下载所选原件</button></div>

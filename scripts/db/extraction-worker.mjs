@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const db = require(path.join(root, "packages/platform/db/index.js"));
 const { processExtractionJob } = require(path.join(root, "packages/platform/extraction-job.js"));
+const { processShipmentSourceJob } = require(path.join(root, "packages/platform/shipment-source-job.js"));
 const { createModelExtractor, modelConfig } = require(path.join(root, "packages/platform/energy-extraction.js"));
 const once = process.argv.includes("--once");
 
@@ -22,8 +23,10 @@ async function main() {
   do {
     const result = await processExtractionJob(db, store, extractor);
     if (result) console.log(JSON.stringify(result));
+    const shipment = await processShipmentSourceJob(db, store, extractor);
+    if (shipment) console.log(JSON.stringify(shipment));
     if (once) break;
-    if (!result) await new Promise((resolve) => setTimeout(resolve, IDLE_MS));
+    if (!result && !shipment) await new Promise((resolve) => setTimeout(resolve, IDLE_MS));
   } while (true);
 }
 

@@ -194,7 +194,7 @@ async function portalWorkspace(session, options = {}) {
     );
     const shipmentReviews = await client.query(
       `SELECT DISTINCT ON (v.shipment_id) v.id, v.shipment_id, v.evidence_id, v.evidence_sha256,
-              v.source_locator, v.observed_ref, v.observed_cn_code, v.observed_quantity::text,
+              v.source_locator, v.source_locators, v.observed_ref, v.observed_cn_code, v.observed_quantity::text,
               v.observed_unit, v.product_cn_code_at_review, v.matched, v.reviewed_at,
               e.filename, e.sha256 AS current_sha256, e.status AS evidence_status,
               e.declared_document_type, scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
@@ -210,6 +210,23 @@ async function portalWorkspace(session, options = {}) {
        JOIN users u ON u.id = v.reviewed_by
        WHERE v.tenant_id = $1 ORDER BY v.shipment_id, v.reviewed_at DESC, v.id DESC`,
       [session.tenantId],
+    );
+    const shipmentCandidates = await client.query(
+      `SELECT c.id, c.project_id, c.evidence_id, c.proposal, c.source_locators, c.flags, c.status, c.revision,
+              e.filename, e.status AS evidence_status, e.declared_document_type,
+              scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
+              e.sha256 AS evidence_sha256, d.source_sha256 AS derivative_source_sha256,
+              EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = c.tenant_id
+                AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS replaced,
+              EXISTS (SELECT 1 FROM evidence_derivatives later WHERE later.tenant_id = c.tenant_id
+                AND later.evidence_id = e.id AND (later.created_at, later.id) > (d.created_at, d.id)) AS newer_derivative
+       FROM cbam_shipment_source_candidates c
+       JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
+       JOIN extraction_jobs j ON j.id = c.job_id AND j.tenant_id = c.tenant_id
+       JOIN evidence_derivatives d ON d.id = j.derivative_id AND d.tenant_id = c.tenant_id
+       LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
+       WHERE c.tenant_id = $1 AND c.status = 'READY_FOR_REVIEW'
+       ORDER BY c.created_at DESC, c.id DESC LIMIT 100`, [session.tenantId],
     );
     const productScope = await client.query(
       `SELECT s.id, s.project_id, s.product_record_id, s.excluded_name, s.excluded_cn_code, s.decision, s.reason,
@@ -313,10 +330,17 @@ async function portalWorkspace(session, options = {}) {
           && row.evidence_sha256 === row.current_sha256 && !row.replaced
           && row.product_cn_code_at_review === row.current_cn_code;
         return { id: row.id, shipmentId: row.shipment_id, evidenceId: row.evidence_id, filename: row.filename,
-          sourceLocator: row.source_locator, observedRef: row.observed_ref, observedCnCode: row.observed_cn_code,
+          sourceLocator: row.source_locator, sourceLocators: row.source_locators,
+          observedRef: row.observed_ref, observedCnCode: row.observed_cn_code,
           observedQuantity: row.observed_quantity, observedUnit: row.observed_unit, reviewedBy: row.reviewed_by,
           reviewedAt: row.reviewed_at, status: current ? (row.matched ? "MATCHED" : "MISMATCH") : "STALE" };
       }),
+      shipmentCandidates: shipmentCandidates.rows.map((row) => ({ id: row.id, projectId: row.project_id,
+        evidenceId: row.evidence_id, filename: row.filename, proposal: row.proposal, sourceLocators: row.source_locators,
+        flags: row.flags, revision: row.revision,
+        current: row.evidence_status === "STORED" && row.declared_document_type === "CUSTOMS_EXPORT"
+          && row.scan_status === "CLEAN" && row.scan_sha256 === row.evidence_sha256
+          && row.derivative_source_sha256 === row.evidence_sha256 && !row.replaced && !row.newer_derivative })),
       productScope: productScope.rows.map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
         name: row.product_name || row.excluded_name, cnCode: row.product_cn_code || row.excluded_cn_code,
         decision: row.decision, reason: row.reason, recordedBy: row.recorded_by, createdAt: row.created_at })),
