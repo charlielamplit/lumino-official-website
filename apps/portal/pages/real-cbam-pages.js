@@ -161,7 +161,9 @@ function renderRealPlan(data, project) {
   const cbam = realCbamState(data, project);
   const chain = [
     ["Lumino 专家编制", plan?.preparedBy || cbam?.expert || "待指派", plan ? `第 ${plan.revision} 版${plan.publishedAt ? ` · ${realWhen(plan.publishedAt)} 发布` : ""}` : state?.drafting ? "起草中" : "年度范围确认后开始"],
-    ["独立复核", "尚未建立", "制备与复核分离的机制在建设中；目前由编制专家对内容负责"],
+    ["复核", plan?.reviewedBy || (plan ? "历史版未记录" : cbam?.assignedReviewer || "待指派"), plan?.reviewedBy
+      ? plan.independentReview === false ? `未独立复核 · ${plan.samePersonReason || "同一人兼任"}` : "已独立复核"
+      : plan ? "此版发布于独立复核机制启用前" : state?.reviewing ? "已提交，等待复核人处理" : "制备专家提交后，由复核人审阅"],
     ["企业签收", plan?.status === "SIGNED" ? plan.decidedBy : plan?.status === "CHANGES_REQUESTED" ? `${plan.decidedBy}（要求修改）` : "待签收", plan?.decidedAt ? realWhen(plan.decidedAt) : "由企业管理员或项目协调人签收"],
   ];
   const label = !plan ? ["起草中", "warn"] : ({ PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] }[plan.status] || ["起草中", "warn"]);
@@ -233,7 +235,7 @@ function renderRealApprovals(data, project) {
   const cost = products.map((item) => item.costs?.[item.costs.length - 1]).filter(Boolean);
   const perTonne = cost.length ? `每吨产品约 ${cost.map((row) => row.perTonne.toFixed(2)).join(" / ")} 欧元证书成本（${cost[0].quarter} 价格）` : "测算未给出证书成本";
   const decision = waiting ? `<section class="decision-panel panel"><div class="decision-copy"><small>DECISION · 交付包</small><h2>${safe(project.year)} 年度交付包是否发给进口商？</h2>
-      <p>Lumino 专家 ${safe(cbam.review.reviewer)} 已于 ${safe(realWhen(cbam.review.createdAt))} 复核签字。批准后由项目协调人发给进口商并记录。</p></div>
+      <p>Lumino 复核人 ${safe(cbam.review.reviewer)} 已于 ${safe(realWhen(cbam.review.createdAt))} ${cbam.review.independentReview === false ? `签字（未独立复核；原因：${safe(cbam.review.samePersonReason)}）` : cbam.review.independentReview === true ? "独立复核签字" : "复核签字（历史版本未记录独立性）"}。批准后由项目协调人发给进口商并记录。</p></div>
       <ul class="decision-points"><li><span aria-hidden="true">€</span><div><strong>成本影响</strong><small>${safe(perTonne)}</small></div></li>
         <li><span aria-hidden="true">✓</span><div><strong>可以撤回</strong><small>数据之后有更正，需要重新签字和重新批准；旧版本不会被覆盖</small></div></li>
         <li><span aria-hidden="true">→</span><div><strong>批准后</strong><small>交付包可发给进口商；发给谁、哪天发，由协调人记录</small></div></li></ul>
@@ -294,7 +296,7 @@ function realAnnualCards(data, project, records, progress) {
   const names = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
   const team = (data.team || []).filter((member) => member.active !== false).map((member) => `<li><span class="annual-team__mark" aria-hidden="true">${safe(member.name.slice(0, 1))}</span><div><strong>${safe(member.name)}</strong><small>${safe(member.roles.map((role) => names[role]).filter(Boolean).join(" · "))}</small></div></li>`).join("");
   const lumino = `<li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.expert || "待指派")}</strong><small>Lumino 制备专家</small></div></li>
-    <li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>尚未建立</strong><small>独立复核（建设中）</small></div></li>`;
+    <li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.assignedReviewer || cbam?.review?.reviewer || "待指派")}</strong><small>${cbam?.review?.independentReview === false ? "复核人 · 未独立复核" : "Lumino 复核人"}</small></div></li>`;
   return `<section class="annual-context ds-card"><small>年度执行</small><strong>范围、监测计划与季度收资同步推进</strong>
       <p>产品范围与监测计划按变化确认，不阻断首轮收资；${safe(project.year)} 年的数据在 ${Number(project.year) + 1} 年汇总、复核、核查并交付进口商，项目不会在 12 月 31 日自动结束。</p></section>
     <div class="annual-cards">
@@ -349,9 +351,11 @@ function realRunCard(data, project, state) {
   const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
   const calc = progress.stages.find((stage) => stage.id === "07");
   const [chip, tone, top] = !snapshot ? ["尚未锁定", "locked", ""] : !snapshot.current ? ["输入已变化", "warn", "danger"] : !estimate ? ["待测算", "warn", ""]
-    : state.approvalReturn?.current ? ["审批人已退回", "warn", "danger"] : review?.decision === "APPROVED" ? ["专家已签字", "", "green"] : review?.decision === "RETURNED" ? ["专家已退回", "warn", "danger"] : ["待专家复核", "warn", ""];
+    : state.approvalReturn?.current ? ["审批人已退回", "warn", "danger"] : review?.decision === "APPROVED" ? ["专家已签字", "", "green"] : review?.decision === "RETURNED" ? ["专家已退回", "warn", "danger"]
+      : state.estimatePreparation ? ["待复核人处理", "warn", ""] : ["待制备专家提交", "warn", ""];
   const title = !snapshot ? "全年数据确认并选用后，锁定输入快照再测算" : !snapshot.current ? "数据在锁定后有变化，需要重新锁定和测算"
-    : !estimate ? "快照已锁定，可以测算" : state.approvalReturn?.current ? `审批人退回：${state.approvalReturn.reason}` : review?.decision === "APPROVED" ? "测算已经 Lumino 专家复核签字" : review?.decision === "RETURNED" ? `专家退回：${review.comment}` : "测算已完成，等待 Lumino 专家复核";
+    : !estimate ? "快照已锁定，可以测算" : state.approvalReturn?.current ? `审批人退回：${state.approvalReturn.reason}` : review?.decision === "APPROVED" ? "测算已经 Lumino 专家复核签字" : review?.decision === "RETURNED" ? `专家退回：${review.comment}`
+      : state.estimatePreparation ? `制备专家 ${state.estimatePreparation.preparedBy} 已提交，等待复核人处理` : "测算已完成，等待制备专家核对并提交复核";
   const desc = estimate ? `快照第 ${snapshot.revision} 版 · ${estimate.createdBy} 于 ${realWhen(estimate.createdAt)} 测算${review ? ` · ${review.reviewer} ${review.decision === "APPROVED" ? "签字" : "退回"} ${realWhen(review.createdAt)}` : ""}` : "测算只用已确认并选用于本年度的数据。";
   const blockers = calc.state === "OPEN" ? calc.tasks.map((item) => `<li><button type="button" class="cbam-run__blocker" ${item.canAct ? `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"` : "disabled"}>
       <span class="cbam-run__dot is-danger" aria-hidden="true">!</span><span class="cbam-run__blocker-copy"><strong>${safe(item.title)}</strong><small>${safe(item.canAct ? item.detail : `由${item.who}处理`)}</small></span>

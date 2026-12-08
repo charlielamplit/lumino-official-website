@@ -100,7 +100,9 @@ test("calculation moves from snapshot to internal estimate and then waits for re
   assert.equal(stage(cbam({ snapshots: [{ id: "s1", current: true }] }), "07").tasks[0].title, "按最新快照进行内部测算");
   const finished = stage(cbam({ snapshots: [{ id: "s1", current: true }], estimate: { products: [] } }), "07");
   assert.equal(finished.state, "WAITING");
-  assert.match(finished.summary, /等待 Lumino 专家复核/);
+  assert.match(finished.summary, /等待制备专家核对并提交复核/);
+  assert.match(stage(cbam({ snapshots: [{ id: "s1", current: true }], estimate: { products: [] },
+    estimatePreparation: { preparedBy: "林一帆" } }), "07").summary, /等待复核人处理/);
   assert.equal(stage(base(), "07").summary, "等待季度数据");
 });
 

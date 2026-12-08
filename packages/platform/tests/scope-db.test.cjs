@@ -226,12 +226,15 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const scopeNow = async () => (await db.portalScope(who.session)).find((item) => item.projectId === who.project.id);
   const staffPassword = `Plan-${suffix}-2026!`;
   const saved = process.env.STAFF_USERS;
-  process.env.STAFF_USERS = `plan-${suffix}@lumino.tech:${staffPassword}:expert:林一帆`;
+  process.env.STAFF_USERS = `plan-${suffix}@lumino.tech:${staffPassword}:expert:林一帆,review-plan-${suffix}@lumino.tech:${staffPassword}:reviewer:复核员`;
   await db.provisionStaffFromEnv();
   process.env.STAFF_USERS = saved;
   const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `plan-${suffix}@lumino.tech`, password: staffPassword })).token);
+  const reviewer = await db.resolveExpertSession((await db.authenticateStaff({ email: `review-plan-${suffix}@lumino.tech`, password: staffPassword })).token);
   await db.assignExpert({ staffEmail: `plan-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
   const projectId = who.project.id;
+  await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+    SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [projectId, reviewer.userId]);
   const customerView = async () => (await db.portalMonitoringPlan(who.session)).find((item) => item.projectId === projectId);
 
   // No plan before the scope is confirmed.
@@ -246,8 +249,27 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
 
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 王工", frequency: "ANNUAL" });
   await db.publishMonitoringPlan(expert, { projectId });
+  let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
+  assert.equal(pending.status, "IN_REVIEW");
+  assert.equal((await customerView()).published, null, "unreviewed plans stay private");
+  await assert.rejects(db.reviewMonitoringPlan(expert, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
+    decision: "APPROVED" }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
+    decision: "RETURNED" }), { code: "VALIDATION_FAILED" });
+  await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
+    decision: "RETURNED", note: "补充产量方法的证据来源" });
+  assert.equal((await customerView()).published, null, "returned plans do not reach the customer");
+  // A reassigned preparer can resubmit a returned draft; the review must use
+  // the submitter's identity, not the person who first created the draft.
+  await query("UPDATE monitoring_plans SET prepared_by = $2 WHERE id = $1", [pending.id, reviewer.userId]);
+  await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, note: "以生产台账为依据" });
+  await db.publishMonitoringPlan(expert, { projectId });
+  pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
+  assert.equal(pending.preparedBy, "林一帆");
+  await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
   plan = (await customerView()).published;
   assert.equal(plan.status, "PUBLISHED");
+  assert.deepEqual([plan.reviewedBy, plan.independentReview], ["复核员", true]);
   await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [plan.id]), /immutable/);
 
   // Both sides comment; asking for changes needs a reason; the next draft keeps edits.
@@ -260,6 +282,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const kept = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRODUCTION_T");
   assert.deepEqual([kept.owner, kept.frequency], ["生产部 · 王工", "ANNUAL"]);
   await db.publishMonitoringPlan(expert, { projectId });
+  pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
+  await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
   plan = (await customerView()).published;
   assert.equal(plan.revision, 2);
 
@@ -283,8 +307,10 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product", record: { ...product, name: "热镀锌钢板（卷）" } });
   assert.equal((await customerView()).signed.current, false);
   const actions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.monitoring_plan.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
-  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.publish", "portal.monitoring_plan.comment", "portal.monitoring_plan.comment",
-    "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft", "portal.monitoring_plan.publish", "portal.monitoring_plan.sign"]);
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
+    "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
+    "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
+    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign"]);
 });
 
 test("a new year starts from last year's scope as a draft to confirm again", async () => {

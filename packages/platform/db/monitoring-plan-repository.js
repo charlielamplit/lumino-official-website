@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { scopeContent, scopeState } = require("./scope-repository");
-const { assignment } = require("./review-repository");
+const { assignment, reviewerAssignment, assignedStaffProject, samePersonReason } = require("./review-repository");
 const { materialRequestWith } = require("./portal-repository");
 const { draftPlan, editItem } = require("../monitoring-plan.js");
 const { dataItem } = require("../data-items.js");
@@ -42,8 +42,20 @@ async function planState(client, tenantId, projectId) {
   const { sha256: scopeSha256 } = await scopeContent(client, tenantId, projectId);
   const view = (row, withComments) => row && ({ id: row.id, revision: row.revision, status: row.status, content: row.content, contentSha256: row.content_sha256,
     preparedBy: row.prepared_by_name, preparedAt: row.prepared_at, publishedBy: row.published_by_name, publishedAt: row.published_at, decidedBy: row.decided_by_name,
-    decidedAt: row.decided_at, decisionNote: row.decision_note, current: row.scope_sha256 === scopeSha256, comments: withComments });
-  const published = rows.find((row) => row.status !== "DRAFT");
+    decidedAt: row.decided_at, decisionNote: row.decision_note, current: row.scope_sha256 === scopeSha256, comments: withComments,
+    reviewDecision: row.review_decision || null, independentReview: row.review_decision ? !row.same_person_reason : null,
+    samePersonReason: row.same_person_reason || null, reviewedBy: row.reviewer_name || null });
+  const published = rows.find((row) => ["PUBLISHED", "CHANGES_REQUESTED", "SIGNED"].includes(row.status));
+  const reviewRows = (await client.query(
+    `SELECT r.plan_id, r.content_sha256, r.decision AS review_decision, r.reviewer_name, r.same_person_reason
+     FROM monitoring_plan_reviews r WHERE r.project_id = $1 ORDER BY r.created_at DESC`, [projectId],
+  )).rows;
+  const reviewByPlan = new Map();
+  for (const row of reviewRows) if (!reviewByPlan.has(row.plan_id)) reviewByPlan.set(row.plan_id, row);
+  for (const row of rows) {
+    const review = reviewByPlan.get(row.id);
+    if (review?.content_sha256 === row.content_sha256) Object.assign(row, review);
+  }
   const comments = published ? (await client.query(
     "SELECT section, text, author_name, author_side, created_at FROM monitoring_plan_comments WHERE plan_id = $1 ORDER BY created_at, id", [published.id],
   )).rows.map((row) => ({ section: row.section, text: row.text, author: row.author_name, side: row.author_side, at: row.created_at })) : [];
@@ -61,14 +73,15 @@ async function portalMonitoringPlan(session, options = {}) {
     const out = [];
     for (const project of projects) {
       const state = await planState(client, session.tenantId, project.id);
-      out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null, drafting: state?.latest?.status === "DRAFT" });
+      out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
+        drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW" });
     }
     return out;
   }, options);
 }
 
 const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(async (client) => {
-  const found = await assignment(client, expert, projectId);
+  const found = await assignedStaffProject(client, expert, projectId);
   return planState(client, found.tenant_id, projectId);
 }, options);
 
@@ -118,13 +131,46 @@ async function updateMonitoringPlanItem(expert, { projectId, key, method, owner,
 async function publishMonitoringPlan(expert, { projectId, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
     const draft = (await client.query("SELECT id, revision, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
     if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== draft.scope_sha256) throw fail("CONFLICT", 409, "年度范围已有改动，请重新起草");
-    await client.query("UPDATE monitoring_plans SET status = 'PUBLISHED', content_sha256 = $2, published_by = $3, published_at = now() WHERE id = $1",
+    await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2, prepared_by = $3, prepared_at = now() WHERE id = $1",
       [draft.id, sha(draft.content), expert.userId]);
-    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.publish", draft.id, { projectId, revision: draft.revision, requestId });
-    return { id: draft.id, revision: draft.revision };
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.submit_review", draft.id, { projectId, revision: draft.revision, requestId });
+    return { id: draft.id, revision: draft.revision, status: "IN_REVIEW" };
+  }, options);
+}
+
+async function reviewMonitoringPlan(staff, { projectId, planId, expectedSha256, decision, note = null, samePersonReason: reason = null, requestId = null } = {}, options = {}) {
+  if (!UUID.test(String(planId || "")) || !/^[0-9a-f]{64}$/.test(String(expectedSha256 || "")) || !["APPROVED", "RETURNED"].includes(decision))
+    throw fail("VALIDATION_FAILED", 400, "监测计划复核参数不正确");
+  const remark = String(note ?? "").replace(/\s+/g, " ").trim();
+  if (remark.length > 2000 || (decision === "RETURNED" && remark.length < 2)) throw fail("VALIDATION_FAILED", 400, "退回时请写明意见");
+  return withTransaction(async (client) => {
+    const found = await reviewerAssignment(client, staff, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const plan = (await client.query(
+      "SELECT id, revision, content_sha256, scope_sha256, prepared_by FROM monitoring_plans WHERE id = $1 AND project_id = $2 AND status = 'IN_REVIEW' FOR UPDATE", [planId, projectId],
+    )).rows[0];
+    if (!plan || plan.content_sha256 !== expectedSha256) throw fail("CONFLICT", 409, "监测计划已有更新，请刷新后再复核");
+    if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== plan.scope_sha256) throw fail("CONFLICT", 409, "年度范围已有改动，请重新起草");
+    const preparer = (await client.query("SELECT id, name, email FROM users WHERE id = $1", [plan.prepared_by])).rows[0];
+    const soloReason = samePersonReason(staff, preparer, reason);
+    const row = (await client.query(
+      `INSERT INTO monitoring_plan_reviews (tenant_id, project_id, plan_id, content_sha256, decision, note, reviewer_user_id, reviewer_name, preparer_user_id, preparer_name, same_person_reason)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+      [found.tenant_id, projectId, planId, expectedSha256, decision, remark || null, staff.userId, staff.name || staff.email,
+        preparer.id, preparer.name || preparer.email, soloReason],
+    )).rows[0];
+    await client.query(
+      `UPDATE monitoring_plans SET status = $2, published_by = CASE WHEN $2 = 'PUBLISHED' THEN $3::uuid ELSE published_by END,
+       published_at = CASE WHEN $2 = 'PUBLISHED' THEN now() ELSE published_at END WHERE id = $1`,
+      [planId, decision === "APPROVED" ? "PUBLISHED" : "DRAFT", staff.userId],
+    );
+    await audit(client, found.tenant_id, staff, decision === "APPROVED" ? "portal.monitoring_plan.review.approve" : "portal.monitoring_plan.review.return", planId,
+      { projectId, reviewId: row.id, independent: !soloReason, samePersonReason: soloReason, requestId });
+    return { id: row.id, planId, status: decision === "APPROVED" ? "PUBLISHED" : "DRAFT" };
   }, options);
 }
 
@@ -186,4 +232,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, publishMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

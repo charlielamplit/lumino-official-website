@@ -16,7 +16,8 @@ test.before(async () => {
   session = await login(admin.user.email);
   const saved = process.env.STAFF_USERS;
   process.env.STAFF_USERS = [`ops-${suffix}@lumino.tech:${staffPassword}:ops:林晓`, `boss-${suffix}@lumino.tech:${staffPassword}:admin:周总`,
-    `exa-${suffix}@lumino.tech:${staffPassword}:expert:王晨`, `exb-${suffix}@lumino.tech:${staffPassword}:expert:李诺`, `sales-${suffix}@lumino.tech:${staffPassword}:sales:赵敏`].join(",");
+    `exa-${suffix}@lumino.tech:${staffPassword}:expert:王晨`, `exb-${suffix}@lumino.tech:${staffPassword}:expert:李诺`,
+    `reviewer-${suffix}@lumino.tech:${staffPassword}:reviewer:复核员`, `sales-${suffix}@lumino.tech:${staffPassword}:sales:赵敏`].join(",");
   await db.provisionStaffFromEnv();
   process.env.STAFF_USERS = saved;
 });
@@ -136,6 +137,13 @@ test("operations open a customer, see where each project stands, and assign, cha
   await db.setProjectExpert(ops, { projectId: project.id, expertUserId: a });
   view = await db.listCustomers(ops);
   assert.deepEqual(row().projects[0].experts.map((item) => item.userId), [a]);
+  const reviewerId = view.reviewers.find((item) => item.email === `reviewer-${suffix}@lumino.tech`).userId;
+  await db.setProjectReviewer(ops, { projectId: project.id, reviewerUserId: reviewerId });
+  view = await db.listCustomers(ops);
+  assert.deepEqual(row().projects[0].reviewers.map((item) => item.userId), [reviewerId]);
+  const reviewer = await db.resolveExpertSession(await staff(`reviewer-${suffix}@lumino.tech`));
+  assert.deepEqual((await db.listExpertProjects(reviewer)).map((item) => item.assignmentRole), ["REVIEWER"]);
+  await assert.rejects(db.setProjectReviewer(ops, { projectId: project.id, reviewerUserId: a }), { code: "VALIDATION_FAILED" });
   const expertA = await db.resolveExpertSession(await staff(`exa-${suffix}@lumino.tech`));
   assert.equal((await db.listExpertProjects(expertA)).length, 1);
   await db.setProjectExpert(ops, { projectId: project.id, expertUserId: b });

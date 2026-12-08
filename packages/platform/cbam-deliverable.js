@@ -38,7 +38,8 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
     ["文件性质", "排放数据通报草稿与计算底稿：按欧盟通报模板的字段整理，基于企业锁定的输入快照与内部测算，经 Lumino 专家复核签字；不是第三方核查结果。"],
     ["输入快照", `第 ${snapshot.revision} 版 · ${snapshot.createdBy} · ${day(snapshot.createdAt)}`], ["快照校验码", snapshot.sha256],
     ["内部测算", `${estimate.createdBy} · ${day(estimate.createdAt)}`], ["测算校验码", estimate.sha256], ["数据包", estimate.dataPack || ""],
-    ["专家复核", `${review.reviewer} · 复核通过并签字 · ${time(review.createdAt)}`],
+    ["专家复核", `${review.reviewer} · ${review.independentReview === false ? "未独立复核" : review.independentReview === true ? "独立复核" : "历史版本未记录独立性"} · 复核通过并签字 · ${time(review.createdAt)}`],
+    ...(review.samePersonReason ? [["同人复核原因", review.samePersonReason]] : []),
     // Whether the enterprise released this version: a file downloaded before is marked so.
     ["企业批准", cbam.approval?.current ? `${cbam.approval.approvedBy} · 批准发给进口商 · ${time(cbam.approval.createdAt)}${cbam.approval.note ? ` · ${cbam.approval.note}` : ""}` : cbam.approvalReturn?.current
       ? `${cbam.approvalReturn.returnedBy} · ${time(cbam.approvalReturn.createdAt)} 退回：${cbam.approvalReturn.reason}；仅供内部整改，请勿发给进口商`

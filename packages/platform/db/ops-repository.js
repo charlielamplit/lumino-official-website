@@ -10,7 +10,7 @@ const { issueLink, UNUSABLE } = require("./members-repository");
 const OPS_ROLES = ["ops", "admin"];
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
-const STAFF_ROLES = ["sales", "ops", "admin", "expert"];
+const STAFF_ROLES = ["sales", "ops", "admin", "expert", "reviewer"];
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
@@ -38,7 +38,7 @@ const STAGES = {
 };
 function stageOf(row) {
   if (!row.scope_confirmed) return "SCOPE";
-  if (!row.plan_status || row.plan_status === "DRAFT" || row.plan_status === "CHANGES_REQUESTED") return "PLAN";
+  if (!row.plan_status || row.plan_status === "DRAFT" || row.plan_status === "IN_REVIEW" || row.plan_status === "CHANGES_REQUESTED") return "PLAN";
   if (row.plan_status === "PUBLISHED") return "PLAN_SIGN";
   if (!row.snapshot_id) return "DATA";
   if (row.review_snapshot !== row.snapshot_id) return "REVIEW";
@@ -75,13 +75,19 @@ async function listCustomers(staff, options = {}) {
               (SELECT status FROM verification_cases v WHERE v.project_id = p.id ORDER BY opened_at DESC LIMIT 1) AS verification_status,
               (SELECT max(created_at) FROM audit_events e WHERE e.tenant_id = p.tenant_id) AS last_activity,
               (SELECT json_agg(json_build_object('userId', u.id, 'name', u.name, 'email', u.email, 'assignedBy', a.assigned_by)) FROM service_assignments a JOIN users u ON u.id = a.staff_user_id
-                 WHERE a.project_id = p.id AND a.role = 'EXPERT' AND a.revoked_at IS NULL) AS experts
+                 WHERE a.project_id = p.id AND a.role = 'EXPERT' AND a.revoked_at IS NULL) AS experts,
+              (SELECT json_agg(json_build_object('userId', u.id, 'name', u.name, 'email', u.email)) FROM service_assignments a JOIN users u ON u.id = a.staff_user_id
+                 WHERE a.project_id = p.id AND a.role = 'REVIEWER' AND a.revoked_at IS NULL) AS reviewers
        FROM portal_annual_projects p
        LEFT JOIN LATERAL (SELECT id, snapshot_id, decision FROM cbam_reviews r WHERE r.project_id = p.id ORDER BY created_at DESC, id DESC LIMIT 1) r ON true
        WHERE p.tenant_id = ANY($1::uuid[]) ORDER BY p.service_year DESC`, [tenants.map((row) => row.id)],
     )).rows;
     const experts = (await client.query(
       `SELECT DISTINCT u.id, u.name, u.email, u.is_active AND m.is_active AS active FROM users u JOIN tenant_memberships m ON m.user_id = u.id AND 'expert' = ANY(m.roles) AND m.archived_at IS NULL
+       WHERE u.archived_at IS NULL ORDER BY u.name`,
+    )).rows.map((row) => ({ userId: row.id, name: row.name, email: row.email, active: row.active }));
+    const reviewers = (await client.query(
+      `SELECT DISTINCT u.id, u.name, u.email, u.is_active AND m.is_active AS active FROM users u JOIN tenant_memberships m ON m.user_id = u.id AND 'reviewer' = ANY(m.roles) AND m.archived_at IS NULL
        WHERE u.archived_at IS NULL ORDER BY u.name`,
     )).rows.map((row) => ({ userId: row.id, name: row.name, email: row.email, active: row.active }));
     const now = Date.now();
@@ -92,10 +98,11 @@ async function listCustomers(staff, options = {}) {
           const stage = stageOf(row);
           const last = row.last_activity ? new Date(row.last_activity) : null;
           return { projectId: row.id, year: String(row.service_year), stage, stageId: STAGES[stage][0], stageTitle: STAGES[stage][1], waitingOn: STAGES[stage][2],
-            lastActivity: last, idleDays: last ? Math.floor((now - last.getTime()) / 86400000) : null, experts: row.experts || [] };
+            lastActivity: last, idleDays: last ? Math.floor((now - last.getTime()) / 86400000) : null, experts: row.experts || [], reviewers: row.reviewers || [] };
         }),
       })),
       experts,
+      reviewers,
       canManageStaff: staff.roles.includes("admin"),
     };
   }, options);
@@ -182,6 +189,34 @@ async function setProjectExpert(staff, { projectId, expertUserId = null, request
   }, options);
 }
 
+async function setProjectReviewer(staff, { projectId, reviewerUserId = null, requestId = null } = {}, options = {}) {
+  if (!staff?.roles?.some((role) => OPS_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "由运营指派复核人");
+  if (!UUID.test(String(projectId || "")) || (reviewerUserId && !UUID.test(String(reviewerUserId)))) throw fail("VALIDATION_FAILED", 400, "标识不正确");
+  return withTransaction(async (client) => {
+    const project = (await client.query(
+      `SELECT p.id, p.tenant_id FROM portal_annual_projects p JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL WHERE p.id = $1 FOR UPDATE OF p`, [projectId],
+    )).rows[0];
+    if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在");
+    if (reviewerUserId && !(await client.query(
+      `SELECT 1 FROM users u JOIN tenant_memberships m ON m.user_id = u.id AND 'reviewer' = ANY(m.roles) AND m.is_active AND m.archived_at IS NULL
+       WHERE u.id = $1 AND u.is_active AND u.archived_at IS NULL`, [reviewerUserId],
+    )).rowCount) throw fail("VALIDATION_FAILED", 400, "该复核人账号不可用");
+    const revoked = (await client.query(
+      `UPDATE service_assignments SET revoked_at = now() WHERE project_id = $1 AND role = 'REVIEWER' AND revoked_at IS NULL AND staff_user_id IS DISTINCT FROM $2 RETURNING staff_user_id`,
+      [projectId, reviewerUserId],
+    )).rows.map((row) => row.staff_user_id);
+    let assigned = false;
+    if (reviewerUserId) assigned = Boolean((await client.query(
+      `INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by) VALUES ($1,$2,$3,'REVIEWER',$4)
+       ON CONFLICT (project_id, staff_user_id, role) WHERE revoked_at IS NULL DO NOTHING RETURNING id`,
+      [project.tenant_id, projectId, reviewerUserId, clean(staff.email || "ops", 200)],
+    )).rowCount);
+    await audit(client, project.tenant_id, staff, reviewerUserId ? "portal.service.assign" : "portal.service.revoke", "portal_annual_project", projectId,
+      { role: "REVIEWER", reviewerUserId, revoked, requestId });
+    return { projectId, assigned, revoked: revoked.length };
+  }, options);
+}
+
 // Admins only: an expert who leaves can no longer sign in; their projects need a new expert.
 async function setExpertActive(staff, { userId, active, requestId = null } = {}, options = {}) {
   if (!staff.roles.includes("admin")) throw fail("CAPABILITY_FORBIDDEN", 403, "由 Lumino 管理员停用员工账号");
@@ -228,4 +263,4 @@ async function advisorSummary(staff, options = {}) {
   }, options);
 }
 
-module.exports = { advisorSummary, resolveOpsSession, listCustomers, createCustomer, reissueAdminLink, setProjectExpert, setExpertActive, OPS_STAGES: STAGES };
+module.exports = { advisorSummary, resolveOpsSession, listCustomers, createCustomer, reissueAdminLink, setProjectExpert, setProjectReviewer, setExpertActive, OPS_STAGES: STAGES };

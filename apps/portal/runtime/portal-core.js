@@ -135,7 +135,7 @@
   function staffViews(profile = realStaffProfile()) {
     if (!profile) return [];
     const has = (role) => profile.roles.includes(role);
-    return [has("admin") || has("ops") ? "ops" : null, has("expert") ? "expert" : null, has("sales") && !has("admin") && !has("ops") ? "sales" : null].filter(Boolean);
+    return [has("admin") || has("ops") ? "ops" : null, has("expert") || has("reviewer") ? "expert" : null, has("sales") && !has("admin") && !has("ops") ? "sales" : null].filter(Boolean);
   }
   window.LuminoStaffViews = staffViews;
   function roleNav(role = state.role) {

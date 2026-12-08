@@ -71,13 +71,14 @@ export default async function handler(request, response) {
       }
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
-        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
+        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), verification: await platformDb.projectVerification(staff, projectId),
           monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
       if (request.method === "PATCH" && request.body?.operation === "review_estimate") {
         const result = await platformDb.reviewEstimate(staff, { projectId: request.body?.projectId, snapshotId: request.body?.snapshotId,
-          estimateSha256: request.body?.estimateSha256, decision: request.body?.decision, comment: request.body?.comment ?? null, requestId });
+          estimateSha256: request.body?.estimateSha256, decision: request.body?.decision, comment: request.body?.comment ?? null,
+          samePersonReason: request.body?.samePersonReason ?? null, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
       }
       if (request.method === "PATCH") {
@@ -89,10 +90,16 @@ export default async function handler(request, response) {
               kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
               : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
                 : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "prepare_estimate" ? await platformDb.prepareEstimate(staff, { projectId, snapshotId: body.snapshotId,
+                    estimateSha256: body.estimateSha256, requestId })
                   : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, requestId })
                     : body.operation === "publish_plan" ? await platformDb.publishMonitoringPlan(staff, { projectId, requestId })
+                      : body.operation === "review_plan" ? await platformDb.reviewMonitoringPlan(staff, { projectId, planId: body.planId,
+                        expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, samePersonReason: body.samePersonReason, requestId })
                       : body.operation === "comment_plan" ? await platformDb.commentMonitoringPlan(staff, { projectId, section: body.section, text: body.text, asExpert: true, requestId })
-                        : body.operation === "approve_fuel_factor" ? await platformDb.approveFuelFactor(staff, { projectId, dataItemCode: body.dataItemCode, ncv: body.ncv, ef: body.ef, source: body.source, requestId })
+                        : body.operation === "propose_fuel_factor" ? await platformDb.proposeFuelFactor(staff, { projectId, dataItemCode: body.dataItemCode, ncv: body.ncv, ef: body.ef, source: body.source, requestId })
+                          : body.operation === "review_fuel_factor" ? await platformDb.reviewFuelFactor(staff, { projectId, proposalId: body.proposalId,
+                            decision: body.decision, note: body.note, samePersonReason: body.samePersonReason, requestId })
                           : null;
         if (result) return sendSuccess(response, result, { requestId });
       }
@@ -136,6 +143,7 @@ export default async function handler(request, response) {
         : body.operation === "create_customer" ? await platformDb.createCustomer(staff, { tenantName: body.tenantName, adminEmail: body.adminEmail, adminName: body.adminName, leadId: body.leadId || null, requestId })
           : body.operation === "reissue_admin_link" ? await platformDb.reissueAdminLink(staff, { tenantId: body.tenantId, userId: body.userId, requestId })
             : body.operation === "set_project_expert" ? await platformDb.setProjectExpert(staff, { projectId: body.projectId, expertUserId: body.expertUserId || null, requestId })
+              : body.operation === "set_project_reviewer" ? await platformDb.setProjectReviewer(staff, { projectId: body.projectId, reviewerUserId: body.reviewerUserId || null, requestId })
               : body.operation === "set_expert_active" ? await platformDb.setExpertActive(staff, { userId: body.userId, active: body.active, requestId })
                 : body.operation === "create_staff" ? await platformDb.createStaff(staff, { email: body.email, name: body.name, roles: body.roles, requestId })
                   : body.operation === "set_staff_roles" ? await platformDb.setStaffRoles(staff, { userId: body.userId, roles: body.roles, requestId })

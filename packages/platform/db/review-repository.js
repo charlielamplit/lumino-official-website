@@ -12,30 +12,58 @@ function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
 }
 
-// A Lumino staff session with the expert role. Experts read only assigned projects.
+// The workbench serves preparers and independent reviewers; project assignments
+// still determine which records and mutations each person can access.
 async function resolveExpertSession(token, options = {}) {
   const session = await resolveSession(token, options);
-  if (!session || !session.roles.includes("expert")) return null;
+  if (!session || !session.roles.some((role) => ["expert", "reviewer"].includes(role))) return null;
   return session;
 }
 
-async function assignment(client, staff, projectId) {
+async function roleAssignment(client, staff, projectId, role = "EXPERT") {
+  if (!staff?.roles?.includes(role.toLowerCase())) throw fail("CAPABILITY_FORBIDDEN", 403, "当前员工角色不能处理此项目");
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
   const row = (await client.query(
-    `SELECT a.tenant_id, p.service_year, t.name AS tenant_name FROM service_assignments a
+    `SELECT a.tenant_id, p.service_year, t.name AS tenant_name, a.role AS assignment_role FROM service_assignments a
      JOIN portal_annual_projects p ON p.id = a.project_id AND p.tenant_id = a.tenant_id
      JOIN tenants t ON t.id = a.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
-     WHERE a.project_id = $1 AND a.staff_user_id = $2 AND a.role = 'EXPERT' AND a.revoked_at IS NULL`,
-    [projectId, staff.userId],
+     WHERE a.project_id = $1 AND a.staff_user_id = $2 AND a.role = $3 AND a.revoked_at IS NULL`,
+    [projectId, staff.userId, role],
   )).rows[0];
   if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或未指派给你");
   return row;
 }
+const assignment = (client, staff, projectId) => roleAssignment(client, staff, projectId, "EXPERT");
+const reviewerAssignment = (client, staff, projectId) => roleAssignment(client, staff, projectId, "REVIEWER");
+async function assignedStaffProject(client, staff, projectId) {
+  for (const role of ["REVIEWER", "EXPERT"]) {
+    if (!staff?.roles?.includes(role.toLowerCase())) continue;
+    try { return await roleAssignment(client, staff, projectId, role); }
+    catch (error) { if (error.code !== "RESOURCE_NOT_FOUND") throw error; }
+  }
+  throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或未指派给你");
+}
+function samePersonReason(staff, preparer, value) {
+  const reason = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (reason.length > 500 || (staff.userId === preparer.id && reason.length < 2))
+    throw fail("VALIDATION_FAILED", 400, "由同一人制备和复核时，请说明原因（2–500 字）");
+  return staff.userId === preparer.id ? reason : null;
+}
 
 // What the expert must do on a project now, most urgent first; and what is only waiting.
-const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], FACTORS: [1, "待确定排放因子"], APPROVER_RETURN: [1, "审批人退回，待重新签字"], REVIEW: [1, "待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
+const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], FACTORS: [1, "排放因子待处理"], APPROVER_RETURN: [1, "审批人退回，待重新签字"], REVIEW: [1, "测算待复核"], PLAN_REVIEW: [1, "监测计划待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
 async function attentionFor(client, staff, row) {
   const cbam = (await portalCbam({ userId: staff.userId, tenantId: row.tenant_id, isDemo: false })).find((item) => item.projectId === row.project_id);
+  if (row.assignment_role === "REVIEWER") {
+    const pendingFactor = (await client.query(
+      `SELECT 1 FROM cbam_fuel_factor_proposals p LEFT JOIN cbam_fuel_factor_reviews r ON r.proposal_id = p.id
+       WHERE p.project_id = $1 AND r.id IS NULL LIMIT 1`, [row.project_id],
+    )).rowCount;
+    if (pendingFactor) return "FACTORS";
+    if ((await client.query("SELECT 1 FROM monitoring_plans WHERE project_id = $1 AND status = 'IN_REVIEW' LIMIT 1", [row.project_id])).rowCount) return "PLAN_REVIEW";
+    if (cbam?.estimatePreparation && cbam.snapshots?.[0]?.current && (!cbam.review?.current || cbam.approvalReturn?.current)) return "REVIEW";
+    return "WAITING";
+  }
   const answered = (await client.query("SELECT to_regclass('verification_findings') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
     `SELECT count(*)::int AS n FROM verification_cases c JOIN verification_findings f ON f.case_id = c.id
      WHERE c.project_id = $1 AND c.status = 'OPEN' AND EXISTS (SELECT 1 FROM verification_events e WHERE e.finding_id = f.id AND e.kind = 'RESPONSE')
@@ -44,7 +72,7 @@ async function attentionFor(client, staff, row) {
   if (answered) return "FINDINGS";
   if (cbam?.missingFactors?.length) return "FACTORS";
   if (cbam?.review?.current && cbam.approvalReturn?.current) return "APPROVER_RETURN";
-  if (cbam?.estimate && cbam.snapshots?.[0]?.current && !cbam.review?.current) return "REVIEW";
+  if (cbam?.estimate && cbam.snapshots?.[0]?.current && !cbam.estimatePreparation) return "REVIEW";
   const scope = await scopeState(client, row.tenant_id, row.project_id);
   if (scope.confirmation?.current && (await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) {
     const plan = (await client.query("SELECT status, scope_sha256 FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [row.project_id])).rows[0];
@@ -60,20 +88,21 @@ async function listExpertProjects(staff, options = {}) {
   if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   return withClient(async (client) => {
     const rows = (await client.query(
-    `SELECT a.project_id, a.tenant_id, a.assigned_by, a.created_at AS assigned_at, p.service_year, t.name AS tenant_name,
+    `SELECT a.project_id, a.tenant_id, a.role AS assignment_role, a.assigned_by, a.created_at AS assigned_at, p.service_year, t.name AS tenant_name,
             (SELECT revision FROM service_input_snapshots s WHERE s.project_id = p.id ORDER BY revision DESC LIMIT 1) AS snapshot_revision,
             (SELECT decision FROM cbam_reviews r WHERE r.project_id = p.id ORDER BY created_at DESC, id DESC LIMIT 1) AS last_decision
      FROM service_assignments a
      JOIN portal_annual_projects p ON p.id = a.project_id AND p.tenant_id = a.tenant_id
      JOIN tenants t ON t.id = a.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
-     WHERE a.staff_user_id = $1 AND a.role = 'EXPERT' AND a.revoked_at IS NULL ORDER BY t.name, p.service_year DESC`,
-    [staff.userId],
+     WHERE a.staff_user_id = $1 AND a.role IN ('EXPERT', 'REVIEWER') AND lower(a.role) = ANY($2::text[]) AND a.revoked_at IS NULL ORDER BY t.name, p.service_year DESC`,
+    [staff.userId, staff.roles || []],
     )).rows;
     const items = [];
     for (const row of rows) {
       const attention = await attentionFor(client, staff, row);
-      items.push({ projectId: row.project_id, tenantName: row.tenant_name, year: String(row.service_year), assignedAt: row.assigned_at,
-        snapshotRevision: row.snapshot_revision, lastDecision: row.last_decision, attention, attentionLabel: ATTENTION[attention][1],
+      items.push({ projectId: row.project_id, assignmentRole: row.assignment_role, tenantName: row.tenant_name, year: String(row.service_year), assignedAt: row.assigned_at,
+        snapshotRevision: row.snapshot_revision, lastDecision: row.last_decision, attention,
+        attentionLabel: attention === "REVIEW" && row.assignment_role === "EXPERT" ? "测算待提交复核" : ATTENTION[attention][1],
         carriedOver: String(row.assigned_by || "").startsWith("沿用") });
     }
     // Work for the expert first; then by company and year as before.
@@ -113,7 +142,9 @@ async function carryOverExpert(session, { projectId } = {}, options = {}) {
 // the result. Read through the same functions the customer's own pages use.
 async function expertProject(staff, projectId, options = {}) {
   if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
-  const found = await withClient((client) => assignment(client, staff, projectId), options);
+  const role = options.assignmentRole;
+  if (role && !["EXPERT", "REVIEWER"].includes(role)) throw fail("VALIDATION_FAILED", 400, "项目角色不正确");
+  const found = await withClient((client) => role ? roleAssignment(client, staff, projectId, role) : assignedStaffProject(client, staff, projectId), options);
   const cbam = (await portalCbam({ userId: staff.userId, tenantId: found.tenant_id, isDemo: false }, options)).find((item) => item.projectId === projectId) || null;
   const scope = await withClient((client) => scopeState(client, found.tenant_id, projectId), options);
   const { content } = await withClient((client) => scopeContent(client, found.tenant_id, projectId), options);
@@ -127,7 +158,15 @@ async function expertProject(staff, projectId, options = {}) {
     .filter((fact) => bound.has(fact.id))
     .map((fact) => ({ id: fact.id, evidenceId: fact.evidenceId, filename: fact.filename, sourceLocators: fact.sourceLocators, origin: fact.origin,
       enteredBy: fact.enteredBy, confirmedBy: fact.confirmedBy, confirmedAt: fact.confirmedAt, rawValue: fact.rawValue, rawUnit: fact.rawUnit }));
-  return { projectId, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews, facts, fuelReference: REFERENCE };
+  const factorProposals = await withClient(async (client) => (await client.query(
+    `SELECT p.id, p.data_item_code, p.ncv_gj, p.ef_t_per_gj, p.source, p.proposer_name, p.proposed_by,
+            r.decision, r.note, r.reviewer_name, r.same_person_reason
+     FROM cbam_fuel_factor_proposals p LEFT JOIN cbam_fuel_factor_reviews r ON r.proposal_id = p.id
+     WHERE p.project_id = $1 ORDER BY p.created_at DESC LIMIT 30`, [projectId],
+  )).rows.map((row) => ({ id: row.id, dataItemCode: row.data_item_code, ncv: row.ncv_gj, ef: row.ef_t_per_gj,
+    source: row.source, proposer: row.proposer_name, proposedBy: row.proposed_by, decision: row.decision,
+    note: row.note, reviewer: row.reviewer_name, samePersonReason: row.same_person_reason })), options);
+  return { projectId, assignmentRole: found.assignment_role, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews, facts, fuelReference: REFERENCE, factorProposals };
 }
 
 // An original file of a project assigned to this expert; every download is recorded.
@@ -141,7 +180,7 @@ async function expertEvidence(staff, evidenceId, requestId = null, options = {})
        JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
          AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
        JOIN service_assignments a ON a.project_id = e.project_id AND a.tenant_id = e.tenant_id
-         AND a.staff_user_id = $2 AND a.role = 'EXPERT' AND a.revoked_at IS NULL
+         AND a.staff_user_id = $2 AND a.role IN ('EXPERT', 'REVIEWER') AND a.revoked_at IS NULL
        JOIN tenants t ON t.id = e.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
        WHERE e.id = $1 AND e.status = 'STORED'`,
       [evidenceId, staff.userId],
@@ -156,9 +195,33 @@ async function expertEvidence(staff, evidenceId, requestId = null, options = {})
   }, options);
 }
 
-// Signs or returns the estimate of the latest snapshot. The expert must have seen
-// that estimate: a newer snapshot or estimate refuses the decision.
-async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, decision, comment = null, requestId = null } = {}, options = {}) {
+// The assigned preparer freezes the exact estimate they have checked.
+async function prepareEstimate(staff, { projectId, snapshotId, estimateSha256, requestId = null } = {}, options = {}) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(snapshotId || "")) || !/^[0-9a-f]{64}$/.test(String(estimateSha256 || "")))
+    throw fail("VALIDATION_FAILED", 400, "测算版本不正确");
+  return withTransaction(async (client) => {
+    const found = await assignment(client, staff, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const state = (await portalCbam({ userId: staff.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
+    if (!state?.snapshots?.[0]?.current || state.snapshots[0].id !== snapshotId || state.estimate?.sha256 !== estimateSha256)
+      throw fail("CONFLICT", 409, "快照或测算已有变化，请刷新后重新提交");
+    if (state.estimatePreparation) throw fail("CONFLICT", 409, "这一版测算已提交复核");
+    const row = (await client.query(
+      `INSERT INTO cbam_estimate_preparations (tenant_id, project_id, snapshot_id, estimate_sha256, prepared_by, preparer_name)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, created_at`,
+      [found.tenant_id, projectId, snapshotId, estimateSha256, staff.userId, staff.name || staff.email],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1,$2,$3,'portal.cbam.estimate.submit_review','cbam_estimate_preparation',$4,$5::jsonb)`,
+      [found.tenant_id, staff.userId, staff.email, row.id, JSON.stringify({ projectId, snapshotId, estimateSha256, requestId })],
+    );
+    return { id: row.id, createdAt: row.created_at };
+  }, options);
+}
+
+// A reviewer signs or returns only the precise version submitted by a preparer.
+async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, decision, comment = null, samePersonReason: reason = null, requestId = null } = {}, options = {}) {
   if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (!["APPROVED", "RETURNED"].includes(decision) || !/^[0-9a-f-]{36}$/i.test(String(snapshotId || "")) || !/^[0-9a-f]{64}$/.test(String(estimateSha256 || ""))) {
     throw fail("VALIDATION_FAILED", 400, "复核结论不正确");
@@ -166,7 +229,7 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
   const remark = String(comment ?? "").replace(/\s+/g, " ").trim();
   if (remark.length > 2000 || (decision === "RETURNED" && remark.length < 2)) throw fail("VALIDATION_FAILED", 400, "退回时请写明意见");
   return withTransaction(async (client) => {
-    const found = await assignment(client, staff, projectId);
+    const found = await reviewerAssignment(client, staff, projectId);
     await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
     const latest = (await client.query(
       `SELECT s.id, e.content_sha256, e.content FROM service_input_snapshots s
@@ -178,6 +241,13 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
     if (latest.id !== snapshotId || latest.content_sha256 !== estimateSha256) throw fail("CONFLICT", 409, "客户已更新快照或测算，请刷新后重新复核");
     const state = (await portalCbam({ userId: staff.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
     if (!state?.snapshots?.[0]?.current) throw fail("CONFLICT", 409, "客户数据已变化，请重新锁定快照后复核");
+    const preparer = (await client.query(
+      `SELECT prepared_by AS id, preparer_name AS name FROM cbam_estimate_preparations
+       WHERE tenant_id = $1 AND project_id = $2 AND snapshot_id = $3 AND estimate_sha256 = $4`,
+      [found.tenant_id, projectId, snapshotId, estimateSha256],
+    )).rows[0];
+    if (!preparer) throw fail("VALIDATION_FAILED", 400, "制备专家尚未提交这一版测算供复核");
+    const soloReason = samePersonReason(staff, preparer, reason);
     // A signature covers numbers: a product that should have one and has none is returned, not signed.
     const NOT_CALCULABLE = new Set(["RESALE_PRODUCT", "SECTOR_NOT_SUPPORTED"]);
     if (decision === "APPROVED" && JSON.parse(latest.content).products.some((item) => item.see === null && !item.issues.some((issue) => NOT_CALCULABLE.has(issue.code)))) {
@@ -194,15 +264,16 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
       throw fail("CONFLICT", 409, "这一版测算已有复核结论；审批退回后重新签字须说明处理结果");
     }
     const row = (await client.query(
-      `INSERT INTO cbam_reviews (tenant_id, project_id, snapshot_id, estimate_sha256, decision, comment, reviewer_user_id, reviewer_name)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at`,
-      [found.tenant_id, projectId, snapshotId, estimateSha256, decision, remark || null, staff.userId, staff.name || staff.email],
+      `INSERT INTO cbam_reviews (tenant_id, project_id, snapshot_id, estimate_sha256, decision, comment, reviewer_user_id, reviewer_name, preparer_user_id, preparer_name, same_person_reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, created_at`,
+      [found.tenant_id, projectId, snapshotId, estimateSha256, decision, remark || null, staff.userId, staff.name || staff.email,
+        preparer.id, preparer.name, soloReason],
     )).rows[0];
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, $4, 'cbam_review', $5, $6::jsonb)`,
       [found.tenant_id, staff.userId, staff.email, decision === "APPROVED" ? "portal.cbam.review.approve" : "portal.cbam.review.return", row.id,
-        JSON.stringify({ projectId, snapshotId, estimateSha256, requestId })],
+        JSON.stringify({ projectId, snapshotId, estimateSha256, preparerUserId: preparer.id, independent: !soloReason, samePersonReason: soloReason, requestId })],
     );
     return { id: row.id, decision, createdAt: row.created_at };
   }, options);
@@ -275,25 +346,66 @@ async function returnDeliverable(session, { projectId, reviewId, reason, request
   }, options);
 }
 
-// The assigned expert sets the factor of a fuel or of outsourced gas, with its source.
-async function approveFuelFactor(staff, { projectId, dataItemCode, ncv, ef, source, requestId = null } = {}, options = {}) {
+// A preparer proposes a sourced factor; only a reviewed factor enters a snapshot.
+async function proposeFuelFactor(staff, { projectId, dataItemCode, ncv, ef, source, requestId = null } = {}, options = {}) {
   if (!staff?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const number = (value) => (/^\d+(?:\.\d+)?$/.test(String(value ?? "").trim()) ? String(value).trim() : null);
   const why = String(source ?? "").replace(/\s+/g, " ").trim();
-  if (!FACTOR_ITEMS.includes(dataItemCode) || !number(ncv) || !number(ef) || Number(ncv) <= 0 || Number(ef) <= 0 || Number(ef) >= 1 || why.length < 4 || why.length > 500) {
+  if (!FACTOR_ITEMS.includes(dataItemCode) || !number(ncv) || !number(ef) || Number(ncv) <= 0 || Number(ncv) >= 1000 || Number(ef) <= 0 || Number(ef) >= 1 || why.length < 4 || why.length > 500) {
     throw fail("VALIDATION_FAILED", 400, "请填写低位发热量、排放因子与出处");
   }
   return withTransaction(async (client) => {
     const found = await assignment(client, staff, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const pending = await client.query(
+      `SELECT 1 FROM cbam_fuel_factor_proposals p LEFT JOIN cbam_fuel_factor_reviews r ON r.proposal_id = p.id
+       WHERE p.project_id = $1 AND p.data_item_code = $2 AND r.id IS NULL LIMIT 1`, [projectId, dataItemCode],
+    );
+    if (pending.rowCount) throw fail("CONFLICT", 409, "这一排放因子仍待复核，请先处理当前提案");
     const row = (await client.query(
-      `INSERT INTO cbam_fuel_factors (tenant_id, project_id, data_item_code, ncv_gj, ef_t_per_gj, source, approved_by, approver_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      `INSERT INTO cbam_fuel_factor_proposals (tenant_id, project_id, data_item_code, ncv_gj, ef_t_per_gj, source, proposed_by, proposer_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
       [found.tenant_id, projectId, dataItemCode, number(ncv), number(ef), why, staff.userId, staff.name || staff.email],
     )).rows[0];
     await client.query(
-      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1, $2, $3, 'portal.cbam.fuel_factor.approve', 'cbam_fuel_factor', $4, $5::jsonb)`,
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1, $2, $3, 'portal.cbam.fuel_factor.propose', 'cbam_fuel_factor_proposal', $4, $5::jsonb)`,
       [found.tenant_id, staff.userId, staff.email, row.id, JSON.stringify({ projectId, dataItemCode, ncv: number(ncv), ef: number(ef), source: why, requestId })],
     );
     return { id: row.id };
+  }, options);
+}
+
+async function reviewFuelFactor(staff, { projectId, proposalId, decision, note = null, samePersonReason: reason = null, requestId = null } = {}, options = {}) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(proposalId || "")) || !["APPROVED", "RETURNED"].includes(decision))
+    throw fail("VALIDATION_FAILED", 400, "排放因子复核参数不正确");
+  const remark = String(note ?? "").replace(/\s+/g, " ").trim();
+  if (remark.length > 2000 || (decision === "RETURNED" && remark.length < 2)) throw fail("VALIDATION_FAILED", 400, "退回时请写明意见");
+  return withTransaction(async (client) => {
+    const found = await reviewerAssignment(client, staff, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const proposal = (await client.query(
+      `SELECT p.* FROM cbam_fuel_factor_proposals p LEFT JOIN cbam_fuel_factor_reviews r ON r.proposal_id = p.id
+       WHERE p.id = $1 AND p.project_id = $2 AND p.tenant_id = $3 AND r.id IS NULL`, [proposalId, projectId, found.tenant_id],
+    )).rows[0];
+    if (!proposal) throw fail("CONFLICT", 409, "这条排放因子已复核，请刷新");
+    const soloReason = samePersonReason(staff, { id: proposal.proposed_by }, reason);
+    const row = (await client.query(
+      `INSERT INTO cbam_fuel_factor_reviews (tenant_id, project_id, proposal_id, decision, note, reviewer_user_id, reviewer_name, same_person_reason)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [found.tenant_id, projectId, proposalId, decision, remark || null, staff.userId, staff.name || staff.email, soloReason],
+    )).rows[0];
+    if (decision === "APPROVED") await client.query(
+      `INSERT INTO cbam_fuel_factors (tenant_id, project_id, data_item_code, ncv_gj, ef_t_per_gj, source, approved_by, approver_name, review_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [found.tenant_id, projectId, proposal.data_item_code, proposal.ncv_gj, proposal.ef_t_per_gj, proposal.source,
+        staff.userId, staff.name || staff.email, row.id],
+    );
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1,$2,$3,$4,'cbam_fuel_factor_review',$5,$6::jsonb)`,
+      [found.tenant_id, staff.userId, staff.email, decision === "APPROVED" ? "portal.cbam.fuel_factor.review.approve" : "portal.cbam.fuel_factor.review.return",
+        row.id, JSON.stringify({ projectId, proposalId, independent: !soloReason, samePersonReason: soloReason, requestId })],
+    );
+    return { id: row.id, decision };
   }, options);
 }
 
@@ -329,7 +441,7 @@ async function assignExpert({ staffEmail, tenantSlug, year, assignedBy }, option
 async function cbamDeliverable(actor, { projectId, asExpert = false, requestId = null } = {}, options = {}) {
   if (!actor?.userId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const found = await withClient(async (client) => {
-    if (asExpert) return assignment(client, actor, projectId);
+    if (asExpert) return assignedStaffProject(client, actor, projectId);
     if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
     const row = (await client.query(
       `SELECT p.tenant_id, p.service_year, t.name AS tenant_name FROM portal_annual_projects p
@@ -488,4 +600,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { approveFuelFactor, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };
+module.exports = { proposeFuelFactor, reviewFuelFactor, prepareEstimate, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, reviewerAssignment, assignedStaffProject, samePersonReason, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };
