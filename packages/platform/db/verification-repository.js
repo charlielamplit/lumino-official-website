@@ -113,7 +113,7 @@ async function openVerification(expert, { projectId, verifier, requestId = null 
     const found = await access(client, expert, projectId, { asExpert: true });
     await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
     const cbam = (await portalCbam({ userId: expert.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
-    if (!cbam?.review?.current || cbam.review.decision !== "APPROVED") throw fail("VALIDATION_FAILED", 400, "最新测算经专家签字后，才能交付核查");
+    if (!cbam?.review?.current || cbam.review.decision !== "APPROVED" || cbam.approvalReturn?.current) throw fail("VALIDATION_FAILED", 400, "最新测算经专家签字且未被审批人退回后，才能交付核查");
     // Verification is of the year: quarterly packs may go out earlier, the annual report may not.
     if (!(cbam.snapshots[0].coverage || []).every((line) => line.coveredDays >= line.daysInYear)) throw fail("VALIDATION_FAILED", 400, "全年数据尚未覆盖，不能发起年度核查");
     if ((await client.query("SELECT 1 FROM verification_cases WHERE project_id = $1 AND status = 'OPEN'", [projectId])).rowCount) throw fail("CONFLICT", 409, "已有进行中的核查");

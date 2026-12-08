@@ -206,6 +206,8 @@ test("the signed deliverable waits for the enterprise's approver", () => {
   assert.equal(stage(base(), "08").state, "OFFLINE");
   const waiting = stage(signed(), "08");
   assert.deepEqual([waiting.state, waiting.tasks[0].title, waiting.tasks[0].roles], ["OPEN", "批准交付包发给进口商", ["customer_approver", "customer_owner"]]);
+  const returned = signed({ approvalReturn: { returnedBy: "钱审批", reason: "请补充报关单", current: true } });
+  assert.deepEqual([stage(returned, "07").tasks[0].title, stage(returned, "08").state], ["处理审批退回意见", "WAITING"]);
   // The coordinator prepares; approving is for the approver or owner (or the administrator where there is neither).
   assert.ok(!waiting.tasks[0].roles.includes("customer_admin"));
   assert.ok(stage(signed({ approvalRoles: ["customer_approver", "customer_owner", "customer_admin"] }), "08").tasks[0].roles.includes("customer_admin"));

@@ -151,6 +151,9 @@
     }
     // The expert's review covers one snapshot and estimate; anything newer needs another.
     const review = state.review?.current ? state.review : null;
+    if (review?.decision === "APPROVED" && state.approvalReturn?.current) {
+      return { tasks: [{ ...task("处理审批退回意见", `${state.approvalReturn.returnedBy}：${state.approvalReturn.reason}。补充资料或请专家说明处理结果，再由专家重新签字。`, "data-calculation"), returned: true }], summary: "审批人已退回" };
+    }
     if (review?.decision === "APPROVED") return { tasks: [], summary: `快照第 ${snapshot.revision} 版已由 ${review.reviewer} 复核签字`, done: true };
     if (review?.decision === "RETURNED") return { tasks: [{ ...task("处理专家退回意见", `${review.reviewer}：${review.comment}`, "data-calculation"), returned: true }], summary: "专家已退回" };
     return { tasks: [], summary: state.missingFactors?.length ? "等待 Lumino 专家确定燃料排放因子，之后重新锁定快照并测算" : "内部测算已完成，等待 Lumino 专家复核" };
@@ -204,6 +207,7 @@
   // The enterprise's approver releases the signed version; sending it is still done outside.
   function deliveryStage(data, project) {
     const state = (data.cbam || []).find((item) => item.projectId === project.id);
+    if (state?.approvalReturn?.current) return { state: "WAITING", summary: `审批人 ${state.approvalReturn.returnedBy} 已退回：${state.approvalReturn.reason}；等待补充和专家重新签字`, tasks: [] };
     if (!byStageSigned(data, project)) return { state: "OFFLINE", summary: "专家签字后可下载交付包；发给进口商暂在系统外进行", tasks: [] };
     // The inputs changed after the signed snapshot: what was approved is no longer the data.
     if (!state.snapshots?.[0]?.current) return { state: "WAITING", summary: state.approval?.current ? "已批准的交付包基于旧数据；重新测算并经专家签字后需重新批准" : "数据已变化，重新测算并经专家签字后再批准", tasks: [] };
@@ -239,7 +243,7 @@
 
   function byStageSigned(data, project) {
     const state = project && (data?.cbam || []).find((item) => item.projectId === project.id);
-    return Boolean(state?.review?.current && state.review.decision === "APPROVED");
+    return Boolean(state?.review?.current && state.review.decision === "APPROVED" && !state.approvalReturn?.current);
   }
 
   function cbamProgress(data, projectId) {

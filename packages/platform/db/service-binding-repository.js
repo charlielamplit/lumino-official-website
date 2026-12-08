@@ -393,6 +393,9 @@ async function portalCbam(session, options = {}) {
       const approval = review && (await client.query("SELECT to_regclass('deliverable_approvals') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
         "SELECT id, review_id, approver_name, note, created_at FROM deliverable_approvals WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [session.tenantId, project.id],
       )).rows[0] : null;
+      const approvalReturn = review && (await client.query("SELECT to_regclass('deliverable_returns') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
+        "SELECT id, review_id, returner_name, reason, created_at FROM deliverable_returns WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [session.tenantId, project.id],
+      )).rows[0] : null;
       // Where the approved version went: importer and day, as the coordinator recorded them.
       const dispatches = approval && (await client.query("SELECT to_regclass('deliverable_dispatches') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
         "SELECT importer, sent_on::text AS sent_on, note, recorder_name, created_at FROM deliverable_dispatches WHERE tenant_id = $1 AND approval_id = $2 ORDER BY sent_on, created_at",
@@ -412,6 +415,8 @@ async function portalCbam(session, options = {}) {
         approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
         approval: approval ? { id: approval.id, approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id,
           dispatches: dispatches.map((row) => ({ importer: row.importer, sentOn: row.sent_on, note: row.note, recordedBy: row.recorder_name, createdAt: row.created_at })) } : null,
+        approvalReturn: approvalReturn ? { id: approvalReturn.id, reviewId: approvalReturn.review_id, returnedBy: approvalReturn.returner_name,
+          reason: approvalReturn.reason, createdAt: approvalReturn.created_at, current: approvalReturn.review_id === review.id } : null,
         review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name, createdAt: review.created_at,
           current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
         estimateHistory: history.map((row) => ({ sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by, snapshotRevision: row.revision })),

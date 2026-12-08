@@ -584,7 +584,7 @@
       ["输入快照", cbam?.snapshots?.[0] ? `第 ${cbam.snapshots[0].revision} 版 · ${when(cbam.snapshots[0].createdAt)}${cbam.snapshots[0].current ? "" : " · 输入已变化"}` : "尚未锁定", "data-calculation"],
       ["内部测算", cbam?.estimate ? `已完成 · ${when(cbam.estimate.createdAt)}` : "尚未测算", "data-calculation"],
       ["专家复核", cbam?.review?.current ? `${cbam.review.decision === "APPROVED" ? "已签字" : "已退回"} · ${cbam.review.reviewer}` : cbam?.estimate ? "等待复核" : "—", "data-calculation"],
-      ["交付包", cbam?.review?.current && cbam.review.decision === "APPROVED" ? (cbam.approval?.current ? `可下载 · 已由 ${cbam.approval.approvedBy} 批准` : "可下载 · 待审批人批准") : "专家签字后可下载", "cbam-deliverables"],
+      ["交付包", cbam?.approvalReturn?.current ? `审批人 ${cbam.approvalReturn.returnedBy} 已退回 · 待补充` : cbam?.review?.current && cbam.review.decision === "APPROVED" ? (cbam.approval?.current ? `可下载 · 已由 ${cbam.approval.approvedBy} 批准` : "可下载 · 待审批人批准") : "专家签字后可下载", "cbam-deliverables"],
       ["第三方核查", verification ? (verification.status === "CLOSED" ? `结论：${{ VERIFIED: "通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion]} · 报告 ${verification.reportRef}` : `进行中 · ${verification.verifier}`) : "尚未发起", "cbam-deliverables"],
     ] : [];
     const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
@@ -636,7 +636,7 @@
         <td data-label="服务"><span class="mono">CBAM</span></td>
         <td data-label="交付物"><strong>CBAM 交付包</strong><small>排放数据通报草稿与计算底稿 · 快照第 ${safe(signed.snapshots[0].revision)} 版</small></td>
         <td data-label="接收方 · 更新"><small>Lumino 专家 ${safe(signed.review.reviewer)} 签字 · ${safe(new Date(signed.review.createdAt).toLocaleString("zh-CN", { hour12: false }))}</small></td>
-        <td data-label="状态">${!signed.snapshots[0].current ? statusChip("数据已更正，待重新签字", "warn") : signed.approval?.current ? statusChip(`已由 ${signed.approval.approvedBy} 批准`) : statusChip("待审批人批准", "warn")}</td>
+        <td data-label="状态">${!signed.snapshots[0].current ? statusChip("数据已更正，待重新签字", "warn") : signed.approvalReturn?.current ? statusChip("审批人已退回", "warn") : signed.approval?.current ? statusChip(`已由 ${signed.approval.approvedBy} 批准`) : statusChip("待审批人批准", "warn")}</td>
         <td>${canDownload ? `<button class="text-button" type="button" data-cbam-deliverable="${safe(project.id)}">下载 Excel</button>` : "<small>由管理员、协调人或审批人下载</small>"}</td></tr>` : "";
     document.querySelector('[data-customer-view-panel="cbam-deliverables"]').innerHTML = `
       <div class="cbam-reports" data-template="T2">${pageHeader(`${org} / CBAM`, "报告与交付", statusChip(`${year} · ${deliverableRow ? "交付包可下载" : "尚无交付物"}`, deliverableRow ? "" : "warn"))}
@@ -857,6 +857,8 @@
     const when = (value) => new Date(value).toLocaleString("zh-CN", { hour12: false });
     if (!cbam.snapshots[0].current) return `<section class="panel deliverable-approval"><div class="panel-head"><h2>批准发给进口商</h2>${statusChip("数据已变化", "warn")}</div>
       <p>快照第 ${safe(cbam.snapshots[0].revision)} 版之后数据有更正${cbam.approval?.current ? `，${safe(cbam.approval.approvedBy)} 批准的这一版不再是最新数据` : ""}。请重新锁定快照、测算并经 Lumino 专家签字后再批准；在此之前不要把这一版发给进口商。</p></section>`;
+    if (cbam.approvalReturn?.current) return `<section class="panel deliverable-approval"><div class="panel-head"><h2>审批人退回补充</h2>${statusChip("待处理", "warn")}</div>
+      <p>${safe(cbam.approvalReturn.returnedBy)} 于 ${safe(when(cbam.approvalReturn.createdAt))} 退回：${safe(cbam.approvalReturn.reason)}。请补充资料或说明，由 Lumino 专家重新签字后再审批；这一版不能发给进口商。</p></section>`;
     if (cbam.approval?.current) {
       // Approved, then sent: the coordinator records to whom and on which day.
       const sent = cbam.approval.dispatches || [];
@@ -879,14 +881,17 @@
       <p>先下载交付包，核对产品、数量和测算结果。批准后由项目协调人发给进口商；数据或测算之后有改动，需要重新批准。</p>
       ${canApprove ? `<form class="deliverable-approval__form" data-deliverable-approve="${safe(project.id)}" data-review="${safe(cbam.review.id)}">
         <label>说明（可选）<textarea name="note" rows="2" maxlength="1000" placeholder="例如：已与销售核对出口数量"></textarea></label>
-        <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">以我的名义批准</button></div><p role="status"></p></form>`
+        <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">以我的名义批准</button></div><p role="status"></p></form>
+        <form class="deliverable-approval__form" data-deliverable-return="${safe(project.id)}" data-review="${safe(cbam.review.id)}">
+          <label>退回原因与需要补充的内容<textarea name="reason" rows="3" minlength="2" maxlength="2000" required placeholder="请写明具体产品、数值或材料，以及希望如何补充"></textarea></label>
+          <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">退回补充</button></div><p role="status"></p></form>`
         : `<p class="workbench-quiet">由审批人${(cbam.approvalRoles || []).includes("customer_admin") ? "、负责人或企业管理员" : "或负责人"}批准。</p>`}</section>`;
   }
 
   function customerVerificationSection(data, project, records) {
     const current = (data.verification || []).find((item) => item.projectId === project?.id)?.case;
     const cbam = (data.cbam || []).find((item) => item.projectId === project?.id);
-    const signed = cbam?.review?.current && cbam.review.decision === "APPROVED";
+    const signed = cbam?.review?.current && cbam.review.decision === "APPROVED" && !cbam.approvalReturn?.current;
     if (!current) return `<section class="panel verification-panel"><div class="panel-head"><h2>第三方核查</h2></div><p class="workbench-quiet">${!signed ? "最新测算经 Lumino 专家签字后，才会提交第三方核查。" : (cbam.snapshots?.[0]?.coverage || []).every((line) => line.coveredDays >= line.daysInYear) ? "Lumino 将把交付包和证据索引提交给核查机构，发起核查后这里显示核查机构提出的问题。" : "年度核查要等全年数据齐全并经专家签字；在此之前可以下载季度交付包。"}</p></section>`;
     const roles = data.user?.roles || [];
     const canRespond = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));

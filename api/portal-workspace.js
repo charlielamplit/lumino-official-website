@@ -369,6 +369,10 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.approveDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,
           note: request.body?.note ?? null, requestId }), { requestId });
       }
+      if (request.body?.operation === "return_deliverable") {
+        return sendSuccess(response, await platformDb.returnDeliverable(session, { projectId: request.body?.projectId, reviewId: request.body?.reviewId,
+          reason: request.body?.reason, requestId }), { requestId });
+      }
       if (request.body?.operation === "decide_plan") {
         return sendSuccess(response, await platformDb.decideMonitoringPlan(session, { projectId: request.body?.projectId, decision: request.body?.decision,
           expectedSha256: request.body?.expectedSha256, note: request.body?.note ?? null, requestId }), { requestId });

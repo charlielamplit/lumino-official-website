@@ -40,7 +40,9 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
     ["内部测算", `${estimate.createdBy} · ${day(estimate.createdAt)}`], ["测算校验码", estimate.sha256], ["数据包", estimate.dataPack || ""],
     ["专家复核", `${review.reviewer} · 复核通过并签字 · ${time(review.createdAt)}`],
     // Whether the enterprise released this version: a file downloaded before is marked so.
-    ["企业批准", cbam.approval?.current ? `${cbam.approval.approvedBy} · 批准发给进口商 · ${time(cbam.approval.createdAt)}${cbam.approval.note ? ` · ${cbam.approval.note}` : ""}` : "尚未经企业批准，仅供审阅，请勿发给进口商"],
+    ["企业批准", cbam.approval?.current ? `${cbam.approval.approvedBy} · 批准发给进口商 · ${time(cbam.approval.createdAt)}${cbam.approval.note ? ` · ${cbam.approval.note}` : ""}` : cbam.approvalReturn?.current
+      ? `${cbam.approvalReturn.returnedBy} · ${time(cbam.approvalReturn.createdAt)} 退回：${cbam.approvalReturn.reason}；仅供内部整改，请勿发给进口商`
+      : "尚未经企业批准，仅供审阅，请勿发给进口商"],
     ...(estimate.notes || []).map((code, index) => [index ? "" : "说明", NOTES[code] || code]),
     // Production and precursors over different quarters, locked with a stated reason.
     ...(snapshot.periodException ? [["期间不一致", snapshot.periodException.mismatches.map((item) => `${facilities.get(item.facilityRecordId) || ""} · ${productName(item.productRecordId)}：产量 ${item.production.join("、") || "无"}，前体 ${item.precursor.join("、") || "无"}`).join("；")],

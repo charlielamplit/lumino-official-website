@@ -33,7 +33,7 @@ async function assignment(client, staff, projectId) {
 }
 
 // What the expert must do on a project now, most urgent first; and what is only waiting.
-const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], FACTORS: [1, "待确定排放因子"], REVIEW: [1, "待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
+const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], FACTORS: [1, "待确定排放因子"], APPROVER_RETURN: [1, "审批人退回，待重新签字"], REVIEW: [1, "待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
 async function attentionFor(client, staff, row) {
   const cbam = (await portalCbam({ userId: staff.userId, tenantId: row.tenant_id, isDemo: false })).find((item) => item.projectId === row.project_id);
   const answered = (await client.query("SELECT to_regclass('verification_findings') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
@@ -43,6 +43,7 @@ async function attentionFor(client, staff, row) {
   )).rows[0].n : 0;
   if (answered) return "FINDINGS";
   if (cbam?.missingFactors?.length) return "FACTORS";
+  if (cbam?.review?.current && cbam.approvalReturn?.current) return "APPROVER_RETURN";
   if (cbam?.estimate && cbam.snapshots?.[0]?.current && !cbam.review?.current) return "REVIEW";
   const scope = await scopeState(client, row.tenant_id, row.project_id);
   if (scope.confirmation?.current && (await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) {
@@ -175,15 +176,23 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
     )).rows[0];
     if (!latest?.content_sha256) throw fail("VALIDATION_FAILED", 400, "最新快照还没有内部测算");
     if (latest.id !== snapshotId || latest.content_sha256 !== estimateSha256) throw fail("CONFLICT", 409, "客户已更新快照或测算，请刷新后重新复核");
+    const state = (await portalCbam({ userId: staff.userId, tenantId: found.tenant_id, isDemo: false })).find((item) => item.projectId === projectId);
+    if (!state?.snapshots?.[0]?.current) throw fail("CONFLICT", 409, "客户数据已变化，请重新锁定快照后复核");
     // A signature covers numbers: a product that should have one and has none is returned, not signed.
     const NOT_CALCULABLE = new Set(["RESALE_PRODUCT", "SECTOR_NOT_SUPPORTED"]);
     if (decision === "APPROVED" && JSON.parse(latest.content).products.some((item) => item.see === null && !item.issues.some((issue) => NOT_CALCULABLE.has(issue.code)))) {
       throw fail("VALIDATION_FAILED", 400, "仍有产品没有算出数值，不能签字；请确定排放因子或退回给客户");
     }
     const reviewed = (await client.query(
-      "SELECT 1 FROM cbam_reviews WHERE snapshot_id = $1 AND estimate_sha256 = $2", [snapshotId, estimateSha256],
-    )).rowCount;
-    if (reviewed) throw fail("CONFLICT", 409, "这一版测算已有复核结论");
+      `SELECT r.id, r.decision, EXISTS (SELECT 1 FROM deliverable_returns d WHERE d.review_id = r.id) AS approver_returned
+       FROM cbam_reviews r WHERE r.snapshot_id = $1 AND r.estimate_sha256 = $2 ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
+      [snapshotId, estimateSha256],
+    )).rows[0];
+    // A returned signature may be replaced on the same numbers only if the expert
+    // records how the approver's objection was resolved. Both signatures remain.
+    if (reviewed && !(reviewed.decision === "APPROVED" && reviewed.approver_returned && decision === "APPROVED" && remark.length >= 2)) {
+      throw fail("CONFLICT", 409, "这一版测算已有复核结论；审批退回后重新签字须说明处理结果");
+    }
     const row = (await client.query(
       `INSERT INTO cbam_reviews (tenant_id, project_id, snapshot_id, estimate_sha256, decision, comment, reviewer_user_id, reviewer_name)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at`,
@@ -202,27 +211,32 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
 // The enterprise's approver releases the version the expert signed. Coordinators prepare;
 // an approver or the owner approves; an enterprise without either lets its administrator.
 const APPROVE_ROLES = ["customer_approver", "customer_owner"];
+async function deliverableApprover(client, session, projectId) {
+  const member = (await client.query(
+    `SELECT p.tenant_id, u.name, u.email FROM portal_annual_projects p
+     JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+     JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
+     JOIN users u ON u.id = m.user_id
+     WHERE p.id = $1 AND p.tenant_id = $2 AND (m.roles && $4::text[] OR ('customer_admin' = ANY(m.roles) AND NOT EXISTS (
+       SELECT 1 FROM tenant_memberships o JOIN users ou ON ou.id = o.user_id AND ou.is_active AND ou.archived_at IS NULL
+       WHERE o.tenant_id = p.tenant_id AND o.is_active AND o.archived_at IS NULL AND o.roles && $4::text[]))) FOR UPDATE OF p`,
+    [projectId, session.tenantId, session.userId, APPROVE_ROLES],
+  )).rows[0];
+  if (!member) throw fail("CAPABILITY_FORBIDDEN", 403, "由审批人或负责人处理交付包");
+  return member;
+}
 async function approveDeliverable(session, { projectId, reviewId, note = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || !/^[0-9a-f-]{36}$/i.test(String(reviewId || ""))) throw fail("VALIDATION_FAILED", 400, "交付包标识不正确");
   const remark = String(note ?? "").replace(/\s+/g, " ").trim();
   if (remark.length > 1000) throw fail("VALIDATION_FAILED", 400, "说明过长");
   return withTransaction(async (client) => {
-    const member = (await client.query(
-      `SELECT p.tenant_id, u.name, u.email FROM portal_annual_projects p
-       JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
-       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
-       JOIN users u ON u.id = m.user_id
-       WHERE p.id = $1 AND p.tenant_id = $2 AND (m.roles && $4::text[] OR ('customer_admin' = ANY(m.roles) AND NOT EXISTS (
-         SELECT 1 FROM tenant_memberships o JOIN users ou ON ou.id = o.user_id AND ou.is_active AND ou.archived_at IS NULL
-         WHERE o.tenant_id = p.tenant_id AND o.is_active AND o.archived_at IS NULL AND o.roles && $4::text[]))) FOR UPDATE OF p`,
-      [projectId, session.tenantId, session.userId, APPROVE_ROLES],
-    )).rows[0];
-    if (!member) throw fail("CAPABILITY_FORBIDDEN", 403, "由审批人或负责人批准");
+    const member = await deliverableApprover(client, session, projectId);
     const cbam = (await portalCbam(session)).find((item) => item.projectId === projectId);
-    if (!cbam?.review?.current || cbam.review.decision !== "APPROVED") throw fail("VALIDATION_FAILED", 400, "最新测算经 Lumino 专家签字后才能批准");
+    if (!cbam?.review?.current || cbam.review.decision !== "APPROVED" || !cbam.snapshots?.[0]?.current) throw fail("VALIDATION_FAILED", 400, "最新测算经 Lumino 专家签字且数据未变化后才能批准");
     if (cbam.review.id !== reviewId) throw fail("CONFLICT", 409, "交付包已更新，请刷新后重新审阅");
     if (cbam.approval?.current) throw fail("CONFLICT", 409, "这一版交付包已批准");
+    if (cbam.approvalReturn?.current) throw fail("CONFLICT", 409, "这一版已被审批人退回，须经专家重新签字");
     const row = (await client.query(
       `INSERT INTO deliverable_approvals (tenant_id, project_id, review_id, note, approved_by, approver_name) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
       [member.tenant_id, projectId, reviewId, remark || null, session.userId, member.name || member.email],
@@ -230,6 +244,31 @@ async function approveDeliverable(session, { projectId, reviewId, note = null, r
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.cbam.deliverable.approve', 'deliverable_approval', $4, $5::jsonb)`,
+      [member.tenant_id, session.userId, member.email, row.id, JSON.stringify({ projectId, reviewId, requestId })],
+    );
+    return { id: row.id, createdAt: row.created_at };
+  }, options);
+}
+
+async function returnDeliverable(session, { projectId, reviewId, reason, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || !/^[0-9a-f-]{36}$/i.test(String(reviewId || ""))) throw fail("VALIDATION_FAILED", 400, "交付包标识不正确");
+  const why = String(reason ?? "").replace(/\s+/g, " ").trim();
+  if (why.length < 2 || why.length > 2000) throw fail("VALIDATION_FAILED", 400, "退回时请写明需补充或修改的内容");
+  return withTransaction(async (client) => {
+    const member = await deliverableApprover(client, session, projectId);
+    const cbam = (await portalCbam(session)).find((item) => item.projectId === projectId);
+    if (!cbam?.review?.current || cbam.review.decision !== "APPROVED" || !cbam.snapshots?.[0]?.current) throw fail("VALIDATION_FAILED", 400, "只有当前已签字的交付包可以退回");
+    if (cbam.review.id !== reviewId) throw fail("CONFLICT", 409, "交付包已更新，请刷新后重新审阅");
+    if (cbam.approval?.current || cbam.approvalReturn?.current) throw fail("CONFLICT", 409, "这一版已作出审批决定");
+    const row = (await client.query(
+      `INSERT INTO deliverable_returns (tenant_id, project_id, review_id, reason, returned_by, returner_name)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
+      [member.tenant_id, projectId, reviewId, why, session.userId, member.name || member.email],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.deliverable.return', 'deliverable_return', $4, $5::jsonb)`,
       [member.tenant_id, session.userId, member.email, row.id, JSON.stringify({ projectId, reviewId, requestId })],
     );
     return { id: row.id, createdAt: row.created_at };
@@ -449,4 +488,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { approveFuelFactor, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable };
+module.exports = { approveFuelFactor, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };
