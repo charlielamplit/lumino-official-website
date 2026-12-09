@@ -7483,7 +7483,9 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .expert-review-form { display: grid; gap: 10px; margin-top: 16px; }
 .expert-review-form label { display: grid; gap: 6px; font-size: .8125rem; }
 .expert-review-form textarea { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.expert-review-form select, .expert-review-form input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--white); }
 .expert-review-feedback { margin: 0; color: #9a5b00; font-size: .8125rem; }
+.expert-question { margin-top: 12px; overflow-wrap: anywhere; }
 .verification-panel { display: grid; gap: 12px; margin-top: 16px; }
 .verification-findings { display: grid; gap: 10px; }
 .verification-finding { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
