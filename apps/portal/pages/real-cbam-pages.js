@@ -203,6 +203,7 @@ function realDeliverableRows(data, project, { service = false } = {}) {
     for (const slot of (data.deliveryPlans || []).filter((item) => item.projectId === project.id)) {
       const pack = packs.get(`${slot.importerId}:${slot.quarter}`);
       const shares = (data.quarterPacketShares || []).filter((item) => item.versionId === pack?.versionId);
+      const packetReceipt = (data.quarterPacketReceipts || []).find((item) => shares.some((share) => share.id === item.shareId));
       const receiptClaims = (data.quarterPacketReceiptClaims || []).filter((item) => shares.some((share) => share.id === item.shareId));
       const validReceiptClaims = receiptClaims.filter((item) => item.evidenceCurrent);
       const shipments = (data.exportShipments || []).filter((item) => item.projectId === project.id
@@ -214,11 +215,11 @@ function realDeliverableRows(data, project, { service = false } = {}) {
       ].filter(([, count]) => count).map(([label, count]) => `${label} ${count} 笔`);
       const ready = pack?.current && pack.summary?.status === "QUARTER_DATA_READY";
       const state = !shipments.length ? ["待登记发运", "locked"] : pack?.versionId && !pack.current
-        ? ["资料包已过期", "warn"] : ready ? [validReceiptClaims.length ? "客户代录回执 · 待进口商确认" : receiptClaims.length ? "代录原件已失效 · 需更换" : shares.length ? "已记录分享 · 待回执" : "季度数据就绪 · 待分享", ""]
+        ? ["资料包已过期", "warn"] : ready ? [packetReceipt ? "受邀链接已确认收到" : validReceiptClaims.length ? "客户代录回执 · 待进口商确认" : receiptClaims.length ? "代录原件已失效 · 需更换" : shares.length ? "已记录分享 · 待回执" : "季度数据就绪 · 待分享", ""]
           : missing.length ? ["资料待补齐", "warn"] : ["待生成季度包", "warn"];
       const next = !shipments.length ? "企业负责人登记发运" : missing.length
         ? `企业负责人核对：${missing.join("、")}` : !ready ? "企业负责人生成或更新季度包"
-          : validReceiptClaims.length ? `${validReceiptClaims[0].recordedBy} 已代录回执原件；等待进口商直接确认` : receiptClaims.length ? "回执原件已作废或被替代；企业负责人需要重新登记" : shares.length ? `${shares[0].recordedBy} 已记录分享；等待进口商回执凭据` : "企业负责人向进口商分享此版；下载不代表对方收到";
+          : packetReceipt ? `${packetReceipt.recipientName}（${packetReceipt.recipientEmail}）通过受邀链接确认收到` : validReceiptClaims.length ? `${validReceiptClaims[0].recordedBy} 已代录回执原件；等待进口商直接确认` : receiptClaims.length ? "回执原件已作废或被替代；企业负责人需要重新登记" : shares.length ? `${shares[0].recordedBy} 已记录分享；等待进口商回执凭据` : "企业负责人向进口商分享此版；下载不代表对方收到";
       rows.push(row(`${project.year} Q${slot.quarter} · ${slot.importer}`, `${shipments.length} 笔发运${slot.dueDate ? ` · 准备期限 ${slot.dueDate}` : ""}${pack?.versionId ? ` · 第 ${pack.revision} 版` : " · 尚无资料包版本"}`,
         next, statusChip(state[0], state[1]),
         `<button class="text-button" type="button" data-customer-switch-project="${safe(project.id)}" data-then-view="cbam-deliverables" data-then-focus="#quarter-delivery-${safe(project.id)}">${ready ? "查看季度包" : "去处理"}</button>`));

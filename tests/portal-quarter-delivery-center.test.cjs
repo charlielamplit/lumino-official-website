@@ -42,6 +42,14 @@ test("only a current complete packet is data-ready; a stale version remains down
     recordedBy: "企业负责人" }] }, project);
   assert.match(shared, /已记录分享 · 待回执/);
   assert.doesNotMatch(shared, /季度数据就绪 · 待分享/);
+  const received = render({ ...complete, quarterPacketShares: [{ id: "share-1", versionId: "version-1" }],
+    quarterPacketReceipts: [{ shareId: "share-1", recipientName: "Anna", recipientEmail: "anna@example.com" }] }, project);
+  assert.match(received, /受邀链接已确认收到/);
+  assert.match(received, /Anna（anna@example.com）通过受邀链接确认收到/);
+  const oldReceipt = render({ ...complete, quarterExportPacks: [{ ...complete.quarterExportPacks[0],
+    versionId: "version-2" }], quarterPacketShares: [{ id: "share-1", versionId: "version-1" }],
+    quarterPacketReceipts: [{ shareId: "share-1" }] }, project);
+  assert.doesNotMatch(oldReceipt, /受邀链接已确认收到/);
   const claimed = render({ ...complete, quarterPacketShares: [{ id: "share-1", versionId: "version-1" }],
     quarterPacketReceiptClaims: [{ shareId: "share-1", recordedBy: "企业负责人", evidenceCurrent: true }] }, project);
   assert.match(claimed, /客户代录回执 · 待进口商确认/);

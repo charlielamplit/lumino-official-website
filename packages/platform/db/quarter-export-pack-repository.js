@@ -188,6 +188,25 @@ const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).joi
     : JSON.stringify(value);
 const digest = (content) => crypto.createHash("sha256").update(canonical(content)).digest("hex");
 
+async function quarterPacketVersionCurrent(client, actor, row, options = {}) {
+  const latest = (await client.query(
+    `SELECT id FROM cbam_quarter_export_pack_versions WHERE tenant_id = $1 AND package_id = $2
+     ORDER BY revision DESC LIMIT 1`, [actor.tenantId, row.package_id],
+  )).rows[0];
+  if (latest?.id !== row.version_id || row.content?.summary?.status !== "QUARTER_DATA_READY"
+    || digest(row.content) !== row.content_sha256) return false;
+  const project = (await client.query(
+    `SELECT p.service_year, t.name AS tenant_name FROM portal_annual_projects p
+     JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+     WHERE p.id = $1 AND p.tenant_id = $2`, [row.project_id, actor.tenantId],
+  )).rows[0];
+  if (!project) return false;
+  const fresh = await sourceContent(client, actor, row.project_id, row.importer_id,
+    { quarter: row.quarter, importer: row.importer }, project.service_year, project.tenant_name,
+    await listShipmentEmissions(actor, { client, asOf: options.asOf }));
+  return digest(fresh) === row.content_sha256;
+}
+
 async function createQuarterExportPack(actor, { projectId, importerId, quarter, requestId = null } = {}, options = {}) {
   assertActor(actor, projectId);
   return withTransaction(async (client) => {
@@ -510,4 +529,5 @@ async function quarterExportPackFile(actor, { versionId, requestId = null } = {}
 
 module.exports = { createQuarterExportPack, quarterExportPackFile, listQuarterExportPacks,
   listQuarterPacketShares, recordQuarterPacketShare,
-  listQuarterPacketReceiptClaims, recordQuarterPacketReceiptClaim, packetSheets };
+  listQuarterPacketReceiptClaims, recordQuarterPacketReceiptClaim,
+  quarterPacketVersionCurrent, packetSheets, digest };

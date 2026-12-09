@@ -1470,6 +1470,45 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
     "UPDATE cbam_quarter_packet_shares SET recipient = 'Changed' WHERE id = $1", [share.id],
   )), /immutable/, "a recorded transfer cannot be rewritten");
 
+  await assert.rejects(db.issueImporterPacketLink(other.session, { shareId: share.id }, future),
+    { code: "RESOURCE_NOT_FOUND" });
+  const firstInvite = await db.issueImporterPacketLink(who.session, { shareId: share.id }, future);
+  const invite = await db.issueImporterPacketLink(who.session, { shareId: share.id }, future);
+  await assert.rejects(db.redeemImporterPacketLink({ token: firstInvite.token,
+    email: "anna@importer.example", name: "Anna Buyer" }, future), { code: "RESOURCE_NOT_FOUND" },
+  "reissuing revokes the old link");
+  await assert.rejects(db.redeemImporterPacketLink({ token: invite.token,
+    email: "other@importer.example", name: "Anna Buyer" }, future), { code: "RESOURCE_NOT_FOUND" });
+  const external = await db.redeemImporterPacketLink({ token: invite.token,
+    email: "anna@importer.example", name: "Anna Buyer" }, future);
+  await assert.rejects(db.redeemImporterPacketLink({ token: invite.token,
+    email: "anna@importer.example", name: "Anna Buyer" }, future), { code: "RESOURCE_NOT_FOUND" },
+  "one-time invitation cannot be redeemed twice");
+  assert.equal((await db.importerPacketView(external.token, future)).sha256, current.sha256);
+  await assert.rejects(db.importerPacketView("invalid"), { code: "AUTH_REQUIRED" });
+  assert.equal((await db.importerPacketFile(external.token)).bytes.equals(file.bytes), true,
+    "the external recipient downloads only the pinned packet version");
+  await assert.rejects(db.confirmImporterPacketReceipt(external.token, { accepted: false }, future),
+    { code: "VALIDATION_FAILED" });
+  const directReceipt = await db.confirmImporterPacketReceipt(external.token, { accepted: true }, future);
+  assert.equal(directReceipt.created, true);
+  assert.deepEqual(await db.confirmImporterPacketReceipt(external.token, { accepted: true }, future),
+    { id: directReceipt.id, created: false });
+  assert.equal((await db.listImporterPacketReceipts(who.session))[0].versionId, pack.id);
+  assert.deepEqual(await db.listImporterPacketReceipts(other.session), []);
+  assert.equal((await db.importerPacketView(external.token, future)).receipt.id, directReceipt.id);
+  await assert.rejects(db.withClient((client) => client.query(
+    "UPDATE cbam_importer_packet_receipts SET recipient_name = 'Changed' WHERE id = $1", [directReceipt.id],
+  )), /immutable/);
+  const secondShare = await db.recordQuarterPacketShare(who.session,
+    { ...transfer, deliveryRef: "message-2027-003" }, future);
+  const secondInvite = await db.issueImporterPacketLink(who.session, { shareId: secondShare.id }, future);
+  const secondSession = await db.redeemImporterPacketLink({ token: secondInvite.token,
+    email: "anna@importer.example", name: "Anna Buyer" }, future);
+  const rotatedInvite = await db.issueImporterPacketLink(who.session, { shareId: secondShare.id }, future);
+  await assert.rejects(db.importerPacketView(secondSession.token, future), { code: "AUTH_REQUIRED" },
+  "reissuing also revokes an already redeemed session");
+
   const claimSource = await upload({ ...who, materialRequestId: request.record.id },
     "Importer acknowledgement for message-2027-001; Anna Buyer received the Q2 packet", { parse: false });
   const claimInput = { projectId, shareId: share.id, evidenceId: claimSource.id,
@@ -1533,6 +1572,11 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   assert.equal((await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id).decision.current, false,
     "a changed annual source invalidates the shipment's pinned intensity");
   assert.equal((await db.listQuarterExportPacks(who.session, future)).find((item) => item.versionId === pack.id).current, false);
+  assert.equal((await db.importerPacketView(external.token, future)).current, false,
+    "the old direct receipt remains historical when its packet source changes");
+  await assert.rejects(db.redeemImporterPacketLink({ token: rotatedInvite.token,
+    email: "anna@importer.example", name: "Anna Buyer" }, future), { code: "VALIDATION_FAILED" },
+  "a current invitation cannot be redeemed for a packet whose source became stale");
   await assert.rejects(db.recordQuarterPacketReceiptClaim(who.session,
     { ...claimInput, sourceLocator: "第 2 行收件确认" }, future), { code: "VALIDATION_FAILED" },
   "a stale packet cannot gain a new receipt claim");

@@ -1921,6 +1921,33 @@
     } catch (error) { feedback.textContent = error.message || "回执原件登记失败，请重试。"; button.disabled = false; }
   });
 
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-importer-access-issue]");
+    if (!button) return;
+    const resultBox = button.nextElementSibling;
+    button.disabled = true;
+    resultBox.replaceChildren();
+    try {
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH",
+        token: LuminoAuthStore.getItem(portalCustomerTokenKey),
+        body: { operation: "issue_importer_packet_link", shareId: button.dataset.importerAccessIssue } });
+      const note = document.createElement("p");
+      note.textContent = `请通过企业自己的渠道把链接发给 ${result.recipientEmail}。链接只能领取一次，${new Date(result.expiresAt).toLocaleString("zh-CN", { hour12: false })} 前有效；重新生成会停用旧链接。`;
+      const input = document.createElement("input");
+      input.readOnly = true;
+      input.value = `${window.location.origin}/apps/portal/importer.html#invite=${encodeURIComponent(result.token)}`;
+      input.setAttribute("aria-label", "进口商一次性访问链接");
+      const copy = document.createElement("button");
+      copy.type = "button"; copy.className = "button button--secondary button--sm"; copy.textContent = "复制链接";
+      copy.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(input.value); toast("已复制邀请链接"); }
+        catch { input.select(); toast("请手动复制选中的链接"); }
+      });
+      resultBox.append(note, input, copy);
+    } catch (error) { resultBox.textContent = error.message || "链接生成失败，请重试。"; }
+    finally { button.disabled = false; }
+  });
+
   // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-plan-comment]");
