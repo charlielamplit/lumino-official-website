@@ -6,6 +6,7 @@ import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-sugg
 import energyExtraction from "../packages/platform/energy-extraction.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
+import { handleImporterPacket } from "./_lib/importer-packet-handler.js";
 
 // Each estimate next to the EU default value for the same goods (the cost scenarios).
 async function withScenarios(states) {
@@ -62,6 +63,7 @@ export default async function handler(request, response) {
   if (process.env.PORTAL_AUTH_ENABLED !== "1") return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
   try {
     platformDb.assertPostgresMode();
+    if (request.query?.external === "importer") return await handleImporterPacket(request, response, requestId);
     const token = bearerToken(request);
     // Lumino experts: only projects assigned to them, read-only apart from the review.
     if (request.query?.as === "expert") {

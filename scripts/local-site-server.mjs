@@ -63,7 +63,6 @@ const apiRoutes = {
   "/api/staff-login": "api/staff-login.js",
   "/api/portal-login": "api/portal-login.js",
   "/api/portal-workspace": "api/portal-workspace.js",
-  "/api/importer-packet": "api/importer-packet.js",
   "/api/portal-evidence": "api/portal-evidence.js",
   "/api/portal-intake-extract": "api/_lib/portal-intake-local.js",
   "/api/portal-intake-record": "api/_lib/portal-intake-record-local.js",

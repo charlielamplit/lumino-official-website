@@ -8,7 +8,7 @@ if (invitation) sessionStorage.removeItem(sessionKey);
 let sessionToken = invitation ? null : sessionStorage.getItem(sessionKey);
 
 async function request(method, path, body) {
-  const response = await fetch(`/api/importer-packet${path}`, {
+  const response = await fetch(`/api/portal-workspace?external=importer${path}`, {
     method, headers: { ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}), cache: "no-store",
@@ -66,7 +66,7 @@ $("downloadButton").addEventListener("click", async () => {
   button.disabled = true;
   $("receiptError").textContent = "";
   try {
-    const response = await fetch("/api/importer-packet?download=1", { headers: { Authorization: `Bearer ${sessionToken}` }, cache: "no-store" });
+    const response = await fetch("/api/portal-workspace?external=importer&download=1", { headers: { Authorization: `Bearer ${sessionToken}` }, cache: "no-store" });
     if (!response.ok) throw new Error("下载失败，请重新打开邀请或联系发送方");
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");

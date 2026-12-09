@@ -1,16 +1,12 @@
-import { platformDb } from "./_lib/platform-db.js";
-import { createRequestId, sendError, sendSuccess, sendDomainError } from "./_lib/platform-api-response.js";
+import { platformDb } from "./platform-db.js";
+import { sendError, sendSuccess } from "./platform-api-response.js";
 
 function bearer(request) {
   return /^Bearer ([A-Za-z0-9_-]{32,})$/.exec(String(request.headers?.authorization || ""))?.[1] || null;
 }
 
-export default async function handler(request, response) {
-  const requestId = createRequestId(request);
+export async function handleImporterPacket(request, response, requestId) {
   if (!["GET", "POST", "PATCH"].includes(request.method)) return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
-  if (process.env.PORTAL_AUTH_ENABLED !== "1") return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
-  try {
-    platformDb.assertPostgresMode();
     if (request.method === "POST") {
       return sendSuccess(response, await platformDb.redeemImporterPacketLink({
         token: request.body?.token, email: request.body?.email,
@@ -34,5 +30,4 @@ export default async function handler(request, response) {
       return;
     }
     return sendSuccess(response, await platformDb.importerPacketView(token), { requestId });
-  } catch (error) { return sendDomainError(response, error, { requestId }); }
 }

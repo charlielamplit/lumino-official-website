@@ -17,9 +17,6 @@
     },
     "api/portal-*.js": {
       "includeFiles": "{packages/platform,apps/site/calculator}/**"
-    },
-    "api/importer-packet.js": {
-      "includeFiles": "{packages/platform,apps/site/calculator}/**"
     }
   },
   "rewrites": [
