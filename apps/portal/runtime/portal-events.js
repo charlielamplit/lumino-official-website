@@ -1451,6 +1451,27 @@
     }
   });
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-expert-answer]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      feedback.textContent = "";
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "answer_material_question", projectId: form.dataset.project, questionId: form.dataset.customerExpertAnswer,
+        text: form.elements.text.value.trim(), evidenceId: form.elements.evidenceId.value || null,
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("回复已记录，等待专家处理。");
+    } catch (error) {
+      feedback.textContent = error.message || "回复失败，请重试。";
+      button.disabled = false;
+    }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-material-assignment]");
     if (!form) return;
     event.preventDefault();

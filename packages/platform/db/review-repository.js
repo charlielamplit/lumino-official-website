@@ -51,15 +51,44 @@ function samePersonReason(staff, preparer, value) {
 }
 
 // What the expert must do on a project now, most urgent first; and what is only waiting.
-const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], FACTORS: [1, "排放因子待处理"], APPROVER_RETURN: [1, "审批人退回，待重新签字"], REVIEW: [1, "测算待复核"], PLAN_REVIEW: [1, "监测计划待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
+const ATTENTION = { FINDINGS: [0, "核查发现待关闭"], MATERIAL_ANSWER: [1, "客户已回复逐项材料问题"], DEFAULT_REVIEW: [1, "前体默认值待复核"], DEFAULT_PATH: [1, "前体默认值待说明"], FACTORS: [1, "排放因子待处理"], APPROVER_RETURN: [1, "审批人退回，待重新签字"], REVIEW: [1, "测算待复核"], PLAN_REVIEW: [1, "监测计划待复核"], PLAN: [2, "待起草监测计划"], PLAN_REVISE: [2, "待修订监测计划"], STALE: [5, "客户已改数据，等待新快照"], WAITING: [6, "等待客户"], DONE: [7, "本版已签字"] };
+async function defaultPathSchemaReady(client) {
+  return (await client.query(`SELECT to_regclass('expert_material_questions') IS NOT NULL
+    AND to_regclass('expert_material_events') IS NOT NULL
+    AND to_regclass('cbam_default_path_proposals') IS NOT NULL
+    AND to_regclass('cbam_default_path_reviews') IS NOT NULL AS ready`)).rows[0].ready;
+}
+async function uncheckedDefaultPaths(client, projectId, state) {
+  if (!state?.snapshots?.[0]?.current || !state.estimate) return [];
+  const decisions = (await client.query(
+    `SELECT p.product_record_id, p.facility_record_id, p.precursor_index, r.decision
+     FROM cbam_default_path_proposals p LEFT JOIN cbam_default_path_reviews r ON r.proposal_id = p.id
+     WHERE p.project_id = $1 AND p.snapshot_id = $2 AND p.estimate_sha256 = $3
+     ORDER BY p.created_at DESC, p.id DESC`, [projectId, state.snapshots[0].id, state.estimate.sha256],
+  )).rows;
+  const latest = new Map();
+  for (const row of decisions) {
+    const key = `${row.product_record_id}:${row.facility_record_id}:${row.precursor_index}`;
+    if (!latest.has(key)) latest.set(key, row.decision);
+  }
+  return state.estimate.products.flatMap((product) => product.precursors.map((line, index) =>
+    line.source === "EU_DEFAULT" && line.value !== null
+      && latest.get(`${product.productRecordId}:${product.facilityRecordId}:${index}`) !== "APPROVED" ? product.name : null).filter(Boolean));
+}
 async function attentionFor(client, staff, row) {
   const cbam = (await portalCbam({ userId: staff.userId, tenantId: row.tenant_id, isDemo: false })).find((item) => item.projectId === row.project_id);
+  const judgementsReady = await defaultPathSchemaReady(client);
   if (row.assignment_role === "REVIEWER") {
     const pendingFactor = (await client.query(
       `SELECT 1 FROM cbam_fuel_factor_proposals p LEFT JOIN cbam_fuel_factor_reviews r ON r.proposal_id = p.id
        WHERE p.project_id = $1 AND r.id IS NULL LIMIT 1`, [row.project_id],
     )).rowCount;
     if (pendingFactor) return "FACTORS";
+    if (judgementsReady && cbam?.snapshots?.[0]?.current && cbam.estimate && (await client.query(
+      `SELECT 1 FROM cbam_default_path_proposals p LEFT JOIN cbam_default_path_reviews r ON r.proposal_id = p.id
+       WHERE p.project_id = $1 AND p.snapshot_id = $2 AND p.estimate_sha256 = $3 AND r.id IS NULL LIMIT 1`,
+      [row.project_id, cbam.snapshots[0].id, cbam.estimate.sha256],
+    )).rowCount) return "DEFAULT_REVIEW";
     if ((await client.query("SELECT 1 FROM monitoring_plans WHERE project_id = $1 AND status = 'IN_REVIEW' LIMIT 1", [row.project_id])).rowCount) return "PLAN_REVIEW";
     if (cbam?.estimatePreparation && cbam.snapshots?.[0]?.current && (!cbam.review?.current || cbam.approvalReturn?.current)) return "REVIEW";
     return "WAITING";
@@ -70,9 +99,16 @@ async function attentionFor(client, staff, row) {
        AND NOT EXISTS (SELECT 1 FROM verification_events e WHERE e.finding_id = f.id AND e.kind = 'CLOSED')`, [row.project_id],
   )).rows[0].n : 0;
   if (answered) return "FINDINGS";
+  if (judgementsReady && (await client.query(
+    `SELECT 1 FROM expert_material_questions q WHERE q.project_id = $1
+       AND EXISTS (SELECT 1 FROM expert_material_events e WHERE e.question_id = q.id AND e.kind = 'ANSWER')
+       AND NOT EXISTS (SELECT 1 FROM expert_material_events e WHERE e.question_id = q.id AND e.kind = 'CLOSED') LIMIT 1`,
+    [row.project_id],
+  )).rowCount) return "MATERIAL_ANSWER";
   if (cbam?.missingFactors?.length) return "FACTORS";
   if (cbam?.review?.current && cbam.approvalReturn?.current) return "APPROVER_RETURN";
-  if (cbam?.estimate && cbam.snapshots?.[0]?.current && !cbam.estimatePreparation) return "REVIEW";
+  if (cbam?.estimate && cbam.snapshots?.[0]?.current && !cbam.estimatePreparation)
+    return judgementsReady && (await uncheckedDefaultPaths(client, row.project_id, cbam)).length ? "DEFAULT_PATH" : "REVIEW";
   const scope = await scopeState(client, row.tenant_id, row.project_id);
   if (scope.confirmation?.current && (await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) {
     const plan = (await client.query("SELECT status, scope_sha256 FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [row.project_id])).rows[0];
@@ -206,6 +242,9 @@ async function prepareEstimate(staff, { projectId, snapshotId, estimateSha256, r
     if (!state?.snapshots?.[0]?.current || state.snapshots[0].id !== snapshotId || state.estimate?.sha256 !== estimateSha256)
       throw fail("CONFLICT", 409, "快照或测算已有变化，请刷新后重新提交");
     if (state.estimatePreparation) throw fail("CONFLICT", 409, "这一版测算已提交复核");
+    if (!await defaultPathSchemaReady(client)) throw fail("DEPENDENCY_UNAVAILABLE", 503, "专家逐项判断的数据表尚未就绪");
+    const unchecked = await uncheckedDefaultPaths(client, projectId, state);
+    if (unchecked.length) throw fail("VALIDATION_FAILED", 400, `有 ${unchecked.length} 项前体默认值尚未经具名复核，请逐项说明后再提交测算`);
     const row = (await client.query(
       `INSERT INTO cbam_estimate_preparations (tenant_id, project_id, snapshot_id, estimate_sha256, prepared_by, preparer_name)
        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, created_at`,

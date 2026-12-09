@@ -38,8 +38,10 @@ async function customerWorkspace(session) {
   const evidenceUpload = evidenceConfigured();
   const suggest = precursorSuggestConfig();
   const scoped = platformDb.isScopedContributor(session);
+  const judgements = await platformDb.portalExpertJudgements(session);
   return {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
+      ...judgements,
       quarterExportPacks: scoped ? [] : await platformDb.listQuarterExportPacks(session),
       quarterPacketShares: scoped ? [] : await platformDb.listQuarterPacketShares(session),
       quarterPacketReceiptClaims: scoped ? [] : await platformDb.listQuarterPacketReceiptClaims(session),
@@ -78,7 +80,7 @@ export default async function handler(request, response) {
       }
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
-        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), verification: await platformDb.projectVerification(staff, projectId),
+        return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), ...await platformDb.expertJudgements(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
           monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
@@ -91,7 +93,14 @@ export default async function handler(request, response) {
       if (request.method === "PATCH") {
         const body = request.body || {};
         const projectId = body.projectId;
-        const result = body.operation === "open_verification" ? await platformDb.openVerification(staff, { projectId, verifier: body.verifier, requestId })
+        const result = body.operation === "ask_for_material" ? await platformDb.askForMaterial(staff, { projectId, materialRequestId: body.materialRequestId, question: body.question, requestId })
+          : body.operation === "close_material_question" ? await platformDb.closeMaterialQuestion(staff, { projectId, questionId: body.questionId, text: body.text, requestId })
+          : body.operation === "propose_default_path" ? await platformDb.proposeDefaultPath(staff, { projectId, snapshotId: body.snapshotId,
+            estimateSha256: body.estimateSha256, productRecordId: body.productRecordId, facilityRecordId: body.facilityRecordId,
+            precursorIndex: body.precursorIndex, reason: body.reason, requestId })
+          : body.operation === "review_default_path" ? await platformDb.reviewDefaultPath(staff, { projectId, proposalId: body.proposalId,
+            decision: body.decision, note: body.note, samePersonReason: body.samePersonReason, requestId })
+          : body.operation === "open_verification" ? await platformDb.openVerification(staff, { projectId, verifier: body.verifier, requestId })
           : body.operation === "add_finding" ? await platformDb.addFinding(staff, { projectId, ref: body.ref, text: body.text, severity: body.severity, bindingId: body.bindingId || null, requestId })
             : ["respond_finding", "close_finding"].includes(body.operation) ? await platformDb.recordFindingEvent(staff, { projectId, findingId: body.findingId,
               kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
@@ -302,6 +311,10 @@ export default async function handler(request, response) {
       return sendSuccess(response, { record }, { requestId, httpStatus: 201 });
     }
     if (request.method === "PATCH") {
+      if (request.body?.operation === "answer_material_question") {
+        return sendSuccess(response, await platformDb.answerMaterialQuestion(session, { projectId: request.body?.projectId,
+          questionId: request.body?.questionId, text: request.body?.text, evidenceId: request.body?.evidenceId || null, requestId }), { requestId });
+      }
       if (request.body?.operation === "rename_tenant") {
         const tenant = await platformDb.renamePortalTenant(session, { tenantName: request.body?.tenantName, requestId });
         return sendSuccess(response, { tenant }, { requestId });

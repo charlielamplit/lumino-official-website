@@ -1213,18 +1213,32 @@
     const plans = customerPlanFiles(data, project);
     const progress = project ? window.LuminoCbamProgress.cbamProgress(data, project.id) : null;
     const canUpload = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
+    const questions = (data.questions || []).filter((item) => item.projectId === project?.id);
+    const openQuestions = canUpload ? questions.filter((item) => item.status === "OPEN") : [];
     const all = project ? customerMineAll(data, project) : [];
     const mine = customerMineList(all, 30);
-    const mineCount = all.length;
+    const mineCount = all.length + openQuestions.length;
     const waiting = progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.title}，由${progress.next.who}处理。` : "";
     // As in the demo: mine, waiting on others, done.
     const others = (progress?.stages || []).filter((stage) => stage.state === "OPEN").flatMap((stage) => stage.tasks.filter((item) => !item.canAct && !item.optional));
     const done = (progress?.stages || []).filter((stage) => stage.state === "DONE");
-    const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>
+    const questionQueue = openQuestions.length ? `<ul class="workbench-queue">${openQuestions.map((item) => `<li data-customer-view="tasks" data-focus="#customer-expert-question-${safe(item.id)}" role="button" tabindex="0"><span class="workbench-queue__code">专家要材料</span><div class="workbench-queue__body"><strong>${safe(item.materialTitle)}</strong><small>${safe(item.question)}</small></div><span class="workbench-queue__go">去回复</span></li>`).join("")}</ul>` : "";
+    const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${questionQueue}${mine || (!questionQueue ? `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>` : "")}</section>
       ${others.length ? `<section class="ds-card customer-portal__panel"><h2>等待他人 · ${others.length}</h2><ul class="approval-history">${others.map((item) => `<li>${statusChip(item.phaseTitle, "locked")}<span>${safe(item.title)} · 由${safe(item.who)}处理</span></li>`).join("")}</ul></section>` : ""}
       ${done.length ? `<details class="ds-card customer-portal__panel task-done"><summary><h2>已完成 · ${done.length}</h2></summary><ul class="approval-history">${done.map((stage) => `<li>${statusChip("已完成")}<span>${safe(stage.title)} · ${safe(stage.summary)}</span></li>`).join("")}</ul></details>` : ""}`;
     const canSetDeadline = !data.tenant?.isDemo && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const contributors = (data.team || []).filter((member) => member.roles.includes("customer_contrib"));
+    const questionRows = questions.map((item) => {
+      const replaced = new Set((data.evidence || []).map((file) => file.supersedesEvidenceId).filter(Boolean));
+      const files = (data.evidence || []).filter((file) => file.materialRequestId === item.materialRequestId && file.scanStatus === "CLEAN" && !replaced.has(file.id));
+      return `<article class="verification-finding expert-question" id="customer-expert-question-${safe(item.id)}"><div class="scope-candidate__head">${statusChip({ OPEN: "待回复", ANSWERED: "专家待处理", CLOSED: "已处理" }[item.status], item.status === "OPEN" ? "warn" : "")}<strong>${safe(item.materialTitle)}</strong></div><p>${safe(item.openedBy)}：${safe(item.question)}</p>
+        ${(item.history || []).length ? `<ul class="verification-history">${item.history.map((event) => `<li><strong>${event.kind === "ANSWER" ? "企业回复" : "专家结论"} · ${safe(event.actor)}</strong><br>${safe(event.text)}${event.evidenceId ? " · 已关联原件" : ""}</li>`).join("")}</ul>` : ""}
+        ${item.status !== "CLOSED" && canUpload ? `<div class="action-bar"><button class="text-button" type="button" data-customer-plan-upload="${safe(item.materialRequestId)}">${files.length ? "补充原件" : "上传所需原件"}</button></div><form class="expert-review-form" data-customer-expert-answer="${safe(item.id)}" data-project="${safe(project.id)}"><label>回复专家<textarea name="text" rows="2" minlength="2" maxlength="2000" required></textarea></label><label>关联已上传原件（如有）<select name="evidenceId"><option value="">仅文字回复</option>${files.map((file) => `<option value="${safe(file.id)}">${safe(file.filename)} · 第 ${safe(file.version)} 版</option>`).join("")}</select></label><div class="action-bar"><button class="button button--secondary button--sm" type="submit">提交回复</button></div><p role="status"></p></form>` : ""}</article>`;
+    }).join("");
+    const questionSection = questions.length ? `<section class="ds-card customer-portal__panel"><h2>专家逐项要材料 · ${questions.filter((item) => item.status === "OPEN").length} 项待回复</h2><p class="muted">原件上传到对应材料计划后，可在回复中关联；专家会记录处理结论。</p>${questionRows}</section>` : "";
+    const currentCbam = (data.cbam || []).find((item) => item.projectId === project?.id);
+    const defaultPaths = (data.defaultPaths || []).filter((item) => item.projectId === project?.id && item.snapshotId === currentCbam?.snapshots?.[0]?.id && item.estimateSha256 === currentCbam?.estimate?.sha256);
+    const defaultSection = defaultPaths.length ? `<section class="ds-card customer-portal__panel"><h2>前体默认值路径判断</h2><p class="muted">这些判断绑定当前测算版本；若客户补充经核查的供应商声明，需要重新测算与复核。</p><ul class="verification-history">${defaultPaths.map((item) => `<li><strong>${safe(item.productName)} · CN ${safe(item.precursorCnCode)} · ${safe(item.precursorSupplier)}</strong> ${statusChip(item.decision === "APPROVED" ? "复核通过" : item.decision === "RETURNED" ? "复核退回" : "待复核", item.decision === "APPROVED" ? "" : "warn")}<br>${safe(item.proposedBy)}：${safe(item.reason)}${item.reviewedBy ? `<br>${safe(item.reviewedBy)}：${safe(item.note || (item.decision === "APPROVED" ? "复核通过" : "退回"))}` : ""}</li>`).join("")}</ul></section>` : "";
     const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); const [dueLabel, dueTone] = customerDeadline(item.record.dueDate, data.today, item.files ? "已上传" : ""); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>
       <td data-label="负责人">${canSetDeadline && item.record.facilityId ? `<form class="deadline-form" data-material-assignment="${safe(item.record.id)}"><label class="sr-only" for="assignee-${safe(item.record.id)}">${safe(item.record.title)}的负责人</label><select id="assignee-${safe(item.record.id)}" name="assigneeUserId"><option value="">项目协调人</option>${contributors.map((member) => `<option value="${safe(member.id)}" ${member.id === item.record.assigneeUserId ? "selected" : ""}>${safe(member.name)}</option>`).join("")}</select><button class="text-button" type="submit">保存负责人</button><span role="status"></span></form>` : safe(contributors.find((member) => member.id === item.record.assigneeUserId)?.name || "项目协调人")}</td>
@@ -1234,7 +1248,7 @@
       <p class="muted">${canUpload ? "项目协调人可上传待归类资料；数据贡献者只处理已指派的材料。" : "资料由企业管理员、负责人或资料员上传。"}</p>` : "";
     document.querySelector('[data-customer-view-panel="tasks"]').innerHTML = listPageShell({
       meta: `${safe(data.tenant.name)} / 我的任务`, title: "我的任务", aside: statusChip(`${mineCount} 项等你处理`, mineCount ? "warn" : ""),
-      body: `${mineSection}${planSection}`,
+      body: `${mineSection}${questionSection}${defaultSection}${planSection}`,
     });
 
     const evidenceAssets = data.assets || [];
