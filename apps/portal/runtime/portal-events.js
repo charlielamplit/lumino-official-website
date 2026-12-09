@@ -1426,6 +1426,26 @@
       submit.disabled = false;
     }
   });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-deadline]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      feedback.textContent = "";
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "set_deadline", projectId: form.dataset.customerDeadline, kind: form.dataset.kind,
+        targetId: form.dataset.target, dueDate: form.elements.dueDate.value || null,
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) {
+      feedback.textContent = error.message || "保存期限失败，请重试。";
+      button.disabled = false;
+    }
+  });
   async function downloadCustomerEvidence(evidence, button, feedback = $("#customerEvidenceFeedback")) {
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {

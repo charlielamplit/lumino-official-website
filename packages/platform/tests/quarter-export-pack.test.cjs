@@ -64,8 +64,13 @@ test("quarterly export packets are immutable, tenant-scoped, and become stale af
     filename: "quarter-customs.txt", mediaType: "text/plain; charset=utf-8", byteLength: bytes.length,
     sha256: crypto.createHash("sha256").update(bytes).digest("hex"), declaredDocumentType: "CUSTOMS_EXPORT" });
   await db.setPortalEvidenceStatus(actor, original.id, "STORED");
-  const scan = await db.claimEvidenceScanJob();
-  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempt, status: "CLEAN" });
+  // A shared test database may have earlier queued files; mark only this fixture's scan.
+  const scan = (await db.withClient((client) => client.query(
+    `UPDATE evidence_processing_jobs SET status = 'RUNNING', attempts = attempts + 1,
+       lease_until = now() + interval '10 minutes' WHERE evidence_id = $1 AND stage = 'SCAN'
+       RETURNING id, attempts`, [original.id],
+  ))).rows[0];
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempts, status: "CLEAN" });
   await db.reviewShipmentEvidence(actor, { shipmentId: shipment.id, evidenceId: original.id,
     sourceLocator: "第 1 行", observedRef: "EXP-2026-004", observedCnCode: "73089098",
     observedQuantity: "12.500", observedUnit: "T" });

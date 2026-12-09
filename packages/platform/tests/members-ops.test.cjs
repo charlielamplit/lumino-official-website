@@ -25,6 +25,59 @@ test.after(async () => { await db.closePool(); });
 
 const staff = async (email) => (await db.authenticateStaff({ email, password: staffPassword })).token;
 
+test("customer deadlines are tenant-scoped, audited, and shown in operations SLA", async () => {
+  const today = (await db.withClient((client) => client.query("SELECT current_date::text AS day"))).rows[0].day;
+  const year = Number(today.slice(0, 4));
+  const account = await db.provisionPortalAccount({ email: `deadline-${suffix}@example.com`, password,
+    name: "期限负责人", tenantSlug: `deadline-${suffix}`, tenantName: `期限测试企业${suffix}` });
+  const actor = await login(account.user.email);
+  const project = await db.createPortalAnnualProject(actor, { serviceYear: year, confirmedTenantName: account.tenant.name });
+  const product = await db.createPortalProjectRecord(actor, { projectId: project.id, kind: "product", record: { name: "钢板", cnCode: "72085120" } });
+  const facility = await db.createPortalProjectRecord(actor, { projectId: project.id, kind: "facility", record: { name: "上海工厂", location: "上海" } });
+  await db.createPortalProjectRecord(actor, { projectId: project.id, kind: "production_link", record: { productId: product.id, facilityId: facility.id } });
+  const request = (await db.createPortalMaterialRequest(actor, { projectId: project.id, facilityId: facility.id, quarter: 1 })).record;
+  const importer = await db.addImporter(actor, { projectId: project.id, name: "Example Importer GmbH" });
+  const slot = (await db.portalWorkspace(actor)).deliveryPlans.find((item) => item.importerId === importer.id && item.quarter === 1);
+  await assert.rejects(db.setPortalDeadline(session, { projectId: project.id, kind: "material", targetId: request.id, dueDate: today }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: `${year}-02-30` }), { code: "VALIDATION_FAILED" });
+  await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: today });
+  await db.setPortalDeadline(actor, { projectId: project.id, kind: "quarter_pack", targetId: slot.packageId, dueDate: today });
+  const workspace = await db.portalWorkspace(actor);
+  assert.equal(workspace.records.find((item) => item.id === request.id).dueDate, today);
+  assert.equal(workspace.deliveryPlans.find((item) => item.packageId === slot.packageId).dueDate, today);
+  const ops = await db.resolveOpsSession(await staff(`ops-${suffix}@lumino.tech`));
+  const status = (await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines;
+  assert.deepEqual(status, { overdueMaterials: 0, soonMaterials: 1, overduePacks: 0, soonPacks: 1 });
+  assert.equal((await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: today })).changed, false);
+  const yesterday = (await db.withClient((client) => client.query("SELECT (current_date - 1)::text AS day"))).rows[0].day;
+  if (yesterday.startsWith(`${year}-`)) {
+    await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: yesterday });
+    await db.setPortalDeadline(actor, { projectId: project.id, kind: "quarter_pack", targetId: slot.packageId, dueDate: yesterday });
+    const late = (await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines;
+    assert.deepEqual(late, { overdueMaterials: 1, soonMaterials: 0, overduePacks: 1, soonPacks: 0 });
+  }
+  const bytes = Buffer.from("deadline fixture");
+  const evidence = await db.reservePortalEvidence(actor, { materialRequestId: request.id, filename: "deadline.txt",
+    mediaType: "text/plain; charset=utf-8", byteLength: bytes.length,
+    sha256: crypto.createHash("sha256").update(bytes).digest("hex"), declaredDocumentType: "ENERGY_INVOICE" });
+  await db.setPortalEvidenceStatus(actor, evidence.id, "STORED");
+  const scan = (await db.withClient((client) => client.query(
+    `UPDATE evidence_processing_jobs SET status = 'RUNNING', attempts = attempts + 1,
+       lease_until = now() + interval '10 minutes' WHERE evidence_id = $1 AND stage = 'SCAN'
+       RETURNING id, attempts`, [evidence.id],
+  ))).rows[0];
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempts, status: "CLEAN" });
+  await db.addExportShipment(actor, { projectId: project.id, importerId: importer.id, productId: product.id,
+    shippedOn: `${year}-01-01`, quantityT: "1.000", sourceRef: `DEADLINE-${suffix}` });
+  await db.createQuarterExportPack(actor, { projectId: project.id, importerId: importer.id, quarter: 1 });
+  const finished = (await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines;
+  assert.deepEqual(finished, { overdueMaterials: 0, soonMaterials: 0, overduePacks: 0, soonPacks: 0 });
+  await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: null });
+  await db.setPortalDeadline(actor, { projectId: project.id, kind: "quarter_pack", targetId: slot.packageId, dueDate: null });
+  assert.equal((await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines.soonPacks, 0);
+  assert.equal((await db.portalWorkspace(actor)).records.find((item) => item.id === request.id).dueDate, undefined);
+});
+
 test("one importer creates four tenant-scoped quarterly plans exactly once", async () => {
   const project = await db.createPortalAnnualProject(session, { serviceYear: 2026, confirmedTenantName: admin.tenant.name });
   const first = await db.addImporter(session, { projectId: project.id, name: " NordWerk  GmbH " });

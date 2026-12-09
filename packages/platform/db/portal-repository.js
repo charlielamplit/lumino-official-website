@@ -172,12 +172,12 @@ async function portalWorkspace(session, options = {}) {
       [session.tenantId],
     );
     const deliveryPlans = await client.query(
-      `SELECT i.id, i.project_id, i.name, p.quarter, count(s.id)::int AS shipment_count,
+      `SELECT i.id, i.project_id, i.name, p.id AS package_id, p.quarter, p.due_date::text AS due_date, count(s.id)::int AS shipment_count,
               coalesce(sum(s.quantity_t), 0)::text AS declared_quantity_t
        FROM cbam_importers i JOIN cbam_quarter_packages p ON p.tenant_id = i.tenant_id AND p.project_id = i.project_id AND p.importer_id = i.id
        LEFT JOIN cbam_export_shipments s ON s.tenant_id = i.tenant_id AND s.project_id = i.project_id AND s.importer_id = i.id
          AND extract(quarter FROM s.shipped_on) = p.quarter AND s.voided_at IS NULL
-       WHERE i.tenant_id = $1 GROUP BY i.id, i.project_id, i.name, p.quarter ORDER BY i.name, p.quarter`,
+       WHERE i.tenant_id = $1 GROUP BY i.id, i.project_id, i.name, p.id, p.quarter ORDER BY i.name, p.quarter`,
       [session.tenantId],
     );
     const exportShipments = await client.query(
@@ -316,8 +316,10 @@ async function portalWorkspace(session, options = {}) {
       origin: origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
         quantity: Number(origin.context?.quantity) > 0 ? Number(origin.context.quantity) : null, year: origin.context?.year || null } : null,
       team,
+      today: (await client.query("SELECT current_date::text AS today")).rows[0].today,
       deliveryPlans: deliveryPlans.rows.map((row) => ({ importerId: row.id, projectId: row.project_id, importer: row.name,
-        quarter: row.quarter, shipmentCount: row.shipment_count, declaredQuantityT: row.declared_quantity_t })),
+        packageId: row.package_id, quarter: row.quarter, dueDate: row.due_date,
+        shipmentCount: row.shipment_count, declaredQuantityT: row.declared_quantity_t })),
       exportShipments: exportShipments.rows.map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
         importerId: row.importer_id, shippedOn: row.shipped_on, quarter: Math.floor((Number(row.shipped_on.slice(5, 7)) - 1) / 3) + 1,
         quantityT: row.quantity_t, sourceRef: row.source_ref, product: row.product_name, cnCode: row.cn_code,
