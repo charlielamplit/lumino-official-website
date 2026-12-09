@@ -97,6 +97,75 @@ test("demo tenant cannot create a real annual project", async () => {
   await assert.rejects(() => db.createPortalAnnualProject(resolved, { serviceYear: 2026, confirmedTenantName: "演示钢铁企业" }), { code: "FORBIDDEN_ROLE" });
 });
 
+test("contributor sees and handles only assigned facility material, including after reassignment", async () => {
+  const account = await db.provisionPortalAccount({ email: `scope-owner-${suffix}@example.com`, password,
+    name: "范围负责人", tenantSlug: `scope-${suffix}`, tenantName: "权限范围企业" });
+  const ownerToken = (await db.authenticatePortal({ email: account.user.email, password })).token;
+  const owner = await db.resolvePortalSession(ownerToken);
+  const project = await db.createPortalAnnualProject(owner, { serviceYear: 2026, confirmedTenantName: account.tenant.name });
+  const product = await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "product", record: { name: "钢板", cnCode: "72085120" } });
+  const one = await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "facility", record: { name: "一厂", location: "上海" } });
+  const two = await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "facility", record: { name: "二厂", location: "江苏" } });
+  await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "production_link", record: { productId: product.id, facilityId: one.id } });
+  await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "production_link", record: { productId: product.id, facilityId: two.id } });
+  const first = (await db.createPortalMaterialRequest(owner, { projectId: project.id, facilityId: one.id, quarter: 1 })).record;
+  const second = (await db.createPortalMaterialRequest(owner, { projectId: project.id, facilityId: two.id, quarter: 1 })).record;
+  const contributor = async (label) => {
+    const user = await db.provisionPortalAccount({ email: `scope-${label}-${suffix}@example.com`, password,
+      name: label, tenantSlug: `scope-${label.toLowerCase()}-${suffix}`, tenantName: "单独企业" });
+    await db.withClient((client) => client.query("INSERT INTO tenant_memberships (tenant_id, user_id, roles) VALUES ($1,$2,$3)",
+      [owner.tenantId, user.user.id, ["customer_contrib"]]));
+    const token = (await db.authenticatePortal({ email: user.user.email, password, tenantId: owner.tenantId })).token;
+    return { token, session: await db.resolvePortalSession(token) };
+  };
+  const alice = await contributor("Alice");
+  const bob = await contributor("Bob");
+  assert.deepEqual((await db.portalWorkspace(alice.session)).records, []);
+  const bytes = Buffer.from("2026-01,100\n");
+  const upload = { materialRequestId: first.id, filename: "一厂账单.txt", mediaType: "text/plain; charset=utf-8",
+    byteLength: bytes.length, sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
+  await assert.rejects(db.reservePortalEvidence(alice.session, upload), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.assignPortalMaterialRequest(alice.session, { materialRequestId: first.id, assigneeUserId: alice.session.userId }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.assignPortalMaterialRequest(owner, { materialRequestId: first.id, assigneeUserId: other.user.id }), { code: "RESOURCE_NOT_FOUND" });
+  await db.assignPortalMaterialRequest(owner, { materialRequestId: first.id, assigneeUserId: alice.session.userId });
+  const view = await db.portalWorkspace(alice.session);
+  assert.deepEqual(view.records.filter((row) => row.kind === "material_request").map((row) => row.id), [first.id]);
+  assert.deepEqual(view.records.filter((row) => row.kind === "facility").map((row) => row.id), [one.id]);
+  assert.equal(view.records.some((row) => row.id === second.id || row.id === two.id), false);
+  assert.deepEqual(view.deliveryPlans, []);
+  process.env.PORTAL_AUTH_ENABLED = "1";
+  const workspaceHandler = (await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-workspace.js")).href)).default;
+  const reply = () => ({ statusCode: 200, body: "", status(code) { this.statusCode = code; return this; },
+    setHeader() { return this; }, end(body) { this.body = body; return this; } });
+  const apiView = reply();
+  await workspaceHandler({ method: "GET", headers: { authorization: `Bearer ${alice.token}` }, query: {} }, apiView);
+  assert.equal(apiView.statusCode, 200);
+  const data = JSON.parse(apiView.body).data;
+  assert.deepEqual(data.records.filter((row) => row.kind === "facility").map((row) => row.id), [one.id]);
+  assert.deepEqual([data.cbam, data.quarterExportPacks, data.monitoringPlan, data.agentLog], [[], [], [], []]);
+  assert.equal(data.capabilities.agentAsk, false);
+  const ask = reply();
+  await workspaceHandler({ method: "POST", headers: { authorization: `Bearer ${alice.token}` }, body: { operation: "ask_agent", question: "二厂数据是多少" } }, ask);
+  assert.equal(ask.statusCode, 403);
+  await assert.rejects(db.reservePortalEvidence(alice.session, { ...upload, materialRequestId: second.id }), { code: "RESOURCE_NOT_FOUND" });
+  const file = await db.reservePortalEvidence(alice.session, upload);
+  const pendingBytes = Buffer.from("2026-02,110\n");
+  const pending = await db.reservePortalEvidence(alice.session, { ...upload, filename: "待完成账单.txt",
+    byteLength: pendingBytes.length, sha256: crypto.createHash("sha256").update(pendingBytes).digest("hex") });
+  await db.setPortalEvidenceStatus(alice.session, file.id, "STORED");
+  await db.withClient((client) => client.query("UPDATE evidence_processing_jobs SET status = 'CLEAN' WHERE evidence_id = $1 AND stage = 'SCAN'", [file.id]));
+  assert.equal((await db.getPortalEvidence(alice.session, file.id)).id, file.id);
+  await assert.rejects(db.getPortalEvidence(bob.session, file.id), { code: "RESOURCE_NOT_FOUND" });
+  await db.assignPortalMaterialRequest(owner, { materialRequestId: first.id, assigneeUserId: bob.session.userId });
+  await assert.rejects(db.setPortalEvidenceStatus(alice.session, pending.id, "STORED"), { code: "RESOURCE_NOT_FOUND" });
+  assert.deepEqual((await db.portalWorkspace(alice.session)).evidence, []);
+  await assert.rejects(db.getPortalEvidence(alice.session, file.id), { code: "RESOURCE_NOT_FOUND" });
+  assert.equal((await db.getPortalEvidence(bob.session, file.id)).id, file.id);
+  assert.equal((await db.portalWorkspace(bob.session)).evidence[0].id, file.id);
+  await db.assignPortalMaterialRequest(owner, { materialRequestId: first.id, assigneeUserId: null });
+  await assert.rejects(db.getPortalEvidence(bob.session, file.id), { code: "RESOURCE_NOT_FOUND" });
+});
+
 test("Portal API rejects missing sessions and ignores forged tenant fields", async () => {
   const load = async (name) => (await import(pathToFileURL(path.resolve(__dirname, `../../../api/${name}.js`)).href)).default;
   const loginHandler = await load("portal-login");

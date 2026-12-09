@@ -7907,7 +7907,10 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .tenant-agent-do { border-top: 1px dashed var(--line); }
 .deadline-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .25rem 0 .25rem .65rem; }
 .deadline-form input[type="date"] { width: auto; min-width: 10rem; padding: .35rem .5rem; }
+.plan-checklist td[data-label="负责人"] .deadline-form { margin-left: 0; }
+.plan-checklist td[data-label="负责人"] select { width: auto; min-width: 8rem; max-width: 100%; padding: .35rem .5rem; }
 .deadline-form [role="status"] { color: var(--danger); }
 @media (max-width: 640px) {
-  .plan-checklist td[data-label="收资期限"] .deadline-form { grid-column: 2; margin-left: 0; }
+  .plan-checklist td[data-label="收资期限"] .deadline-form,
+  .plan-checklist td[data-label="负责人"] .deadline-form { grid-column: 2; margin-left: 0; }
 }

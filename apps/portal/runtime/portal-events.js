@@ -553,21 +553,25 @@
     const evidenceForm = $("#customerEvidenceForm");
     const priorRequestId = evidenceForm.elements.materialRequestId.value;
     const uploadEnabled = Boolean(data.capabilities?.evidenceUpload);
+    const contributorOnly = data.user.roles.includes("customer_contrib")
+      && !data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const canUploadEvidence = ["SETUP_DRAFT", "ACTIVE"].includes(project?.status)
-      && data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
-    // Without a plan a file can still go in unfiled; the Agent proposes where it belongs.
+      && data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role))
+      && (!contributorOnly || materialRequests.length > 0);
     evidenceForm.hidden = !uploadEnabled || !project || !canUploadEvidence;
     // Approvers do not upload: the whole section stays out of their way.
     document.querySelector(".customer-evidence").hidden = Boolean(project) && !data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     evidenceForm.elements.materialRequestId.replaceChildren(new Option("请选择材料计划", ""),
-      new Option("不确定 · 交给 Agent 判断设施、季度和资料类型", "UNFILED"),
+      ...(!contributorOnly ? [new Option("不确定 · 交给 Agent 判断设施、季度和资料类型", "UNFILED")] : []),
       ...materialRequests.map((request) => new Option(request.title, request.id)));
-    evidenceForm.elements.materialRequestId.value = materialRequests.some((request) => request.id === priorRequestId) ? priorRequestId : "UNFILED";
+    evidenceForm.elements.materialRequestId.value = materialRequests.some((request) => request.id === priorRequestId)
+      ? priorRequestId : contributorOnly ? materialRequests[0]?.id || "" : "UNFILED";
     syncCustomerEvidenceFields(evidenceForm);
     renderCustomerEvidenceReplacementOptions();
     $("#customerEvidenceHint").textContent = !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
-      : "直接上传账单、台账、发票、领料单等资料，由 Agent 判断属于哪个设施、季度和资料类型；也可以选择已有的材料计划。上传后先做安全检查，用量要由具名人员确认后才算数。";
+      : contributorOnly ? "请选择分配给你的材料计划上传原件；项目协调人会具名核对读出的数值。"
+        : "直接上传账单、台账、发票、领料单等资料，由 Agent 判断属于哪个设施、季度和资料类型；也可以选择已有的材料计划。上传后先做安全检查，用量要由具名人员确认后才算数。";
     const evidenceList = $("#customerEvidenceList");
     evidenceList.replaceChildren();
     // While filed files are still being checked, parsed or read, the page fetches again quietly (see scheduleScopeRefresh).
@@ -1443,6 +1447,27 @@
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) {
       feedback.textContent = error.message || "保存期限失败，请重试。";
+      button.disabled = false;
+    }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-material-assignment]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      feedback.textContent = "";
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "assign_material_request", materialRequestId: form.dataset.materialAssignment,
+        assigneeUserId: form.elements.assigneeUserId.value || null,
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("材料负责人已更新。");
+    } catch (error) {
+      feedback.textContent = error.message || "分配失败，请重试。";
       button.disabled = false;
     }
   });
