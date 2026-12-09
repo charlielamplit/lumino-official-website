@@ -760,6 +760,10 @@
     const packVersions = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project.id)
       .map((item) => [`${item.importerId}:${item.quarter}`, item]));
     const packetShares = (data.quarterPacketShares || []).filter((item) => item.projectId === project.id);
+    const receiptClaims = (data.quarterPacketReceiptClaims || []).filter((item) => item.projectId === project.id);
+    const receiptEvidence = (data.evidence || []).filter((item) => item.projectId === project.id
+      && ["UNCLASSIFIED", "OTHER"].includes(item.declaredDocumentType) && item.scanStatus === "CLEAN"
+      && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
     const names = [...new Map(plans.map((item) => [item.importerId, item.importer])).entries()];
     const canAdd = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const products = (data.records || []).filter((item) => item.projectId === project.id && item.kind === "product");
@@ -879,7 +883,20 @@
             : "尚未生成"}
             ${pack?.versionId ? `<button class="text-button" type="button" data-quarter-export-pack-download="${safe(pack.versionId)}">下载此版</button>` : ""}
             ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}
-            ${shares.length ? `<details><summary>已记录 ${shares.length} 次分享</summary><ul>${shares.map((share) => `<li>第 ${safe(share.revision)} 版 · ${safe(new Date(share.sharedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(share.channel)} 发给 ${safe(share.recipient)}（${safe(share.recipientContact)}）· 凭据 ${safe(share.deliveryRef)} · ${safe(share.recordedBy)} 记录${share.versionId === pack?.versionId && pack?.current ? " · 当前版本" : " · 历史版本"} · 待进口商回执</li>`).join("")}</ul></details>` : ""}
+            ${shares.length ? `<details><summary>已记录 ${shares.length} 次分享</summary><ul>${shares.map((share) => {
+              const claims = receiptClaims.filter((claim) => claim.shareId === share.id);
+              const currentShare = ready && share.versionId === pack.versionId;
+              return `<li>第 ${safe(share.revision)} 版 · ${safe(new Date(share.sharedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(share.channel)} 发给 ${safe(share.recipient)}（${safe(share.recipientContact)}）· 凭据 ${safe(share.deliveryRef)} · ${safe(share.recordedBy)} 记录 · ${currentShare ? "当前版本" : "历史或过期版本"} · ${claims.some((claim) => claim.evidenceCurrent) ? "客户代录回执原件，待进口商直接确认" : claims.length ? "代录原件已失效，需更换" : "待进口商回执"}
+                ${claims.length ? `<ul>${claims.map((claim) => `<li>${safe(claim.evidenceFilename)} · 原件位置 ${safe(claim.sourceLocator)} · 摘录“${safe(claim.sourceQuote)}” · ${safe(claim.receivedBy)} · ${safe(new Date(claim.receivedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(claim.recordedBy)} 代录 · ${claim.evidenceCurrent ? "文件安全检查与校验有效，内容待核对" : "文件已失效"} · 尚未确认收到</li>`).join("")}</ul>` : ""}
+                ${canAdd && currentShare ? `<details><summary>登记回执原件（待进口商确认）</summary><form class="account-form" data-quarter-packet-receipt-claim="${safe(project.id)}" data-share-id="${safe(share.id)}">
+                  <p>先在“当前工作”上传进口商发来的回执原件并等待安全检查，再选择原件和原文位置。企业代录只记证据，不会显示“已回执”。</p>
+                  <label>回执原件<select name="evidenceId" required><option value="">请选择已通过安全检查的文件</option>${receiptEvidence.map((item) => `<option value="${safe(item.id)}">${safe(item.filename)} · ${safe(item.sha256.slice(0, 12))}…</option>`).join("")}</select></label>
+                  <label>回执所在位置<input name="sourceLocator" minlength="2" maxlength="300" required placeholder="例如：第 1 页回执编号与签收时间"></label>
+                  <label>原文摘录<textarea name="sourceQuote" minlength="5" maxlength="500" required placeholder="请照抄原件中的签收文字或回执编号"></textarea></label>
+                  <label>原件记载的收件人<input name="receivedBy" minlength="2" maxlength="200" required></label>
+                  <label>原件记载的收件时间<input name="receivedAt" type="datetime-local" required></label>
+                  <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit" ${receiptEvidence.length ? "" : "disabled"}>登记待确认原件</button></div><p role="status"></p></form></details>` : ""}</li>`;
+            }).join("")}</ul></details>` : ""}
             ${canAdd && ready ? `<details><summary>记录此版实际分享</summary><form class="account-form" data-quarter-packet-share="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}" data-version-id="${safe(pack.versionId)}">
               <p>先通过企业自己的渠道发送第 ${safe(pack.revision)} 版，再记录事实。下载文件或填写本表都不代表进口商已收到。</p>
               <label>收件人姓名<input name="recipient" minlength="2" maxlength="200" required></label>

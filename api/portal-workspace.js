@@ -40,6 +40,7 @@ async function customerWorkspace(session) {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       quarterExportPacks: await platformDb.listQuarterExportPacks(session),
       quarterPacketShares: await platformDb.listQuarterPacketShares(session),
+      quarterPacketReceiptClaims: await platformDb.listQuarterPacketReceiptClaims(session),
       shipmentProduction: await platformDb.listShipmentProduction(session),
       shipmentEmissions: await platformDb.listShipmentEmissions(session),
       usage: await platformDb.portalUsage(session),
@@ -346,6 +347,14 @@ export default async function handler(request, response) {
           recipient: request.body?.recipient, recipientContact: request.body?.recipientContact,
           channel: request.body?.channel, deliveryRef: request.body?.deliveryRef,
           sharedAt: request.body?.sharedAt, requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "record_quarter_packet_receipt_claim") {
+        return sendSuccess(response, await platformDb.recordQuarterPacketReceiptClaim(session, {
+          projectId: request.body?.projectId, shareId: request.body?.shareId,
+          evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
+          sourceQuote: request.body?.sourceQuote,
+          receivedAt: request.body?.receivedAt, receivedBy: request.body?.receivedBy,
+          requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "assign_shipment_production") {
         return sendSuccess(response, await platformDb.assignShipmentProduction(session, {
