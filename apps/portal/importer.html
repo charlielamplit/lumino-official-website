@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Lumino · 进口商季度资料包</title>
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261207-one3">
+  <link rel="stylesheet" href="/apps/portal/importer.css">
+  <script src="/apps/portal/importer.js" defer></script>
+</head>
+<body class="importer-page">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="importer-header"><a class="brand" href="/apps/site/home.html" aria-label="返回 Lumino 官网">
+    <img src="/apps/site/site/assets/brand/mark-128.png" width="44" height="32" alt=""><span>LUMiNO</span>
+  </a><span>进口商收件入口</span></header>
+  <main id="main" class="importer-main">
+    <p class="eyebrow">CBAM · QUARTER PACKET</p>
+    <h1>核对这一版季度资料包</h1>
+    <p>邀请链接只关联一次实际分享和一个不可改写的资料包版本。请使用分享记录中的工作邮箱领取访问权限。</p>
+    <section id="invitePanel" class="importer-card" aria-labelledby="inviteTitle" hidden>
+      <h2 id="inviteTitle">领取受邀访问</h2>
+      <form id="inviteForm" class="account-form">
+        <label>收件工作邮箱<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <label>你的姓名<input name="name" autocomplete="name" minlength="2" maxlength="200" required></label>
+        <button class="button button--primary" type="submit">打开资料包</button>
+      </form><p id="inviteError" role="alert"></p>
+    </section>
+    <section id="packetPanel" class="importer-card" aria-labelledby="packetTitle" hidden>
+      <div class="importer-card-head"><h2 id="packetTitle">收到的资料包</h2><button id="leaveButton" class="text-button" type="button">退出本次访问</button></div>
+      <dl class="importer-facts">
+        <div><dt>提供企业</dt><dd id="enterprise"></dd></div>
+        <div><dt>进口商</dt><dd id="importer"></dd></div>
+        <div><dt>年度与季度</dt><dd id="period"></dd></div>
+        <div><dt>版本与校验码</dt><dd id="version"></dd></div>
+        <div><dt>分享时间</dt><dd id="sharedAt"></dd></div>
+        <div><dt>发运与嵌入排放</dt><dd id="summary"></dd></div>
+      </dl>
+      <p id="packetStatus" role="status"></p>
+      <div class="importer-actions"><button id="downloadButton" class="button button--secondary" type="button">下载这一版 Excel</button></div>
+      <form id="receiptForm" class="importer-receipt" hidden>
+        <label><input name="accepted" type="checkbox" required> 我确认本人已收到上述版本，并已核对版本号与 SHA-256 校验码。</label>
+        <button class="button button--primary" type="submit">确认收到这一版</button>
+      </form><p id="receiptError" role="alert"></p>
+    </section>
+    <section id="emptyPanel" class="importer-card" hidden><h2>需要有效邀请链接</h2><p>请联系发送资料包的企业负责人重新生成邀请。链接只使用一次，领取后本浏览器会话可在 12 小时内访问。</p></section>
+    <p class="importer-note">平台记录的是受邀链接访问方对指定版本的收件确认；这不替代进口商的法定 CBAM 申报或独立身份核验。</p>
+  </main>
+</body>
+</html>

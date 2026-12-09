@@ -13,6 +13,7 @@ const shipmentSource = require("./shipment-source-repository");
 const shipmentProduction = require("./shipment-production-repository");
 const shipmentEmission = require("./shipment-emission-repository");
 const quarterExportPack = require("./quarter-export-pack-repository");
+const importerPacket = require("./importer-packet-repository");
 const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
 const review = require("./review-repository");
@@ -59,6 +60,7 @@ module.exports = {
   ...shipmentProduction,
   ...shipmentEmission,
   ...quarterExportPack,
+  ...importerPacket,
   ...filing,
   ...agentLog,
   ...review,

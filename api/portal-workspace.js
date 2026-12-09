@@ -41,6 +41,7 @@ async function customerWorkspace(session) {
       quarterExportPacks: await platformDb.listQuarterExportPacks(session),
       quarterPacketShares: await platformDb.listQuarterPacketShares(session),
       quarterPacketReceiptClaims: await platformDb.listQuarterPacketReceiptClaims(session),
+      quarterPacketReceipts: await platformDb.listImporterPacketReceipts(session),
       shipmentProduction: await platformDb.listShipmentProduction(session),
       shipmentEmissions: await platformDb.listShipmentEmissions(session),
       usage: await platformDb.portalUsage(session),
@@ -355,6 +356,10 @@ export default async function handler(request, response) {
           sourceQuote: request.body?.sourceQuote,
           receivedAt: request.body?.receivedAt, receivedBy: request.body?.receivedBy,
           requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "issue_importer_packet_link") {
+        return sendSuccess(response, await platformDb.issueImporterPacketLink(session, {
+          shareId: request.body?.shareId, requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "assign_shipment_production") {
         return sendSuccess(response, await platformDb.assignShipmentProduction(session, {

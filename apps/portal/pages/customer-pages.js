@@ -760,6 +760,7 @@
     const packVersions = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project.id)
       .map((item) => [`${item.importerId}:${item.quarter}`, item]));
     const packetShares = (data.quarterPacketShares || []).filter((item) => item.projectId === project.id);
+    const packetReceipts = (data.quarterPacketReceipts || []).filter((item) => item.projectId === project.id);
     const receiptClaims = (data.quarterPacketReceiptClaims || []).filter((item) => item.projectId === project.id);
     const receiptEvidence = (data.evidence || []).filter((item) => item.projectId === project.id
       && ["UNCLASSIFIED", "OTHER"].includes(item.declaredDocumentType) && item.scanStatus === "CLEAN"
@@ -885,9 +886,11 @@
             ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}
             ${shares.length ? `<details><summary>已记录 ${shares.length} 次分享</summary><ul>${shares.map((share) => {
               const claims = receiptClaims.filter((claim) => claim.shareId === share.id);
+              const receipt = packetReceipts.find((item) => item.shareId === share.id);
               const currentShare = ready && share.versionId === pack.versionId;
-              return `<li>第 ${safe(share.revision)} 版 · ${safe(new Date(share.sharedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(share.channel)} 发给 ${safe(share.recipient)}（${safe(share.recipientContact)}）· 凭据 ${safe(share.deliveryRef)} · ${safe(share.recordedBy)} 记录 · ${currentShare ? "当前版本" : "历史或过期版本"} · ${claims.some((claim) => claim.evidenceCurrent) ? "客户代录回执原件，待进口商直接确认" : claims.length ? "代录原件已失效，需更换" : "待进口商回执"}
-                ${claims.length ? `<ul>${claims.map((claim) => `<li>${safe(claim.evidenceFilename)} · 原件位置 ${safe(claim.sourceLocator)} · 摘录“${safe(claim.sourceQuote)}” · ${safe(claim.receivedBy)} · ${safe(new Date(claim.receivedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(claim.recordedBy)} 代录 · ${claim.evidenceCurrent ? "文件安全检查与校验有效，内容待核对" : "文件已失效"} · 尚未确认收到</li>`).join("")}</ul>` : ""}
+              return `<li>第 ${safe(share.revision)} 版 · ${safe(new Date(share.sharedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(share.channel)} 发给 ${safe(share.recipient)}（${safe(share.recipientContact)}）· 凭据 ${safe(share.deliveryRef)} · ${safe(share.recordedBy)} 记录 · ${currentShare ? "当前版本" : "历史或过期版本"} · ${receipt ? `受邀链接确认收到：${safe(receipt.recipientName)} · ${safe(new Date(receipt.confirmedAt).toLocaleString("zh-CN", { hour12: false }))}` : claims.some((claim) => claim.evidenceCurrent) ? "客户代录回执原件，待进口商直接确认" : claims.length ? "代录原件已失效，需更换" : "待进口商回执"}
+                ${claims.length ? `<ul>${claims.map((claim) => `<li>${safe(claim.evidenceFilename)} · 原件位置 ${safe(claim.sourceLocator)} · 摘录“${safe(claim.sourceQuote)}” · ${safe(claim.receivedBy)} · ${safe(new Date(claim.receivedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(claim.recordedBy)} 代录 · ${claim.evidenceCurrent ? "文件安全检查与校验有效，内容待核对" : "文件已失效"} · ${receipt ? "后续已由受邀链接确认收到" : "尚未由进口商直接确认"}</li>`).join("")}</ul>` : ""}
+                ${canAdd && currentShare && !receipt && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(share.recipientContact) ? `<button class="text-button" type="button" data-importer-access-issue="${safe(share.id)}">生成进口商一次性访问链接</button><div data-importer-link-result></div>` : ""}
                 ${canAdd && currentShare ? `<details><summary>登记回执原件（待进口商确认）</summary><form class="account-form" data-quarter-packet-receipt-claim="${safe(project.id)}" data-share-id="${safe(share.id)}">
                   <p>先在“当前工作”上传进口商发来的回执原件并等待安全检查，再选择原件和原文位置。企业代录只记证据，不会显示“已回执”。</p>
                   <label>回执原件<select name="evidenceId" required><option value="">请选择已通过安全检查的文件</option>${receiptEvidence.map((item) => `<option value="${safe(item.id)}">${safe(item.filename)} · ${safe(item.sha256.slice(0, 12))}…</option>`).join("")}</select></label>

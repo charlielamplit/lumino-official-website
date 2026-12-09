@@ -67,12 +67,20 @@ test("a current ready packet offers a factual share record, while stale packets 
   const ready = render(data, project);
   assert.match(ready, /data-quarter-packet-share="project-1"/);
   assert.match(ready, /下载文件或填写本表都不代表进口商已收到/);
-  const shared = render({ ...data, quarterPacketShares: [{ projectId: project.id,
+  const shared = render({ ...data, quarterPacketShares: [{ id: "share-1", projectId: project.id,
     importerId: plan.importerId, quarter: 2, versionId: pack.versionId, revision: 2,
     sharedAt: "2027-03-01T10:00:00Z", channel: "EMAIL", recipient: "Anna",
     recipientContact: "anna@example.com", deliveryRef: "message-001", recordedBy: "企业负责人" }] }, project);
   assert.match(shared, /已记录 1 次分享/);
   assert.match(shared, /待进口商回执/);
+  assert.match(shared, /data-importer-access-issue="share-1"/);
+  const received = render({ ...data, quarterPacketShares: [{ id: "share-1", projectId: project.id,
+    importerId: plan.importerId, quarter: 2, versionId: pack.versionId, revision: 2,
+    sharedAt: "2027-03-01T10:00:00Z", channel: "EMAIL", recipient: "Anna",
+    recipientContact: "anna@example.com", deliveryRef: "message-001", recordedBy: "企业负责人" }],
+    quarterPacketReceipts: [{ projectId: project.id, shareId: "share-1", recipientName: "Anna", confirmedAt: "2027-03-02T10:00:00Z" }] }, project);
+  assert.match(received, /受邀链接确认收到/);
+  assert.doesNotMatch(received, /data-importer-access-issue=/);
   const stale = render({ ...data, quarterExportPacks: [{ ...pack, current: false }] }, project);
   assert.doesNotMatch(stale, /data-quarter-packet-share=/);
 });

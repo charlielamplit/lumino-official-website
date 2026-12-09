@@ -1,0 +1,21 @@
+.importer-page{min-height:100vh;background:#f3f6f4;color:#14241e}
+.importer-page [hidden]{display:none!important}
+.importer-header{max-width:1080px;margin:auto;padding:28px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;color:#52665b}
+.importer-main{max-width:780px;margin:32px auto 80px;padding:0 24px}
+.importer-main h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.2;margin:.4em 0}
+.importer-main>p{line-height:1.7}
+.importer-card{background:#fff;border:1px solid #d9e2dc;border-radius:16px;padding:clamp(22px,4vw,38px);margin:30px 0;box-shadow:0 16px 32px rgba(14,58,37,.05)}
+.importer-card-head{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.importer-card h2{font-size:1.4rem;margin:0 0 20px}
+.importer-card-head h2{margin:0}
+.importer-facts{display:grid;grid-template-columns:1fr 1fr;gap:16px 28px;margin:24px 0}
+.importer-facts>div{border-top:1px solid #e4ebe6;padding-top:12px;min-width:0}
+.importer-facts dt{color:#65776d;font-size:.9rem}
+.importer-facts dd{margin:6px 0 0;overflow-wrap:anywhere;font-weight:600}
+.importer-actions{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0}
+.importer-receipt{border-top:1px solid #e4ebe6;padding-top:22px;display:grid;gap:18px}
+.importer-receipt label{display:flex;align-items:flex-start;gap:10px;line-height:1.6}
+.importer-receipt input{margin-top:.3em}
+.importer-note{color:#5d7065;font-size:.9rem}
+#inviteError,#receiptError{color:#a22f2f}
+@media(max-width:600px){.importer-header{padding:18px}.importer-main{margin:18px auto 48px;padding:0 18px}.importer-card{margin:22px 0}.importer-facts{grid-template-columns:1fr}.importer-card-head{align-items:flex-start}}
