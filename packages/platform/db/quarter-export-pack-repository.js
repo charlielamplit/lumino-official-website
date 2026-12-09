@@ -293,6 +293,92 @@ async function listQuarterExportPacks(actor, options = {}) {
   }, options);
 }
 
+async function listQuarterPacketShares(actor, options = {}) {
+  if (!actor?.userId || !actor.tenantId || actor.isDemo) return [];
+  return withClient(async (client) => (await client.query(
+    `SELECT share.id, share.project_id, pack.importer_id, pack.quarter, share.version_id,
+            version.revision, version.content_sha256, share.importer_name, share.recipient,
+            share.recipient_contact, share.channel, share.delivery_ref, share.shared_at,
+            share.recorded_at, users.name AS recorded_by
+     FROM cbam_quarter_packet_shares share
+     JOIN cbam_quarter_packages pack ON pack.id = share.package_id AND pack.tenant_id = share.tenant_id
+       AND pack.project_id = share.project_id
+     JOIN cbam_quarter_export_pack_versions version ON version.id = share.version_id
+       AND version.tenant_id = share.tenant_id AND version.project_id = share.project_id
+     JOIN tenant_memberships membership ON membership.tenant_id = share.tenant_id AND membership.user_id = $2
+       AND membership.is_active AND membership.archived_at IS NULL AND membership.roles && $3::text[]
+     JOIN users ON users.id = share.recorded_by
+     WHERE share.tenant_id = $1 ORDER BY share.shared_at DESC, share.id DESC`,
+    [actor.tenantId, actor.userId, VIEW_ROLES],
+  )).rows.map((row) => ({ id: row.id, projectId: row.project_id, importerId: row.importer_id,
+    quarter: row.quarter, versionId: row.version_id, revision: row.revision,
+    sha256: row.content_sha256, importer: row.importer_name, recipient: row.recipient,
+    recipientContact: row.recipient_contact, channel: row.channel, deliveryRef: row.delivery_ref,
+    sharedAt: row.shared_at, recordedAt: row.recorded_at, recordedBy: row.recorded_by })), options);
+}
+
+async function recordQuarterPacketShare(actor, { projectId, importerId, quarter, versionId,
+  recipient, recipientContact, channel, deliveryRef, sharedAt, requestId = null } = {}, options = {}) {
+  assertActor(actor, projectId);
+  const name = String(recipient || "").trim();
+  const contact = String(recipientContact || "").trim();
+  const reference = String(deliveryRef || "").trim();
+  const date = new Date(sharedAt);
+  if (!UUID.test(String(versionId || "")) || name.length < 2 || name.length > 200
+    || contact.length < 3 || contact.length > 200 || reference.length < 5 || reference.length > 500
+    || !["EMAIL", "PORTAL", "OTHER"].includes(channel) || !Number.isFinite(date.getTime())
+    || date.getTime() > Date.now() + 300000) throw fail("VALIDATION_FAILED", 400, "请填写实际分享时间、收件方、渠道与发送凭据");
+  return withTransaction(async (client) => {
+    await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    const project = await member(client, actor, projectId, EDIT_ROLES);
+    const slot = await slotFor(client, actor, { projectId, importerId, quarter }, true);
+    const version = (await client.query(
+      `SELECT id, revision, content, content_sha256, created_at FROM cbam_quarter_export_pack_versions
+       WHERE tenant_id = $1 AND project_id = $2 AND package_id = $3 AND id = $4`,
+      [actor.tenantId, projectId, slot.id, versionId],
+    )).rows[0];
+    if (!version) throw fail("RESOURCE_NOT_FOUND", 404, "所选季度包版本不存在");
+    const latest = (await client.query(
+      `SELECT id FROM cbam_quarter_export_pack_versions WHERE tenant_id = $1 AND package_id = $2
+       ORDER BY revision DESC LIMIT 1`, [actor.tenantId, slot.id],
+    )).rows[0];
+    if (latest.id !== versionId || version.content?.summary?.status !== "QUARTER_DATA_READY"
+      || digest(version.content) !== version.content_sha256 || date.getTime() < new Date(version.created_at).getTime()) {
+      throw fail("VALIDATION_FAILED", 400, "只能记录当前就绪版本生成之后的实际分享");
+    }
+    const fresh = await sourceContent(client, actor, projectId, importerId, slot,
+      project.service_year, project.tenant_name, await listShipmentEmissions(actor, { client, asOf: options.asOf }));
+    if (digest(fresh) !== version.content_sha256) throw fail("VALIDATION_FAILED", 400, "资料包来源已变化，请先生成新版本");
+    const row = (await client.query(
+      `INSERT INTO cbam_quarter_packet_shares
+       (tenant_id, project_id, package_id, version_id, importer_name, recipient, recipient_contact,
+        channel, delivery_ref, shared_at, recorded_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       ON CONFLICT (version_id, channel, recipient_contact, delivery_ref) DO NOTHING RETURNING id`,
+      [actor.tenantId, projectId, slot.id, versionId, slot.importer, name, contact,
+        channel, reference, date.toISOString(), actor.userId],
+    )).rows[0];
+    if (!row) {
+      const existing = (await client.query(
+        `SELECT id, recipient, shared_at FROM cbam_quarter_packet_shares WHERE version_id = $1 AND channel = $2
+         AND recipient_contact = $3 AND delivery_ref = $4`, [versionId, channel, contact, reference],
+      )).rows[0];
+      if (existing.recipient !== name || new Date(existing.shared_at).getTime() !== date.getTime()) {
+        throw fail("REVISION_CONFLICT", 409, "这条发送凭据已记录为另一笔分享，请核对后使用新的凭据");
+      }
+      return { id: existing.id, created: false };
+    }
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1,$2,$3,'portal.cbam.quarter_packet.share','cbam_quarter_packet_share',$4,$5::jsonb)`,
+      [actor.tenantId, actor.userId, actor.email || null, row.id,
+        JSON.stringify({ projectId, importerId, quarter: slot.quarter, versionId,
+          sha256: version.content_sha256, recipient: name, channel, requestId })],
+    );
+    return { id: row.id, created: true };
+  }, options);
+}
+
 async function quarterExportPackFile(actor, { versionId, requestId = null } = {}, options = {}) {
   assertActor(actor, versionId);
   return withClient(async (client) => {
@@ -317,4 +403,5 @@ async function quarterExportPackFile(actor, { versionId, requestId = null } = {}
   }, options);
 }
 
-module.exports = { createQuarterExportPack, quarterExportPackFile, listQuarterExportPacks, packetSheets };
+module.exports = { createQuarterExportPack, quarterExportPackFile, listQuarterExportPacks,
+  listQuarterPacketShares, recordQuarterPacketShare, packetSheets };

@@ -1453,6 +1453,22 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   const book = require("../evidence-xlsx.js").parseXlsx(file.bytes);
   const lines = book.sheets.find((item) => item.name === "发运与出处").rows.map((line) => line.cells.map((cell) => cell.text));
   assert.equal(Number(lines[1][28]), Number(first.embeddedTco2e));
+  const transfer = { projectId, importerId: importer.id, quarter: 2, versionId: pack.id,
+    recipient: "Anna Buyer", recipientContact: "anna@importer.example", channel: "EMAIL",
+    deliveryRef: "message-2027-001", sharedAt: new Date().toISOString() };
+  await assert.rejects(db.recordQuarterPacketShare(other.session, transfer, future), { code: "RESOURCE_NOT_FOUND" });
+  const share = await db.recordQuarterPacketShare(who.session, transfer, future);
+  assert.equal(share.created, true);
+  assert.deepEqual(await db.recordQuarterPacketShare(who.session, transfer, future), { id: share.id, created: false });
+  await assert.rejects(db.recordQuarterPacketShare(who.session, { ...transfer,
+    recipient: "Different Buyer" }, future), { code: "REVISION_CONFLICT" });
+  const shared = await db.listQuarterPacketShares(who.session);
+  assert.deepEqual([shared.find((row) => row.id === share.id)?.versionId,
+    shared.find((row) => row.id === share.id)?.recordedBy], [pack.id, "负责人"]);
+  assert.deepEqual(await db.listQuarterPacketShares(other.session), []);
+  await assert.rejects(db.withClient((client) => client.query(
+    "UPDATE cbam_quarter_packet_shares SET recipient = 'Changed' WHERE id = $1", [share.id],
+  )), /immutable/, "a recorded transfer cannot be rewritten");
 
   const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: "ship-emission" });
   const masterRecords = (await db.portalWorkspace(who.session)).records;
@@ -1490,6 +1506,9 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   assert.equal((await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id).decision.current, false,
     "a changed annual source invalidates the shipment's pinned intensity");
   assert.equal((await db.listQuarterExportPacks(who.session, future)).find((item) => item.versionId === pack.id).current, false);
+  await assert.rejects(db.recordQuarterPacketShare(who.session, { ...transfer,
+    deliveryRef: "message-2027-002" }, future), { code: "VALIDATION_FAILED" },
+  "a stale packet cannot be newly marked as shared");
   await db.assignShipmentReportingPeriod(who.session, { shipmentId: shipment.id, evidenceId: source.id,
     productionOn: "2026-05-21", sourceLocator: "第 1 行", sourceQuote: "批次 B-204 于 2026-05-21 生产",
     batchRef: "B-204", traceabilityNote: "批次 B-204 对应发运单 SHIP-001", expectedRevision: 1 });

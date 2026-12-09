@@ -19,10 +19,15 @@ async function original(content, supersedesEvidenceId = null, type = "CUSTOMS_EX
   await db.setPortalEvidenceStatus(session, reserved.id, "STORED");
   return reserved;
 }
-async function cleanScan() {
-  const job = await db.claimEvidenceScanJob();
+async function cleanScan(evidenceId) {
+  // Parallel test files share a queue; claim only the original created by this fixture.
+  const job = (await db.withClient((client) => client.query(
+    `UPDATE evidence_processing_jobs SET status = 'RUNNING', attempts = attempts + 1,
+       lease_until = now() + interval '10 minutes' WHERE evidence_id = $1 AND stage = 'SCAN'
+       RETURNING id, attempts`, [evidenceId],
+  ))).rows[0];
   assert.ok(job);
-  await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
+  await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempts, status: "CLEAN" });
 }
 const compare = (evidenceId, changes = {}) => db.reviewShipmentEvidence(session, {
   shipmentId: shipment.id, evidenceId, sourceLocator: "第 1 页第 3 行", observedRef: "EXP-001",
@@ -47,7 +52,7 @@ test.after(async () => db.closePool());
 test("only a clean customs original in this project can support a named comparison", async () => {
   const pending = await original("pending customs original");
   await assert.rejects(compare(pending.id), { code: "RESOURCE_NOT_FOUND" });
-  await cleanScan();
+  await cleanScan(pending.id);
   const matched = await compare(pending.id);
   assert.equal(matched.matched, true, "12.500 tonnes equals 12500 kg");
   assert.deepEqual(await compare(pending.id), { ...matched, unchanged: true });
@@ -81,18 +86,18 @@ test("only a clean customs original in this project can support a named comparis
     observedQuantity: "12.500", observedUnit: "T" }), { code: "RESOURCE_NOT_FOUND" });
 
   const wrongType = await original("not a customs original", null, "SHIPMENT_LEDGER");
-  await cleanScan();
+  await cleanScan(wrongType.id);
   await assert.rejects(compare(wrongType.id), { code: "RESOURCE_NOT_FOUND" });
   const replacement = await original("corrected customs original", pending.id);
   workspace = await db.portalWorkspace(session);
   assert.equal(workspace.shipmentReviews.find((row) => row.shipmentId === shipment.id).status, "STALE");
   await assert.rejects(compare(pending.id), { code: "RESOURCE_NOT_FOUND" });
-  await cleanScan();
+  await cleanScan(replacement.id);
   assert.equal((await compare(replacement.id)).matched, true);
   await db.voidPortalEvidence(session, { evidenceId: replacement.id, reason: "文件上传错误" });
   assert.equal((await db.portalWorkspace(session)).shipmentReviews.find((row) => row.shipmentId === shipment.id).status, "STALE");
   const finalOriginal = await original("final customs original");
-  await cleanScan();
+  await cleanScan(finalOriginal.id);
   assert.equal((await compare(finalOriginal.id)).matched, true);
   await db.updatePortalProjectRecord(session, { recordId: product.id, kind: "product", record: { name: "钢结构件", cnCode: "73089059" } });
   assert.equal((await db.portalWorkspace(session)).shipmentReviews.find((row) => row.shipmentId === shipment.id).status, "STALE",

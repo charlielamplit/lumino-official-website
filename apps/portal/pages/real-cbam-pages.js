@@ -194,6 +194,34 @@ function realDeliverableRows(data, project, { service = false } = {}) {
   rows.push(row("第三方核查报告", verification ? `${verification.verifier}${verification.reportRef ? ` · 报告 ${verification.reportRef}` : ""}` : "专家签字后由 Lumino 发起", verification ? `送核查快照第 ${verification.snapshotRevision} 版` : "核查机构",
     !verification ? statusChip("未开始", "locked") : verification.status === "CLOSED" ? statusChip({ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion], verification.conclusion === "NOT_VERIFIED" ? "warn" : "") : statusChip("核查中", "warn"),
     `<button class="text-button" type="button" data-customer-view="cbam-deliverables" data-focus=".verification-panel">查看</button>`));
+  if (canDownload) {
+    const packs = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project.id)
+      .map((item) => [`${item.importerId}:${item.quarter}`, item]));
+    const reviews = new Map((data.shipmentReviews || []).map((item) => [item.shipmentId, item]));
+    const production = new Map((data.shipmentProduction || []).map((item) => [item.shipmentId, item]));
+    const emissions = new Map((data.shipmentEmissions || []).map((item) => [item.shipmentId, item]));
+    for (const slot of (data.deliveryPlans || []).filter((item) => item.projectId === project.id)) {
+      const pack = packs.get(`${slot.importerId}:${slot.quarter}`);
+      const shares = (data.quarterPacketShares || []).filter((item) => item.versionId === pack?.versionId);
+      const shipments = (data.exportShipments || []).filter((item) => item.projectId === project.id
+        && item.importerId === slot.importerId && item.quarter === slot.quarter && !item.voidedAt);
+      const missing = [
+        ["报关原件核对", shipments.filter((item) => reviews.get(item.id)?.status !== "MATCHED").length],
+        ["生产年度归属", shipments.filter((item) => !production.get(item.id)?.reporting?.current).length],
+        ["排放适用性", shipments.filter((item) => !emissions.get(item.id)?.decision?.current).length],
+      ].filter(([, count]) => count).map(([label, count]) => `${label} ${count} 笔`);
+      const ready = pack?.current && pack.summary?.status === "QUARTER_DATA_READY";
+      const state = !shipments.length ? ["待登记发运", "locked"] : pack?.versionId && !pack.current
+        ? ["资料包已过期", "warn"] : ready ? [shares.length ? "已记录分享 · 待回执" : "季度数据就绪 · 待分享", ""]
+          : missing.length ? ["资料待补齐", "warn"] : ["待生成季度包", "warn"];
+      const next = !shipments.length ? "企业负责人登记发运" : missing.length
+        ? `企业负责人核对：${missing.join("、")}` : !ready ? "企业负责人生成或更新季度包"
+          : shares.length ? `${shares[0].recordedBy} 已记录分享；等待进口商回执凭据` : "企业负责人向进口商分享此版；下载不代表对方收到";
+      rows.push(row(`${project.year} Q${slot.quarter} · ${slot.importer}`, `${shipments.length} 笔发运${slot.dueDate ? ` · 准备期限 ${slot.dueDate}` : ""}${pack?.versionId ? ` · 第 ${pack.revision} 版` : " · 尚无资料包版本"}`,
+        next, statusChip(state[0], state[1]),
+        `<button class="text-button" type="button" data-customer-switch-project="${safe(project.id)}" data-then-view="cbam-deliverables" data-then-focus="#quarter-delivery-${safe(project.id)}">${ready ? "查看季度包" : "去处理"}</button>`));
+    }
+  }
   return rows.join("");
 }
 
