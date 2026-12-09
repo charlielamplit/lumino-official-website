@@ -146,7 +146,7 @@ async function assignShipmentProduction(actor, { shipmentId, facilityId, expecte
 
 async function listShipmentProduction(actor, options = {}) {
   if (!actor?.userId || !actor.tenantId || actor.isDemo) return [];
-  return withClient(async (client) => (await client.query(
+  const read = async (client) => (await client.query(
     `SELECT s.id AS shipment_id, s.project_id, a.id, a.facility_record_id,
             a.revision, a.assigned_at, u.name AS assigned_by,
             f.payload->>'name' AS facility_name,
@@ -195,7 +195,8 @@ async function listShipmentProduction(actor, options = {}) {
       current: Boolean(row.id && row.linked && row.period_assignment_id === row.id
         && row.product_cn_code === row.current_cn_code && row.source_status === "STORED"
         && row.source_type === "PRODUCTION_RECORD" && row.current_source_sha256 === row.source_sha256
-        && row.scan_status === "CLEAN" && row.scan_sha256 === row.source_sha256 && !row.source_replaced) } : null })), options);
+        && row.scan_status === "CLEAN" && row.scan_sha256 === row.source_sha256 && !row.source_replaced) } : null }));
+  return options.client ? read(options.client) : withClient(read, options);
 }
 
 module.exports = { assignShipmentProduction, assignShipmentReportingPeriod, listShipmentProduction };

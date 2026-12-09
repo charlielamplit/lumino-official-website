@@ -1096,12 +1096,18 @@ async function outsource(who, outsourced) {
   const link = (await db.portalWorkspace(who.session)).records.find((item) => item.kind === "production_link" && item.productId === who.steel.id);
   return db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: who.steel.id, facilityId: who.site.id, ...(outsourced === undefined ? {} : { outsourced }) } });
 }
-async function estimable(slug) {
-  const who = await roller(slug);
+async function estimable(slug, fullYear = false) {
+  let who = await roller(slug);
+  if (fullYear) {
+    const request = async (dataItemCode) => (await db.withTransaction((client) => db.yearRequestWith(client,
+      who.session, { projectId: who.project.id, facilityId: who.site.id, dataItemCode }))).record.id;
+    who = { ...who, outputRequest: await request("PRODUCTION_T"), precursorRequest: await request("PRECURSOR_T") };
+  }
   const confirm = async (file, fields) => { await db.enterManualUsage(who.session, { ...fields, evidenceId: file.id }); return bind(who, (await decide(who, (await usage(who)).candidates[0], "confirm")).fact); };
-  await confirm(await uploadTo(who, who.outputRequest), output({ id: null }, who.steel, { value: "100" }));
+  const period = fullYear ? { periodStart: "2026-01-01", periodEnd: "2026-12-31" } : {};
+  await confirm(await uploadTo(who, who.outputRequest), output({ id: null }, who.steel, { value: "100", ...period }));
   const slip = await precursorFile(who, "MATERIAL_ISSUE");
-  await confirm(slip, issued(slip, who, { value: "110" }));
+  await confirm(slip, issued(slip, who, { value: "110", ...period }));
   await outsource(who, []);
   const state = (noFuel) => db.updatePortalProjectRecord(who.session, { recordId: who.site.id, kind: "facility", record: { name: "一厂", location: "上海", noFuel } });
   return { ...who, state, confirm };
@@ -1375,6 +1381,120 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   await assert.rejects(db.cbamDeliverable((await member(who, "customer_contrib")).session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.cbamDeliverable(other.session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
   assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id = $1 AND action = 'portal.cbam.deliverable.download'", [who.session.tenantId]))[0].n, 3);
+});
+
+test("a shipment pins a reviewed full-year intensity only after named batch applicability confirmation", async () => {
+  const who = await estimable("ship-emission", true);
+  await who.state(true);
+  await snapshot(who);
+  await calculate(who);
+  const projectId = who.project.id;
+  const before = await cbam(who);
+  const calculated = before.estimate.products.find((item) => item.productRecordId === who.steel.id);
+  assert.equal(calculated.fullYear, true);
+  assert.ok(calculated.see > 0);
+
+  const staffPassword = `Ship-${suffix}-2026!`;
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `ship-expert-${suffix}@lumino.tech:${staffPassword}:expert:王专家,ship-reviewer-${suffix}@lumino.tech:${staffPassword}:expert:李专家`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const staff = async (email) => db.resolveExpertSession((await db.authenticateStaff({ email, password: staffPassword })).token);
+  const expert = await staff(`ship-expert-${suffix}@lumino.tech`);
+  const reviewer = await grantReviewer(await staff(`ship-reviewer-${suffix}@lumino.tech`), projectId);
+  await db.assignExpert({ staffEmail: `ship-expert-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  await submitEstimate(who, expert);
+  await db.reviewEstimate(reviewer, { projectId, snapshotId: before.snapshots[0].id,
+    estimateSha256: before.estimate.sha256, decision: "APPROVED" });
+
+  const importer = await db.addImporter(who.session, { projectId, name: "Importer GmbH" });
+  const shipment = await db.addExportShipment(who.session, { projectId, importerId: importer.id,
+    productId: who.steel.id, shippedOn: "2026-06-12", quantityT: "12.500", sourceRef: "SHIP-001" });
+  await db.assignShipmentProduction(who.session, { shipmentId: shipment.id, facilityId: who.site.id, expectedRevision: 0 });
+  const request = await db.createPortalMaterialRequest(who.session, { projectId, facilityId: who.site.id,
+    dataItemCode: "SCOPE_DOCUMENTS" });
+  const source = await upload({ ...who, materialRequestId: request.record.id },
+    "批次 B-204 于 2026-05-20 生产，发运单 SHIP-001", { declared: "PRODUCTION_RECORD" });
+  await db.assignShipmentReportingPeriod(who.session, { shipmentId: shipment.id, evidenceId: source.id,
+    productionOn: "2026-05-20", sourceLocator: "第 1 行", sourceQuote: "批次 B-204 于 2026-05-20 生产",
+    batchRef: "B-204", traceabilityNote: "批次 B-204 对应发运单 SHIP-001", expectedRevision: 0 });
+  const duringYear = (await db.listShipmentEmissions(who.session)).find((item) => item.shipmentId === shipment.id);
+  assert.match(duringYear.candidate.reason, /生产年度尚未结束/);
+  const future = { asOf: "2027-03-02" };
+  const pending = (await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id);
+  assert.equal(pending.candidate.see, calculated.see);
+  assert.equal(pending.decision, null);
+  const note = "批次 B-204 使用本年度一厂相同生产工艺和原料，适用专家批准的年度平均强度";
+  await assert.rejects(db.confirmShipmentEmission(other.session, { shipmentId: shipment.id,
+    applicabilityNote: note, expectedRevision: 0 }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
+    applicabilityNote: note, expectedRevision: 0 }), { code: "VALIDATION_FAILED" });
+  const first = await db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
+    applicabilityNote: note, expectedRevision: 0 }, future);
+  assert.equal(first.revision, 1);
+  assert.equal(Number(first.embeddedTco2e), Number((calculated.see * 12.5).toFixed(6)));
+  const decided = (await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id);
+  assert.deepEqual([decided.decision.current, decided.decision.confirmedBy], [true, "负责人"]);
+  await assert.rejects(db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
+    applicabilityNote: `${note}。`, expectedRevision: 0 }, future), { code: "REVISION_CONFLICT" });
+
+  const customs = await upload({ ...who, materialRequestId: request.record.id },
+    "出口报关单 SHIP-001，CN 72085120，12.500 吨", { declared: "CUSTOMS_EXPORT" });
+  await db.reviewShipmentEvidence(who.session, { shipmentId: shipment.id, evidenceId: customs.id,
+    sourceLocator: "第 1 行", observedRef: "SHIP-001", observedCnCode: "72085120",
+    observedQuantity: "12.500", observedUnit: "T" });
+  const pack = await db.createQuarterExportPack(who.session, { projectId, importerId: importer.id, quarter: 2 }, future);
+  const current = (await db.listQuarterExportPacks(who.session, future)).find((item) => item.versionId === pack.id);
+  assert.deepEqual([current.summary.status, current.summary.emissionConfirmedCount,
+    Number(current.summary.embeddedTco2e), current.current],
+  ["QUARTER_DATA_READY", 1, Number(first.embeddedTco2e), true]);
+  const file = await db.quarterExportPackFile(who.session, { versionId: pack.id });
+  assert.match(file.filename, /CBAM季度数据包/);
+  const book = require("../evidence-xlsx.js").parseXlsx(file.bytes);
+  const lines = book.sheets.find((item) => item.name === "发运与出处").rows.map((line) => line.cells.map((cell) => cell.text));
+  assert.equal(Number(lines[1][28]), Number(first.embeddedTco2e));
+
+  const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: "ship-emission" });
+  const masterRecords = (await db.portalWorkspace(who.session)).records;
+  const masterIds = [who.steel.id, who.site.id].map((id) => masterRecords.find((item) => item.id === id).masterId);
+  const reused = await db.reusePortalMasters(who.session, { projectId: next.id, masterIds });
+  const nextRecords = (await db.portalWorkspace(who.session)).records.filter((item) => item.projectId === next.id);
+  const nextProduct = nextRecords.find((item) => item.kind === "product");
+  const nextFacility = nextRecords.find((item) => item.kind === "facility");
+  assert.equal(reused.created.length, 2);
+  await db.createPortalProjectRecord(who.session, { projectId: next.id, kind: "production_link",
+    record: { productId: nextProduct.id, facilityId: nextFacility.id } });
+  const nextImporter = await db.addImporter(who.session, { projectId: next.id, name: "Importer 2027 GmbH" });
+  // The public ledger rejects future shipments today; this fixture simulates a 2027 import.
+  const crossYear = (await query(
+    `INSERT INTO cbam_export_shipments (tenant_id, project_id, product_record_id, importer_id,
+       shipped_on, quantity_t, source_ref, created_by)
+     VALUES ($1,$2,$3,$4,'2027-02-01',1.000,'NEXT-001',$5) RETURNING id`,
+    [who.session.tenantId, next.id, nextProduct.id, nextImporter.id, who.session.userId],
+  ))[0];
+  await db.assignShipmentProduction(who.session, { shipmentId: crossYear.id,
+    facilityId: nextFacility.id, expectedRevision: 0 });
+  await db.assignShipmentReportingPeriod(who.session, { shipmentId: crossYear.id, evidenceId: source.id,
+    productionOn: "2026-05-20", sourceLocator: "第 1 行", sourceQuote: "批次 B-204 于 2026-05-20 生产",
+    batchRef: "B-204", traceabilityNote: "2026 生产批次 B-204 留存到 2027 发运单 NEXT-001", expectedRevision: 0 });
+  const crossCandidate = (await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === crossYear.id);
+  assert.deepEqual([crossCandidate.candidate.sourceProjectId, crossCandidate.candidate.reportingYear,
+    crossCandidate.candidate.sourceProductId, crossCandidate.candidate.sourceFacilityId],
+  [projectId, 2026, who.steel.id, who.site.id]);
+  const crossDecision = await db.confirmShipmentEmission(who.session, { shipmentId: crossYear.id,
+    applicabilityNote: "2026 年同一工厂与产品主档的批次 B-204 留存后于 2027 年发运，工艺与年度测算一致",
+    expectedRevision: 0 }, future);
+  assert.equal(Number(crossDecision.embeddedTco2e), calculated.see);
+
+  await who.state(false);
+  assert.equal((await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id).decision.current, false,
+    "a changed annual source invalidates the shipment's pinned intensity");
+  assert.equal((await db.listQuarterExportPacks(who.session, future)).find((item) => item.versionId === pack.id).current, false);
+  await db.assignShipmentReportingPeriod(who.session, { shipmentId: shipment.id, evidenceId: source.id,
+    productionOn: "2026-05-21", sourceLocator: "第 1 行", sourceQuote: "批次 B-204 于 2026-05-21 生产",
+    batchRef: "B-204", traceabilityNote: "批次 B-204 对应发运单 SHIP-001", expectedRevision: 1 });
+  assert.equal((await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id).decision.current, false);
+  assert.equal((await db.listQuarterExportPacks(who.session, future)).find((item) => item.versionId === pack.id).current, false);
 });
 
 test("verification: Lumino records findings and closure, the customer answers, the conclusion closes the case", async () => {

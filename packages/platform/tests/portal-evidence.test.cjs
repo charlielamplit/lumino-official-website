@@ -48,6 +48,19 @@ async function callRetry(token, evidenceId, action = "retry-scan") {
   return result;
 }
 
+// Claim this fixture's job so other test files can use the shared scan queue concurrently.
+async function claimOwnScan(evidenceId) {
+  const row = (await db.withClient((client) => client.query(
+    `UPDATE evidence_processing_jobs
+     SET status = 'RUNNING', attempts = attempts + 1,
+         lease_until = now() + interval '10 minutes', updated_at = now(), error_code = NULL
+     WHERE evidence_id = $1 AND stage = 'SCAN'
+       AND (status = 'QUEUED' OR (status = 'RUNNING' AND lease_until < now()))
+     RETURNING id, evidence_id, attempts, source_sha256`, [evidenceId],
+  ))).rows[0];
+  return row && { id: row.id, evidenceId: row.evidence_id, attempt: row.attempts, sha256: row.source_sha256 };
+}
+
 test.before(async () => {
   process.env.PORTAL_AUTH_ENABLED = "1";
   await db.migrate();
@@ -92,7 +105,7 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
   assert.equal(firstRecord.supersedesEvidenceId, null);
   assert.equal(firstRecord.scanStatus, "QUEUED");
   assert.equal((await call("GET", ownerToken, null, { evidenceId: firstRecord.id })).statusCode, 404);
-  const firstScan = await db.claimEvidenceScanJob();
+  const firstScan = await claimOwnScan(firstRecord.id);
   assert.equal(firstScan.evidenceId, firstRecord.id);
   assert.equal(firstScan.sha256, firstRecord.sha256);
   assert.equal(await db.finishEvidenceScanJob({ jobId: firstScan.id, attempt: firstScan.attempt, status: "CLEAN" }), true);
@@ -110,7 +123,7 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
   assert.equal(secondRecord.version, 2);
   assert.notEqual(secondRecord.assetId, firstRecord.assetId);
   assert.equal(objects.size, 2);
-  const secondScan = await db.claimEvidenceScanJob();
+  const secondScan = await claimOwnScan(secondRecord.id);
   assert.equal(secondScan.evidenceId, secondRecord.id);
   assert.equal(await db.finishEvidenceScanJob({ jobId: secondScan.id, attempt: secondScan.attempt, status: "REJECTED" }), true);
   assert.equal((await call("GET", ownerToken, null, { evidenceId: secondRecord.id })).statusCode, 404);
@@ -118,14 +131,14 @@ test("private evidence is versioned, integrity checked, and tenant scoped", asyn
   assert.equal(correction.statusCode, 201);
   const correctionRecord = JSON.parse(correction.body).data.evidence;
   assert.equal(correctionRecord.supersedesEvidenceId, firstRecord.id);
-  const correctionScan = await db.claimEvidenceScanJob();
+  const correctionScan = await claimOwnScan(correctionRecord.id);
   assert.equal(correctionScan.evidenceId, correctionRecord.id);
   assert.equal(await db.finishEvidenceScanJob({ jobId: correctionScan.id, attempt: correctionScan.attempt, status: "FAILED", errorCode: "SCAN_FAILED" }), true);
   assert.equal((await callRetry(ownerToken, null, "unknown")).statusCode, 400);
   assert.equal((await callRetry(null, correctionRecord.id)).statusCode, 401);
   assert.equal((await callRetry(otherToken, correctionRecord.id)).statusCode, 404);
   assert.equal(JSON.parse((await callRetry(ownerToken, correctionRecord.id)).body).data.scanStatus, "QUEUED");
-  const retryScan = await db.claimEvidenceScanJob();
+  const retryScan = await claimOwnScan(correctionRecord.id);
   assert.equal(retryScan.evidenceId, correctionRecord.id);
   assert.equal(retryScan.attempt, 2);
   assert.equal(await db.finishEvidenceScanJob({ jobId: retryScan.id, attempt: retryScan.attempt, status: "CLEAN" }), true);
@@ -188,7 +201,7 @@ test("an object integrity failure cannot be retried as if the original were safe
   const upload = await call("POST", ownerToken, payload);
   assert.equal(upload.statusCode, 201);
   const evidenceId = JSON.parse(upload.body).data.evidence.id;
-  const job = await db.claimEvidenceScanJob();
+  const job = await claimOwnScan(evidenceId);
   assert.equal(job.evidenceId, evidenceId);
   assert.equal(await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt,
     status: "FAILED", errorCode: "OBJECT_INTEGRITY_MISMATCH" }), true);
@@ -204,12 +217,12 @@ test("an expired scan lease is reclaimed without accepting the stale worker resu
     base64: Buffer.from("lease").toString("base64") });
   assert.equal(upload.statusCode, 201);
   const evidenceId = JSON.parse(upload.body).data.evidence.id;
-  const first = await db.claimEvidenceScanJob();
+  const first = await claimOwnScan(evidenceId);
   assert.equal(first.evidenceId, evidenceId);
   await db.withClient((client) => client.query(
     "UPDATE evidence_processing_jobs SET lease_until = now() - interval '1 second' WHERE id = $1", [first.id],
   ));
-  const second = await db.claimEvidenceScanJob();
+  const second = await claimOwnScan(evidenceId);
   assert.equal(second.id, first.id);
   assert.equal(second.attempt, first.attempt + 1);
   assert.equal(await db.finishEvidenceScanJob({ jobId: first.id, attempt: first.attempt, status: "CLEAN" }), false);
@@ -224,8 +237,8 @@ test("uploads accept real document formats and refuse disguised files", async ()
   const stored = await post("发票.pdf", pdf);
   assert.equal(stored.statusCode, 201);
   const { id } = JSON.parse(stored.body).data.evidence;
-  let job;
-  do { job = await db.claimEvidenceScanJob(); if (job) await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" }); } while (job && job.evidenceId !== id);
+  const job = await claimOwnScan(id);
+  assert.equal(await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" }), true);
   const file = await call("GET", ownerToken, null, { evidenceId: id });
   assert.equal(file.statusCode, 200);
   const before = objects.size;

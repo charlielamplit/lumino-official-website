@@ -79,7 +79,8 @@ test("quarterly export packets are immutable, tenant-scoped, and become stale af
   assert.equal(reviewed.revision, 2);
   assert.deepEqual((await db.listQuarterExportPacks(actor)).find((row) => row.versionId === reviewed.id).summary,
     { shipmentCount: 1, reviewedCount: 1, reportingConfirmedCount: 0,
-      quantityT: "12.500", status: "EXPORT_EVIDENCE_READY" });
+      emissionConfirmedCount: 0, quantityT: "12.500", embeddedTco2e: null,
+      status: "EXPORT_EVIDENCE_READY" });
   await db.voidPortalEvidence(actor, { evidenceId: original.id, reason: "原件需要更换" });
   assert.equal((await db.listQuarterExportPacks(actor)).find((row) => row.versionId === reviewed.id).current, false,
     "voiding the original invalidates the packet's reviewed-source state");

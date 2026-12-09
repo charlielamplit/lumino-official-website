@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { writeXlsx } = require("../xlsx-writer.js");
+const { listShipmentEmissions } = require("./shipment-emission-repository");
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
@@ -49,8 +50,14 @@ const milli = (value) => {
   return BigInt(whole) * 1000n + BigInt(fraction.padEnd(3, "0"));
 };
 const tonnes = (value) => `${value / 1000n}.${String(value % 1000n).padStart(3, "0")}`;
+const micro = (value) => {
+  const [, whole, fraction = ""] = /^(\d+)(?:\.(\d{1,6}))?$/.exec(String(value)) || [];
+  if (whole === undefined) throw fail("DATA_INVALID", 500, "嵌入排放格式不正确");
+  return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, "0"));
+};
+const emissionTonnes = (value) => `${value / 1000000n}.${String(value % 1000000n).padStart(6, "0")}`;
 
-async function sourceContent(client, actor, projectId, importerId, slot, year, tenantName) {
+async function sourceContent(client, actor, projectId, importerId, slot, year, tenantName, emissionRows) {
   const rows = (await client.query(
     `SELECT s.id, s.shipped_on::text AS shipped_on, s.quantity_t::text AS quantity_t, s.source_ref,
             r.payload->>'name' AS product_name, r.payload->>'cnCode' AS cn_code,
@@ -105,8 +112,12 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
     [actor.tenantId, projectId, importerId, slot.quarter],
   )).rows;
   let total = 0n;
+  let embedded = 0n;
   let reviewed = 0;
   let reportingConfirmed = 0;
+  let emissionConfirmed = 0;
+  const emissions = new Map((emissionRows || await listShipmentEmissions(actor, { client }))
+    .map((item) => [item.shipmentId, item.decision]));
   const shipments = rows.map((row) => {
     total += milli(row.quantity_t);
     const current = row.review_id && row.evidence_status === "STORED" && row.declared_document_type === "CUSTOMS_EXPORT"
@@ -122,6 +133,9 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
       && row.production_scan_status === "CLEAN" && row.production_scan_sha256 === row.production_evidence_sha256
       && !row.production_replaced);
     if (reportingCurrent) reportingConfirmed += 1;
+    const emission = emissions.get(row.id);
+    const emissionCurrent = Boolean(emission?.current && reportingCurrent);
+    if (emissionCurrent) { emissionConfirmed += 1; embedded += micro(emission.embeddedTco2e); }
     return { shipmentId: row.id, shippedOn: row.shipped_on, quantityT: row.quantity_t,
       sourceRef: row.source_ref, product: row.product_name, cnCode: row.cn_code, status,
       evidenceId: row.evidence_id || null, evidenceFilename: row.filename || null,
@@ -146,13 +160,27 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
       productionBatchRef: row.production_batch_ref || null,
       productionTraceabilityNote: row.production_traceability_note || null,
       reportingDecidedBy: row.reporting_decided_by || null,
-      reportingCurrent };
+      reportingCurrent,
+      emissionDecisionId: emission?.id || null, emissionRevision: emission?.revision || null,
+      emissionCurrent, sourceProjectId: emission?.sourceProjectId || null,
+      sourceReportingYear: emission?.reportingYear || null,
+      sourceSnapshotId: emission?.snapshotId || null,
+      sourceEstimateSha256: emission?.estimateSha256 || null, sourceReviewId: emission?.reviewId || null,
+      sourceSee: emission?.see ?? null, embeddedTco2e: emission?.embeddedTco2e || null,
+      applicabilityNote: emission?.note || null, applicabilityConfirmedBy: emission?.confirmedBy || null };
   });
-  return { kind: "EXPORT_EVIDENCE", year: Number(year), quarter: Number(slot.quarter), tenantName, importer: slot.importer,
+  const ready = shipments.length && reviewed === shipments.length && reportingConfirmed === shipments.length
+    && emissionConfirmed === shipments.length;
+  return { kind: ready ? "QUARTER_DATA_PACKET" : "EXPORT_EVIDENCE", year: Number(year),
+    quarter: Number(slot.quarter), tenantName, importer: slot.importer,
     importerId, shipments, summary: { shipmentCount: shipments.length, reviewedCount: reviewed,
-      reportingConfirmedCount: reportingConfirmed, quantityT: tonnes(total),
-      status: shipments.length && reviewed === shipments.length ? "EXPORT_EVIDENCE_READY" : "REVIEW_PENDING" },
-    notice: "仅含企业登记发运、报关单人工核对及生产年度归属声明；生产年度由具名人员依据原件确认，仍待核对适用排放强度。不含完整季度排放数据，不是 CBAM 申报表或进口商回执。" };
+      reportingConfirmedCount: reportingConfirmed, emissionConfirmedCount: emissionConfirmed,
+      quantityT: tonnes(total), embeddedTco2e: ready ? emissionTonnes(embedded) : null,
+      status: ready ? "QUARTER_DATA_READY"
+        : shipments.length && reviewed === shipments.length ? "EXPORT_EVIDENCE_READY" : "REVIEW_PENDING" },
+    notice: ready
+      ? "含企业登记发运、报关单人工核对、生产期间原件及具名确认适用的专家批准年度平均嵌入排放；仍须进口商核对并取得回执。不是欧盟法定季度申报表或已送达凭据。"
+      : "部分发运缺少有效报关单核对、生产年度或批次排放强度适用性确认；这是未就绪资料包，不是完整季度排放数据包、CBAM 申报表或进口商回执。" };
 }
 
 const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
@@ -166,7 +194,9 @@ async function createQuarterExportPack(actor, { projectId, importerId, quarter, 
     await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const project = await member(client, actor, projectId, EDIT_ROLES);
     const slot = await slotFor(client, actor, { projectId, importerId, quarter }, true);
-    const content = await sourceContent(client, actor, projectId, importerId, slot, project.service_year, project.tenant_name);
+    const emissionRows = await listShipmentEmissions(actor, { client, asOf: options.asOf });
+    const content = await sourceContent(client, actor, projectId, importerId, slot,
+      project.service_year, project.tenant_name, emissionRows);
     if (!content.shipments.length) throw fail("VALIDATION_FAILED", 400, "这一季度尚无发运，不能生成资料包");
     const sha256 = digest(content);
     const last = (await client.query(
@@ -192,13 +222,17 @@ async function createQuarterExportPack(actor, { projectId, importerId, quarter, 
 
 function packetSheets(content, meta) {
   return [
-    { name: "说明", rows: [["字段", "内容"], ["资料性质", "进口商季度发运与报关单核对资料，不是 CBAM 申报表"],
+    { name: "说明", rows: [["字段", "内容"], ["资料性质", content.kind === "QUARTER_DATA_PACKET"
+      ? "进口商季度数据包，不是欧盟法定季度申报表或回执" : "未就绪的发运原件资料包，不是 CBAM 申报表"],
       ["企业", content.tenantName], ["进口商", content.importer], ["年度与季度", `${content.year} Q${content.quarter}`],
       ["版本", meta.revision], ["内容校验码 SHA-256", meta.sha256], ["发运笔数", content.summary.shipmentCount],
       ["人工核对一致笔数", content.summary.reviewedCount],
-      ["生产年度归属有效笔数", content.summary.reportingConfirmedCount || 0], ["发运合计吨数", content.summary.quantityT],
+      ["生产年度归属有效笔数", content.summary.reportingConfirmedCount || 0],
+      ["批次排放适用性有效笔数", content.summary.emissionConfirmedCount || 0],
+      ["发运合计吨数", content.summary.quantityT],
+      ["嵌入排放合计 tCO2e", content.summary.embeddedTco2e || "未就绪"],
       ["说明", content.notice]], widths: [24, 100] },
-    { name: "发运与出处", rows: [["发运日期", "产品", "CN 码", "出口吨数", "单据编号", "核对状态", "报关单文件", "报关单 SHA-256", "原件位置", "核对人", "发运记录 ID", "人工核对记录 ID", "生产设施归属", "归属确认人", "归属版本", "生产年度归属", "实际生产日期", "生产记录文件", "生产记录 SHA-256", "原件位置", "原文摘录", "批次编号", "关联说明", "归属确认人", "归属版本", "归属决定 ID"],
+    { name: "发运与出处", rows: [["发运日期", "产品", "CN 码", "出口吨数", "单据编号", "核对状态", "报关单文件", "报关单 SHA-256", "原件位置", "核对人", "发运记录 ID", "人工核对记录 ID", "生产设施归属", "归属确认人", "归属版本", "生产年度归属", "实际生产日期", "生产记录文件", "生产记录 SHA-256", "原件位置", "原文摘录", "批次编号", "关联说明", "归属确认人", "归属版本", "归属决定 ID", "排放适用性状态", "年度平均强度 tCO2e/t", "本笔嵌入排放 tCO2e", "测算年度", "快照 ID", "测算 SHA-256", "专家复核 ID", "适用性说明", "适用性确认人", "适用性版本", "适用性决定 ID"],
       ...content.shipments.map((row) => [row.shippedOn, row.product, row.cnCode, row.quantityT, row.sourceRef,
         { MATCHED: "人工逐项一致", MISMATCH: "人工比对不一致", STALE: "原件或产品已变更", UNREVIEWED: "未核对" }[row.status],
         row.evidenceFilename || "", row.evidenceSha256 || "", row.reviewSourceLocator || "", row.reviewer || "", row.shipmentId, row.reviewId || "",
@@ -208,8 +242,13 @@ function packetSheets(content, meta) {
         row.productionOn || "", row.productionEvidenceFilename || "", row.productionEvidenceSha256 || "",
         row.productionSourceLocator || "", row.productionSourceQuote || "", row.productionBatchRef || "",
         row.productionTraceabilityNote || "", row.reportingDecidedBy || "", row.reportingRevision || "",
-        row.reportingDecisionId || ""])],
-      widths: [14, 30, 14, 14, 24, 20, 34, 68, 30, 20, 40, 40, 24, 20, 12, 18, 16, 34, 68, 30, 50, 24, 50, 20, 12, 40] },
+        row.reportingDecisionId || "",
+        row.emissionCurrent ? "具名确认有效" : row.emissionDecisionId ? "来源已失效" : "待确认",
+        row.emissionCurrent ? row.sourceSee : "", row.emissionCurrent ? row.embeddedTco2e : "",
+        row.sourceReportingYear || "", row.sourceSnapshotId || "", row.sourceEstimateSha256 || "",
+        row.sourceReviewId || "", row.applicabilityNote || "", row.applicabilityConfirmedBy || "",
+        row.emissionRevision || "", row.emissionDecisionId || ""])],
+      widths: [14, 30, 14, 14, 24, 20, 34, 68, 30, 20, 40, 40, 24, 20, 12, 18, 16, 34, 68, 30, 50, 24, 50, 20, 12, 40, 20, 20, 22, 14, 40, 68, 40, 50, 20, 12, 40] },
   ];
 }
 
@@ -235,12 +274,14 @@ async function listQuarterExportPacks(actor, options = {}) {
        WHERE p.tenant_id = $1 ORDER BY project.service_year DESC, i.name, p.quarter`,
       [actor.tenantId, actor.userId, VIEW_ROLES],
     )).rows;
+    const emissionRows = rows.some((row) => row.version_id)
+      ? await listShipmentEmissions(actor, { client, asOf: options.asOf }) : [];
     const out = [];
     for (const row of rows) {
       let current = null;
       if (row.version_id) {
         const fresh = await sourceContent(client, actor, row.project_id, row.importer_id,
-          { quarter: row.quarter, importer: row.importer }, row.service_year, row.tenant_name);
+          { quarter: row.quarter, importer: row.importer }, row.service_year, row.tenant_name, emissionRows);
         current = digest(fresh) === row.content_sha256;
       }
       out.push({ projectId: row.project_id, importerId: row.importer_id, importer: row.importer,
@@ -272,7 +313,7 @@ async function quarterExportPackFile(actor, { versionId, requestId = null } = {}
       [actor.tenantId, actor.userId, actor.email || null, row.id, JSON.stringify({ projectId: row.project_id, revision: row.revision, sha256: row.content_sha256, requestId })],
     );
     const name = row.content.importer.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60);
-    return { bytes, filename: `CBAM发运原件资料包-${name}-${row.content.year}-Q${row.quarter}-v${row.revision}.xlsx` };
+    return { bytes, filename: `CBAM${row.content.kind === "QUARTER_DATA_PACKET" ? "季度数据包" : "发运原件资料包"}-${name}-${row.content.year}-Q${row.quarter}-v${row.revision}.xlsx` };
   }, options);
 }
 

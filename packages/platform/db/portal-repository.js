@@ -248,8 +248,9 @@ async function portalWorkspace(session, options = {}) {
       [session.tenantId],
     );
     const records = await client.query(
-      `SELECT r.id, r.project_id, r.kind, r.payload, r.created_at
+      `SELECT r.id, r.project_id, r.kind, r.payload, r.created_at, master.master_id
        FROM portal_project_records r JOIN portal_annual_projects p ON p.id = r.project_id
+       LEFT JOIN project_master_links master ON master.record_id = r.id AND master.tenant_id = r.tenant_id
        WHERE r.tenant_id = $1 AND p.tenant_id = $1 ORDER BY r.created_at, r.id`,
       [session.tenantId],
     );
@@ -357,7 +358,7 @@ async function portalWorkspace(session, options = {}) {
       })),
       records: records.rows.map((row) => ({
         id: row.id, projectId: row.project_id, kind: row.kind,
-        ...row.payload, createdAt: row.created_at,
+        ...row.payload, masterId: row.master_id || null, createdAt: row.created_at,
       })),
       evidence: evidence.rows.map((row) => ({
         id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id,

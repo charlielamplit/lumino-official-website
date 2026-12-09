@@ -363,7 +363,7 @@ async function createCbamEstimate(session, { snapshotId, lookup, requestId = nul
 async function portalCbam(session, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (session.isDemo) return [];
-  return withClient(async (client) => {
+  const read = async (client) => {
     if (!(await client.query("SELECT to_regclass('service_input_snapshots') IS NOT NULL AS ready")).rows[0].ready) return [];
     const projects = (await client.query("SELECT id, service_year FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC", [session.tenantId])).rows;
     const result = [];
@@ -376,7 +376,7 @@ async function portalCbam(session, options = {}) {
         [session.tenantId, project.id, SERVICE],
       )).rows;
       const estimates = snapshots.length && (await client.query("SELECT to_regclass('cbam_estimates') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
-        `SELECT e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
+        `SELECT e.id, e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
          WHERE e.tenant_id = $1 AND e.snapshot_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, [session.tenantId, snapshots[0].id],
       )).rows : [];
       // Earlier estimates, newest first: every run stays on record.
@@ -433,7 +433,8 @@ async function portalCbam(session, options = {}) {
           current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
         estimatePreparation: preparation ? { id: preparation.id, preparedBy: preparation.preparer_name, preparedAt: preparation.created_at } : null,
         estimateHistory: history.map((row) => ({ sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by, snapshotRevision: row.revision })),
-        estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
+        estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), id: estimates[0].id,
+          sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,
         ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
         blockers: built.blockers,
@@ -456,7 +457,8 @@ async function portalCbam(session, options = {}) {
       });
     }
     return result;
-  }, options);
+  };
+  return options.client ? read(options.client) : withClient(read, options);
 }
 
 module.exports = { createCbamEstimate, bindCbamUsage, withdrawCbamBinding, createCbamSnapshot, portalCbam, acceptPeriodMismatch };
