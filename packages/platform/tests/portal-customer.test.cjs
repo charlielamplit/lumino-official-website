@@ -175,6 +175,13 @@ test("Portal API rejects missing sessions and ignores forged tenant fields", asy
   } }, materialRetried);
   assert.equal(materialRetried.statusCode, 200);
   assert.equal(JSON.parse(materialRetried.body).data.record.id, JSON.parse(materialCreated.body).data.record.id);
+  const deadline = response();
+  await workspaceHandler({ method: "PATCH", headers: { authorization: `Bearer ${token}` }, body: {
+    operation: "set_deadline", projectId: own.projects[0].id, kind: "material",
+    targetId: JSON.parse(materialCreated.body).data.record.id, dueDate: "2027-10-31",
+  } }, deadline);
+  assert.equal(deadline.statusCode, 200);
+  assert.equal((await db.portalWorkspace(ownSession)).records.find((row) => row.id === JSON.parse(materialCreated.body).data.record.id).dueDate, "2027-10-31");
   assert.equal((await db.portalWorkspace(await db.resolvePortalSession(customerToken))).records.some((row) => row.id === JSON.parse(materialCreated.body).data.record.id), false);
 
   const revoked = response();

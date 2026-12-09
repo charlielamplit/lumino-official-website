@@ -419,12 +419,14 @@
     const reviewers = d.reviewers || [];
     const activeExperts = experts.filter((item) => item.active);
     const rows = d.customers.flatMap((customer) => customer.projects.length ? customer.projects.map((project) => ({ customer, project })) : [{ customer, project: null }]);
-    // What needs a hand first: no expert, then the longest quiet, then by name.
-    const weight = ({ project }) => !project ? 1 : !project.experts.length ? 0 : project.stage === "DONE" ? 3 : 2;
+    // Missed dates take priority over idle days; an unassigned project is still urgent.
+    const weight = ({ project }) => !project ? 3 : !project.experts.length ? 0 : (project.deadlines?.overdueMaterials || project.deadlines?.overduePacks) ? 1 : project.stage === "DONE" ? 4 : 2;
     rows.sort((a, b) => weight(a) - weight(b) || (b.project?.idleDays ?? 0) - (a.project?.idleDays ?? 0) || a.customer.name.localeCompare(b.customer.name, "zh-CN"));
     const open = rows.filter((row) => row.project && row.project.stage !== "DONE");
     const quiet = open.filter((row) => (row.project.idleDays ?? 0) >= 7).length;
     const unassigned = open.filter((row) => !row.project.experts.length).length;
+    const overdue = open.filter((row) => row.project.deadlines?.overdueMaterials || row.project.deadlines?.overduePacks).length;
+    const dueSoon = open.filter((row) => row.project.deadlines?.soonMaterials || row.project.deadlines?.soonPacks).length;
     const expertSelect = (project) => {
       const current = project.experts[0]?.userId || "";
       const gone = project.experts.filter((item) => !activeExperts.some((expert) => expert.userId === item.userId));
@@ -447,6 +449,11 @@
       <td data-label="阶段">${project ? `<strong>${safe((window.LuminoCbamProgress?.PHASES || []).find((phase) => phase.stages.includes(project.stageId))?.title || "已完成")}</strong><small>${safe(project.stageId)} ${safe(project.stageTitle)}</small>${project.waitingOn && project.waitingOn !== "—" ? `<small>等${safe(project.waitingOn)}</small>` : ""}` : "<small>客户尚未创建年度项目</small>"}</td>
       <td data-label="专家">${project ? expertSelect(project) : "—"}</td>
       <td data-label="复核人">${project ? reviewerSelect(project) : "—"}</td>
+      <td data-label="期限与阻塞">${project ? [
+        project.deadlines?.overdueMaterials ? statusChip(`材料逾期 ${safe(project.deadlines.overdueMaterials)} 项`, "danger") : "",
+        project.deadlines?.overduePacks ? statusChip(`季度资料包逾期 ${safe(project.deadlines.overduePacks)} 项`, "danger") : "",
+        project.deadlines?.soonMaterials || project.deadlines?.soonPacks ? statusChip(`7 天内到期 ${safe((project.deadlines.soonMaterials || 0) + (project.deadlines.soonPacks || 0))} 项`, "warn") : "",
+      ].filter(Boolean).join(" ") || "—" : "—"}</td>
       <td data-label="最近动静">${project?.lastActivity ? `${project.idleDays === 0 ? "今天" : `${safe(project.idleDays)} 天前`}${project.idleDays >= 7 && project.stage !== "DONE" ? ` ${statusChip("停滞", "warn")}` : ""}` : "—"}</td></tr>`).join("");
     const link = opsView.link ? `<div class="member-link" role="status"><strong>${safe(opsView.link.title)}</strong><p>把链接发给 ${safe(opsView.link.email)}。只能用一次，${safe(new Date(opsView.link.expiresAt).toLocaleString("zh-CN", { hour12: false }))} 前有效；系统不会代发邮件。</p>
       <div class="member-link__row"><input readonly value="${safe(opsSetupUrl(opsView.link.token))}" aria-label="设置密码链接" data-ops-link-input><button class="button button--secondary button--sm" type="button" data-ops-copy>复制链接</button></div></div>` : "";
@@ -455,10 +462,11 @@
     $("#main").innerHTML = `<div class="list-page-shell" data-template="T2">
       ${pageHeader("LUMINO 运营", "客户与项目", '<p class="head-note">阶段按客户已保存的内容推算；详细进度以客户页面为准。</p>')}
       <div class="metric-line"><div><span>客户</span><strong>${safe(d.customers.length)}</strong><small>家</small></div><div><span>进行中项目</span><strong>${safe(open.length)}</strong><small>个</small></div>
+        <div><span>已逾期项目</span><strong>${safe(overdue)}</strong><small>个</small></div><div><span>7 天内到期</span><strong>${safe(dueSoon)}</strong><small>个</small></div>
         <div><span>未指派专家</span><strong>${safe(unassigned)}</strong><small>个</small></div><div><span>7 天无动静</span><strong>${safe(quiet)}</strong><small>个</small></div></div>
       ${link}
-      <section class="ds-table shared-list account-list" aria-label="客户与项目"><table><thead><tr><th>企业</th><th>年度</th><th>阶段</th><th>制备专家</th><th>复核人</th><th>最近动静</th></tr></thead>
-        <tbody>${tableRows || `<tr class="shared-empty-row"><td colspan="6">还没有客户。在下面开通第一家。</td></tr>`}</tbody></table></section>
+      <section class="ds-table shared-list account-list" aria-label="客户与项目"><table><thead><tr><th>企业</th><th>年度</th><th>阶段</th><th>制备专家</th><th>复核人</th><th>期限与阻塞</th><th>最近动静</th></tr></thead>
+        <tbody>${tableRows || `<tr class="shared-empty-row"><td colspan="7">还没有客户。在下面开通第一家。</td></tr>`}</tbody></table></section>
       <section class="ds-card customer-portal__panel" id="opsCreateCustomer"><h2>开通新客户</h2><p>填写企业全称和管理员。系统生成一次性设置密码链接（72 小时有效），由你发给管理员；管理员登录后自己创建年度项目、邀请成员。</p>
         ${opsView.prefill ? `<p class="ops-from-lead">来自线索 ${safe(opsView.prefill.leadId)}：已按线索填好，请核对企业全称（以营业执照为准）。开通后线索自动标为已转化${opsView.prefill.cnCode ? `，建项目时预选 CN ${safe(opsView.prefill.cnCode)}` : ""}。 <button class="text-button" type="button" data-ops-clear-lead>不用这条线索</button></p>` : ""}
         <form class="account-form" data-ops-create>${opsView.prefill ? `<input type="hidden" name="leadId" value="${safe(opsView.prefill.leadId)}">` : ""}<label>企业全称<input name="tenantName" maxlength="120" required value="${safe(opsView.prefill?.company || "")}"></label><label>管理员姓名<input name="adminName" maxlength="60" required value="${safe(opsView.prefill?.name || "")}"></label>

@@ -57,6 +57,17 @@
       .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
   }
   const customerPlanLine = ({ record, files }) => `${record.title} · ${files ? `已上传 ${files} 个文件` : "待上传"}`;
+  function customerDeadline(dueDate, today, completeLabel = "") {
+    if (!dueDate) return ["未设置期限", "muted"];
+    if (completeLabel) return [`${dueDate} · ${completeLabel}`, "ok"];
+    const days = Math.round((Date.parse(`${dueDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+    if (days < 0) return [`逾期 ${-days} 天 · ${dueDate}`, "danger"];
+    if (days <= 7) return [days === 0 ? `今天到期 · ${dueDate}` : `${days} 天后到期 · ${dueDate}`, "warn"];
+    return [`${dueDate} 到期`, ""];
+  }
+  const customerDeadlineForm = (project, kind, targetId, dueDate, label) => `<form class="deadline-form" data-customer-deadline="${safe(project.id)}" data-kind="${kind}" data-target="${safe(targetId)}">
+    <label class="sr-only" for="deadline-${safe(targetId)}">${safe(label)}的截止日期</label><input id="deadline-${safe(targetId)}" name="dueDate" type="date" min="${safe(project.year)}-01-01" max="${safe(Number(project.year) + 2)}-12-31" value="${safe(dueDate || "")}">
+    <button class="text-button" type="submit">保存期限</button><span role="status"></span></form>`;
   // Where a material plan stands for the people who upload: nothing yet, read and waiting
   // for a named confirmation, or confirmed.
   function customerPlanStatus(data, { record, files }) {
@@ -98,7 +109,19 @@
 
   function renderTenantWorkbench(data, project, counts) {
     const step = tenantNextStep(data, project);
-    const nextAction = `<section class="next-action" aria-labelledby="workbenchFocusTitle">
+    const dueMaterials = customerPlanFiles(data, project).filter((item) => !item.files && item.record.dueDate)
+      .map((item) => customerDeadline(item.record.dueDate, data.today, false)[1]);
+    const packVersions = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project?.id)
+      .map((item) => [`${item.importerId}:${item.quarter}`, item]));
+    const duePacks = (data.deliveryPlans || []).filter((item) => item.projectId === project?.id && item.dueDate
+      && !packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId)
+      .map((item) => customerDeadline(item.dueDate, data.today, false)[1]);
+    const overdueCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "danger").length;
+    const soonCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "warn").length;
+    const deadlineNotice = !data.tenant.isDemo && (overdueCount || soonCount)
+      ? `<section class="ds-card customer-portal__panel" role="status"><strong>收资与资料包期限：${overdueCount ? `${overdueCount} 项已逾期` : ""}${overdueCount && soonCount ? " · " : ""}${soonCount ? `${soonCount} 项 7 天内到期` : ""}</strong>
+        <p>材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。</p></section>` : "";
+    const nextAction = `${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
       <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
       <button class="button button--primary" type="button" ${step.switchTo ? customerTaskAttrs({ other: true, projectId: step.switchTo, view: step.view, focus: step.focus }) : `data-customer-view="${safe(step.view)}" data-focus="${safe(step.focus || "")}"`}>${safe(step.label)} <span aria-hidden="true">→</span></button>
     </section>${customerOtherYears(data, project)}`;
@@ -812,7 +835,11 @@
     const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
     return `<section class="panel deliverable-approval"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
       <p>为每家进口商建立 Q1–Q4 交付计划。下方可生成发运与原件资料包；完整季度排放数据包、分享和进口商回执尚未实现。年度 Excel 发出记录仍单独管理。</p>
-      ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong> · ${plans.filter((item) => item.importerId === id).map((item) => `Q${item.quarter} ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}待形成`).join(" · ")}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
+      ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong><ul>${plans.filter((item) => item.importerId === id).map((item) => {
+        const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
+        const [label, tone] = customerDeadline(item.dueDate, data.today, pack?.versionId ? "资料包已生成" : "");
+        return `<li>Q${item.quarter} · ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}${statusChip(safe(label), tone)}${canAdd && !data.tenant.isDemo ? customerDeadlineForm(project, "quarter_pack", item.packageId, item.dueDate, `${name} Q${item.quarter} 资料包`) : ""}</li>`;
+      }).join("")}</ul></li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
       <h3>季度发运与原件资料包</h3><p>按进口商和季度保存发运及报关单核对记录。包内逐笔标示未核对、不一致或已人工核对；即使全部核对，也还不包含完整排放数据，不能作为 CBAM 申报表或进口商回执。</p>
       ${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).length ?
         `<ul class="deliverable-dispatch__list">${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).map((item) => {
@@ -1134,10 +1161,12 @@
     const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>
       ${others.length ? `<section class="ds-card customer-portal__panel"><h2>等待他人 · ${others.length}</h2><ul class="approval-history">${others.map((item) => `<li>${statusChip(item.phaseTitle, "locked")}<span>${safe(item.title)} · 由${safe(item.who)}处理</span></li>`).join("")}</ul></section>` : ""}
       ${done.length ? `<details class="ds-card customer-portal__panel task-done"><summary><h2>已完成 · ${done.length}</h2></summary><ul class="approval-history">${done.map((stage) => `<li>${statusChip("已完成")}<span>${safe(stage.title)} · ${safe(stage.summary)}</span></li>`).join("")}</ul></details>` : ""}`;
-    const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
+    const canSetDeadline = !data.tenant.isDemo && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); const [dueLabel, dueTone] = customerDeadline(item.record.dueDate, data.today, item.files ? "已上传" : ""); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>
+      <td data-label="收资期限">${statusChip(safe(dueLabel), dueTone)}${canSetDeadline ? customerDeadlineForm(project, "material", item.record.id, item.record.dueDate, item.record.title) : ""}</td>
       <td data-label="操作">${canUpload ? `<button class="text-button" type="button" data-customer-plan-upload="${safe(item.record.id)}">${item.files ? "再传一份" : "去上传"}</button>` : ""}</td></tr>`; }).join("");
-    const planSection = plans.length ? `<section class="ds-table shared-list account-list plan-checklist" aria-label="材料清单"><table><thead><tr><th>材料清单 · ${plans.length} 项（按监测计划）</th><th>状态</th><th></th></tr></thead><tbody>${planRows}</tbody></table></section>
+    const planSection = plans.length ? `<section class="ds-table shared-list account-list plan-checklist" aria-label="材料清单"><table><thead><tr><th>材料清单 · ${plans.length} 项（按监测计划）</th><th>状态</th><th>收资期限</th><th></th></tr></thead><tbody>${planRows}</tbody></table></section>
       <p class="muted">${canUpload ? "不知道属于哪一项时，也可以在 CBAM 当前工作直接上传，交给 Agent 判断。" : "资料由企业管理员、负责人或资料员上传。"}</p>` : "";
     document.querySelector('[data-customer-view-panel="tasks"]').innerHTML = listPageShell({
       meta: `${safe(data.tenant.name)} / 我的任务`, title: "我的任务", aside: statusChip(`${mineCount} 项等你处理`, mineCount ? "warn" : ""),

@@ -18,6 +18,7 @@ const review = require("./review-repository");
 const admin = require("./admin-repository");
 const members = require("./members-repository");
 const ops = require("./ops-repository");
+const deadlines = require("./deadlines-repository");
 const verification = require("./verification-repository");
 const monitoringPlan = require("./monitoring-plan-repository");
 const { portalMasters } = require("./enterprise-master-repository");
@@ -61,6 +62,7 @@ module.exports = {
   ...review,
   ...members,
   ...ops,
+  ...deadlines,
   listStaff: admin.listStaff, createStaff: admin.createStaff, setStaffRoles: admin.setStaffRoles, setStaffActive: admin.setStaffActive, reissueStaffLink: admin.reissueStaffLink,
   listTenants: admin.listTenants, setTenantActive: admin.setTenantActive, setTenantAgent: admin.setTenantAgent, replaceTenantAdmin: admin.replaceTenantAdmin,
   supportSession: admin.supportSession, supportMembers: admin.supportMembers, auditLog: admin.auditLog, systemStatus: admin.systemStatus, retryJob: admin.retryJob,
