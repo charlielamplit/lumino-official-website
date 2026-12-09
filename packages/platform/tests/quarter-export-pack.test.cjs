@@ -42,6 +42,10 @@ test("quarterly export packets are immutable, tenant-scoped, and become stale af
   assert.equal(listed.current, true);
   assert.deepEqual([listed.summary.shipmentCount, listed.summary.reviewedCount, listed.summary.quantityT, listed.summary.status],
     [1, 0, "12.500", "REVIEW_PENDING"]);
+  await assert.rejects(db.recordQuarterPacketShare(actor, { projectId: project.id, importerId: importer.id,
+    quarter: 2, versionId: first.id, recipient: "Buyer", recipientContact: "buyer@example.com",
+    channel: "EMAIL", deliveryRef: "message-001", sharedAt: new Date().toISOString() }),
+  { code: "VALIDATION_FAILED" }, "an evidence-only packet cannot be marked shared");
   assert.deepEqual(await db.listQuarterExportPacks(other), []);
   await assert.rejects(db.quarterExportPackFile(other, { versionId: first.id }), { code: "RESOURCE_NOT_FOUND" });
   const file = await db.quarterExportPackFile(actor, { versionId: first.id });
@@ -54,6 +58,10 @@ test("quarterly export packets are immutable, tenant-scoped, and become stale af
   assert.equal((await db.quarterExportPackFile(approver, { versionId: first.id })).bytes.equals(file.bytes), true);
   await assert.rejects(db.createQuarterExportPack(approver, { projectId: project.id, importerId: importer.id, quarter: 2 }),
     { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.recordQuarterPacketShare(approver, { projectId: project.id,
+    importerId: importer.id, quarter: 2, versionId: first.id, recipient: "Buyer",
+    recipientContact: "buyer@example.com", channel: "EMAIL", deliveryRef: "message-002",
+    sharedAt: new Date().toISOString() }), { code: "RESOURCE_NOT_FOUND" });
 
   const facility = await db.createPortalProjectRecord(actor, { projectId: project.id, kind: "facility",
     record: { name: "一厂", location: "上海" } });

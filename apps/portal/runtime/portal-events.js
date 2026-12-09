@@ -1868,7 +1868,7 @@
         body: { operation: "create_quarter_export_pack", projectId: button.dataset.quarterExportPackCreate,
           importerId: button.dataset.importerId, quarter: Number(button.dataset.quarter) } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      toast(result.created ? `发运与原件资料包第 ${result.revision} 版已保存。` : "当前内容与已保存版本一致。");
+      toast(result.created ? `季度资料包第 ${result.revision} 版已保存。` : "当前内容与已保存版本一致。");
     } catch (error) { toast(error.message || "资料包生成失败，请重试。"); button.disabled = false; }
   });
   $("#portal")?.addEventListener("click", async (event) => {
@@ -1879,6 +1879,26 @@
       await downloadFile(`/api/portal-workspace?export=quarter_export_pack&versionId=${encodeURIComponent(button.dataset.quarterExportPackDownload)}`,
         LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM发运原件资料包.xlsx");
     } catch (error) { toast(error.message || "资料包下载失败，请重试。"); } finally { button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-quarter-packet-share]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "record_quarter_packet_share", projectId: form.dataset.quarterPacketShare,
+          importerId: form.dataset.importerId, quarter: Number(form.dataset.quarter),
+          versionId: form.dataset.versionId, recipient: form.elements.recipient.value.trim(),
+          recipientContact: form.elements.recipientContact.value.trim(), channel: form.elements.channel.value,
+          sharedAt: new Date(form.elements.sharedAt.value).toISOString(),
+          deliveryRef: form.elements.deliveryRef.value.trim() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已记录此版实际分享；仍需进口商回执凭据。");
+    } catch (error) { feedback.textContent = error.message || "分享记录保存失败，请重试。"; button.disabled = false; }
   });
 
   // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.

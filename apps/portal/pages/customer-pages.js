@@ -759,6 +759,7 @@
     const plans = (data.deliveryPlans || []).filter((item) => item.projectId === project.id);
     const packVersions = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project.id)
       .map((item) => [`${item.importerId}:${item.quarter}`, item]));
+    const packetShares = (data.quarterPacketShares || []).filter((item) => item.projectId === project.id);
     const names = [...new Map(plans.map((item) => [item.importerId, item.importer])).entries()];
     const canAdd = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const products = (data.records || []).filter((item) => item.projectId === project.id && item.kind === "product");
@@ -860,22 +861,33 @@
     };
     const today = new Date().toLocaleDateString("sv-SE");
     const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
-    return `<section class="panel deliverable-approval"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
-      <p>为每家进口商建立 Q1–Q4 交付计划。逐笔核对报关原件、生产年度和排放强度适用性后，可生成有来源的季度数据包；分享和进口商回执仍需后续记录。年度 Excel 发出记录单独管理。</p>
+    return `<section class="panel deliverable-approval" id="quarter-delivery-${safe(project.id)}"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
+      <p>为每家进口商建立 Q1–Q4 交付计划。逐笔核对报关原件、生产年度和排放强度适用性后，可生成有来源的季度数据包。企业通过自身渠道实际分享后记录收件方和发送凭据；进口商回执仍须凭据核对。年度 Excel 发出记录单独管理。</p>
       ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong><ul>${plans.filter((item) => item.importerId === id).map((item) => {
         const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
-        const [label, tone] = customerDeadline(item.dueDate, data.today, pack?.versionId ? "资料包已生成" : "");
+        const [label, tone] = customerDeadline(item.dueDate, data.today, pack?.current ? "资料包已生成" : "");
         return `<li>Q${item.quarter} · ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}${statusChip(safe(label), tone)}${canAdd && !data.tenant?.isDemo && item.packageId ? customerDeadlineForm(project, "quarter_pack", item.packageId, item.dueDate, `${name} Q${item.quarter} 资料包`) : ""}</li>`;
       }).join("")}</ul></li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
       <h3>季度发运与数据包</h3><p>按进口商和季度冻结逐笔发运及出处。只有报关单人工核对一致、生产年度有效、排放强度适用性具名确认均齐全，才标记“季度数据就绪”。资料包不是欧盟法定季度申报表或进口商回执。</p>
       ${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).length ?
         `<ul class="deliverable-dispatch__list">${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).map((item) => {
           const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
+          const shares = packetShares.filter((row) => row.importerId === item.importerId && row.quarter === item.quarter);
+          const ready = pack?.current && pack.summary?.status === "QUARTER_DATA_READY";
           return `<li><strong>${safe(item.importer)} · Q${item.quarter}</strong> · ${pack?.versionId
-            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔报关原件一致 · ${pack.summary?.reportingConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔生产年度有效 · ${pack.summary?.emissionConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔排放适用性有效 · ${pack.summary?.status === "QUARTER_DATA_READY" ? `季度数据就绪 · 嵌入排放 ${safe(pack.summary.embeddedTco2e)} tCO₂e` : "资料包未就绪"} · ${pack.current ? "内容与当前来源一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
+            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔报关原件一致 · ${pack.summary?.reportingConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔生产年度有效 · ${pack.summary?.emissionConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔排放适用性有效 · ${ready ? `季度数据就绪 · 嵌入排放 ${safe(pack.summary.embeddedTco2e)} tCO₂e` : "资料包未就绪"} · ${pack.current ? "内容与当前来源一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
             : "尚未生成"}
             ${pack?.versionId ? `<button class="text-button" type="button" data-quarter-export-pack-download="${safe(pack.versionId)}">下载此版</button>` : ""}
-            ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}</li>`;
+            ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}
+            ${shares.length ? `<details><summary>已记录 ${shares.length} 次分享</summary><ul>${shares.map((share) => `<li>第 ${safe(share.revision)} 版 · ${safe(new Date(share.sharedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(share.channel)} 发给 ${safe(share.recipient)}（${safe(share.recipientContact)}）· 凭据 ${safe(share.deliveryRef)} · ${safe(share.recordedBy)} 记录${share.versionId === pack?.versionId && pack?.current ? " · 当前版本" : " · 历史版本"} · 待进口商回执</li>`).join("")}</ul></details>` : ""}
+            ${canAdd && ready ? `<details><summary>记录此版实际分享</summary><form class="account-form" data-quarter-packet-share="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}" data-version-id="${safe(pack.versionId)}">
+              <p>先通过企业自己的渠道发送第 ${safe(pack.revision)} 版，再记录事实。下载文件或填写本表都不代表进口商已收到。</p>
+              <label>收件人姓名<input name="recipient" minlength="2" maxlength="200" required></label>
+              <label>收件地址或账户<input name="recipientContact" minlength="3" maxlength="200" required></label>
+              <label>发送渠道<select name="channel" required><option value="EMAIL">邮件</option><option value="PORTAL">进口商系统</option><option value="OTHER">其他</option></select></label>
+              <label>实际发送时间<input name="sharedAt" type="datetime-local" required></label>
+              <label>发送凭据编号或链接<input name="deliveryRef" minlength="5" maxlength="500" required placeholder="例如：邮件 Message-ID、系统提交编号"></label>
+              <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">记录已分享</button></div><p role="status"></p></form></details>` : ""}</li>`;
         }).join("")}</ul>` : '<p class="workbench-quiet">登记发运后可生成资料包草稿。</p>'}
       ${canAdd ? `<form class="deliverable-dispatch__form account-form" data-importer-add="${safe(project.id)}">
         <label>进口商名称<input name="name" maxlength="200" required placeholder="例如：NordWerk GmbH"></label>
@@ -1225,7 +1237,7 @@
     });
 
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = listPageShell({
-      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip(`${(data.projects || []).length * 3} 项交付物 · ${(data.projects || []).length} 个年度`),
+      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip(`${(data.deliveryPlans || []).length} 个进口商季度 · ${(data.projects || []).length} 个年度`),
       body: `<section class="ds-table shared-list shared-list--deliverables" aria-label="交付文件列表"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead><tbody>${[...(data.projects || [])].sort((a, b) => Number(b.year) - Number(a.year)).map((item) => realDeliverableRows(data, item, { service: true })).join("") || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无交付文件", reason: "正式文件会在数据确认、核算与复核后形成。", primary: { label: "查看 CBAM 项目", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>`,
     });
 

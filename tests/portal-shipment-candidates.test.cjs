@@ -56,6 +56,27 @@ test("quarterly export evidence packet shows version, staleness, and a clear sco
   assert.doesNotMatch(current, /data-quarter-export-pack-create=/);
 });
 
+test("a current ready packet offers a factual share record, while stale packets do not", () => {
+  const project = { id: "project-1", year: 2026 };
+  const plan = { projectId: project.id, importerId: "importer-1", importer: "NordWerk GmbH",
+    quarter: 2, shipmentCount: 1, declaredQuantityT: "12.500" };
+  const pack = { ...plan, versionId: "version-1", revision: 2, sha256: "a".repeat(64), current: true,
+    summary: { shipmentCount: 1, reviewedCount: 1, reportingConfirmedCount: 1,
+      emissionConfirmedCount: 1, embeddedTco2e: "15.425000", status: "QUARTER_DATA_READY" } };
+  const data = { user: { roles: ["customer_owner"] }, deliveryPlans: [plan], quarterExportPacks: [pack] };
+  const ready = render(data, project);
+  assert.match(ready, /data-quarter-packet-share="project-1"/);
+  assert.match(ready, /下载文件或填写本表都不代表进口商已收到/);
+  const shared = render({ ...data, quarterPacketShares: [{ projectId: project.id,
+    importerId: plan.importerId, quarter: 2, versionId: pack.versionId, revision: 2,
+    sharedAt: "2027-03-01T10:00:00Z", channel: "EMAIL", recipient: "Anna",
+    recipientContact: "anna@example.com", deliveryRef: "message-001", recordedBy: "企业负责人" }] }, project);
+  assert.match(shared, /已记录 1 次分享/);
+  assert.match(shared, /待进口商回执/);
+  const stale = render({ ...data, quarterExportPacks: [{ ...pack, current: false }] }, project);
+  assert.doesNotMatch(stale, /data-quarter-packet-share=/);
+});
+
 test("shipment facility confirmation does not mistake the current project's estimate for batch emissions", () => {
   const project = { id: "project-1", year: 2026 };
   const records = [
