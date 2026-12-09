@@ -38,10 +38,21 @@ test("only a current complete packet is data-ready; a stale version remains down
   assert.match(ready, /查看季度包/);
   assert.match(ready, /下载不代表对方收到/);
   assert.doesNotMatch(ready, /已回执/);
-  const shared = render({ ...complete, quarterPacketShares: [{ versionId: "version-1",
+  const shared = render({ ...complete, quarterPacketShares: [{ id: "share-1", versionId: "version-1",
     recordedBy: "企业负责人" }] }, project);
   assert.match(shared, /已记录分享 · 待回执/);
   assert.doesNotMatch(shared, /季度数据就绪 · 待分享/);
+  const claimed = render({ ...complete, quarterPacketShares: [{ id: "share-1", versionId: "version-1" }],
+    quarterPacketReceiptClaims: [{ shareId: "share-1", recordedBy: "企业负责人", evidenceCurrent: true }] }, project);
+  assert.match(claimed, /客户代录回执 · 待进口商确认/);
+  assert.doesNotMatch(claimed, /已回执|已收到/);
+  const obsoleteClaim = render({ ...complete, quarterExportPacks: [{ ...complete.quarterExportPacks[0],
+    versionId: "version-2" }], quarterPacketShares: [{ id: "share-1", versionId: "version-1" }],
+    quarterPacketReceiptClaims: [{ shareId: "share-1", recordedBy: "企业负责人" }] }, project);
+  assert.doesNotMatch(obsoleteClaim, /客户代录回执 · 待进口商确认/);
+  const invalidClaim = render({ ...complete, quarterPacketShares: [{ id: "share-1", versionId: "version-1" }],
+    quarterPacketReceiptClaims: [{ shareId: "share-1", evidenceCurrent: false }] }, project);
+  assert.match(invalidClaim, /代录原件已失效 · 需更换/);
   const stale = render({ ...complete, quarterExportPacks: [{ ...complete.quarterExportPacks[0], current: false }] }, project);
   assert.match(stale, /资料包已过期/);
   assert.match(stale, /去处理/);

@@ -1901,6 +1901,26 @@
     } catch (error) { feedback.textContent = error.message || "分享记录保存失败，请重试。"; button.disabled = false; }
   });
 
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-quarter-packet-receipt-claim]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "record_quarter_packet_receipt_claim", projectId: form.dataset.quarterPacketReceiptClaim,
+          shareId: form.dataset.shareId, evidenceId: form.elements.evidenceId.value,
+          sourceLocator: form.elements.sourceLocator.value.trim(), sourceQuote: form.elements.sourceQuote.value.trim(),
+          receivedBy: form.elements.receivedBy.value.trim(),
+          receivedAt: new Date(form.elements.receivedAt.value).toISOString() } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已登记回执原件，仍待进口商直接确认。");
+    } catch (error) { feedback.textContent = error.message || "回执原件登记失败，请重试。"; button.disabled = false; }
+  });
+
   // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-plan-comment]");

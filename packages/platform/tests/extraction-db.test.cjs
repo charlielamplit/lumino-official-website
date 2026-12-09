@@ -1470,6 +1470,33 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
     "UPDATE cbam_quarter_packet_shares SET recipient = 'Changed' WHERE id = $1", [share.id],
   )), /immutable/, "a recorded transfer cannot be rewritten");
 
+  const claimSource = await upload({ ...who, materialRequestId: request.record.id },
+    "Importer acknowledgement for message-2027-001; Anna Buyer received the Q2 packet", { parse: false });
+  const claimInput = { projectId, shareId: share.id, evidenceId: claimSource.id,
+    sourceLocator: "第 1 行收件确认", sourceQuote: "Anna Buyer received the Q2 packet",
+    receivedBy: "Anna Buyer", receivedAt: new Date().toISOString() };
+  await assert.rejects(db.recordQuarterPacketReceiptClaim(other.session, claimInput, future), { code: "RESOURCE_NOT_FOUND" });
+  const approver = await member(who, "customer_approver");
+  await assert.rejects(db.recordQuarterPacketReceiptClaim(approver.session, claimInput, future), { code: "RESOURCE_NOT_FOUND" });
+  assert.equal((await db.listQuarterPacketReceiptClaims(approver.session)).length, 0);
+  await assert.rejects(db.recordQuarterPacketReceiptClaim(who.session,
+    { ...claimInput, receivedAt: "2026-01-01T00:00:00.000Z" }, future), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.recordQuarterPacketReceiptClaim(who.session,
+    { ...claimInput, evidenceId: customs.id }, future), { code: "RESOURCE_NOT_FOUND" },
+  "a customs document cannot be silently reclassified as importer acknowledgement");
+  const receiptClaim = await db.recordQuarterPacketReceiptClaim(who.session, claimInput, future);
+  assert.equal(receiptClaim.status, "CUSTOMER_CLAIM_PENDING_IMPORTER_CONFIRMATION");
+  const claims = await db.listQuarterPacketReceiptClaims(who.session);
+  assert.deepEqual([claims[0].shareId, claims[0].versionId, claims[0].evidenceCurrent,
+    claims[0].status], [share.id, pack.id, true, "CUSTOMER_CLAIM_PENDING_IMPORTER_CONFIRMATION"]);
+  assert.deepEqual(await db.listQuarterPacketReceiptClaims(other.session), []);
+  assert.equal((await db.listQuarterPacketReceiptClaims(approver.session))[0].id, receiptClaim.id);
+  await assert.rejects(db.withClient((client) => client.query(
+    "UPDATE cbam_quarter_packet_receipt_claims SET received_by = 'Changed' WHERE id = $1", [receiptClaim.id],
+  )), /immutable/);
+  await db.voidPortalEvidence(who.session, { evidenceId: claimSource.id, reason: "收到更正后的回执" });
+  assert.equal((await db.listQuarterPacketReceiptClaims(who.session))[0].evidenceCurrent, false);
+
   const next = await db.createPortalAnnualProject(who.session, { serviceYear: 2027, confirmedTenantName: "ship-emission" });
   const masterRecords = (await db.portalWorkspace(who.session)).records;
   const masterIds = [who.steel.id, who.site.id].map((id) => masterRecords.find((item) => item.id === id).masterId);
@@ -1506,6 +1533,9 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   assert.equal((await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id).decision.current, false,
     "a changed annual source invalidates the shipment's pinned intensity");
   assert.equal((await db.listQuarterExportPacks(who.session, future)).find((item) => item.versionId === pack.id).current, false);
+  await assert.rejects(db.recordQuarterPacketReceiptClaim(who.session,
+    { ...claimInput, sourceLocator: "第 2 行收件确认" }, future), { code: "VALIDATION_FAILED" },
+  "a stale packet cannot gain a new receipt claim");
   await assert.rejects(db.recordQuarterPacketShare(who.session, { ...transfer,
     deliveryRef: "message-2027-002" }, future), { code: "VALIDATION_FAILED" },
   "a stale packet cannot be newly marked as shared");

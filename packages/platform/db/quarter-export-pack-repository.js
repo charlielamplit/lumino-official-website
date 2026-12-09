@@ -379,6 +379,111 @@ async function recordQuarterPacketShare(actor, { projectId, importerId, quarter,
   }, options);
 }
 
+async function listQuarterPacketReceiptClaims(actor, options = {}) {
+  if (!actor?.userId || !actor.tenantId || actor.isDemo) return [];
+  return withClient(async (client) => (await client.query(
+    `SELECT claim.id, claim.project_id, claim.share_id, share.version_id, share.package_id,
+            claim.evidence_id, claim.evidence_sha256, evidence.sha256 AS current_sha256,
+            evidence.filename, evidence.status AS evidence_status, scan.status AS scan_status,
+            scan.source_sha256 AS scan_sha256, claim.source_locator, claim.source_quote, claim.received_at,
+            claim.received_by, claim.recorded_at, users.name AS recorded_by,
+            EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = claim.tenant_id
+              AND newer.supersedes_evidence_id = evidence.id AND newer.status = 'STORED') AS replaced
+     FROM cbam_quarter_packet_receipt_claims claim
+     JOIN cbam_quarter_packet_shares share ON share.id = claim.share_id AND share.tenant_id = claim.tenant_id
+       AND share.project_id = claim.project_id
+     JOIN portal_evidence evidence ON evidence.id = claim.evidence_id AND evidence.tenant_id = claim.tenant_id
+     LEFT JOIN LATERAL (SELECT status, source_sha256 FROM evidence_processing_jobs
+       WHERE evidence_id = evidence.id AND stage = 'SCAN' ORDER BY created_at DESC, id DESC LIMIT 1) scan ON true
+     JOIN tenant_memberships membership ON membership.tenant_id = claim.tenant_id AND membership.user_id = $2
+       AND membership.is_active AND membership.archived_at IS NULL AND membership.roles && $3::text[]
+     JOIN users ON users.id = claim.recorded_by
+     WHERE claim.tenant_id = $1 ORDER BY claim.recorded_at DESC, claim.id DESC`,
+    [actor.tenantId, actor.userId, VIEW_ROLES],
+  )).rows.map((row) => ({ id: row.id, projectId: row.project_id, shareId: row.share_id,
+    versionId: row.version_id, packageId: row.package_id, evidenceId: row.evidence_id,
+    evidenceSha256: row.evidence_sha256, evidenceFilename: row.filename,
+    evidenceCurrent: row.evidence_status === "STORED" && row.current_sha256 === row.evidence_sha256
+      && row.scan_status === "CLEAN" && row.scan_sha256 === row.evidence_sha256 && !row.replaced,
+    sourceLocator: row.source_locator, sourceQuote: row.source_quote,
+    receivedAt: row.received_at, receivedBy: row.received_by,
+    recordedAt: row.recorded_at, recordedBy: row.recorded_by, status: "CUSTOMER_CLAIM_PENDING_IMPORTER_CONFIRMATION" })), options);
+}
+
+async function recordQuarterPacketReceiptClaim(actor, { projectId, shareId, evidenceId,
+  sourceLocator, sourceQuote, receivedAt, receivedBy, requestId = null } = {}, options = {}) {
+  assertActor(actor, projectId);
+  if (!UUID.test(String(shareId || "")) || !UUID.test(String(evidenceId || "")))
+    throw fail("VALIDATION_FAILED", 400, "请选择分享记录和回执原件");
+  const locator = String(sourceLocator || "").trim();
+  const quote = String(sourceQuote || "").trim();
+  const recipient = String(receivedBy || "").trim();
+  const date = new Date(receivedAt);
+  if (locator.length < 2 || locator.length > 300 || quote.length < 5 || quote.length > 500
+    || recipient.length < 2 || recipient.length > 200
+    || !Number.isFinite(date.getTime()) || date.getTime() > Date.now() + 300000)
+    throw fail("VALIDATION_FAILED", 400, "请填写原件位置、收件人和实际收件时间");
+  return withTransaction(async (client) => {
+    await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    const project = await member(client, actor, projectId, EDIT_ROLES);
+    const share = (await client.query(
+      `SELECT share.*, pack.importer_id, pack.quarter, version.content,
+              version.content_sha256, version.revision
+       FROM cbam_quarter_packet_shares share
+       JOIN cbam_quarter_packages pack ON pack.id = share.package_id AND pack.tenant_id = share.tenant_id
+         AND pack.project_id = share.project_id
+       JOIN cbam_quarter_export_pack_versions version ON version.id = share.version_id
+         AND version.tenant_id = share.tenant_id AND version.project_id = share.project_id
+         AND version.package_id = share.package_id
+       WHERE share.id = $1 AND share.tenant_id = $2 AND share.project_id = $3`,
+      [shareId, actor.tenantId, projectId],
+    )).rows[0];
+    if (!share) throw fail("RESOURCE_NOT_FOUND", 404, "分享记录不存在");
+    const slot = await slotFor(client, actor, { projectId, importerId: share.importer_id, quarter: share.quarter }, true);
+    const latest = (await client.query(
+      `SELECT id FROM cbam_quarter_export_pack_versions WHERE tenant_id = $1 AND package_id = $2
+       ORDER BY revision DESC LIMIT 1`, [actor.tenantId, slot.id],
+    )).rows[0];
+    if (latest?.id !== share.version_id || share.content?.summary?.status !== "QUARTER_DATA_READY"
+      || digest(share.content) !== share.content_sha256 || date.getTime() < new Date(share.shared_at).getTime())
+      throw fail("VALIDATION_FAILED", 400, "只能对当前就绪版本在实际分享后记录回执原件");
+    const fresh = await sourceContent(client, actor, projectId, share.importer_id, slot,
+      project.service_year, project.tenant_name, await listShipmentEmissions(actor, { client, asOf: options.asOf }));
+    if (digest(fresh) !== share.content_sha256)
+      throw fail("VALIDATION_FAILED", 400, "资料包来源已变化，请先生成新版本");
+    const evidence = (await client.query(
+      `SELECT e.sha256, e.filename FROM portal_evidence e
+       JOIN LATERAL (SELECT status, source_sha256 FROM evidence_processing_jobs
+         WHERE evidence_id = e.id AND stage = 'SCAN' ORDER BY created_at DESC, id DESC LIMIT 1) scan
+         ON scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.project_id = $3 AND e.status = 'STORED'
+         AND e.declared_document_type IN ('UNCLASSIFIED', 'OTHER')
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = e.tenant_id
+           AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')`,
+      [evidenceId, actor.tenantId, projectId],
+    )).rows[0];
+    if (!evidence) throw fail("RESOURCE_NOT_FOUND", 404, "回执原件不存在、未通过安全检查或已被替代");
+    const row = (await client.query(
+      `INSERT INTO cbam_quarter_packet_receipt_claims
+       (tenant_id, project_id, share_id, evidence_id, evidence_sha256, source_locator,
+        source_quote, received_at, received_by, recorded_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT (share_id, evidence_id, source_locator) DO NOTHING RETURNING id`,
+      [actor.tenantId, projectId, shareId, evidenceId, evidence.sha256,
+        locator, quote, date.toISOString(), recipient, actor.userId],
+    )).rows[0];
+    if (!row) throw fail("REVISION_CONFLICT", 409, "此回执原件位置已登记；请核对历史记录");
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1,$2,$3,'portal.cbam.quarter_packet.receipt_claim','cbam_quarter_packet_receipt_claim',$4,$5::jsonb)`,
+      [actor.tenantId, actor.userId, actor.email || null, row.id,
+        JSON.stringify({ projectId, shareId, versionId: share.version_id,
+          sha256: share.content_sha256, evidenceId, evidenceSha256: evidence.sha256, requestId })],
+    );
+    return { id: row.id, status: "CUSTOMER_CLAIM_PENDING_IMPORTER_CONFIRMATION" };
+  }, options);
+}
+
 async function quarterExportPackFile(actor, { versionId, requestId = null } = {}, options = {}) {
   assertActor(actor, versionId);
   return withClient(async (client) => {
@@ -404,4 +509,5 @@ async function quarterExportPackFile(actor, { versionId, requestId = null } = {}
 }
 
 module.exports = { createQuarterExportPack, quarterExportPackFile, listQuarterExportPacks,
-  listQuarterPacketShares, recordQuarterPacketShare, packetSheets };
+  listQuarterPacketShares, recordQuarterPacketShare,
+  listQuarterPacketReceiptClaims, recordQuarterPacketReceiptClaim, packetSheets };
