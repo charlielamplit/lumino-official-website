@@ -118,7 +118,7 @@
       .map((item) => customerDeadline(item.dueDate, data.today, false)[1]);
     const overdueCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "danger").length;
     const soonCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "warn").length;
-    const deadlineNotice = !data.tenant.isDemo && (overdueCount || soonCount)
+    const deadlineNotice = !data.tenant?.isDemo && (overdueCount || soonCount)
       ? `<section class="ds-card customer-portal__panel" role="status"><strong>收资与资料包期限：${overdueCount ? `${overdueCount} 项已逾期` : ""}${overdueCount && soonCount ? " · " : ""}${soonCount ? `${soonCount} 项 7 天内到期` : ""}</strong>
         <p>材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。</p></section>` : "";
     const nextAction = `${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
@@ -838,7 +838,7 @@
       ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong><ul>${plans.filter((item) => item.importerId === id).map((item) => {
         const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
         const [label, tone] = customerDeadline(item.dueDate, data.today, pack?.versionId ? "资料包已生成" : "");
-        return `<li>Q${item.quarter} · ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}${statusChip(safe(label), tone)}${canAdd && !data.tenant.isDemo ? customerDeadlineForm(project, "quarter_pack", item.packageId, item.dueDate, `${name} Q${item.quarter} 资料包`) : ""}</li>`;
+        return `<li>Q${item.quarter} · ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}${statusChip(safe(label), tone)}${canAdd && !data.tenant?.isDemo && item.packageId ? customerDeadlineForm(project, "quarter_pack", item.packageId, item.dueDate, `${name} Q${item.quarter} 资料包`) : ""}</li>`;
       }).join("")}</ul></li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
       <h3>季度发运与原件资料包</h3><p>按进口商和季度保存发运及报关单核对记录。包内逐笔标示未核对、不一致或已人工核对；即使全部核对，也还不包含完整排放数据，不能作为 CBAM 申报表或进口商回执。</p>
       ${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).length ?
@@ -1161,7 +1161,7 @@
     const mineSection = `<section class="ds-card customer-portal__panel"><h2>等你处理的 · ${mineCount}</h2>${mine || `<p>${safe(project ? `现在没有需要你做的事。${waiting}` : tenantNextStep(data, project).detail)}</p>`}</section>
       ${others.length ? `<section class="ds-card customer-portal__panel"><h2>等待他人 · ${others.length}</h2><ul class="approval-history">${others.map((item) => `<li>${statusChip(item.phaseTitle, "locked")}<span>${safe(item.title)} · 由${safe(item.who)}处理</span></li>`).join("")}</ul></section>` : ""}
       ${done.length ? `<details class="ds-card customer-portal__panel task-done"><summary><h2>已完成 · ${done.length}</h2></summary><ul class="approval-history">${done.map((stage) => `<li>${statusChip("已完成")}<span>${safe(stage.title)} · ${safe(stage.summary)}</span></li>`).join("")}</ul></details>` : ""}`;
-    const canSetDeadline = !data.tenant.isDemo && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canSetDeadline = !data.tenant?.isDemo && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); const [dueLabel, dueTone] = customerDeadline(item.record.dueDate, data.today, item.files ? "已上传" : ""); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>
       <td data-label="收资期限">${statusChip(safe(dueLabel), dueTone)}${canSetDeadline ? customerDeadlineForm(project, "material", item.record.id, item.record.dueDate, item.record.title) : ""}</td>

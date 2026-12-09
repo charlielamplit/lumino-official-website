@@ -61,6 +61,12 @@ test("customer deadlines are tenant-scoped, audited, and shown in operations SLA
     mediaType: "text/plain; charset=utf-8", byteLength: bytes.length,
     sha256: crypto.createHash("sha256").update(bytes).digest("hex"), declaredDocumentType: "ENERGY_INVOICE" });
   await db.setPortalEvidenceStatus(actor, evidence.id, "STORED");
+  const scan = (await db.withClient((client) => client.query(
+    `UPDATE evidence_processing_jobs SET status = 'RUNNING', attempts = attempts + 1,
+       lease_until = now() + interval '10 minutes' WHERE evidence_id = $1 AND stage = 'SCAN'
+       RETURNING id, attempts`, [evidence.id],
+  ))).rows[0];
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempts, status: "CLEAN" });
   await db.addExportShipment(actor, { projectId: project.id, importerId: importer.id, productId: product.id,
     shippedOn: `${year}-01-01`, quantityT: "1.000", sourceRef: `DEADLINE-${suffix}` });
   await db.createQuarterExportPack(actor, { projectId: project.id, importerId: importer.id, quarter: 1 });
