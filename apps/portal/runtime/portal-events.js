@@ -2196,6 +2196,27 @@
     }
   });
 
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-shipment-emission-confirm]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "confirm_shipment_emission", shipmentId: form.dataset.shipmentEmissionConfirm,
+          applicabilityNote: form.elements.applicabilityNote.value.trim(),
+          expectedRevision: Number(form.elements.expectedRevision.value) } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("本笔发运的年度排放强度适用性已记录。");
+    } catch (error) {
+      feedback.textContent = error.message || "排放适用性保存失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
   $("#portal")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-reporting-evidence-download]");
     if (!button) return;

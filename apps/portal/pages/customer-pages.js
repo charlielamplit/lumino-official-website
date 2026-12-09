@@ -765,10 +765,10 @@
     const shipments = (data.exportShipments || []).filter((item) => item.projectId === project.id);
     const active = shipments.filter((item) => !item.voidedAt);
     const production = new Map((data.shipmentProduction || []).map((item) => [item.shipmentId, item]));
+    const emissions = new Map((data.shipmentEmissions || []).map((item) => [item.shipmentId, item]));
     const records = (data.records || []).filter((item) => item.projectId === project.id);
     const facilityNames = new Map(records.filter((item) => item.kind === "facility").map((item) => [item.id, item.name]));
     const productionLinks = records.filter((item) => item.kind === "production_link");
-    const cbam = (data.cbam || []).find((item) => item.projectId === project.id);
     const reviews = new Map((data.shipmentReviews || []).map((item) => [item.shipmentId, item]));
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id && item.declaredDocumentType === "CUSTOMS_EXPORT"
       && item.scanStatus === "CLEAN" && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
@@ -816,18 +816,16 @@
     const productionSource = (row) => {
       const assignment = production.get(row.id);
       const reporting = assignment?.reporting;
+      const emission = emissions.get(row.id);
       const choices = [...new Set(productionLinks.filter((item) => item.productId === row.productId).map((item) => item.facilityId))]
         .filter((id) => facilityNames.has(id));
-      const estimate = assignment?.current && cbam?.snapshots?.[0]?.current && cbam?.review?.current
-        && cbam.review.decision === "APPROVED"
-        ? cbam.estimate?.products?.find((item) => item.productRecordId === row.productId
-          && item.facilityRecordId === assignment.facilityId && item.see !== null) : null;
       const status = !assignment?.id ? "尚未确认生产设施" : !assignment.current
-        ? "设施与产品关系已变更，需重新确认" : estimate
-          ? `当前专家批准测算：${safe(estimate.see)} tCO₂e/t · 快照 ${safe(cbam.snapshots[0].revision)} · SHA-256 ${safe(cbam.estimate.sha256.slice(0, 12))}…`
-          : "设施已确认；尚无适用的当前专家批准排放测算";
+        ? "设施与产品关系已变更，需重新确认" : emission?.decision?.current
+          ? `本笔嵌入排放 ${safe(emission.decision.embeddedTco2e)} tCO₂e · ${safe(emission.decision.see)} tCO₂e/t`
+          : emission?.decision ? "排放强度适用性已失效，需重新确认"
+            : reporting?.current ? "生产年度已确认；排放强度待核对" : "生产年度待确认";
       return `<details class="shipment-production"><summary>生产设施与排放来源 · ${status}</summary>
-        <p>设施归属由企业具名确认。上方强度是项目测算结果，未按这笔发运的实际生产批次或期间核定，当前不计入完整季度排放包。</p>
+        <p>设施、生产批次和年度平均排放强度须分别确认。仅在生产年度的同一产品主档、设施主档有全年覆盖且当前专家批准的测算时，才能具名确认该强度适用于本笔发运。</p>
         ${assignment?.id ? `<p>由 ${safe(assignment.assignedBy)} 确认 · 第 ${safe(assignment.revision)} 版</p>` : ""}
         <p><strong>生产年度：</strong>${reporting ? reporting.current
           ? `${safe(reporting.reportingYear)} 年 · 实际生产日期 ${safe(reporting.productionOn)} · 由 ${safe(reporting.decidedBy)} 依据 ${safe(reporting.filename)} ${safe(reporting.sourceLocator)} 确认 · 批次 ${safe(reporting.batchRef)}`
@@ -849,23 +847,32 @@
           <label>生产批次编号<input name="batchRef" minlength="2" maxlength="120" value="${safe(reporting?.batchRef || "")}" required></label>
           <label>这笔发运与生产批次的关联依据<textarea name="traceabilityNote" minlength="10" maxlength="500" rows="2" required>${safe(reporting?.traceabilityNote || "")}</textarea></label>
           <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">${reporting ? "更新生产年度归属" : "确认生产年度归属"}</button></div><p role="status"></p></form>`
-          : assignment?.current && !productionEvidence.length ? '<p>请先在“当前工作”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}</details>`;
+          : assignment?.current && !productionEvidence.length ? '<p>请先在“当前工作”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}
+        ${reporting?.current ? emission?.candidate?.reason
+          ? `<p>年度排放来源未就绪：${safe(emission.candidate.reason)}</p>`
+          : emission?.candidate ? `<p>候选年度来源：${safe(emission.candidate.reportingYear)} 年 · ${safe(emission.candidate.product)} / ${safe(emission.candidate.facility)} · ${safe(emission.candidate.see)} tCO₂e/t · 快照第 ${safe(emission.candidate.snapshotRevision)} 版 · 专家 ${safe(emission.candidate.reviewer)} 批准 · SHA-256 ${safe(emission.candidate.estimateSha256.slice(0, 12))}…</p>`
+            : "" : ""}
+        ${emission?.decision ? `<p>适用性第 ${safe(emission.decision.revision)} 版 · ${emission.decision.current ? "当前有效" : "来源已变化"} · ${safe(emission.decision.confirmedBy)} 确认 · 依据：${safe(emission.decision.note)}</p>` : ""}
+        ${canAdd && reporting?.current && emission?.candidate && !emission.candidate.reason ? `<form class="account-form" data-shipment-emission-confirm="${safe(row.id)}">
+          <input type="hidden" name="expectedRevision" value="${safe(emission.decision?.revision || 0)}">
+          <label>年度平均强度适用于本笔生产批次的依据<textarea name="applicabilityNote" minlength="20" maxlength="1000" rows="3" required placeholder="说明该批次是否采用年度测算覆盖的工艺、设施与原料；如有差异，请先处理差异">${safe(emission.decision?.note || "")}</textarea></label>
+          <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">${emission.decision ? "更新排放适用性" : "确认排放适用性"}</button></div><p role="status"></p></form>` : ""}</details>`;
     };
     const today = new Date().toLocaleDateString("sv-SE");
     const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
     return `<section class="panel deliverable-approval"><div class="panel-head"><h2>进口商与季度交付计划</h2>${statusChip(`${names.length} 家进口商`)}</div>
-      <p>为每家进口商建立 Q1–Q4 交付计划。下方可生成发运与原件资料包；完整季度排放数据包、分享和进口商回执尚未实现。年度 Excel 发出记录仍单独管理。</p>
+      <p>为每家进口商建立 Q1–Q4 交付计划。逐笔核对报关原件、生产年度和排放强度适用性后，可生成有来源的季度数据包；分享和进口商回执仍需后续记录。年度 Excel 发出记录单独管理。</p>
       ${names.length ? `<ul class="deliverable-dispatch__list">${names.map(([id, name]) => `<li><strong>${safe(name)}</strong><ul>${plans.filter((item) => item.importerId === id).map((item) => {
         const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
         const [label, tone] = customerDeadline(item.dueDate, data.today, pack?.versionId ? "资料包已生成" : "");
         return `<li>Q${item.quarter} · ${item.shipmentCount ? `企业填报 ${safe(item.declaredQuantityT)} 吨 · ` : ""}${statusChip(safe(label), tone)}${canAdd && !data.tenant?.isDemo && item.packageId ? customerDeadlineForm(project, "quarter_pack", item.packageId, item.dueDate, `${name} Q${item.quarter} 资料包`) : ""}</li>`;
       }).join("")}</ul></li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未登记进口商。</p>'}
-      <h3>季度发运与原件资料包</h3><p>按进口商和季度保存发运及报关单核对记录。包内逐笔标示未核对、不一致或已人工核对；即使全部核对，也还不包含完整排放数据，不能作为 CBAM 申报表或进口商回执。</p>
+      <h3>季度发运与数据包</h3><p>按进口商和季度冻结逐笔发运及出处。只有报关单人工核对一致、生产年度有效、排放强度适用性具名确认均齐全，才标记“季度数据就绪”。资料包不是欧盟法定季度申报表或进口商回执。</p>
       ${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).length ?
         `<ul class="deliverable-dispatch__list">${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).map((item) => {
           const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
           return `<li><strong>${safe(item.importer)} · Q${item.quarter}</strong> · ${pack?.versionId
-            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔人工核对一致 · ${pack.summary?.reportingConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔生产年度归属有效 · ${pack.current ? "内容与当前来源一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
+            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔报关原件一致 · ${pack.summary?.reportingConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔生产年度有效 · ${pack.summary?.emissionConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔排放适用性有效 · ${pack.summary?.status === "QUARTER_DATA_READY" ? `季度数据就绪 · 嵌入排放 ${safe(pack.summary.embeddedTco2e)} tCO₂e` : "资料包未就绪"} · ${pack.current ? "内容与当前来源一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
             : "尚未生成"}
             ${pack?.versionId ? `<button class="text-button" type="button" data-quarter-export-pack-download="${safe(pack.versionId)}">下载此版</button>` : ""}
             ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}</li>`;

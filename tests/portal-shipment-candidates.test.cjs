@@ -46,7 +46,8 @@ test("quarterly export evidence packet shows version, staleness, and a clear sco
   const pack = { ...plan, versionId: "version-1", revision: 2, sha256: "a".repeat(64), current: false,
     summary: { shipmentCount: 1, reviewedCount: 1, quantityT: "12.500", status: "EXPORT_EVIDENCE_READY" } };
   const html = render({ user: { roles: ["customer_owner"] }, deliveryPlans: [plan], quarterExportPacks: [pack] }, project);
-  assert.match(html, /不包含完整排放数据/);
+  assert.match(html, /资料包未就绪/);
+  assert.match(html, /0\/1 笔排放适用性有效/);
   assert.match(html, /源数据已变化，需生成新版本/);
   assert.match(html, /data-quarter-export-pack-download="version-1"/);
   assert.match(html, /data-quarter-export-pack-create="project-1"/);
@@ -55,7 +56,7 @@ test("quarterly export evidence packet shows version, staleness, and a clear sco
   assert.doesNotMatch(current, /data-quarter-export-pack-create=/);
 });
 
-test("shipment facility confirmation keeps the annual estimate separate from quarterly emissions", () => {
+test("shipment facility confirmation does not mistake the current project's estimate for batch emissions", () => {
   const project = { id: "project-1", year: 2026 };
   const records = [
     { id: "product-1", projectId: project.id, kind: "product", name: "钢结构件", cnCode: "73089098" },
@@ -81,12 +82,23 @@ test("shipment facility confirmation keeps the annual estimate separate from qua
     review: { current: true, decision: "APPROVED" }, estimate: { sha256: "a".repeat(64),
       products: [{ productRecordId: "product-1", facilityRecordId: "facility-1", see: 1.234 }] } }] };
   const after = render(assigned, project);
-  assert.match(after, /当前专家批准测算：1.234 tCO₂e\/t/);
-  assert.match(after, /未按这笔发运的实际生产批次或期间核定/);
+  assert.match(after, /生产年度待确认/);
+  assert.doesNotMatch(after, /本笔嵌入排放/);
   assert.match(after, /value="1"/);
-  const stale = render({ ...assigned, cbam: [{ ...assigned.cbam[0], review: { current: false, decision: "APPROVED" } }] }, project);
-  assert.match(stale, /尚无适用的当前专家批准排放测算/);
-  assert.doesNotMatch(stale, /当前专家批准测算/);
+  const candidate = { ...assigned, shipmentProduction: [{ ...assigned.shipmentProduction[0],
+    reporting: { current: true, productionOn: "2026-05-20", reportingYear: 2026,
+      filename: "生产台账.pdf", sourceLocator: "第 2 页", decidedBy: "企业负责人", batchRef: "B-204" } }],
+  shipmentEmissions: [{ shipmentId: "shipment-1", candidate: { reportingYear: 2026,
+    product: "钢结构件", facility: "一厂", see: 1.234, snapshotRevision: 3,
+    reviewer: "李专家", estimateSha256: "a".repeat(64) }, decision: null }] };
+  const eligible = render(candidate, project);
+  assert.match(eligible, /候选年度来源：2026 年/);
+  assert.match(eligible, /data-shipment-emission-confirm="shipment-1"/);
+  assert.doesNotMatch(eligible, /本笔嵌入排放/);
+  const confirmed = render({ ...candidate, shipmentEmissions: [{ ...candidate.shipmentEmissions[0],
+    decision: { current: true, revision: 1, see: 1.234, embeddedTco2e: "15.425000",
+      note: "批次与年度工艺一致", confirmedBy: "企业负责人" } }] }, project);
+  assert.match(confirmed, /本笔嵌入排放 15.425000 tCO₂e/);
 });
 
 test("shipment production year requires a scanned production record and shows stale decisions", () => {

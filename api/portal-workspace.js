@@ -40,6 +40,7 @@ async function customerWorkspace(session) {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       quarterExportPacks: await platformDb.listQuarterExportPacks(session),
       shipmentProduction: await platformDb.listShipmentProduction(session),
+      shipmentEmissions: await platformDb.listShipmentEmissions(session),
       usage: await platformDb.portalUsage(session),
       masters: await platformDb.portalMasters(session),
       cbam: await withScenarios(await platformDb.portalCbam(session)),
@@ -348,6 +349,11 @@ export default async function handler(request, response) {
           evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
           sourceQuote: request.body?.sourceQuote, batchRef: request.body?.batchRef,
           traceabilityNote: request.body?.traceabilityNote,
+          expectedRevision: request.body?.expectedRevision, requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "confirm_shipment_emission") {
+        return sendSuccess(response, await platformDb.confirmShipmentEmission(session, {
+          shipmentId: request.body?.shipmentId, applicabilityNote: request.body?.applicabilityNote,
           expectedRevision: request.body?.expectedRevision, requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "add_export_shipment") {
