@@ -37,23 +37,24 @@ function bearerToken(request) {
 async function customerWorkspace(session) {
   const evidenceUpload = evidenceConfigured();
   const suggest = precursorSuggestConfig();
+  const scoped = platformDb.isScopedContributor(session);
   return {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
-      quarterExportPacks: await platformDb.listQuarterExportPacks(session),
-      quarterPacketShares: await platformDb.listQuarterPacketShares(session),
-      quarterPacketReceiptClaims: await platformDb.listQuarterPacketReceiptClaims(session),
-      quarterPacketReceipts: await platformDb.listImporterPacketReceipts(session),
-      shipmentProduction: await platformDb.listShipmentProduction(session),
-      shipmentEmissions: await platformDb.listShipmentEmissions(session),
+      quarterExportPacks: scoped ? [] : await platformDb.listQuarterExportPacks(session),
+      quarterPacketShares: scoped ? [] : await platformDb.listQuarterPacketShares(session),
+      quarterPacketReceiptClaims: scoped ? [] : await platformDb.listQuarterPacketReceiptClaims(session),
+      quarterPacketReceipts: scoped ? [] : await platformDb.listImporterPacketReceipts(session),
+      shipmentProduction: scoped ? [] : await platformDb.listShipmentProduction(session),
+      shipmentEmissions: scoped ? [] : await platformDb.listShipmentEmissions(session),
       usage: await platformDb.portalUsage(session),
-      masters: await platformDb.portalMasters(session),
-      cbam: await withScenarios(await platformDb.portalCbam(session)),
-      scope: { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
-      filing: { candidates: await platformDb.listFilingCandidates(session) },
-      agentLog: await platformDb.portalAgentLog(session),
-      verification: await platformDb.portalVerification(session),
-      monitoringPlan: await platformDb.portalMonitoringPlan(session),
-      capabilities: { evidenceUpload, agentExtraction: agentExtraction(session), agentAsk: agentExtraction(session), precursorSuggest: suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
+      masters: scoped ? [] : await platformDb.portalMasters(session),
+      cbam: scoped ? [] : await withScenarios(await platformDb.portalCbam(session)),
+      scope: scoped ? { candidates: [], states: [] } : { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
+      filing: { candidates: scoped ? [] : await platformDb.listFilingCandidates(session) },
+      agentLog: scoped ? [] : await platformDb.portalAgentLog(session),
+      verification: scoped ? [] : await platformDb.portalVerification(session),
+      monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
+      capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
 }
 
@@ -165,6 +166,8 @@ export default async function handler(request, response) {
     }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    if (platformDb.isScopedContributor(session) && request.method === "POST" && request.body?.operation === "ask_agent")
+      return sendError(response, "CAPABILITY_FORBIDDEN", { requestId });
     // The Agent answers with the model only where the enterprise's Agent switch is on (the same
     // consent as reading its files); otherwise the page answers by rule.
     if (request.method === "POST" && request.body?.operation === "ask_agent") {
@@ -358,6 +361,11 @@ export default async function handler(request, response) {
           sourceQuote: request.body?.sourceQuote,
           receivedAt: request.body?.receivedAt, receivedBy: request.body?.receivedBy,
           requestId }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "assign_material_request") {
+        return sendSuccess(response, await platformDb.assignPortalMaterialRequest(session, {
+          materialRequestId: request.body?.materialRequestId,
+          assigneeUserId: request.body?.assigneeUserId || null, requestId }), { requestId });
       }
       if (request.body?.operation === "issue_importer_packet_link") {
         return sendSuccess(response, await platformDb.issueImporterPacketLink(session, {

@@ -12,6 +12,8 @@ const cnCatalog = require("../../../apps/site/calculator/data/cn-codes.json");
 const cnCatalogByCode = new Map(cnCatalog.map((item) => [item.cnCode, item]));
 
 const CUSTOMER_ROLES = ["customer_admin", "customer_owner", "customer_contrib", "customer_approver"];
+const isScopedContributor = (session) => (session?.roles || []).includes("customer_contrib")
+  && !(session.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
 const SESSION_HOURS = 12;
 // A session in use stays open: each use moves the end to 12 hours later, but never past
 // 7 days from signing in. Written at most every 10 minutes.
@@ -167,6 +169,7 @@ async function revokePortalSession(token, options = {}) {
 async function portalWorkspace(session, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   return withClient(async (client) => {
+    const scoped = isScopedContributor(session);
     const projects = await client.query(
       `SELECT id, service_year, status, revision, created_at FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC`,
       [session.tenantId],
@@ -308,25 +311,36 @@ async function portalWorkspace(session, options = {}) {
     const team = (await client.query(
       `SELECT u.id, u.name, m.roles FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
        WHERE m.tenant_id = $1 AND m.is_active AND m.archived_at IS NULL AND m.roles && $2::text[] ORDER BY m.created_at`, [session.tenantId, CUSTOMER_ROLES],
-    )).rows.map((row) => ({ name: row.name, roles: row.roles, self: row.id === session.userId }));
+    )).rows.map((row) => ({ id: row.id, name: row.name, roles: row.roles, self: row.id === session.userId }));
+    const assigned = scoped ? records.rows.filter((row) => row.kind === "material_request"
+      && row.payload.assigneeUserId === session.userId) : [];
+    const requestIds = new Set(assigned.map((row) => row.id));
+    const facilityIds = new Set(assigned.map((row) => row.payload.facilityId).filter(Boolean));
+    const links = records.rows.filter((row) => row.kind === "production_link" && facilityIds.has(row.payload.facilityId));
+    const productIds = new Set(links.map((row) => row.payload.productId));
+    const visibleRecords = scoped ? records.rows.filter((row) => requestIds.has(row.id)
+      || row.kind === "facility" && facilityIds.has(row.id)
+      || row.kind === "production_link" && facilityIds.has(row.payload.facilityId)
+      || row.kind === "product" && productIds.has(row.id)) : records.rows;
+    const visibleEvidence = scoped ? evidence.rows.filter((row) => requestIds.has(row.material_request_id)) : evidence.rows;
     // Where this enterprise came from: the lead it was opened from, and the trial it carried.
     const origin = !session.isDemo && (await client.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'leads' AND column_name = 'converted_tenant_id'")).rowCount ? (await client.query(
       "SELECT public_id, context FROM leads WHERE converted_tenant_id = $1 AND deleted_at IS NULL", [session.tenantId],
     )).rows[0] : null;
     return {
-      origin: origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
+      origin: !scoped && origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
         quantity: Number(origin.context?.quantity) > 0 ? Number(origin.context.quantity) : null, year: origin.context?.year || null } : null,
       team,
       today: (await client.query("SELECT current_date::text AS today")).rows[0].today,
-      deliveryPlans: deliveryPlans.rows.map((row) => ({ importerId: row.id, projectId: row.project_id, importer: row.name,
+      deliveryPlans: (scoped ? [] : deliveryPlans.rows).map((row) => ({ importerId: row.id, projectId: row.project_id, importer: row.name,
         packageId: row.package_id, quarter: row.quarter, dueDate: row.due_date,
         shipmentCount: row.shipment_count, declaredQuantityT: row.declared_quantity_t })),
-      exportShipments: exportShipments.rows.map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
+      exportShipments: (scoped ? [] : exportShipments.rows).map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
         importerId: row.importer_id, shippedOn: row.shipped_on, quarter: Math.floor((Number(row.shipped_on.slice(5, 7)) - 1) / 3) + 1,
         quantityT: row.quantity_t, sourceRef: row.source_ref, product: row.product_name, cnCode: row.cn_code,
         importer: row.importer_name, enteredBy: row.entered_by, createdAt: row.created_at,
         voidedAt: row.voided_at, voidReason: row.void_reason, voidedBy: row.voided_by })),
-      shipmentReviews: shipmentReviews.rows.map((row) => {
+      shipmentReviews: (scoped ? [] : shipmentReviews.rows).map((row) => {
         const current = !row.shipment_voided_at && row.evidence_status === "STORED"
           && row.declared_document_type === "CUSTOMS_EXPORT" && row.scan_status === "CLEAN"
           && row.scan_sha256 === row.current_sha256
@@ -338,29 +352,29 @@ async function portalWorkspace(session, options = {}) {
           observedQuantity: row.observed_quantity, observedUnit: row.observed_unit, reviewedBy: row.reviewed_by,
           reviewedAt: row.reviewed_at, status: current ? (row.matched ? "MATCHED" : "MISMATCH") : "STALE" };
       }),
-      shipmentCandidates: shipmentCandidates.rows.map((row) => ({ id: row.id, projectId: row.project_id,
+      shipmentCandidates: (scoped ? [] : shipmentCandidates.rows).map((row) => ({ id: row.id, projectId: row.project_id,
         evidenceId: row.evidence_id, filename: row.filename, proposal: row.proposal, sourceLocators: row.source_locators,
         flags: row.flags, revision: row.revision,
         current: row.evidence_status === "STORED" && row.declared_document_type === "CUSTOMS_EXPORT"
           && row.scan_status === "CLEAN" && row.scan_sha256 === row.evidence_sha256
           && row.derivative_source_sha256 === row.evidence_sha256 && !row.replaced && !row.newer_derivative })),
-      productScope: productScope.rows.map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
+      productScope: (scoped ? [] : productScope.rows).map((row) => ({ id: row.id, projectId: row.project_id, productId: row.product_record_id,
         name: row.product_name || row.excluded_name, cnCode: row.product_cn_code || row.excluded_cn_code,
         decision: row.decision, reason: row.reason, recordedBy: row.recorded_by, createdAt: row.created_at })),
-      export12m: export12m.rows.map((row) => ({ projectId: row.project_id, productId: row.record_id, quantityT: row.quantity_t,
+      export12m: (scoped ? [] : export12m.rows).map((row) => ({ projectId: row.project_id, productId: row.record_id, quantityT: row.quantity_t,
         shipmentCount: row.shipment_count, periodStart: row.period_start, periodEnd: row.period_end })),
-      voidedEvidence: voided.map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
+      voidedEvidence: (scoped ? [] : voided).map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
       user: { name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
       projects: projects.rows.map((row) => ({
         id: row.id, year: row.service_year, status: row.status,
         revision: row.revision, createdAt: row.created_at,
       })),
-      records: records.rows.map((row) => ({
+      records: visibleRecords.map((row) => ({
         id: row.id, projectId: row.project_id, kind: row.kind,
         ...row.payload, masterId: row.master_id || null, createdAt: row.created_at,
       })),
-      evidence: evidence.rows.map((row) => ({
+      evidence: visibleEvidence.map((row) => ({
         id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id,
         version: row.version, filename: row.filename, mediaType: row.media_type,
         declaredDocumentType: row.declared_document_type, supersedesEvidenceId: row.supersedes_evidence_id,
@@ -369,7 +383,7 @@ async function portalWorkspace(session, options = {}) {
         scanStatus: row.scan_status || "QUEUED", scanErrorCode: row.scan_error_code,
         parseStatus: row.parse_status, parseErrorCode: row.parse_error_code,
       })),
-      assets: assets.rows.map((row) => ({
+      assets: (scoped ? assets.rows.filter((row) => requestIds.has(row.material_request_id)) : assets.rows).map((row) => ({
         id: row.id, evidenceId: row.source_evidence_id, projectId: row.project_id,
         materialRequestId: row.material_request_id, facilityRecordId: row.facility_record_id,
         facilityName: row.facility_name, requestedPeriod: row.requested_period,
@@ -451,7 +465,9 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
          AND r.payload->>'status' = 'DRAFT' AND r.payload->>'dataItemCode' = ANY($5::text[])
          AND p.status IN ('SETUP_DRAFT', 'ACTIVE') AND NOT t.is_demo AND t.archived_at IS NULL
          AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
-         AND m.roles && $4::text[] FOR UPDATE OF r`,
+         AND m.roles && $4::text[]
+         AND (m.roles && ARRAY['customer_admin','customer_owner']::text[]
+           OR r.payload->>'assigneeUserId' = $3::text) FOR UPDATE OF r`,
       [materialRequestId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"], Object.keys(DATA_ITEMS)],
     )).rows[0];
     if (!request) throw portalError("RESOURCE_NOT_FOUND", 404, "材料计划不存在或当前账号无权上传");
@@ -512,10 +528,16 @@ async function setPortalEvidenceStatus(session, evidenceId, status, requestId = 
   if (!["STORED", "FAILED"].includes(status)) throw portalError("VALIDATION_FAILED", 400, "证据状态不正确");
   return withTransaction(async (client) => {
     const row = (await client.query(
-      `UPDATE portal_evidence SET status = $4, stored_at = CASE WHEN $4 = 'STORED' THEN now() ELSE NULL END
-       WHERE id = $1 AND tenant_id = $2 AND created_by = $3 AND status = 'PENDING'
-       RETURNING id, project_id, material_request_id, version, filename, media_type,
-                 byte_length, sha256, stored_at, declared_document_type, supersedes_evidence_id`,
+      `UPDATE portal_evidence e SET status = $4, stored_at = CASE WHEN $4 = 'STORED' THEN now() ELSE NULL END
+       FROM portal_project_records r, tenant_memberships m, users u
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.created_by = $3 AND e.status = 'PENDING'
+         AND r.id = e.material_request_id AND r.tenant_id = e.tenant_id
+         AND m.tenant_id = e.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
+         AND u.id = $3 AND u.is_active AND u.archived_at IS NULL
+         AND (m.roles && ARRAY['customer_admin','customer_owner']::text[]
+           OR ('customer_contrib' = ANY(m.roles) AND r.payload->>'assigneeUserId' = $3::text))
+       RETURNING e.id, e.project_id, e.material_request_id, e.version, e.filename, e.media_type,
+                 e.byte_length, e.sha256, e.stored_at, e.declared_document_type, e.supersedes_evidence_id`,
       [evidenceId, session.tenantId, session.userId, status],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "待上传文件不存在");
@@ -585,13 +607,16 @@ async function getPortalEvidence(session, evidenceId, requestId = null, options 
        JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
          AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
        JOIN portal_annual_projects p ON p.id = e.project_id AND p.tenant_id = e.tenant_id
+       JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id
        JOIN tenants t ON t.id = e.tenant_id
        JOIN tenant_memberships m ON m.tenant_id = e.tenant_id AND m.user_id = $3
        JOIN users u ON u.id = m.user_id
        WHERE e.id = $1 AND e.tenant_id = $2 AND e.status = 'STORED'
          AND NOT t.is_demo AND t.archived_at IS NULL
          AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
-         AND m.roles && $4::text[]`,
+         AND m.roles && $4::text[]
+         AND (m.roles && ARRAY['customer_admin','customer_owner','customer_approver']::text[]
+           OR r.payload->>'assigneeUserId' = $3::text)`,
       [evidenceId, session.tenantId, session.userId, CUSTOMER_ROLES],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "文件不存在或当前账号无权访问");
@@ -662,14 +687,17 @@ async function requeueEvidenceScanJob(session, evidenceId, requestId = null, opt
       `UPDATE evidence_processing_jobs j
        SET status = 'QUEUED', error_code = NULL, lease_until = NULL,
            finished_at = NULL, updated_at = now()
-       FROM portal_evidence e, tenants t, tenant_memberships m, users u
+       FROM portal_evidence e, portal_project_records r, tenants t, tenant_memberships m, users u
        WHERE j.evidence_id = $1 AND j.tenant_id = $2 AND j.stage = 'SCAN'
          AND j.status = 'FAILED' AND j.error_code IS DISTINCT FROM 'OBJECT_INTEGRITY_MISMATCH'
          AND e.id = j.evidence_id AND e.tenant_id = $2
+         AND r.id = e.material_request_id AND r.tenant_id = e.tenant_id
          AND e.status = 'STORED' AND t.id = $2 AND NOT t.is_demo AND t.archived_at IS NULL
          AND m.tenant_id = $2 AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
          AND u.id = $3 AND u.is_active AND u.archived_at IS NULL
-         AND m.roles && $4::text[] RETURNING j.id`,
+         AND m.roles && $4::text[]
+         AND (m.roles && ARRAY['customer_admin','customer_owner']::text[]
+           OR r.payload->>'assigneeUserId' = $3::text) RETURNING j.id`,
       [evidenceId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"]],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "无法重试该文件的安全检查");
@@ -828,6 +856,47 @@ async function createPortalMaterialRequest(session, args = {}, options = {}) {
   return withTransaction((client) => materialRequestWith(client, session, args), options);
 }
 
+async function assignPortalMaterialRequest(session, { materialRequestId, assigneeUserId = null, requestId = null } = {}, options = {}) {
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+  if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
+  if (!uuid.test(String(materialRequestId || "")) || (assigneeUserId !== null && !uuid.test(String(assigneeUserId))))
+    throw portalError("VALIDATION_FAILED", 400, "请选择材料计划与负责人");
+  return withTransaction(async (client) => {
+    const row = (await client.query(
+      `SELECT r.project_id, r.payload, p.status FROM portal_project_records r
+       JOIN portal_annual_projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id
+       JOIN tenants t ON t.id = r.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+       JOIN tenant_memberships m ON m.tenant_id = r.tenant_id AND m.user_id = $3
+         AND m.is_active AND m.archived_at IS NULL AND m.roles && ARRAY['customer_admin','customer_owner']::text[]
+       JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+       WHERE r.id = $1 AND r.tenant_id = $2 AND r.kind = 'material_request'
+         AND p.status IN ('SETUP_DRAFT','ACTIVE') FOR UPDATE OF r`,
+      [materialRequestId, session.tenantId, session.userId],
+    )).rows[0];
+    if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "材料计划不存在或当前账号无权分配");
+    if (!row.payload.facilityId) throw portalError("VALIDATION_FAILED", 400, "跨设施材料由项目协调人管理，请选择单设施材料");
+    if (assigneeUserId && !(await client.query(
+      `SELECT 1 FROM tenant_memberships m JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
+       WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.is_active AND m.archived_at IS NULL
+         AND 'customer_contrib' = ANY(m.roles)`, [session.tenantId, assigneeUserId],
+    )).rowCount) throw portalError("RESOURCE_NOT_FOUND", 404, "请选择本企业启用的数据贡献者");
+    const previous = row.payload.assigneeUserId || null;
+    if (previous === assigneeUserId) return { materialRequestId, assigneeUserId, changed: false };
+    await client.query(
+      `UPDATE portal_project_records SET payload = CASE WHEN $3::uuid IS NULL THEN payload - 'assigneeUserId'
+         ELSE jsonb_set(payload, '{assigneeUserId}', to_jsonb($3::text), true) END
+       WHERE id = $1 AND tenant_id = $2`, [materialRequestId, session.tenantId, assigneeUserId],
+    );
+    await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1,$2,$3,'portal.material_request.assign','portal_project_record',$4,$5::jsonb)`,
+      [session.tenantId, session.userId, session.email, materialRequestId,
+        JSON.stringify({ projectId: row.project_id, previous, assigneeUserId, requestId })],
+    );
+    return { materialRequestId, assigneeUserId, changed: true };
+  }, options);
+}
+
 // Shared with filing, inside the caller's transaction.
 async function materialRequestWith(client, session, { projectId, facilityId, quarter, dataItemCode = "NATURAL_GAS_NM3", requestId = null } = {}) {
   // Unfiled and scope documents belong to the project, not to a facility.
@@ -932,7 +1001,7 @@ async function yearRequestWith(client, session, { projectId, facilityId = null, 
 }
 
 async function inboxRequestWith(client, session, { projectId, dataItemCode = "UNFILED_DOCUMENTS", requestId = null }) {
-  const roles = dataItem(dataItemCode).inbox ? ["customer_admin", "customer_owner", "customer_contrib"] : ["customer_admin", "customer_owner"];
+  const roles = ["customer_admin", "customer_owner"];
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw portalError("VALIDATION_FAILED", 400, "项目标识不正确");
   const project = (await client.query(
     `SELECT p.service_year FROM portal_annual_projects p
@@ -1277,4 +1346,4 @@ async function reservePrecursorSuggestion(session, { recordId, allowedTenants, r
   }, options);
 }
 
-module.exports = { yearRequestWith, YEAR_SPAN_ITEMS, carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };
+module.exports = { yearRequestWith, YEAR_SPAN_ITEMS, carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, isScopedContributor, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, assignPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };

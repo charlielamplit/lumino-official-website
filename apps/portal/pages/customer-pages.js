@@ -51,7 +51,10 @@
   // Material plans people collect for (not the scope or unfiled inboxes), with how many current files each has.
   function customerPlanFiles(data, project) {
     const replaced = new Set((data.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
-    return (data.records || []).filter((record) => record.kind === "material_request" && record.projectId === project?.id && !["SCOPE_DOCUMENTS", "UNFILED_DOCUMENTS"].includes(record.dataItemCode))
+    const assignedOnly = (data.user?.roles || []).includes("customer_contrib")
+      && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    return (data.records || []).filter((record) => record.kind === "material_request" && record.projectId === project?.id
+      && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS"))
       .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id)).length }))
       // Facility, then period, then item: the order people look for them in.
       .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
@@ -1221,12 +1224,14 @@
       ${others.length ? `<section class="ds-card customer-portal__panel"><h2>等待他人 · ${others.length}</h2><ul class="approval-history">${others.map((item) => `<li>${statusChip(item.phaseTitle, "locked")}<span>${safe(item.title)} · 由${safe(item.who)}处理</span></li>`).join("")}</ul></section>` : ""}
       ${done.length ? `<details class="ds-card customer-portal__panel task-done"><summary><h2>已完成 · ${done.length}</h2></summary><ul class="approval-history">${done.map((stage) => `<li>${statusChip("已完成")}<span>${safe(stage.title)} · ${safe(stage.summary)}</span></li>`).join("")}</ul></details>` : ""}`;
     const canSetDeadline = !data.tenant?.isDemo && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const contributors = (data.team || []).filter((member) => member.roles.includes("customer_contrib"));
     const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); const [dueLabel, dueTone] = customerDeadline(item.record.dueDate, data.today, item.files ? "已上传" : ""); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>
+      <td data-label="负责人">${canSetDeadline && item.record.facilityId ? `<form class="deadline-form" data-material-assignment="${safe(item.record.id)}"><label class="sr-only" for="assignee-${safe(item.record.id)}">${safe(item.record.title)}的负责人</label><select id="assignee-${safe(item.record.id)}" name="assigneeUserId"><option value="">项目协调人</option>${contributors.map((member) => `<option value="${safe(member.id)}" ${member.id === item.record.assigneeUserId ? "selected" : ""}>${safe(member.name)}</option>`).join("")}</select><button class="text-button" type="submit">保存负责人</button><span role="status"></span></form>` : safe(contributors.find((member) => member.id === item.record.assigneeUserId)?.name || "项目协调人")}</td>
       <td data-label="收资期限">${statusChip(safe(dueLabel), dueTone)}${canSetDeadline ? customerDeadlineForm(project, "material", item.record.id, item.record.dueDate, item.record.title) : ""}</td>
       <td data-label="操作">${canUpload ? `<button class="text-button" type="button" data-customer-plan-upload="${safe(item.record.id)}">${item.files ? "再传一份" : "去上传"}</button>` : ""}</td></tr>`; }).join("");
-    const planSection = plans.length ? `<section class="ds-table shared-list account-list plan-checklist" aria-label="材料清单"><table><thead><tr><th>材料清单 · ${plans.length} 项（按监测计划）</th><th>状态</th><th>收资期限</th><th></th></tr></thead><tbody>${planRows}</tbody></table></section>
-      <p class="muted">${canUpload ? "不知道属于哪一项时，也可以在 CBAM 当前工作直接上传，交给 Agent 判断。" : "资料由企业管理员、负责人或资料员上传。"}</p>` : "";
+    const planSection = plans.length ? `<section class="ds-table shared-list account-list plan-checklist" aria-label="材料清单"><table><thead><tr><th>材料清单 · ${plans.length} 项（按监测计划）</th><th>状态</th><th>负责人</th><th>收资期限</th><th></th></tr></thead><tbody>${planRows}</tbody></table></section>
+      <p class="muted">${canUpload ? "项目协调人可上传待归类资料；数据贡献者只处理已指派的材料。" : "资料由企业管理员、负责人或资料员上传。"}</p>` : "";
     document.querySelector('[data-customer-view-panel="tasks"]').innerHTML = listPageShell({
       meta: `${safe(data.tenant.name)} / 我的任务`, title: "我的任务", aside: statusChip(`${mineCount} 项等你处理`, mineCount ? "warn" : ""),
       body: `${mineSection}${planSection}`,

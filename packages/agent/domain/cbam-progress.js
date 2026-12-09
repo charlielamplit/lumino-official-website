@@ -251,6 +251,8 @@
   function cbamProgress(data, projectId) {
     const project = (data?.projects || []).find((item) => item.id === projectId) || (data?.projects || [])[0] || null;
     const records = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
+    const roles = data?.user?.roles || [];
+    const contributorOnly = roles.includes("customer_contrib") && !roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const canEdit = (data?.user?.roles || []).some((role) => EDITORS.includes(role));
     const facilities = (data?.masters || []).some((item) => item.kind === "facility") || records.some((record) => record.kind === "facility");
     const offline = (summary) => ({ state: "OFFLINE", summary, tasks: [] });
@@ -272,9 +274,13 @@
       "08": project ? deliveryStage(data, project) : offline("专家签字后可下载交付包；发给进口商暂在系统外进行"),
       "09": project ? verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
     };
+    if (contributorOnly) {
+      for (const id of ["03", "04", "07", "08", "09"]) byStage[id] = { state: "WAITING", summary: "由项目协调人管理", tasks: [] };
+      if (!records.some((record) => record.kind === "material_request" && record.dataItemCode !== "UNFILED_DOCUMENTS"))
+        byStage["06"] = { state: "WAITING", summary: "等待项目协调人分配材料", tasks: [] };
+    }
     const stages = STAGES.map(([id, title, owner]) => ({ id, title, owner, ...byStage[id] }));
     // Every task says who can do it and names those people in this enterprise.
-    const roles = data?.user?.roles || [];
     for (const stage of stages) for (const item of stage.tasks) {
       // Customers see the phase of the year, not the stage number.
       item.phaseTitle = (PHASES.find((phase) => phase.stages.includes(stage.id)) || {}).title || stage.title;

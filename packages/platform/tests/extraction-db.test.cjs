@@ -160,7 +160,12 @@ test("contributors may reject, and a rejected candidate never becomes a fact", a
   const [candidate] = await propose(who);
   // A rejection says why.
   await assert.rejects(decide(who, candidate, "reject"), { code: "VALIDATION_FAILED" });
-  assert.equal((await decide(await member(who, "customer_contrib"), candidate, "reject", { note: "数值与原件不符" })).status, "REJECTED");
+  const contributor = await member(who, "customer_contrib");
+  assert.deepEqual((await db.portalUsage(contributor.session)).candidates, []);
+  await assert.rejects(decide(contributor, candidate, "reject", { note: "数值与原件不符" }), { code: "RESOURCE_NOT_FOUND" });
+  await db.assignPortalMaterialRequest(who.session, { materialRequestId: who.materialRequestId, assigneeUserId: contributor.session.userId });
+  assert.equal((await db.portalUsage(contributor.session)).candidates.length, 1);
+  assert.equal((await decide(contributor, candidate, "reject", { note: "数值与原件不符" })).status, "REJECTED");
   await assert.rejects(decide(who, { ...candidate, revision: candidate.revision + 1 }, "confirm"), { code: "REVISION_CONFLICT" });
   assert.deepEqual(await usage(who).then((view) => [view.candidates, view.facts]), [[], []]);
 });
@@ -314,6 +319,8 @@ test("manual usage needs a named confirmer and records both people", async () =>
   const who = await tenant("manual");
   const file = await upload(who, TEXT);
   const contributor = await member(who, "customer_contrib");
+  await assert.rejects(db.enterManualUsage(contributor.session, entry(file, { value: "1.5", unit: "万Nm3" })), { code: "RESOURCE_NOT_FOUND" });
+  await db.assignPortalMaterialRequest(who.session, { materialRequestId: who.materialRequestId, assigneeUserId: contributor.session.userId });
   const { candidateId } = await db.enterManualUsage(contributor.session, entry(file, { value: "1.5", unit: "万Nm3" }));
   const [candidate] = (await usage(who)).candidates;
   assert.deepEqual([candidate.id, Number(candidate.value), candidate.rawUnit, candidate.origin, candidate.enteredBy],
@@ -1907,6 +1914,7 @@ test("a returned value comes back with its reason to whoever entered it; an unsu
   const who = await roller("returned");
   const file = await precursorFile(who, "UNCLASSIFIED");
   const contributor = await member(who, "customer_contrib");
+  await db.assignPortalMaterialRequest(who.session, { materialRequestId: who.precursorRequest, assigneeUserId: contributor.session.userId });
   // Without a kind no basis can be proven; only a kind the plan accepts may be given.
   await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who)), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who, { documentType: "CUSTOMS_EXPORT" })), { code: "VALIDATION_FAILED" });

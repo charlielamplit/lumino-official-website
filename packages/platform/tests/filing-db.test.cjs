@@ -56,7 +56,7 @@ async function contributor(who) {
 
 // Each upload is a distinct file: the same content twice is refused (trailing newlines are ignored when read).
 let uploads = 0;
-// Uploaded straight into the year's unfiled plan, as a contributor may.
+// The coordinator controls the year's unfiled inbox; contributors use assigned facility plans.
 async function drop(who, session, content = BILL) {
   const inbox = (await db.createPortalMaterialRequest(session, { projectId: who.project.id, dataItemCode: "UNFILED_DOCUMENTS" })).record;
   const bytes = Buffer.from(`${content}${"\n".repeat(++uploads)}`);
@@ -89,7 +89,8 @@ test.after(async () => {
 test("an unfiled bill gets quoted filing proposals, is filed by name, and is then read for quantities", async () => {
   const who = await tenant("flow");
   const helper = await contributor(who);
-  const { inbox, evidence } = await drop(who, helper);
+  const { inbox, evidence } = await drop(who, who.session);
+  await assert.rejects(db.createPortalMaterialRequest(helper, { projectId: who.project.id, dataItemCode: "UNFILED_DOCUMENTS" }), { code: "RESOURCE_NOT_FOUND" });
   assert.equal(inbox.facilityId, null);
   const unfiled = await asset(who, evidence.id);
   assert.deepEqual([unfiled.dataItemCode, unfiled.facilityRecordId], ["UNFILED_DOCUMENTS", null]);
@@ -155,7 +156,7 @@ test("filing without a proposal works, and follows the plan rules", async () => 
 test("a mistaken upload is voided with a reason and kept for audit; a file with confirmed values is not", async () => {
   const who = await tenant("void");
   const helper = await contributor(who);
-  const { evidence } = await drop(who, helper);
+  const { evidence } = await drop(who, who.session);
   await processExtractionJob(db, store, extractor(who.slug));
   assert.equal((await db.listFilingCandidates(who.session)).length, 2);
   // Only editors, only with a reason.
@@ -171,10 +172,10 @@ test("a mistaken upload is voided with a reason and kept for audit; a file with 
   await assert.rejects(db.voidPortalEvidence(who.session, { evidenceId: evidence.id, reason: "再次" }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(query("DELETE FROM evidence_voids WHERE evidence_id = $1", [evidence.id]), /immutable/);
   // The same content may now be uploaded again.
-  await drop(who, helper);
+  await drop(who, who.session);
 
   // A file a confirmed value came from is corrected, not voided.
-  const { evidence: used } = await drop(who, helper, `${BILL}\n备注 第二份`);
+  const { evidence: used } = await drop(who, who.session, `${BILL}\n备注 第二份`);
   // Two files wait to be filed; run until both are proposed.
   while (await processExtractionJob(db, store, extractor(who.slug)));
   const [proposal] = (await db.listFilingCandidates(who.session)).filter((item) => item.evidenceId === used.id).sort((a, b) => a.ordinal - b.ordinal);

@@ -6,6 +6,7 @@ const { namesCompany, normalizePrecursorChoice, declaredPrecursors } = require("
 const { normalizeAllocation, stepKey, stepStatus } = require("../outsourced-steps.js");
 const { normalizeDocumentRef } = require("../precursor-extraction.js");
 const { parseNumber, requestedRange, isoDate } = require("../energy-extraction.js");
+const { isScopedContributor } = require("./portal-repository");
 
 const MAX_ATTEMPTS = 3;
 const CONFIRM_ROLES = ["customer_admin", "customer_owner"];
@@ -263,6 +264,15 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
     if (!candidate) throw fail("RESOURCE_NOT_FOUND", 404, "候选不存在");
     const allowed = decision === "confirm" ? CONFIRM_ROLES : REJECT_ROLES;
     if (!member.roles.some((role) => allowed.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能执行该操作");
+    if (member.roles.includes("customer_contrib") && !member.roles.some((role) => CONFIRM_ROLES.includes(role))) {
+      const assigned = (await client.query(
+        `SELECT 1 FROM portal_project_records r WHERE r.id = $1 AND r.tenant_id = $2
+           AND r.payload->>'assigneeUserId' = $3::text
+           AND r.payload->>'facilityId' = $4::text`,
+        [candidate.material_request_id, session.tenantId, session.userId, candidate.facility_record_id],
+      )).rowCount;
+      if (!assigned) throw fail("RESOURCE_NOT_FOUND", 404, "候选不属于分配给你的设施和材料");
+    }
     if (candidate.status !== "READY_FOR_REVIEW" || candidate.revision !== expectedRevision) throw fail("REVISION_CONFLICT", 409, "候选已变化");
     let fact = null;
     let verified = null;
@@ -381,6 +391,15 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
       [evidenceId, session.tenantId, session.userId, USAGE_ITEMS],
     )).rows[0];
     if (!evidence) throw fail("RESOURCE_NOT_FOUND", 404, "资料不存在、未通过安全检查或已被更正");
+    if (evidence.roles.includes("customer_contrib") && !evidence.roles.some((role) => CONFIRM_ROLES.includes(role))) {
+      const assigned = (await client.query(
+        `SELECT 1 FROM portal_project_records r WHERE r.id = $1 AND r.tenant_id = $2
+           AND r.payload->>'assigneeUserId' = $3::text
+           AND r.payload->>'facilityId' = $4::text`,
+        [evidence.request_id, session.tenantId, session.userId, evidence.facility_id],
+      )).rowCount;
+      if (!assigned) throw fail("RESOURCE_NOT_FOUND", 404, "资料不属于分配给你的设施和材料");
+    }
     // A document filed for several facilities: the person entering a value says whose it is.
     if (!evidence.facility_id) {
       if (!UUID.test(String(facilityId || ""))) throw fail("VALIDATION_FAILED", 400, "请选择这个数值所属的设施");
@@ -535,12 +554,22 @@ async function portalUsage(session, options = {}) {
       origin: row.origin, enteredBy: row.entered_by, productRecordId: row.product_record_id, productName: row.product_name, productCn: row.product_cn,
       productVariant: row.product_variant, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null,
       outsourcedStep: row.step_key ? { step: JSON.parse(row.step_key)[0], contractor: JSON.parse(row.step_key)[1] } : null });
+    const assigned = isScopedContributor(session) ? (await client.query(
+      `SELECT e.id, (r.payload->>'facilityId')::uuid AS facility_id FROM portal_evidence e
+       JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id
+       WHERE e.tenant_id = $1 AND r.payload->>'assigneeUserId' = $2::text`,
+      [session.tenantId, session.userId],
+    )).rows : null;
+    const visible = assigned && new Map(assigned.map((row) => [row.id, row.facility_id]));
+    const inScope = (row) => !visible || visible.has(row.evidence_id)
+      && (!row.facility_record_id || row.facility_record_id === visible.get(row.evidence_id));
     return {
-      candidates: candidates.map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated, conflictingFactIds: row.conflicts })),
-      facts: facts.map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, volumeReference: row.volume_reference,
+      candidates: candidates.filter(inScope).map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated,
+        conflictingFactIds: visible ? [] : row.conflicts })),
+      facts: facts.filter(inScope).map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, volumeReference: row.volume_reference,
         verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, outdated: row.verification_outdated } : null, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
-      extractions: extractions.map((row) => ({ evidenceId: row.evidence_id, status: row.awaiting_values ? "QUEUED" : row.status, errorCode: row.awaiting_values ? null : row.error_code })),
-      returned: returned.map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
+      extractions: extractions.filter(inScope).map((row) => ({ evidenceId: row.evidence_id, status: row.awaiting_values ? "QUEUED" : row.status, errorCode: row.awaiting_values ? null : row.error_code })),
+      returned: returned.filter(inScope).map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
         periodStart: row.period_start, periodEnd: row.period_end, note: row.decision_note, decidedBy: row.decided_by, decidedAt: row.decided_at,
         origin: row.origin, enteredBy: row.entered_by, enteredBySelf: Boolean(row.entered_by_self) })),
     };
