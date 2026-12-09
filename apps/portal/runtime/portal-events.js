@@ -2173,6 +2173,37 @@
     }
   });
 
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-shipment-reporting-period]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector("[role=status]");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "assign_shipment_reporting_period", shipmentId: form.dataset.shipmentReportingPeriod,
+          productionOn: form.elements.productionOn.value, evidenceId: form.elements.evidenceId.value,
+          sourceLocator: form.elements.sourceLocator.value.trim(), sourceQuote: form.elements.sourceQuote.value.trim(),
+          batchRef: form.elements.batchRef.value.trim(), traceabilityNote: form.elements.traceabilityNote.value.trim(),
+          expectedRevision: Number(form.elements.expectedRevision.value) } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("生产年度归属已记录；仍需核对适用排放强度。");
+    } catch (error) {
+      feedback.textContent = error.message || "生产年度归属保存失败，请重试。";
+      button.disabled = false;
+    }
+  });
+
+  $("#portal")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-reporting-evidence-download]");
+    if (!button) return;
+    const evidenceId = button.closest("form")?.elements.evidenceId.value;
+    const evidence = (customerPortalData?.evidence || []).find((item) => item.id === evidenceId);
+    if (evidence) downloadCustomerEvidence(evidence, button);
+  });
+
   $("#portal")?.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-export-shipment-void]");
     if (!button) return;

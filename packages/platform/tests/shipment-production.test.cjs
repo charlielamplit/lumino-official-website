@@ -78,3 +78,65 @@ test("shipment facility decisions are named, versioned and never inferred across
   await db.voidExportShipment(actor, { shipmentId: shipment.id, reason: "登记需更正" });
   assert.equal((await db.listShipmentProduction(actor)).some((row) => row.shipmentId === shipment.id), false);
 });
+
+test("production year needs a scanned record, stays tied to the batch and invalidates packet versions", async () => {
+  const project = await db.createPortalAnnualProject(actor, { serviceYear: 2026, confirmedTenantName: "发运来源测试企业" });
+  const product = await db.createPortalProjectRecord(actor, { projectId: project.id, kind: "product",
+    record: { name: "钢结构件 B", cnCode: "73089059" } });
+  const facility = await db.createPortalProjectRecord(actor, { projectId: project.id, kind: "facility",
+    record: { name: "一厂", location: "上海" } });
+  await db.createPortalProjectRecord(actor, { projectId: project.id, kind: "production_link",
+    record: { productId: product.id, facilityId: facility.id } });
+  const importer = await db.addImporter(actor, { projectId: project.id, name: "Year Test GmbH" });
+  const shipment = await db.addExportShipment(actor, { projectId: project.id, importerId: importer.id,
+    productId: product.id, shippedOn: "2026-06-12", quantityT: "12.500", sourceRef: "YEAR-001" });
+  const decision = { shipmentId: shipment.id, productionOn: "2026-05-20", sourceLocator: "第 2 页第 4 行",
+    sourceQuote: "批次 B-204 于 2026 年 5 月 20 日完成生产", batchRef: "B-204",
+    traceabilityNote: "生产台账批次 B-204 与发运单 YEAR-001 相互对应", expectedRevision: 0 };
+  const request = await db.createPortalMaterialRequest(actor, { projectId: project.id, facilityId: facility.id,
+    dataItemCode: "SCOPE_DOCUMENTS" });
+  const bytes = Buffer.from("Batch B-204 produced 2026-05-20 and shipped under YEAR-001");
+  const original = await db.reservePortalEvidence(actor, { materialRequestId: request.record.id,
+    filename: "production-record.txt", mediaType: "text/plain; charset=utf-8", byteLength: bytes.length,
+    sha256: crypto.createHash("sha256").update(bytes).digest("hex"), declaredDocumentType: "PRODUCTION_RECORD" });
+  decision.evidenceId = original.id;
+  await assert.rejects(db.assignShipmentReportingPeriod(actor, decision), { code: "VALIDATION_FAILED" });
+  await db.assignShipmentProduction(actor, { shipmentId: shipment.id, facilityId: facility.id, expectedRevision: 0 });
+  await assert.rejects(db.assignShipmentReportingPeriod(actor, decision), { code: "RESOURCE_NOT_FOUND" });
+  await db.setPortalEvidenceStatus(actor, original.id, "STORED");
+  const scan = (await db.withClient((client) => client.query(
+    `UPDATE evidence_processing_jobs SET status = 'RUNNING', attempts = attempts + 1,
+       lease_until = now() + interval '10 minutes' WHERE evidence_id = $1 AND stage = 'SCAN'
+       RETURNING id, attempts`, [original.id],
+  ))).rows[0];
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempts, status: "CLEAN" });
+  await assert.rejects(db.assignShipmentReportingPeriod(other, decision), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.assignShipmentReportingPeriod(actor, { ...decision, productionOn: "2026-06-13" }),
+    { code: "VALIDATION_FAILED" });
+  const first = await db.assignShipmentReportingPeriod(actor, decision);
+  assert.deepEqual([first.revision, first.reportingYear, first.created], [1, 2026, true]);
+  const listed = (await db.listShipmentProduction(actor)).find((row) => row.shipmentId === shipment.id);
+  assert.deepEqual([listed.reporting.current, listed.reporting.reportingYear, listed.reporting.batchRef], [true, 2026, "B-204"]);
+  const pack = await db.createQuarterExportPack(actor, { projectId: project.id, importerId: importer.id, quarter: 2 });
+  const initialPack = (await db.listQuarterExportPacks(actor)).find((row) => row.versionId === pack.id);
+  assert.equal(initialPack.current, true);
+  assert.equal(initialPack.summary.reportingConfirmedCount, 1);
+  const { packetSheets } = require("../db/quarter-export-pack-repository.js");
+  const content = (await db.withClient(async (client) => (await client.query(
+    "SELECT content FROM cbam_quarter_export_pack_versions WHERE id = $1", [pack.id],
+  )).rows[0])).content;
+  const sheet = packetSheets(content, { revision: 1, sha256: "test" })[1];
+  assert.equal(sheet.rows[1][15], 2026);
+  assert.equal(sheet.rows[1][21], "B-204");
+  await assert.rejects(db.assignShipmentReportingPeriod(actor, { ...decision, sourceQuote: "revised source quote", expectedRevision: 0 }),
+    { code: "REVISION_CONFLICT" });
+  const same = await db.assignShipmentReportingPeriod(actor, { ...decision, expectedRevision: 1 });
+  assert.equal(same.created, false);
+  await db.assignShipmentReportingPeriod(actor, { ...decision, productionOn: "2026-05-21", expectedRevision: 1 });
+  assert.equal((await db.listQuarterExportPacks(actor)).find((row) => row.versionId === pack.id).current, false);
+  const revised = await db.createQuarterExportPack(actor, { projectId: project.id, importerId: importer.id, quarter: 2 });
+  assert.equal((await db.listQuarterExportPacks(actor)).find((row) => row.versionId === revised.id).current, true);
+  await db.voidPortalEvidence(actor, { evidenceId: original.id, reason: "生产记录原件作废" });
+  assert.equal((await db.listShipmentProduction(actor)).find((row) => row.shipmentId === shipment.id).reporting.current, false);
+  assert.equal((await db.listQuarterExportPacks(actor)).find((row) => row.versionId === revised.id).current, false);
+});

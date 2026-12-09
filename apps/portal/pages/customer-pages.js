@@ -772,6 +772,9 @@
     const reviews = new Map((data.shipmentReviews || []).map((item) => [item.shipmentId, item]));
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id && item.declaredDocumentType === "CUSTOMS_EXPORT"
       && item.scanStatus === "CLEAN" && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
+    const productionEvidence = (data.evidence || []).filter((item) => item.declaredDocumentType === "PRODUCTION_RECORD"
+      && item.scanStatus === "CLEAN"
+      && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
     const candidates = (data.shipmentCandidates || []).filter((item) => item.projectId === project.id && item.current);
     const candidateFlags = { NOT_EU_DESTINATION: "目的国不是欧盟，请核对原件", DESTINATION_NOT_STATED: "原件未明确目的国，请人工确认",
       NO_LEDGER_MATCH: "未匹配现有发运登记", MULTIPLE_LEDGER_MATCHES: "匹配多条发运登记，请人工选择" };
@@ -812,6 +815,7 @@
     };
     const productionSource = (row) => {
       const assignment = production.get(row.id);
+      const reporting = assignment?.reporting;
       const choices = [...new Set(productionLinks.filter((item) => item.productId === row.productId).map((item) => item.facilityId))]
         .filter((id) => facilityNames.has(id));
       const estimate = assignment?.current && cbam?.snapshots?.[0]?.current && cbam?.review?.current
@@ -825,11 +829,27 @@
       return `<details class="shipment-production"><summary>生产设施与排放来源 · ${status}</summary>
         <p>设施归属由企业具名确认。上方强度是项目测算结果，未按这笔发运的实际生产批次或期间核定，当前不计入完整季度排放包。</p>
         ${assignment?.id ? `<p>由 ${safe(assignment.assignedBy)} 确认 · 第 ${safe(assignment.revision)} 版</p>` : ""}
+        <p><strong>生产年度：</strong>${reporting ? reporting.current
+          ? `${safe(reporting.reportingYear)} 年 · 实际生产日期 ${safe(reporting.productionOn)} · 由 ${safe(reporting.decidedBy)} 依据 ${safe(reporting.filename)} ${safe(reporting.sourceLocator)} 确认 · 批次 ${safe(reporting.batchRef)}`
+          : "原决定已失效，需重新确认生产日期与原件" : "待确认，不能按发运季度自动推定"}</p>
+        ${reporting ? `<details><summary>查看生产期间归属依据</summary><p>原文：“${safe(reporting.sourceQuote)}”</p><p>与该笔发运的关联：${safe(reporting.traceabilityNote)}</p><p>第 ${safe(reporting.revision)} 版 · 生产记录 SHA-256 ${safe(reporting.sourceSha256)}</p></details>` : ""}
         ${canAdd && choices.length ? `<form class="account-form" data-shipment-production-assign="${safe(row.id)}">
           <input type="hidden" name="expectedRevision" value="${safe(assignment?.revision || 0)}">
           <label>实际生产设施<select name="facilityId" required>${choices.map((id) => `<option value="${safe(id)}" ${assignment?.facilityId === id ? "selected" : ""}>${safe(facilityNames.get(id))}</option>`).join("")}</select></label>
           <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">${assignment?.id ? "更新设施归属" : "确认设施归属"}</button></div><p role="status"></p></form>`
-          : !choices.length ? '<p>产品尚未关联生产设施，请先在项目范围中建立产品与设施关系。</p>' : ""}</details>`;
+          : !choices.length ? '<p>产品尚未关联生产设施，请先在项目范围中建立产品与设施关系。</p>' : ""}
+        ${canAdd && assignment?.current && productionEvidence.length ? `<form class="account-form" data-shipment-reporting-period="${safe(row.id)}">
+          <input type="hidden" name="expectedRevision" value="${safe(reporting?.revision || 0)}">
+          <p>依据生产记录原件确认本笔货物的实际生产日期；如包含多个批次或日期，请先拆分发运记录或补充可核对的分批依据。年度排放强度仍需另行核对。</p>
+          <label>生产记录原件<select name="evidenceId" required>${productionEvidence.map((item) => `<option value="${safe(item.id)}" ${reporting?.evidenceId === item.id ? "selected" : ""}>${safe(item.filename)} · ${safe(item.projectId === project.id ? "本年度项目" : "本企业其他年度项目")}</option>`).join("")}</select></label>
+          <button class="text-button" type="button" data-reporting-evidence-download>下载所选原件</button>
+          <label>实际生产日期<input name="productionOn" type="date" min="2026-01-01" max="${safe(row.shippedOn)}" value="${safe(reporting?.productionOn || "")}" required></label>
+          <label>原件位置<input name="sourceLocator" minlength="2" maxlength="120" value="${safe(reporting?.sourceLocator || "")}" placeholder="例如：第 2 页，第 4 行" required></label>
+          <label>原文摘录<textarea name="sourceQuote" minlength="4" maxlength="500" rows="2" required>${safe(reporting?.sourceQuote || "")}</textarea></label>
+          <label>生产批次编号<input name="batchRef" minlength="2" maxlength="120" value="${safe(reporting?.batchRef || "")}" required></label>
+          <label>这笔发运与生产批次的关联依据<textarea name="traceabilityNote" minlength="10" maxlength="500" rows="2" required>${safe(reporting?.traceabilityNote || "")}</textarea></label>
+          <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">${reporting ? "更新生产年度归属" : "确认生产年度归属"}</button></div><p role="status"></p></form>`
+          : assignment?.current && !productionEvidence.length ? '<p>请先在“当前工作”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}</details>`;
     };
     const today = new Date().toLocaleDateString("sv-SE");
     const lastDay = `${project.year}-12-31` < today ? `${project.year}-12-31` : today;
@@ -845,7 +865,7 @@
         `<ul class="deliverable-dispatch__list">${plans.filter((item) => item.shipmentCount || packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId).map((item) => {
           const pack = packVersions.get(`${item.importerId}:${item.quarter}`);
           return `<li><strong>${safe(item.importer)} · Q${item.quarter}</strong> · ${pack?.versionId
-            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔人工核对一致 · ${pack.current ? "内容与当前发运一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
+            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔人工核对一致 · ${pack.summary?.reportingConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔生产年度归属有效 · ${pack.current ? "内容与当前来源一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
             : "尚未生成"}
             ${pack?.versionId ? `<button class="text-button" type="button" data-quarter-export-pack-download="${safe(pack.versionId)}">下载此版</button>` : ""}
             ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}</li>`;

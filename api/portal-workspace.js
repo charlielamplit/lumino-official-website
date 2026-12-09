@@ -342,6 +342,14 @@ export default async function handler(request, response) {
           shipmentId: request.body?.shipmentId, facilityId: request.body?.facilityId,
           expectedRevision: request.body?.expectedRevision, requestId }), { requestId, httpStatus: 201 });
       }
+      if (request.body?.operation === "assign_shipment_reporting_period") {
+        return sendSuccess(response, await platformDb.assignShipmentReportingPeriod(session, {
+          shipmentId: request.body?.shipmentId, productionOn: request.body?.productionOn,
+          evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
+          sourceQuote: request.body?.sourceQuote, batchRef: request.body?.batchRef,
+          traceabilityNote: request.body?.traceabilityNote,
+          expectedRevision: request.body?.expectedRevision, requestId }), { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "add_export_shipment") {
         return sendSuccess(response, await platformDb.addExportShipment(session, { projectId: request.body?.projectId,
           productId: request.body?.productId, importerId: request.body?.importerId, shippedOn: request.body?.shippedOn,

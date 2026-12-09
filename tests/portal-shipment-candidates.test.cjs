@@ -88,3 +88,33 @@ test("shipment facility confirmation keeps the annual estimate separate from qua
   assert.match(stale, /尚无适用的当前专家批准排放测算/);
   assert.doesNotMatch(stale, /当前专家批准测算/);
 });
+
+test("shipment production year requires a scanned production record and shows stale decisions", () => {
+  const project = { id: "project-1", year: 2026 };
+  const data = { user: { roles: ["customer_owner"] },
+    records: [{ id: "facility-1", projectId: project.id, kind: "facility", name: "一厂" },
+      { id: "product-1", projectId: project.id, kind: "product", name: "钢结构件", cnCode: "73089098" },
+      { id: "link-1", projectId: project.id, kind: "production_link", productId: "product-1", facilityId: "facility-1" }],
+    exportShipments: [{ id: "shipment-1", projectId: project.id, productId: "product-1", shippedOn: "2026-06-12",
+      quarter: 2, importer: "NordWerk GmbH", product: "钢结构件", cnCode: "73089098",
+      quantityT: "12.500", sourceRef: "EXP-001", enteredBy: "企业负责人" }],
+    shipmentProduction: [{ shipmentId: "shipment-1", facilityId: "facility-1", facility: "一厂",
+      revision: 1, current: true, assignedBy: "企业负责人", id: "assignment-1" }],
+    evidence: [{ id: "production-1", projectId: project.id, declaredDocumentType: "PRODUCTION_RECORD",
+      scanStatus: "CLEAN", filename: "生产台账.pdf" }] };
+  const pending = render(data, project);
+  assert.match(pending, /待确认，不能按发运季度自动推定/);
+  assert.match(pending, /data-shipment-reporting-period="shipment-1"/);
+  assert.match(pending, /生产台账.pdf/);
+  const reporting = { revision: 1, current: true, reportingYear: 2026, productionOn: "2026-05-20",
+    evidenceId: "production-1", filename: "生产台账.pdf", sourceLocator: "第 2 页", sourceQuote: "批次 B-204",
+    batchRef: "B-204", traceabilityNote: "批次和发运单关联", decidedBy: "企业负责人", sourceSha256: "a".repeat(64) };
+  const confirmed = render({ ...data, shipmentProduction: [{ ...data.shipmentProduction[0], reporting }] }, project);
+  assert.match(confirmed, /2026 年 · 实际生产日期 2026-05-20/);
+  assert.match(confirmed, /原文：“批次 B-204”/);
+  const stale = render({ ...data, shipmentProduction: [{ ...data.shipmentProduction[0], reporting: { ...reporting, current: false } }] }, project);
+  assert.match(stale, /原决定已失效，需重新确认/);
+  const noSource = render({ ...data, evidence: [] }, project);
+  assert.match(noSource, /请先在“当前工作”上传并归类生产记录原件/);
+  assert.doesNotMatch(noSource, /data-shipment-reporting-period=/);
+});
