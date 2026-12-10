@@ -25,7 +25,7 @@ function requireInput(session, ids) {
 // The project row is the lock that serialises binding and snapshot changes.
 async function lockProject(client, session, projectId) {
   const project = (await client.query(
-    `SELECT p.id, p.service_year, m.roles FROM portal_annual_projects p
+    `SELECT p.id, p.service_year, p.revision, to_jsonb(p)->>'sealed_at' AS sealed_at, m.roles FROM portal_annual_projects p
      JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
      JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL
      JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
@@ -34,7 +34,13 @@ async function lockProject(client, session, projectId) {
   )).rows[0];
   if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在");
   if (!project.roles.some((role) => ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能确认服务使用");
+  if (project.sealed_at) throw fail("P2370", 409, "年度已封存，请先创建更正修订");
   return project;
+}
+
+async function latestAnnualSeal(client, projectId) {
+  if (!(await client.query("SELECT to_regclass('annual_project_seals') IS NOT NULL AS ready")).rows[0].ready) return null;
+  return (await client.query("SELECT revision, snapshot_id FROM annual_project_seals WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId])).rows[0] || null;
 }
 
 async function audit(client, session, action, entity, id, payload) {
@@ -300,7 +306,12 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
       "SELECT id, revision, content_sha256 FROM service_input_snapshots WHERE service_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1",
       [SERVICE, project.id],
     )).rows[0];
-    if (latest?.content_sha256 === built.sha256) return { snapshotId: latest.id, revision: latest.revision, created: false };
+    if (latest?.content_sha256 === built.sha256) {
+      const seal = await latestAnnualSeal(client, project.id);
+      if (seal && project.revision > seal.revision && seal.snapshot_id === latest.id)
+        throw fail("VALIDATION_FAILED", 400, "更正修订需要先修改数据，再锁定新的输入快照");
+      return { snapshotId: latest.id, revision: latest.revision, created: false };
+    }
     const snapshot = (await client.query(
       `INSERT INTO service_input_snapshots (tenant_id, service_id, project_id, revision, content, content_sha256, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, revision`,
@@ -347,6 +358,9 @@ async function createCbamEstimate(session, { snapshotId, lookup, requestId = nul
       "SELECT id, content, content_sha256, revision FROM service_input_snapshots WHERE service_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1", [SERVICE, project.id],
     )).rows[0];
     if (snapshot.id !== String(snapshotId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "已有更新的快照");
+    const seal = await latestAnnualSeal(client, project.id);
+    if (seal && project.revision > seal.revision && seal.snapshot_id === snapshot.id)
+      throw fail("REVISION_CONFLICT", 409, "更正修订须修改数据并重新锁定快照");
     if (crypto.createHash("sha256").update(snapshot.content).digest("hex") !== snapshot.content_sha256) throw fail("DEPENDENCY_UNAVAILABLE", 503, "快照校验失败");
     const text = JSON.stringify({ snapshotSha256: snapshot.content_sha256, dataPack: lookup.dataPack, ...estimate(JSON.parse(snapshot.content), lookup) });
     const sha256 = crypto.createHash("sha256").update(text).digest("hex");
@@ -365,7 +379,7 @@ async function portalCbam(session, options = {}) {
   if (session.isDemo) return [];
   const read = async (client) => {
     if (!(await client.query("SELECT to_regclass('service_input_snapshots') IS NOT NULL AS ready")).rows[0].ready) return [];
-    const projects = (await client.query("SELECT id, service_year FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC", [session.tenantId])).rows;
+    const projects = (await client.query("SELECT id, service_year, revision FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC", [session.tenantId])).rows;
     const result = [];
     for (const project of projects) {
       const built = await buildInputs(client, session.tenantId, project);
@@ -375,6 +389,8 @@ async function portalCbam(session, options = {}) {
          WHERE s.tenant_id = $1 AND s.project_id = $2 AND s.service_id = $3 ORDER BY s.revision DESC LIMIT 10`,
         [session.tenantId, project.id, SERVICE],
       )).rows;
+      const annualSeal = await latestAnnualSeal(client, project.id);
+      const correctionNeedsSnapshot = Boolean(annualSeal && project.revision > annualSeal.revision && annualSeal.snapshot_id === snapshots[0]?.id);
       const estimates = snapshots.length && (await client.query("SELECT to_regclass('cbam_estimates') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
         `SELECT e.id, e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
          WHERE e.tenant_id = $1 AND e.snapshot_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, [session.tenantId, snapshots[0].id],
@@ -423,14 +439,14 @@ async function portalCbam(session, options = {}) {
         expert,
         assignedReviewer,
         approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
-        approval: approval ? { id: approval.id, approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: approval.review_id === review.id,
+        approval: approval ? { id: approval.id, approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: !correctionNeedsSnapshot && approval.review_id === review.id,
           dispatches: dispatches.map((row) => ({ importer: row.importer, sentOn: row.sent_on, note: row.note, recordedBy: row.recorder_name, createdAt: row.created_at })) } : null,
         approvalReturn: approvalReturn ? { id: approvalReturn.id, reviewId: approvalReturn.review_id, returnedBy: approvalReturn.returner_name,
-          reason: approvalReturn.reason, createdAt: approvalReturn.created_at, current: approvalReturn.review_id === review.id } : null,
+          reason: approvalReturn.reason, createdAt: approvalReturn.created_at, current: !correctionNeedsSnapshot && approvalReturn.review_id === review.id } : null,
         review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name,
           preparer: review.preparer_name || null, independentReview: review.preparer_name ? !review.same_person_reason : null,
           samePersonReason: review.same_person_reason || null, createdAt: review.created_at,
-          current: Boolean(snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
+          current: Boolean(!correctionNeedsSnapshot && snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
         estimatePreparation: preparation ? { id: preparation.id, preparedBy: preparation.preparer_name, preparedAt: preparation.created_at } : null,
         estimateHistory: history.map((row) => ({ sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by, snapshotRevision: row.revision })),
         estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), id: estimates[0].id,
@@ -452,7 +468,7 @@ async function portalCbam(session, options = {}) {
         snapshots: snapshots.map((row) => {
           const content = JSON.parse(row.content);
           return { id: row.id, revision: row.revision, sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by,
-            current: row.content_sha256 === built.sha256 && !built.stale, inputs: content.inputs, coverage: content.coverage, periodException: content.periodException || null };
+            current: !correctionNeedsSnapshot && row.content_sha256 === built.sha256 && !built.stale, inputs: content.inputs, coverage: content.coverage, periodException: content.periodException || null };
         }),
       });
     }

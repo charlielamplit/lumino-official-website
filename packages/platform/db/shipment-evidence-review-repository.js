@@ -1,6 +1,7 @@
 "use strict";
 
 const { withTransaction } = require("./pool");
+const { normalizeDocumentRef, sameHs6, needsCnMapping } = require("../shipment-match.js");
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
@@ -12,7 +13,7 @@ const scaled = (value) => {
 };
 
 async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceLocator, observedRef, observedCnCode,
-  observedQuantity, observedUnit, candidateId = null, expectedRevision = null, requestId = null } = {}, options = {}) {
+  observedQuantity, observedUnit, confirmCnMapping = false, candidateId = null, expectedRevision = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const locator = clean(sourceLocator);
   const reference = clean(observedRef);
@@ -37,6 +38,9 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
       [shipmentId, session.tenantId, session.userId, EDIT_ROLES],
     )).rows[0];
     if (!shipment) throw fail("RESOURCE_NOT_FOUND", 404, "发运记录不存在或当前账号不能核对");
+    const mappingRequired = needsCnMapping(cnCode, shipment.cn_code);
+    if (mappingRequired && confirmCnMapping !== true)
+      throw fail("CN_MAPPING_CONFIRMATION_REQUIRED", 400, `中国商品编码 ${cnCode} 与欧盟 CN ${shipment.cn_code} 的第 7–8 位不同，请核对产品归类并具名确认对应关系`);
     const evidence = (await client.query(
       `SELECT e.id, e.sha256 FROM portal_evidence e
        JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
@@ -80,29 +84,31 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
         throw fail("CANDIDATE_CHANGED", 409, "候选值已修改，请使用手工核对记录");
       }
     }
-    const matched = reference.toLocaleLowerCase() === clean(shipment.source_ref).toLocaleLowerCase()
-      && cnCode.slice(0, 8) === shipment.cn_code
+    const matched = normalizeDocumentRef(reference) === normalizeDocumentRef(shipment.source_ref)
+      && sameHs6(cnCode, shipment.cn_code)
       && (observedUnit === "T" ? scaled(quantity) === scaled(shipment.quantity_t)
         : scaled(quantity) === scaled(shipment.quantity_t) * 1000n);
     const last = (await client.query(
       `SELECT id, evidence_id, evidence_sha256, source_locator, observed_ref, observed_cn_code,
-              observed_quantity::text, observed_unit, product_cn_code_at_review, matched
+              observed_quantity::text, observed_unit, product_cn_code_at_review, cn_mapping_confirmed, matched
        FROM cbam_shipment_evidence_reviews WHERE tenant_id = $1 AND shipment_id = $2
        ORDER BY reviewed_at DESC, id DESC LIMIT 1`, [session.tenantId, shipmentId],
     )).rows[0];
     if (!candidate && last && last.evidence_id === evidenceId && last.evidence_sha256 === evidence.sha256
       && last.source_locator === locator && last.observed_ref === reference && last.observed_cn_code === cnCode
       && scaled(last.observed_quantity) === scaled(quantity) && last.observed_unit === observedUnit
-      && last.product_cn_code_at_review === shipment.cn_code && last.matched === matched) {
-      return { id: last.id, matched, unchanged: true };
+      && last.product_cn_code_at_review === shipment.cn_code
+      && last.cn_mapping_confirmed === mappingRequired && last.matched === matched) {
+      return { id: last.id, matched, cnMappingConfirmed: mappingRequired, unchanged: true };
     }
     const review = (await client.query(
       `INSERT INTO cbam_shipment_evidence_reviews
          (tenant_id, project_id, shipment_id, evidence_id, evidence_sha256, source_locator, observed_ref,
-          observed_cn_code, observed_quantity, observed_unit, product_cn_code_at_review, matched, reviewed_by, source_locators)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric, $10, $11, $12, $13, $14::jsonb) RETURNING id`,
+          observed_cn_code, observed_quantity, observed_unit, product_cn_code_at_review, cn_mapping_confirmed,
+          matched, reviewed_by, source_locators)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric, $10, $11, $12, $13, $14, $15::jsonb) RETURNING id`,
       [session.tenantId, shipment.project_id, shipmentId, evidenceId, evidence.sha256, locator, reference,
-        cnCode, quantity, observedUnit, shipment.cn_code, matched, session.userId,
+        cnCode, quantity, observedUnit, shipment.cn_code, mappingRequired, matched, session.userId,
         candidate ? JSON.stringify(candidate.source_locators) : null],
     )).rows[0];
     if (candidate) await client.query(
@@ -116,9 +122,10 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
       [session.tenantId, session.userId, session.email || null, shipmentId,
         JSON.stringify({ projectId: shipment.project_id, reviewId: review.id, evidenceId, evidenceSha256: evidence.sha256,
           sourceLocator: locator, observedRef: reference, observedCnCode: cnCode, observedQuantity: quantity, observedUnit,
-          matched, candidateId: candidate?.id || null, requestId })],
+          matched, cnMappingConfirmed: mappingRequired, productCnCode: shipment.cn_code,
+          candidateId: candidate?.id || null, requestId })],
     );
-    return { id: review.id, matched };
+    return { id: review.id, matched, cnMappingConfirmed: mappingRequired };
   }, options);
 }
 

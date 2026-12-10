@@ -2,6 +2,7 @@
 
 const { review, squash, citer, parseNumber, containsNumber } = require("./energy-extraction.js");
 const { isEu } = require("./scope-extraction.js");
+const { normalizeDocumentRef, sameHs6, needsCnMapping } = require("./shipment-match.js");
 
 const MAX_ITEMS = 40;
 const digits = (value) => String(value ?? "").replace(/\D/g, "");
@@ -63,12 +64,13 @@ function validateShipmentItems(payload, { segments, shipments = [] }) {
     if (destination && !isEu(destination.quote)) flags.push("NOT_EU_DESTINATION");
     if (!destination) flags.push("DESTINATION_NOT_STATED");
     const matches = shipments.filter((shipment) => !shipment.voidedAt
-      && shipment.sourceRef.toLocaleLowerCase() === observedRef.toLocaleLowerCase()
-      && shipment.cnCode === observedCnCode.slice(0, 8)
+      && normalizeDocumentRef(shipment.sourceRef) === normalizeDocumentRef(observedRef)
+      && sameHs6(observedCnCode, shipment.cnCode)
       && (observedUnit === "T" ? scaled(shipment.quantityT) === scaled(value)
         : scaled(shipment.quantityT) * 1000n === scaled(value)));
     if (!matches.length) flags.push("NO_LEDGER_MATCH");
     if (matches.length > 1) flags.push("MULTIPLE_LEDGER_MATCHES");
+    if (matches.length === 1 && needsCnMapping(observedCnCode, matches[0].cnCode)) flags.push("CN_MAPPING_CONFIRMATION_REQUIRED");
     const key = `${observedRef.toLowerCase()}|${observedCnCode}|${value}|${observedUnit}|${quantity.segment.ref}`;
     if (seen.has(key)) continue;
     seen.add(key);

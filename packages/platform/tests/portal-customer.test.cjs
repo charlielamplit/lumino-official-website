@@ -164,6 +164,22 @@ test("contributor sees and handles only assigned facility material, including af
   assert.equal((await db.portalWorkspace(bob.session)).evidence[0].id, file.id);
   await db.assignPortalMaterialRequest(owner, { materialRequestId: first.id, assigneeUserId: null });
   await assert.rejects(db.getPortalEvidence(bob.session, file.id), { code: "RESOURCE_NOT_FOUND" });
+  const ownerResponse = reply();
+  await workspaceHandler({ method: "GET", headers: { authorization: `Bearer ${ownerToken}` }, query: {} }, ownerResponse);
+  assert.equal(ownerResponse.statusCode, 200);
+  const ownerData = JSON.parse(ownerResponse.body).data;
+  const { cbamProgress } = require("../../agent/domain/cbam-progress.js");
+  const ownerProgress = cbamProgress(ownerData, project.id);
+  const bobResponse = reply();
+  await workspaceHandler({ method: "GET", headers: { authorization: `Bearer ${bob.token}` }, query: {} }, bobResponse);
+  assert.equal(bobResponse.statusCode, 200);
+  const bobData = JSON.parse(bobResponse.body).data;
+  const summary = bobData.enterpriseProgress.find((item) => item.projectId === project.id);
+  assert.deepEqual([summary.phaseTitle, summary.nextTitle, summary.nextWho, summary.phasesDone, summary.phasesTotal],
+    [ownerProgress.next.phaseTitle, ownerProgress.next.title, ownerProgress.next.who,
+      ownerProgress.phases.done, ownerProgress.phases.list.length]);
+  assert.deepEqual([bobData.records, bobData.evidence, bobData.cbam, bobData.scope.states, bobData.monitoringPlan],
+    [[], [], [], [], []], "an unassigned contributor receives only the progress summary, not tenant project data");
 });
 
 test("Portal API rejects missing sessions and ignores forged tenant fields", async () => {

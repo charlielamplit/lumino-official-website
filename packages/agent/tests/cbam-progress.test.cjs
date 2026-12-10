@@ -16,6 +16,17 @@ const base = (extra = {}) => ({
 });
 const stage = (data, id) => cbamProgress(data, P).stages.find((item) => item.id === id);
 
+test("a sealed prior verification does not count as this revision's verification", () => {
+  const verification = [{ projectId: P, case: { status: "CLOSED", conclusion: "VERIFIED",
+    snapshotId: "snapshot-1", estimateSha256: "a".repeat(64), reportRef: "VR-2026" } }];
+  const cbam = (current) => [{ projectId: P, ready: true, bindings: [], coverage: [], snapshots: [{ id: "snapshot-1", current }],
+    estimate: { sha256: "a".repeat(64) } }];
+  assert.equal(stage(base({ cbam: cbam(true), verification }), "09").state, "DONE");
+  const corrected = stage(base({ cbam: cbam(false), verification }), "09");
+  assert.equal(corrected.state, "WAITING");
+  assert.match(corrected.summary, /重新核查/);
+});
+
 test("the ten stages follow the agreed 00-09 flow", () => {
   assert.deepEqual(STAGES.map(([id]) => id), ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09"]);
   assert.deepEqual(cbamProgress(base(), P).stages.filter((item) => item.state === "OFFLINE").map((item) => item.id), ["05", "08"]);
@@ -210,6 +221,9 @@ test("the signed deliverable waits for the enterprise's approver", () => {
   assert.deepEqual([waiting.state, waiting.tasks[0].title, waiting.tasks[0].roles], ["OPEN", "批准交付包发给进口商", ["customer_approver", "customer_owner"]]);
   const returned = signed({ approvalReturn: { returnedBy: "钱审批", reason: "请补充报关单", current: true } });
   assert.deepEqual([stage(returned, "07").tasks[0].title, stage(returned, "08").state], ["处理审批退回意见", "WAITING"]);
+  // The reason is quoted as written: one full stop, whether or not the approver typed it.
+  assert.equal(stage(returned, "07").tasks[0].detail, "钱审批：请补充报关单。补充资料或请专家说明处理结果，再由专家重新签字。");
+  assert.equal(stage(signed({ approvalReturn: { returnedBy: "钱审批", reason: "请补充报关单。", current: true } }), "07").tasks[0].detail, "钱审批：请补充报关单。补充资料或请专家说明处理结果，再由专家重新签字。");
   // The coordinator prepares; approving is for the approver or owner (or the administrator where there is neither).
   assert.ok(!waiting.tasks[0].roles.includes("customer_admin"));
   assert.ok(stage(signed({ approvalRoles: ["customer_approver", "customer_owner", "customer_admin"] }), "08").tasks[0].roles.includes("customer_admin"));

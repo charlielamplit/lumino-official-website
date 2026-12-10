@@ -16,11 +16,17 @@ const JOIN = `FROM evidence_derivatives d
   JOIN tenants t ON t.id = e.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
   JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN'`;
 
+// Files uploaded before shipment reading existed are read only when the enterprise asks.
+const AUTO_OR_REQUESTED = `(e.created_at >= COALESCE((SELECT applied_at FROM schema_migrations
+    WHERE id = '045_cbam_shipment_source_candidates'), '-infinity'::timestamptz)
+  OR EXISTS (SELECT 1 FROM shipment_source_read_requests q WHERE q.tenant_id = e.tenant_id AND q.evidence_id = e.id))`;
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 async function enqueueShipmentSourceJobs(identity, options = {}) {
   return withClient(async (client) => (await client.query(
     `INSERT INTO extraction_jobs (tenant_id, evidence_id, derivative_id, extractor_version, provider, model)
      SELECT d.tenant_id, e.id, d.id, $1, $2, $3 ${JOIN}
-     WHERE (t.slug = ANY($4::text[]) OR t.agent_enabled) AND ${CURRENT}
+     WHERE (t.slug = ANY($4::text[]) OR t.agent_enabled) AND ${CURRENT} AND ${AUTO_OR_REQUESTED}
      ON CONFLICT (derivative_id, extractor_version, provider, model) DO NOTHING`,
     [version(identity), identity.provider, identity.model, identity.tenantSlugs],
   )).rowCount, options);
@@ -112,4 +118,34 @@ async function finishShipmentSourceJob({ jobId, attempt, status, errorCode = nul
   }, options);
 }
 
-module.exports = { enqueueShipmentSourceJobs, claimShipmentSourceJob, finishShipmentSourceJob };
+// The enterprise asks the Agent to read shipments from an older customs original.
+async function requestShipmentSourceRead(session, { evidenceId, agentOn = false, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (!session.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "由企业管理员或项目协调人发起");
+  if (!agentOn) throw fail("DEPENDENCY_UNAVAILABLE", 503, "该企业未开启 Agent 读资料");
+  if (!UUID.test(String(evidenceId || ""))) throw fail("VALIDATION_FAILED", 400, "资料标识不正确");
+  return withTransaction(async (client) => {
+    const evidence = (await client.query(
+      `SELECT e.id, e.project_id FROM portal_evidence e
+       JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN'
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.status = 'STORED' AND e.declared_document_type = 'CUSTOMS_EXPORT'
+         AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = e.tenant_id
+           AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')`, [evidenceId, session.tenantId],
+    )).rows[0];
+    if (!evidence) throw fail("RESOURCE_NOT_FOUND", 404, "报关单原件不存在或不是当前版本");
+    const inserted = (await client.query(
+      `INSERT INTO shipment_source_read_requests (tenant_id, evidence_id, requested_by) VALUES ($1, $2, $3)
+       ON CONFLICT (tenant_id, evidence_id) DO NOTHING RETURNING id`, [session.tenantId, evidenceId, session.userId],
+    )).rows[0];
+    if (inserted) await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1, $2, $3, 'portal.cbam.shipment.source_read_request', 'portal_evidence', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email || null, evidenceId,
+        JSON.stringify({ projectId: evidence.project_id, requestId })],
+    );
+    return { evidenceId, requested: true, alreadyRequested: !inserted };
+  }, options);
+}
+
+module.exports = { requestShipmentSourceRead, enqueueShipmentSourceJobs, claimShipmentSourceJob, finishShipmentSourceJob };

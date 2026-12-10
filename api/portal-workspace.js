@@ -8,6 +8,7 @@ import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
 import { handleImporterPacket } from "./_lib/importer-packet-handler.js";
 import { handleExternalVerifier } from "./_lib/verifier-handler.js";
+import progressDomain from "../packages/agent/domain/cbam-progress.js";
 
 // Each estimate next to the EU default value for the same goods (the cost scenarios).
 async function withScenarios(states) {
@@ -40,9 +41,10 @@ async function customerWorkspace(session) {
   const suggest = precursorSuggestConfig();
   const scoped = platformDb.isScopedContributor(session);
   const judgements = await platformDb.portalExpertJudgements(session);
-  return {
+  const workspace = {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       ...judgements,
+      annualArchive: scoped ? { ready: false, seals: [] } : await platformDb.portalAnnualArchive(session),
       quarterExportPacks: scoped ? [] : await platformDb.listQuarterExportPacks(session),
       quarterPacketShares: scoped ? [] : await platformDb.listQuarterPacketShares(session),
       quarterPacketReceiptClaims: scoped ? [] : await platformDb.listQuarterPacketReceiptClaims(session),
@@ -59,6 +61,19 @@ async function customerWorkspace(session) {
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
       capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
+  if (scoped) {
+    // Read the full tenant state only inside the server so the same progress
+    // rules apply to every role. The response gets a strict text-only summary.
+    const summarySession = { ...session, roles: ["customer_owner"] };
+    const full = await customerWorkspace(summarySession);
+    workspace.enterpriseProgress = full.projects.map((project) => {
+      const progress = progressDomain.cbamProgress(full, project.id);
+      return { projectId: project.id, phaseTitle: progress.next?.phaseTitle || progress.phases.current?.title || "全年完成",
+        nextTitle: progress.next?.title || "系统内的步骤已完成", nextWho: progress.next?.who || null,
+        phasesDone: progress.phases.done, phasesTotal: progress.phases.list.length };
+    });
+  }
+  return workspace;
 }
 
 export default async function handler(request, response) {
@@ -132,7 +147,8 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.view === "advisor") return sendSuccess(response, await platformDb.advisorSummary(staff), { requestId });
       // Platform administration (admin role; checked again in each repository call).
       if (request.method === "GET" && request.query?.view === "staff") return sendSuccess(response, { staff: await platformDb.listStaff(staff) }, { requestId });
-      if (request.method === "GET" && request.query?.view === "tenants") return sendSuccess(response, { tenants: await platformDb.listTenants(staff) }, { requestId });
+      if (request.method === "GET" && request.query?.view === "tenants") return sendSuccess(response, { tenants: (await platformDb.listTenants(staff)).map(({ slug, ...row }) => ({ ...row,
+        agentReading: energyExtraction.agentReadingStatus({ slug, enabled: row.agentEnabled }) })) }, { requestId });
       if (request.method === "GET" && request.query?.view === "system") return sendSuccess(response, await platformDb.systemStatus(staff), { requestId });
       if (request.method === "GET" && request.query?.view === "audit") {
         const q = request.query;
@@ -142,7 +158,8 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.view === "support") {
         const target = await platformDb.supportSession(staff, { tenantId: request.query?.tenantId, requestId });
         return sendSuccess(response, {
-          tenant: { tenantId: target.tenantId, name: target.tenantName, agentEnabled: target.agentEnabled, suspended: target.suspended },
+          tenant: { tenantId: target.tenantId, name: target.tenantName, agentEnabled: target.agentEnabled, suspended: target.suspended,
+            agentReading: energyExtraction.agentReadingStatus({ slug: target.tenantSlug, enabled: target.agentEnabled }) },
           workspace: {
             ...await platformDb.portalWorkspace(target, { includeEvidence: true }),
             usage: await platformDb.portalUsage(target),
@@ -179,6 +196,16 @@ export default async function handler(request, response) {
     }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    if (request.method === "GET" && request.query?.export === "annual_seal") {
+      return sendFile(response, await platformDb.annualSealedPackage(session, { sealId: request.query?.sealId, requestId }));
+    }
+    if (request.method === "PATCH" && request.body?.operation === "seal_annual_project") {
+      return sendSuccess(response, await platformDb.sealAnnualProject(session, { projectId: request.body?.projectId, requestId }), { requestId });
+    }
+    if (request.method === "PATCH" && request.body?.operation === "begin_annual_correction") {
+      return sendSuccess(response, await platformDb.beginAnnualCorrection(session, { projectId: request.body?.projectId,
+        reason: request.body?.reason, requestId }), { requestId });
+    }
     if (platformDb.isScopedContributor(session) && request.method === "POST" && request.body?.operation === "ask_agent")
       return sendError(response, "CAPABILITY_FORBIDDEN", { requestId });
     // The Agent answers with the model only where the enterprise's Agent switch is on (the same
@@ -415,11 +442,16 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.voidExportShipment(session, { shipmentId: request.body?.shipmentId,
           reason: request.body?.reason, requestId }), { requestId });
       }
+      if (request.body?.operation === "request_shipment_source_read") {
+        return sendSuccess(response, await platformDb.requestShipmentSourceRead(session, { evidenceId: request.body?.evidenceId,
+          agentOn: agentExtraction(session), requestId }), { requestId });
+      }
       if (request.body?.operation === "review_shipment_evidence") {
         return sendSuccess(response, await platformDb.reviewShipmentEvidence(session, { shipmentId: request.body?.shipmentId,
           evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
           observedRef: request.body?.observedRef, observedCnCode: request.body?.observedCnCode,
           observedQuantity: request.body?.observedQuantity, observedUnit: request.body?.observedUnit,
+          confirmCnMapping: request.body?.confirmCnMapping,
           candidateId: request.body?.candidateId, expectedRevision: request.body?.expectedRevision,
           requestId }), { requestId, httpStatus: 201 });
       }

@@ -171,7 +171,8 @@ async function portalWorkspace(session, options = {}) {
   return withClient(async (client) => {
     const scoped = isScopedContributor(session);
     const projects = await client.query(
-      `SELECT id, service_year, status, revision, created_at FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC`,
+      `SELECT id, service_year, status, revision, created_at, to_jsonb(portal_annual_projects)->>'sealed_at' AS sealed_at
+       FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC`,
       [session.tenantId],
     );
     const deliveryPlans = await client.query(
@@ -198,7 +199,7 @@ async function portalWorkspace(session, options = {}) {
     const shipmentReviews = await client.query(
       `SELECT DISTINCT ON (v.shipment_id) v.id, v.shipment_id, v.evidence_id, v.evidence_sha256,
               v.source_locator, v.source_locators, v.observed_ref, v.observed_cn_code, v.observed_quantity::text,
-              v.observed_unit, v.product_cn_code_at_review, v.matched, v.reviewed_at,
+              v.observed_unit, v.product_cn_code_at_review, v.cn_mapping_confirmed, v.matched, v.reviewed_at,
               e.filename, e.sha256 AS current_sha256, e.status AS evidence_status,
               e.declared_document_type, scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
               r.payload->>'cnCode' AS current_cn_code, s.voided_at AS shipment_voided_at,
@@ -213,6 +214,20 @@ async function portalWorkspace(session, options = {}) {
        JOIN users u ON u.id = v.reviewed_by
        WHERE v.tenant_id = $1 ORDER BY v.shipment_id, v.reviewed_at DESC, v.id DESC`,
       [session.tenantId],
+    );
+    // Each current customs original: the latest shipment reading, and whether it runs by itself.
+    const shipmentReads = await client.query(
+      `SELECT e.id AS evidence_id, j.status, j.error_code,
+              (SELECT count(*)::int FROM cbam_shipment_source_candidates c WHERE c.job_id = j.id) AS candidates,
+              e.created_at >= COALESCE((SELECT applied_at FROM schema_migrations
+                WHERE id = '045_cbam_shipment_source_candidates'), '-infinity'::timestamptz) AS auto,
+              q.requested_at, u.name AS requested_by
+       FROM portal_evidence e
+       LEFT JOIN LATERAL (SELECT id, status, error_code FROM extraction_jobs x WHERE x.tenant_id = e.tenant_id
+         AND x.evidence_id = e.id AND x.extractor_version LIKE '%-shipment' ORDER BY x.created_at DESC, x.id DESC LIMIT 1) j ON true
+       LEFT JOIN shipment_source_read_requests q ON q.tenant_id = e.tenant_id AND q.evidence_id = e.id
+       LEFT JOIN users u ON u.id = q.requested_by
+       WHERE e.tenant_id = $1 AND e.status = 'STORED' AND e.declared_document_type = 'CUSTOMS_EXPORT'`, [session.tenantId],
     );
     const shipmentCandidates = await client.query(
       `SELECT c.id, c.project_id, c.evidence_id, c.proposal, c.source_locators, c.flags, c.status, c.revision,
@@ -349,9 +364,13 @@ async function portalWorkspace(session, options = {}) {
         return { id: row.id, shipmentId: row.shipment_id, evidenceId: row.evidence_id, filename: row.filename,
           sourceLocator: row.source_locator, sourceLocators: row.source_locators,
           observedRef: row.observed_ref, observedCnCode: row.observed_cn_code,
-          observedQuantity: row.observed_quantity, observedUnit: row.observed_unit, reviewedBy: row.reviewed_by,
+          observedQuantity: row.observed_quantity, observedUnit: row.observed_unit,
+          productCnCodeAtReview: row.product_cn_code_at_review, cnMappingConfirmed: row.cn_mapping_confirmed,
+          reviewedBy: row.reviewed_by,
           reviewedAt: row.reviewed_at, status: current ? (row.matched ? "MATCHED" : "MISMATCH") : "STALE" };
       }),
+      shipmentReads: (scoped ? [] : shipmentReads.rows).map((row) => ({ evidenceId: row.evidence_id, status: row.status,
+        errorCode: row.error_code, candidates: row.candidates, auto: row.auto, requestedAt: row.requested_at, requestedBy: row.requested_by })),
       shipmentCandidates: (scoped ? [] : shipmentCandidates.rows).map((row) => ({ id: row.id, projectId: row.project_id,
         evidenceId: row.evidence_id, filename: row.filename, proposal: row.proposal, sourceLocators: row.source_locators,
         flags: row.flags, revision: row.revision,
@@ -368,7 +387,7 @@ async function portalWorkspace(session, options = {}) {
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
       projects: projects.rows.map((row) => ({
         id: row.id, year: row.service_year, status: row.status,
-        revision: row.revision, createdAt: row.created_at,
+        revision: row.revision, createdAt: row.created_at, sealedAt: row.sealed_at,
       })),
       records: visibleRecords.map((row) => ({
         id: row.id, projectId: row.project_id, kind: row.kind,
@@ -1114,13 +1133,16 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
 async function updateRecordWith(client, session, { recordId, kind, record, requestId = null }) {
   let payload = validatedRecord(kind, record);
   {
+    const found = (await client.query(
+      "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = $3",
+      [recordId, session.tenantId, kind],
+    )).rows[0];
+    if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+    // Lock the project before the record, matching adoption and the annual seal.
+    // The seal trigger also reads this row, so the reverse order can deadlock.
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id]);
     if (kind === "product") {
-      const found = (await client.query(
-        "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = 'product'", [recordId, session.tenantId],
-      )).rows[0];
-      if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
       // Serialises sibling checks with product creation, which locks the same row.
-      await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id]);
       const current = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0].payload;
       // Forms that do not show variants must not erase them.
       payload = validatedRecord(kind, { ...record, variant: record?.variant ?? current.variant, precursors: record?.precursors ?? current.precursors, origin: record?.origin ?? current.origin });

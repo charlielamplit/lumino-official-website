@@ -52,6 +52,13 @@ const PLATFORM_API_ERROR_CATALOG = Object.freeze({
     retryable: false,
     recovery: "REFRESH_RESOURCE",
   }),
+  ANNUAL_SEALED: Object.freeze({
+    httpStatus: 409,
+    messageKey: "api.annual_sealed",
+    publicMessage: "This annual project is sealed. Open a correction revision before changing its data.",
+    retryable: false,
+    recovery: "OPEN_CORRECTION",
+  }),
   RATE_LIMITED: Object.freeze({
     httpStatus: 429,
     messageKey: "api.rate_limited",
