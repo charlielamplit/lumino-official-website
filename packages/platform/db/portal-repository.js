@@ -198,7 +198,7 @@ async function portalWorkspace(session, options = {}) {
     const shipmentReviews = await client.query(
       `SELECT DISTINCT ON (v.shipment_id) v.id, v.shipment_id, v.evidence_id, v.evidence_sha256,
               v.source_locator, v.source_locators, v.observed_ref, v.observed_cn_code, v.observed_quantity::text,
-              v.observed_unit, v.product_cn_code_at_review, v.matched, v.reviewed_at,
+              v.observed_unit, v.product_cn_code_at_review, v.cn_mapping_confirmed, v.matched, v.reviewed_at,
               e.filename, e.sha256 AS current_sha256, e.status AS evidence_status,
               e.declared_document_type, scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
               r.payload->>'cnCode' AS current_cn_code, s.voided_at AS shipment_voided_at,
@@ -349,7 +349,9 @@ async function portalWorkspace(session, options = {}) {
         return { id: row.id, shipmentId: row.shipment_id, evidenceId: row.evidence_id, filename: row.filename,
           sourceLocator: row.source_locator, sourceLocators: row.source_locators,
           observedRef: row.observed_ref, observedCnCode: row.observed_cn_code,
-          observedQuantity: row.observed_quantity, observedUnit: row.observed_unit, reviewedBy: row.reviewed_by,
+          observedQuantity: row.observed_quantity, observedUnit: row.observed_unit,
+          productCnCodeAtReview: row.product_cn_code_at_review, cnMappingConfirmed: row.cn_mapping_confirmed,
+          reviewedBy: row.reviewed_by,
           reviewedAt: row.reviewed_at, status: current ? (row.matched ? "MATCHED" : "MISMATCH") : "STALE" };
       }),
       shipmentCandidates: (scoped ? [] : shipmentCandidates.rows).map((row) => ({ id: row.id, projectId: row.project_id,

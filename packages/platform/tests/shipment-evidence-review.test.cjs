@@ -66,7 +66,17 @@ test("only a clean customs original in this project can support a named comparis
   workspace = await db.portalWorkspace(session);
   assert.equal(workspace.shipmentReviews.find((row) => row.shipmentId === shipment.id).status, "MISMATCH");
   assert.equal((await compare(pending.id, { observedRef: "OTHER-001" })).matched, false);
-  assert.equal((await compare(pending.id, { observedCnCode: "73089099" })).matched, false);
+  assert.equal((await compare(pending.id, { observedRef: "报关单 EXP-001" })).matched, true,
+    "a descriptive prefix and whitespace do not change the customs reference");
+  await assert.rejects(compare(pending.id, { observedCnCode: "7308909000" }), { code: "CN_MAPPING_CONFIRMATION_REQUIRED" });
+  const mapped = await compare(pending.id, { observedCnCode: "7308909000", confirmCnMapping: true });
+  assert.equal(mapped.matched, true, "China code and EU CN share HS6 after named confirmation");
+  workspace = await db.portalWorkspace(session);
+  const mapping = workspace.shipmentReviews.find((row) => row.shipmentId === shipment.id);
+  assert.deepEqual([mapping.status, mapping.observedCnCode, mapping.productCnCodeAtReview, mapping.cnMappingConfirmed,
+    mapping.reviewedBy], ["MATCHED", "7308909000", "73089098", true, "项目负责人"]);
+  assert.equal((await compare(pending.id, { observedCnCode: "73081099", confirmCnMapping: true })).matched, false,
+    "confirmation cannot bridge different HS6 codes");
   assert.equal((await compare(pending.id)).matched, true, "later comparison replaces the current result, preserving history");
 
   const other = await db.provisionPortalAccount({ email: `other-${suffix}@example.com`, password,

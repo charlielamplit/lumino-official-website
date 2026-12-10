@@ -786,7 +786,8 @@
       && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
     const candidates = (data.shipmentCandidates || []).filter((item) => item.projectId === project.id && item.current);
     const candidateFlags = { NOT_EU_DESTINATION: "目的国不是欧盟，请核对原件", DESTINATION_NOT_STATED: "原件未明确目的国，请人工确认",
-      NO_LEDGER_MATCH: "未匹配现有发运登记", MULTIPLE_LEDGER_MATCHES: "匹配多条发运登记，请人工选择" };
+      NO_LEDGER_MATCH: "未匹配现有发运登记", MULTIPLE_LEDGER_MATCHES: "匹配多条发运登记，请人工选择",
+      CN_MAPPING_CONFIRMATION_REQUIRED: "与欧盟 CN 的前 6 位一致，第 7–8 位不同；请确认中国编码与欧盟 CN 的对应关系" };
     const candidateList = candidates.length ? `<div class="shipment-review__candidates"><h4>从报关单定位的待核对字段</h4>
       <p>这些是模型从原件定位的候选值。请下载原件逐项核对，确认后才会计入人工核对记录。</p>
       <ul class="deliverable-dispatch__list">${candidates.map((item) => {
@@ -812,8 +813,8 @@
       const review = reviews.get(row.id);
       if (!review) return "待原件核对";
       if (review.status === "STALE") return "原件或产品编码已变更，需重新核对";
-      return review.status === "MATCHED" ? `人工逐项一致 · ${review.reviewedBy} · ${review.filename} ${review.sourceLocator}`
-        : `与原件不一致 · ${review.reviewedBy} · ${review.filename} ${review.sourceLocator}；请更正登记或重新核对`;
+      return review.status === "MATCHED" ? `人工逐项一致 · ${review.reviewedBy} · ${review.filename} ${review.sourceLocator}${review.cnMappingConfirmed ? `；中国编码 ${review.observedCnCode} → 欧盟 CN ${review.productCnCodeAtReview}，由 ${review.reviewedBy} 具名确认` : ""}`
+        : `与原件不一致 · ${review.reviewedBy} · ${review.filename} ${review.sourceLocator}；登记值有误请作废后重新登记，原件录入有误请重新核对`;
     };
     const reviewSources = (row) => {
       const sources = reviews.get(row.id)?.sourceLocators;
@@ -922,9 +923,9 @@
         <label>进口商<select name="importerId" required>${names.map(([id, name]) => `<option value="${safe(id)}">${safe(name)}</option>`).join("")}</select></label>
         <label>发运日期<input name="shippedOn" type="date" min="${safe(project.year)}-01-01" max="${lastDay}" required></label>
         <label>出口数量（吨）<input name="quantityT" type="number" min="0.001" max="999999999" step="0.001" required></label>
-        <label>报关单号或其他单据编号<input name="sourceRef" maxlength="200" required></label>
+        <label>报关单号或其他单据编号<input name="sourceRef" maxlength="200" placeholder="只填编号，例如 312620260000123" required></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">登记发运</button></div><p role="status"></p></form>` : ""}
-      ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、CN 码、数量和页码或行号。系统与发运登记逐项比较；不一致时请更正登记或重新核对。需要上传原件时，可在 CBAM 当前工作的资料入口选择“出口报关单”。</p>
+      ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、中国商品编号、数量和页码或行号。中国商品编号与欧盟 CN 按前 6 位 HS 编码对应；第 7–8 位不同须由企业具名确认。登记值有误时先作废再重新登记，原件录入有误时重新核对。需要上传原件时，可在 CBAM 当前工作的资料入口选择“出口报关单”。</p>
         ${candidateList}
         ${evidence.length && data.capabilities?.evidenceUpload ? `<form class="deliverable-dispatch__form account-form" data-shipment-evidence-review>
           <input type="hidden" name="candidateId"><input type="hidden" name="expectedRevision">
@@ -933,7 +934,8 @@
           <div class="customer-portal__form-actions"><button class="button button--secondary" type="button" data-review-evidence-download>下载所选原件</button></div>
           <label>原件位置<input name="sourceLocator" minlength="2" maxlength="120" required placeholder="例如：第 2 页，第 4 行"></label>
           <label>原件单据编号<input name="observedRef" minlength="2" maxlength="200" required></label>
-          <label>原件 CN 码<input name="observedCnCode" inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" required></label>
+          <label>原件中国商品编号<input name="observedCnCode" inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" required></label>
+          <label class="shipment-review__attest" data-cn-mapping-confirm hidden><input type="checkbox" name="confirmCnMapping"><span data-cn-mapping-label>我已核对中国商品编号与欧盟 CN 的对应关系，并以本人名义确认</span></label>
           <label>原件数量<input name="observedQuantity" type="number" min="0.001" step="0.001" required></label>
           <label>原件单位<select name="observedUnit"><option value="T">吨</option><option value="KG">千克</option></select></label>
           <label class="shipment-review__attest"><input type="checkbox" required><span>我已打开原件并按所标位置核对</span></label>

@@ -416,6 +416,7 @@ export default async function handler(request, response) {
           evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
           observedRef: request.body?.observedRef, observedCnCode: request.body?.observedCnCode,
           observedQuantity: request.body?.observedQuantity, observedUnit: request.body?.observedUnit,
+          confirmCnMapping: request.body?.confirmCnMapping,
           candidateId: request.body?.candidateId, expectedRevision: request.body?.expectedRevision,
           requestId }), { requestId, httpStatus: 201 });
       }
