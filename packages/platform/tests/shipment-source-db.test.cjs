@@ -132,3 +132,25 @@ test("unquoted model values stay in manual review", async () => {
   assert.deepEqual([result.status, result.errorCode], ["NEEDS_MANUAL_REVIEW", "SOURCE_MISMATCH"]);
   assert.equal(await candidateFor(evidence.id), undefined);
 });
+
+test("an original uploaded before shipment reading is read only when the enterprise asks", async () => {
+  const evidence = await upload(doc("法国"));
+  // The feature arrives after this file: move the 045 rollout time past its upload.
+  await query("UPDATE schema_migrations SET applied_at = now() + interval '1 minute' WHERE id = '045_cbam_shipment_source_candidates'");
+  assert.equal(await processShipmentSourceJob(db, store, extractor(who.slug, item("法国"), "shipment-old")), null,
+    "a historical customs original is not queued by itself");
+  let read = (await db.portalWorkspace(who.session)).shipmentReads.find((row) => row.evidenceId === evidence.id);
+  assert.deepEqual([read.auto, read.status, read.requestedAt], [false, null, null]);
+  await assert.rejects(db.requestShipmentSourceRead(who.session, { evidenceId: evidence.id, agentOn: false }), { code: "DEPENDENCY_UNAVAILABLE" });
+  const asked = await db.requestShipmentSourceRead(who.session, { evidenceId: evidence.id, agentOn: true });
+  assert.deepEqual([asked.requested, asked.alreadyRequested], [true, false]);
+  assert.equal((await db.requestShipmentSourceRead(who.session, { evidenceId: evidence.id, agentOn: true })).alreadyRequested, true);
+  const result = await processShipmentSourceJob(db, store, extractor(who.slug, item("法国"), "shipment-old"));
+  assert.deepEqual([result.evidenceId, result.status], [evidence.id, "SUCCEEDED"]);
+  read = (await db.portalWorkspace(who.session)).shipmentReads.find((row) => row.evidenceId === evidence.id);
+  assert.deepEqual([read.status, read.candidates, read.requestedBy], ["SUCCEEDED", 1, "企业负责人"]);
+  // The shipment reading does not stand in for the file's scope or usage reading.
+  assert.equal((await db.portalUsage(who.session)).extractions.find((row) => row.evidenceId === evidence.id), undefined);
+  const audit = await query("SELECT action FROM audit_events WHERE entity_id = $1 AND action = 'portal.cbam.shipment.source_read_request'", [evidence.id]);
+  assert.equal(audit.length, 1);
+});

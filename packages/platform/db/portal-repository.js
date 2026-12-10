@@ -214,6 +214,20 @@ async function portalWorkspace(session, options = {}) {
        WHERE v.tenant_id = $1 ORDER BY v.shipment_id, v.reviewed_at DESC, v.id DESC`,
       [session.tenantId],
     );
+    // Each current customs original: the latest shipment reading, and whether it runs by itself.
+    const shipmentReads = await client.query(
+      `SELECT e.id AS evidence_id, j.status, j.error_code,
+              (SELECT count(*)::int FROM cbam_shipment_source_candidates c WHERE c.job_id = j.id) AS candidates,
+              e.created_at >= COALESCE((SELECT applied_at FROM schema_migrations
+                WHERE id = '045_cbam_shipment_source_candidates'), '-infinity'::timestamptz) AS auto,
+              q.requested_at, u.name AS requested_by
+       FROM portal_evidence e
+       LEFT JOIN LATERAL (SELECT id, status, error_code FROM extraction_jobs x WHERE x.tenant_id = e.tenant_id
+         AND x.evidence_id = e.id AND x.extractor_version LIKE '%-shipment' ORDER BY x.created_at DESC, x.id DESC LIMIT 1) j ON true
+       LEFT JOIN shipment_source_read_requests q ON q.tenant_id = e.tenant_id AND q.evidence_id = e.id
+       LEFT JOIN users u ON u.id = q.requested_by
+       WHERE e.tenant_id = $1 AND e.status = 'STORED' AND e.declared_document_type = 'CUSTOMS_EXPORT'`, [session.tenantId],
+    );
     const shipmentCandidates = await client.query(
       `SELECT c.id, c.project_id, c.evidence_id, c.proposal, c.source_locators, c.flags, c.status, c.revision,
               e.filename, e.status AS evidence_status, e.declared_document_type,
@@ -352,6 +366,8 @@ async function portalWorkspace(session, options = {}) {
           observedQuantity: row.observed_quantity, observedUnit: row.observed_unit, reviewedBy: row.reviewed_by,
           reviewedAt: row.reviewed_at, status: current ? (row.matched ? "MATCHED" : "MISMATCH") : "STALE" };
       }),
+      shipmentReads: (scoped ? [] : shipmentReads.rows).map((row) => ({ evidenceId: row.evidence_id, status: row.status,
+        errorCode: row.error_code, candidates: row.candidates, auto: row.auto, requestedAt: row.requested_at, requestedBy: row.requested_by })),
       shipmentCandidates: (scoped ? [] : shipmentCandidates.rows).map((row) => ({ id: row.id, projectId: row.project_id,
         evidenceId: row.evidence_id, filename: row.filename, proposal: row.proposal, sourceLocators: row.source_locators,
         flags: row.flags, revision: row.revision,

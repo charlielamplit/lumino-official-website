@@ -784,6 +784,23 @@
     const productionEvidence = (data.evidence || []).filter((item) => item.declaredDocumentType === "PRODUCTION_RECORD"
       && item.scanStatus === "CLEAN"
       && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
+    // Shipment reading per customs original; files from before the feature are read on request.
+    const shipmentReads = new Map((data.shipmentReads || []).map((item) => [item.evidenceId, item]));
+    const readState = (item) => {
+      const read = shipmentReads.get(item.id);
+      if (read?.status === "QUEUED" || read?.status === "RUNNING") return ["Agent 读取中", ""];
+      if (read?.status === "SUCCEEDED") return [read.candidates ? `已读出 ${read.candidates} 条待核对字段` : "已读取，未发现出口发运", ""];
+      if (read?.status === "NEEDS_MANUAL_REVIEW") return ["未读出发运，请按原件手工核对", ""];
+      if (read?.status === "FAILED") return ["读取失败，请按原件手工核对", ""];
+      if (read?.requestedAt) return [`${read.requestedBy || "企业"} 已请求读取，等待 Agent`, ""];
+      if (!data.capabilities?.agentExtraction) return ["Agent 未开启，请按原件手工核对", ""];
+      if (read?.auto) return ["等待 Agent 读取", ""];
+      return ["发运读取上线前上传，未自动读取",
+        canAdd ? `<button class="text-button" type="button" data-shipment-source-read="${safe(item.id)}" data-name="${safe(item.filename)}">读取发运</button>` : ""];
+    };
+    const shipmentReadList = evidence.length ? `<div class="shipment-review__reads"><h4>报关单原件 · 发运读取</h4>
+      <ul class="deliverable-dispatch__list">${evidence.map((item) => { const [state, action] = readState(item);
+        return `<li><span>${safe(item.filename)} · 第 ${safe(item.version)} 份 · ${safe(state)}</span>${action}</li>`; }).join("")}</ul></div>` : "";
     const candidates = (data.shipmentCandidates || []).filter((item) => item.projectId === project.id && item.current);
     const candidateFlags = { NOT_EU_DESTINATION: "目的国不是欧盟，请核对原件", DESTINATION_NOT_STATED: "原件未明确目的国，请人工确认",
       NO_LEDGER_MATCH: "未匹配现有发运登记", MULTIPLE_LEDGER_MATCHES: "匹配多条发运登记，请人工选择" };
@@ -926,6 +943,7 @@
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">登记发运</button></div><p role="status"></p></form>` : ""}
       ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、CN 码、数量和页码或行号。系统与发运登记逐项比较；不一致时请更正登记或重新核对。需要上传原件时，可在 CBAM 当前工作的资料入口选择“出口报关单”。</p>
         ${candidateList}
+        ${shipmentReadList}
         ${evidence.length && data.capabilities?.evidenceUpload ? `<form class="deliverable-dispatch__form account-form" data-shipment-evidence-review>
           <input type="hidden" name="candidateId"><input type="hidden" name="expectedRevision">
           <label>待核对发运<select name="shipmentId" required>${active.map((row) => `<option value="${safe(row.id)}">${safe(row.shippedOn)} · ${safe(row.product)} · ${safe(row.sourceRef)} · ${safe(row.quantityT)} 吨</option>`).join("")}</select></label>
