@@ -289,6 +289,11 @@ function renderRealNewYear(data, project) {
   if (!projects.length) { panel.innerHTML = ""; return; }
   const latest = [...projects].sort((a, b) => Number(b.year) - Number(a.year))[0];
   const next = Number(latest.year) + 1;
+  // The next year is prepared once the latest one has begun (same rule as the year switch).
+  if (typeof customerNextYear === "function" && customerNextYear() !== next) {
+    panel.innerHTML = `${pageHeader(`${safe(data.tenant.name)} / CBAM`, "新建年度", "")}${systemStatePanel({ title: `${latest.year} 年度还没开始`, reason: `${latest.year} 年度开始后，才能准备 ${next} 年度。`, primary: { label: "返回年度项目", attrs: 'data-customer-view="annual"' } })}`;
+    return;
+  }
   const records = (data.records || []).filter((record) => record.projectId === latest.id);
   const count = (kind) => records.filter((record) => record.kind === kind).length;
   const products = records.filter((record) => record.kind === "product");

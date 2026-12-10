@@ -73,3 +73,10 @@ test("a reviewer-only colleague lands in the expert workbench, named as reviewer
   assert.match(core, /has\("expert"\) \|\| has\("reviewer"\) \? "expert"/);
   assert.match(core, /reviewerOnly \? "CBAM 复核专家"/);
 });
+
+test("every monitoring plan status has a label, and the next year follows the year rule", () => {
+  const pages = read("pages/customer-pages.js");
+  const real = read("pages/real-cbam-pages.js");
+  for (const status of ["DRAFT", "IN_REVIEW", "PUBLISHED", "CHANGES_REQUESTED", "SIGNED"]) assert.match(pages, new RegExp(`${status}: \\["`), `${status} 缺少中文状态`);
+  assert.match(real, /customerNextYear\(\) !== next/);
+});

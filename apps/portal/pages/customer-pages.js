@@ -676,7 +676,7 @@
   }
 
   // 04: the monitoring plan. Shared by the customer's delivery page and the expert page.
-  const planStatus = { DRAFT: ["起草中", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
+  const planStatus = { DRAFT: ["起草中", "warn"], IN_REVIEW: ["待复核", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
   const planFrequency = { QUARTERLY: "每季度", ANNUAL: "每年" };
   function monitoringPlanHtml(plan, { editable = false, projectId = "" } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
