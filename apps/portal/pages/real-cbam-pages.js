@@ -179,6 +179,8 @@ function realDeliverableRows(data, project, { service = false } = {}) {
   const cbam = realCbamState(data, project);
   const plan = realPlanState(data, project)?.published;
   const verification = realVerification(data, project);
+  const verificationCurrent = verification && cbam?.snapshots?.[0]?.current
+    && cbam.snapshots[0].id === verification.snapshotId && cbam?.estimate?.sha256 === verification.estimateSha256;
   const canDownload = realRoles(data).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
   const cell = (label, value) => `<td data-label="${label}">${value}</td>`;
   const row = (title, sub, who, chip, action) => `<tr class="shared-row">${service ? cell("服务", '<span class="mono">CBAM</span>') : ""}${cell("交付物", `<strong>${safe(title)}</strong><small>${safe(sub)}</small>`)}${cell("接收方 · 更新", `<small>${safe(who)}</small>`)}${cell("状态", chip)}<td>${action}</td></tr>`;
@@ -191,8 +193,8 @@ function realDeliverableRows(data, project, { service = false } = {}) {
   rows.push(row(`${project.year} 年度监测计划`, plan ? `第 ${plan.revision} 版 · 编制 ${plan.preparedBy}` : "Lumino 起草中", plan?.decidedBy ? `${plan.decidedBy} ${plan.status === "SIGNED" ? "签收" : "要求修改"} · ${realWhen(plan.decidedAt)}` : "企业内部",
     !plan ? statusChip("起草中", "locked") : plan.status === "SIGNED" ? statusChip("已签收") : statusChip(plan.status === "PUBLISHED" ? "待签收" : "已要求修改", "warn"),
     `<button class="text-button" type="button" data-customer-view="plan">查看</button>`));
-  rows.push(row("第三方核查报告", verification ? `${verification.verifier}${verification.reportRef ? ` · 报告 ${verification.reportRef}` : ""}` : "专家签字后由 Lumino 发起", verification ? `送核查快照第 ${verification.snapshotRevision} 版` : "核查机构",
-    !verification ? statusChip("未开始", "locked") : verification.status === "CLOSED" ? statusChip({ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion], verification.conclusion === "NOT_VERIFIED" ? "warn" : "") : statusChip("核查中", "warn"),
+  rows.push(row("第三方核查报告", verification ? `${verificationCurrent ? "" : "上一版 · "}${verification.verifier}${verification.reportRef ? ` · 报告 ${verification.reportRef}` : ""}` : "专家签字后由 Lumino 发起", verification ? `送核查快照第 ${verification.snapshotRevision} 版${verificationCurrent ? "" : "；本版待核查"}` : "核查机构",
+    !verification ? statusChip("未开始", "locked") : !verificationCurrent ? statusChip("本版待核查", "warn") : verification.status === "CLOSED" ? statusChip({ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion], verification.conclusion === "NOT_VERIFIED" ? "warn" : "") : statusChip("核查中", "warn"),
     `<button class="text-button" type="button" data-customer-view="cbam-deliverables" data-focus=".verification-panel">查看</button>`));
   if (canDownload) {
     const packs = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project.id)
@@ -239,11 +241,11 @@ function renderRealAssigned(data, project) {
   const plans = customerPlanFiles(data, project).map((plan) => ({ ...plan, status: customerPlanStatus(data, plan) }));
   const open = plans.filter((plan) => plan.status[1] !== "ok" && plan.record.dataItemCode !== "PRECURSOR_SEE");
   const first = open.find((plan) => !plan.files) || open[0];
-  const row = (plan) => `<li><span class="mono">${safe(customerItemLabel(plan.record.dataItemCode).slice(0, 4))}</span><div><strong>${safe(plan.record.title)}</strong><small>${plan.files ? `已上传 ${plan.files} 个文件` : "尚未上传"}</small></div>${statusChip(plan.status[0], plan.status[1] === "ok" ? "" : plan.status[1] === "danger" ? "danger" : "warn")}<button class="text-button" type="button" data-real-upload="${safe(plan.record.id)}">${plan.files ? "再传一份" : "去上传"}</button></li>`;
+  const row = (plan) => `<li><span class="mono">${safe(customerItemLabel(plan.record.dataItemCode).slice(0, 4))}</span><div><strong>${safe(plan.record.title)}</strong><small>${plan.files ? `已上传 ${plan.files} 个文件` : "尚未上传"}</small></div>${statusChip(plan.status[0], plan.status[1] === "ok" ? "" : plan.status[1] === "danger" ? "danger" : "warn")}${project.sealedAt ? "" : `<button class="text-button" type="button" data-real-upload="${safe(plan.record.id)}">${plan.files ? "再传一份" : "去上传"}</button>`}</li>`;
   panel.innerHTML = `
     ${pageHeader(`${project.year} · 分配给我`, "分配给我的工作", statusChip(`${open.length} 项待处理`, open.length ? "warn" : ""))}
     <div class="privacy-band"><strong>你当前是数据贡献者</strong><span>只可查看和上传分配给你的设施与材料；产品范围、完整计算结果和成员权限由项目协调人管理。上传的数值要由项目协调人具名确认后才算数。</span></div>
-    ${first ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>请上传：${safe(first.record.title)}</strong>
+    ${project.sealedAt ? '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">年度已封存</small><strong>当前资料只读</strong><span>如需补充资料，请联系企业负责人开启更正修订。</span></div></section>' : first ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>请上传：${safe(first.record.title)}</strong>
       <span>直接上传原件（账单、台账、领料单等），Agent 会读出用量并标明在原文第几行；读不出的会提示你。</span></div>
       <button class="button button--primary" type="button" data-real-upload="${safe(first.record.id)}">上传资料 <span aria-hidden="true">→</span></button></section>`
     : !plans.length ? '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>暂无分配给你的材料</strong><span>请联系项目协调人分配设施和材料计划。分配后，这里会出现你的上传任务。</span></div></section>'
@@ -329,11 +331,31 @@ function realAnnualCards(data, project, records, progress) {
   const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
   const plan = realPlanState(data, project);
   const cbam = realCbamState(data, project);
+  const verification = realVerification(data, project);
+  const archive = (data.annualArchive?.seals || []).filter((item) => item.projectId === project.id);
+  const sealReady = cbam?.snapshots?.[0]?.current && cbam?.estimate && cbam?.review?.current && cbam.review.decision === "APPROVED"
+    && cbam?.approval?.current && !cbam?.approvalReturn?.current && cbam.approval.dispatches?.length
+    && verification?.status === "CLOSED" && ["VERIFIED", "VERIFIED_WITH_COMMENTS"].includes(verification.conclusion)
+    && verification.snapshotId === cbam.snapshots[0].id && verification.estimateSha256 === cbam.estimate.sha256
+    && archive[0]?.snapshotId !== cbam.snapshots[0].id;
+  const archiveRows = archive.map((item) => `<li><strong>第 ${safe(item.revision)} 次封存</strong> · ${safe(realWhen(item.sealedAt))} · ${safe(item.sealedBy)}
+    <button class="text-button" type="button" data-annual-seal-download="${safe(item.id)}">下载封存包</button>
+    ${item.correction ? `<small>第 ${safe(item.correction.revision)} 版更正由 ${safe(item.correction.openedBy)} 于 ${safe(realWhen(item.correction.openedAt))} 开启：${safe(item.correction.reason)}</small>` : ""}</li>`).join("");
+  const archivePanel = data.annualArchive?.ready ? `<section class="panel annual-archive" aria-label="年度封存与更正">
+      <div class="panel-head"><div><h2>年度封存与更正</h2><small>当前第 ${safe(project.revision || 1)} 版 · ${project.sealedAt ? `已于 ${safe(realWhen(project.sealedAt))} 封存` : "可继续工作"}</small></div>
+      ${statusChip(project.sealedAt ? "只读" : "进行中", project.sealedAt ? "" : "warn")}</div>
+      ${project.sealedAt ? `<p>本年度已封存。项目数据只读；需要修改时，由企业负责人或项目协调人说明原因，开启下一版更正。</p>
+        ${realIsEditor(data) ? `<form data-annual-correction="${safe(project.id)}" class="account-form"><label>更正原因<textarea name="reason" required minlength="10" maxlength="2000" rows="3" placeholder="说明发现的问题及需要更正的内容"></textarea></label>
+          <button class="button button--secondary" type="submit">开启第 ${safe(Number(project.revision || 1) + 1)} 版更正</button></form>` : ""}`
+        : realIsEditor(data) ? `<p>${sealReady ? "当前版本已完成交付和第三方核查，可以封存。" : "完成当前快照测算、专家签字、企业批准、交付和第三方核查后，可封存本年度。更正版本还需重新锁定快照。"}</p>
+          <button class="button button--secondary" type="button" data-annual-seal="${safe(project.id)}" ${sealReady ? "" : "disabled"}>封存当前版本</button>` : ""}
+      ${archive.length ? `<h3>历史封存版本</h3><ul class="annual-archive__history">${archiveRows}</ul>` : ""}
+      <p id="customerAnnualFeedback" role="status"></p></section>` : "";
   const names = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
   const team = (data.team || []).filter((member) => member.active !== false).map((member) => `<li><span class="annual-team__mark" aria-hidden="true">${safe(member.name.slice(0, 1))}</span><div><strong>${safe(member.name)}</strong><small>${safe(member.roles.map((role) => names[role]).filter(Boolean).join(" · "))}</small></div></li>`).join("");
   const lumino = `<li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.expert || "待指派")}</strong><small>Lumino 制备专家</small></div></li>
     <li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.assignedReviewer || cbam?.review?.reviewer || "待指派")}</strong><small>${cbam?.review?.independentReview === false ? "复核人 · 未独立复核" : "Lumino 复核人"}</small></div></li>`;
-  return `<section class="annual-context ds-card"><small>年度执行</small><strong>范围、监测计划与季度收资同步推进</strong>
+  return `${archivePanel}<section class="annual-context ds-card"><small>年度执行</small><strong>范围、监测计划与季度收资同步推进</strong>
       <p>产品范围与监测计划按变化确认，不阻断首轮收资；${safe(project.year)} 年的数据在 ${Number(project.year) + 1} 年汇总、复核、核查并交付进口商，项目不会在 12 月 31 日自动结束。</p></section>
     <div class="annual-cards">
       <article class="ds-card"><header class="ds-card__head"><h2>产品与年度范围</h2>${statusChip(scope ? `第 ${scope.revision} 版${scope.current ? " · 已确认" : " · 有改动待确认"}` : "待确认", scope?.current ? "" : "warn")}</header>

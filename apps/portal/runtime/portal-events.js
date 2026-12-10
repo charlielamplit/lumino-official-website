@@ -405,6 +405,7 @@
       // Wrong password: how many tries are left before the 15-minute lock.
       const left = Number(response.headers.get("X-Login-Attempts-Left") ?? NaN);
       const message = code === "AUTH_REQUIRED" ? (path === "/api/portal-login" ? `邮箱或密码错误${Number.isFinite(left) && left <= 3 ? `。再错 ${left} 次将锁定 15 分钟` : ""}。` : "登录已过期，请重新登录。")
+        : code === "ANNUAL_SEALED" ? "本年度已封存。请到“年度项目”说明原因并开启更正修订。"
         : code === "RATE_LIMITED" ? "尝试次数过多，已锁定 15 分钟。忘记密码请联系企业管理员在“成员与权限”重新生成设置密码链接。"
           : code === "DEPENDENCY_UNAVAILABLE" ? `${path === "/api/portal-login" ? "企业登录服务" : "项目服务"}暂不可用，请稍后重试或联系管理员`
             : code === "VALIDATION_FAILED" ? "请检查填写内容"
@@ -480,7 +481,7 @@
     const facilities = projectRecords.filter((record) => record.kind === "facility");
     const links = projectRecords.filter((record) => record.kind === "production_link");
     const linkForm = $("#customerProductionLinkForm");
-    const canEditLinks = project?.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canEditLinks = !project?.sealedAt && project?.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canLink = canEditLinks && products.length > 0 && facilities.length > 0;
     linkForm.hidden = !canLink;
     $("#customerProductionLinksSetup").hidden = !canEditLinks || canLink;
@@ -555,7 +556,7 @@
     const uploadEnabled = Boolean(data.capabilities?.evidenceUpload);
     const contributorOnly = data.user.roles.includes("customer_contrib")
       && !data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
-    const canUploadEvidence = ["SETUP_DRAFT", "ACTIVE"].includes(project?.status)
+    const canUploadEvidence = !project?.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project?.status)
       && data.user.roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role))
       && (!contributorOnly || materialRequests.length > 0);
     evidenceForm.hidden = !uploadEnabled || !project || !canUploadEvidence;
@@ -568,7 +569,8 @@
       ? priorRequestId : contributorOnly ? materialRequests[0]?.id || "" : "UNFILED";
     syncCustomerEvidenceFields(evidenceForm);
     renderCustomerEvidenceReplacementOptions();
-    $("#customerEvidenceHint").textContent = !uploadEnabled
+    $("#customerEvidenceHint").textContent = project?.sealedAt ? "本年度已封存，资料只读。需要补充时，请先在年度项目中开启更正修订。"
+      : !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
       : contributorOnly ? "请选择分配给你的材料计划上传原件；项目协调人会具名核对读出的数值。"
         : "直接上传账单、台账、发票、领料单等资料，由 Agent 判断属于哪个设施、季度和资料类型；也可以选择已有的材料计划。上传后先做安全检查，用量要由具名人员确认后才算数。";
@@ -807,7 +809,7 @@
     if (project) {
       $("#customerProjectDetail").textContent = `${data.tenant.name} · CBAM ${project.year} 年度项目 · ${counts.product && counts.facility ? "基础范围已建立" : "范围待完善"}`;
       $("#customerProjectSummary").dataset.projectId = project.id;
-      const canEdit = project.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+      const canEdit = !project.sealedAt && project.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
       document.querySelectorAll("[data-customer-record]").forEach((form) => { form.hidden = !canEdit; });
       $("#customerCnPicker").hidden = !canEdit;
       $("#customerProductManual").hidden = !canEdit;
@@ -1290,6 +1292,26 @@
   });
   $("#portal")?.addEventListener("click", (event) => {
     if (!$("#portal").classList.contains("portal--real-customer")) return;
+    const annualDownload = event.target.closest("[data-annual-seal-download]");
+    if (annualDownload) {
+      void (async () => {
+        try {
+          annualDownload.disabled = true;
+          await downloadFile(`/api/portal-workspace?export=annual_seal&sealId=${encodeURIComponent(annualDownload.dataset.annualSealDownload)}`,
+            LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM年度封存包.xlsx");
+        } catch (error) { toast(error.message || "下载失败"); }
+        finally { annualDownload.disabled = false; }
+      })();
+      return;
+    }
+    const annualSeal = event.target.closest("[data-annual-seal]");
+    if (annualSeal) {
+      if (window.confirm("确认封存当前年度版本？封存后项目只读；如需修改，须说明原因并开启更正修订。")) {
+        void runCustomerMasterAction({ method: "PATCH", body: { operation: "seal_annual_project", projectId: annualSeal.dataset.annualSeal } },
+          "年度已封存。历史包可随时下载；更正须开启下一版。", null, "#customerAnnualFeedback");
+      }
+      return;
+    }
     const assetDownload = event.target.closest("[data-customer-evidence-download]");
     if (assetDownload) {
       const asset = customerPortalData?.assets?.find((item) => item.evidenceId === assetDownload.dataset.customerEvidenceDownload);
@@ -1328,6 +1350,16 @@
     if (!button) return;
     if (button.dataset.customerSetupStep) setCustomerWorkspaceStep(button.dataset.customerSetupStep);
     setCustomerPortalView(button.dataset.customerView, true);
+  });
+  $("#portal")?.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-annual-correction]");
+    if (!form) return;
+    event.preventDefault();
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 10) { $("#customerAnnualFeedback").textContent = "请至少用 10 个字说明更正原因。"; return; }
+    if (!window.confirm("开启更正后，本年度重新可编辑。原封存包将保留；新版本须重新锁定快照、复核、交付与核查。确认继续？")) return;
+    void runCustomerMasterAction({ method: "PATCH", body: { operation: "begin_annual_correction", projectId: form.dataset.annualCorrection, reason } },
+      "已开启更正修订。请核对数据并重新完成后续复核、交付与核查。", null, "#customerAnnualFeedback");
   });
   $("#customerTenantEditButton")?.addEventListener("click", () => {
     $("#customerTenantDisplay").hidden = true;
