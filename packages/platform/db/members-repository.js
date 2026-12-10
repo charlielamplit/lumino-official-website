@@ -150,7 +150,7 @@ async function completeAccountSetup({ token, password, requestId = null } = {}, 
       await client.query("UPDATE staff_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [link.user_id]);
     }
     // A Lumino colleague's link: they then sign in as staff, not into a customer workspace.
-    const staff = (await client.query("SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND roles && ARRAY['admin','ops','expert','sales']::text[]", [link.tenant_id, link.user_id])).rowCount > 0;
+    const staff = (await client.query("SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND roles && ARRAY['admin','ops','expert','reviewer','sales']::text[]", [link.tenant_id, link.user_id])).rowCount > 0;
     await client.query("DELETE FROM portal_login_attempts WHERE email_hash = $1", [crypto.createHash("sha256").update(String(link.email).toLowerCase()).digest("hex")]);
     await audit(client, link.tenant_id, { userId: link.user_id, email: link.email }, "portal.member.password_set", link.user_id, { purpose: link.purpose, requestId });
     return { email: link.email, tenantId: link.tenant_id, staff };
