@@ -7,6 +7,7 @@ import energyExtraction from "../packages/platform/energy-extraction.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
 import { handleImporterPacket } from "./_lib/importer-packet-handler.js";
+import { handleExternalVerifier } from "./_lib/verifier-handler.js";
 import progressDomain from "../packages/agent/domain/cbam-progress.js";
 
 // Each estimate next to the EU default value for the same goods (the cost scenarios).
@@ -82,6 +83,7 @@ export default async function handler(request, response) {
   try {
     platformDb.assertPostgresMode();
     if (request.query?.external === "importer") return await handleImporterPacket(request, response, requestId);
+    if (request.query?.external === "verifier") return await handleExternalVerifier(request, response, requestId);
     const token = bearerToken(request);
     // Lumino experts: only projects assigned to them, read-only apart from the review.
     if (request.query?.as === "expert") {
@@ -109,6 +111,8 @@ export default async function handler(request, response) {
         const body = request.body || {};
         const projectId = body.projectId;
         const result = body.operation === "ask_for_material" ? await platformDb.askForMaterial(staff, { projectId, materialRequestId: body.materialRequestId, question: body.question, requestId })
+          : body.operation === "issue_verifier_invite" ? await platformDb.issueVerifierInvite(staff, { projectId,
+            caseId: body.caseId, email: body.email, requestId })
           : body.operation === "close_material_question" ? await platformDb.closeMaterialQuestion(staff, { projectId, questionId: body.questionId, text: body.text, requestId })
           : body.operation === "propose_default_path" ? await platformDb.proposeDefaultPath(staff, { projectId, snapshotId: body.snapshotId,
             estimateSha256: body.estimateSha256, productRecordId: body.productRecordId, facilityRecordId: body.facilityRecordId,

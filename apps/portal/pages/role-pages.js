@@ -46,7 +46,7 @@
       ${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
   }
 
-  // 09 on the expert side: open the case, record findings, closures and the conclusion.
+  // 09 on the expert side: open the case and invite the independent verifier.
   function expertVerification(d, cbam, facilities) {
     const current = d.verification;
     const signed = cbam.review?.current && cbam.review.decision === "APPROVED" && !cbam.approvalReturn?.current;
@@ -64,8 +64,13 @@
     return `<div class="evidence-box expert-verification"><h3>第三方核查 · ${safe(current.verifier)}</h3>
       <p>${open ? `进行中 · 送核查快照第 ${safe(current.snapshotRevision)} 版` : `${safe(verificationConclusion[current.conclusion])} · 报告 ${safe(current.reportRef)}（${safe(current.reportDate)}） · ${safe(current.closedBy)}`}</p>
       ${open || current.packageFrozen ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-expert-package="${safe(d.projectId)}">下载核查资料包（Excel）</button></div>` : ""}
-      <div class="verification-findings">${verificationFindings(current, { bindings, facilities, canRespond: true, lumino: true, projectId: d.projectId })}</div>
-      ${open ? `<form class="expert-finding-add" data-project="${safe(d.projectId)}"><h4>录入核查机构提出的发现</h4>
+      <div class="verification-findings">${verificationFindings(current, { bindings, facilities, canRespond: true, lumino: true, canClose: !current.externalRequired, projectId: d.projectId })}</div>
+      ${open && current.externalRequired ? `<form class="expert-verifier-invite" data-project="${safe(d.projectId)}" data-case="${safe(current.id)}"><h4>邀请第三方核查员独立处理</h4>
+        <p>受邀核查员只能访问本次送核查快照；由其本人提出、关闭发现并记录结论。邀请链接请通过已核对的工作渠道发送。</p>
+        ${current.externalInvite ? `<p>最近邀请：${safe(current.externalInvite.recipientEmail)} · ${current.externalInvite.redeemed ? "已领取" : current.externalInvite.active ? "待领取" : "已失效"}。重新生成会撤销旧访问。</p>` : ""}
+        <label>核查员工作邮箱<input name="email" type="email" maxlength="254" required></label>
+        <div class="action-bar"><button class="button button--secondary" type="submit">生成受限邀请链接</button></div><p class="expert-review-feedback" role="status"></p><div class="expert-verifier-link"></div></form>` : ""}
+      ${open && !current.externalRequired ? `<form class="expert-finding-add" data-project="${safe(d.projectId)}"><h4>录入核查机构提出的发现</h4>
         <label>编号<input name="ref" maxlength="40" required placeholder="如 F-1"></label>
         <label>类别<select name="severity">${Object.entries(verificationSeverity).map(([key, label]) => `<option value="${key}">${safe(label)}</option>`).join("")}</select></label>
         <label>涉及数据（可选）<select name="bindingId"><option value="">不对应具体数据</option>${options}</select></label>
@@ -330,6 +335,37 @@
       decision, note: form.elements.note.value.trim(), samePersonReason: form.elements.samePersonReason.value.trim() });
   });
   document.addEventListener("submit", (event) => {
+    const invite = event.target.closest(".expert-verifier-invite");
+    if (invite) {
+      event.preventDefault();
+      const button = invite.querySelector('button[type="submit"]');
+      const feedback = invite.querySelector(".expert-review-feedback");
+      const box = invite.querySelector(".expert-verifier-link");
+      button.disabled = true;
+      feedback.textContent = "";
+      box.replaceChildren();
+      void (async () => {
+        try {
+          const result = await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "issue_verifier_invite",
+            projectId: invite.dataset.project, caseId: invite.dataset.case, email: invite.elements.email.value.trim() }) });
+          const note = document.createElement("p");
+          note.textContent = `请通过已核对的渠道把链接发给 ${result.recipientEmail}；领取后只可访问本次核查。链接于 ${new Date(result.expiresAt).toLocaleString("zh-CN", { hour12: false })} 失效。`;
+          const input = document.createElement("input");
+          input.readOnly = true;
+          input.value = `${window.location.origin}/apps/portal/verifier.html#invite=${encodeURIComponent(result.token)}`;
+          input.setAttribute("aria-label", "第三方核查员受限邀请链接");
+          const copy = document.createElement("button");
+          copy.type = "button"; copy.className = "button button--secondary button--sm"; copy.textContent = "复制链接";
+          copy.addEventListener("click", async () => {
+            try { await navigator.clipboard.writeText(input.value); toast("已复制邀请链接"); }
+            catch { input.select(); toast("请手动复制选中的链接"); }
+          });
+          box.append(note, input, copy);
+        } catch (error) { feedback.textContent = error.message; }
+        finally { button.disabled = false; }
+      })();
+      return;
+    }
     const form = event.target.closest(".expert-verify-open, .expert-finding-add, .expert-verify-close, .expert-factor, .expert-plan-review");
     if (!form) return;
     event.preventDefault();
