@@ -293,6 +293,10 @@ test("the Lumino administrator manages staff accounts: create, roles, disable, l
   const reset = await db.reissueStaffLink(boss, { userId: made.userId });
   await db.completeAccountSetup({ token: reset.link.token, password: "Colleague-2027" });
   assert.ok((await db.authenticateStaff({ email, password: "Colleague-2027" })).token);
+  // A reviewer-only colleague is staff too: the link answers as staff, not as a customer sign-in.
+  const reviewer = await db.createStaff(boss, { email: `rev-${suffix}@lumino.tech`, name: "复核同事", roles: ["reviewer"] });
+  assert.equal((await db.completeAccountSetup({ token: reviewer.link.token, password: "Reviewer-2026" })).staff, true);
+  assert.ok((await db.authenticateStaff({ email: `rev-${suffix}@lumino.tech`, password: "Reviewer-2026" })).token);
   const actions = (await db.withClient((client) => client.query("SELECT action FROM audit_events WHERE entity_id = $1 ORDER BY created_at", [made.userId]))).rows.map((row) => row.action);
   for (const action of ["admin.staff.create", "admin.staff.roles", "admin.staff.disable", "admin.staff.enable", "admin.staff.link"]) assert.ok(actions.includes(action), action);
 });
