@@ -16,6 +16,17 @@ const base = (extra = {}) => ({
 });
 const stage = (data, id) => cbamProgress(data, P).stages.find((item) => item.id === id);
 
+test("a sealed prior verification does not count as this revision's verification", () => {
+  const verification = [{ projectId: P, case: { status: "CLOSED", conclusion: "VERIFIED",
+    snapshotId: "snapshot-1", estimateSha256: "a".repeat(64), reportRef: "VR-2026" } }];
+  const cbam = (current) => [{ projectId: P, ready: true, bindings: [], coverage: [], snapshots: [{ id: "snapshot-1", current }],
+    estimate: { sha256: "a".repeat(64) } }];
+  assert.equal(stage(base({ cbam: cbam(true), verification }), "09").state, "DONE");
+  const corrected = stage(base({ cbam: cbam(false), verification }), "09");
+  assert.equal(corrected.state, "WAITING");
+  assert.match(corrected.summary, /重新核查/);
+});
+
 test("the ten stages follow the agreed 00-09 flow", () => {
   assert.deepEqual(STAGES.map(([id]) => id), ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09"]);
   assert.deepEqual(cbamProgress(base(), P).stages.filter((item) => item.state === "OFFLINE").map((item) => item.id), ["05", "08"]);

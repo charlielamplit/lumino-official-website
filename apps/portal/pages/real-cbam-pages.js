@@ -179,6 +179,8 @@ function realDeliverableRows(data, project, { service = false } = {}) {
   const cbam = realCbamState(data, project);
   const plan = realPlanState(data, project)?.published;
   const verification = realVerification(data, project);
+  const verificationCurrent = verification && cbam?.snapshots?.[0]?.current
+    && cbam.snapshots[0].id === verification.snapshotId && cbam?.estimate?.sha256 === verification.estimateSha256;
   const canDownload = realRoles(data).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
   const cell = (label, value) => `<td data-label="${label}">${value}</td>`;
   const row = (title, sub, who, chip, action) => `<tr class="shared-row">${service ? cell("服务", '<span class="mono">CBAM</span>') : ""}${cell("交付物", `<strong>${safe(title)}</strong><small>${safe(sub)}</small>`)}${cell("接收方 · 更新", `<small>${safe(who)}</small>`)}${cell("状态", chip)}<td>${action}</td></tr>`;
@@ -191,8 +193,8 @@ function realDeliverableRows(data, project, { service = false } = {}) {
   rows.push(row(`${project.year} 年度监测计划`, plan ? `第 ${plan.revision} 版 · 编制 ${plan.preparedBy}` : "Lumino 起草中", plan?.decidedBy ? `${plan.decidedBy} ${plan.status === "SIGNED" ? "签收" : "要求修改"} · ${realWhen(plan.decidedAt)}` : "企业内部",
     !plan ? statusChip("起草中", "locked") : plan.status === "SIGNED" ? statusChip("已签收") : statusChip(plan.status === "PUBLISHED" ? "待签收" : "已要求修改", "warn"),
     `<button class="text-button" type="button" data-customer-view="plan">查看</button>`));
-  rows.push(row("第三方核查报告", verification ? `${verification.verifier}${verification.reportRef ? ` · 报告 ${verification.reportRef}` : ""}` : "专家签字后由 Lumino 发起", verification ? `送核查快照第 ${verification.snapshotRevision} 版` : "核查机构",
-    !verification ? statusChip("未开始", "locked") : verification.status === "CLOSED" ? statusChip({ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion], verification.conclusion === "NOT_VERIFIED" ? "warn" : "") : statusChip("核查中", "warn"),
+  rows.push(row("第三方核查报告", verification ? `${verificationCurrent ? "" : "上一版 · "}${verification.verifier}${verification.reportRef ? ` · 报告 ${verification.reportRef}` : ""}` : "专家签字后由 Lumino 发起", verification ? `送核查快照第 ${verification.snapshotRevision} 版${verificationCurrent ? "" : "；本版待核查"}` : "核查机构",
+    !verification ? statusChip("未开始", "locked") : !verificationCurrent ? statusChip("本版待核查", "warn") : verification.status === "CLOSED" ? statusChip({ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion], verification.conclusion === "NOT_VERIFIED" ? "warn" : "") : statusChip("核查中", "warn"),
     `<button class="text-button" type="button" data-customer-view="cbam-deliverables" data-focus=".verification-panel">查看</button>`));
   if (canDownload) {
     const packs = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project.id)

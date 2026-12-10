@@ -118,6 +118,24 @@ test.after(async () => {
   await admin(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
 });
 
+test("every project-owned table created by migrations has the seal write guard", async () => {
+  // Run after all migrations: a table added after 059 must install this trigger
+  // in its own migration. The exceptions are immutable archives, audit events,
+  // and importer receipts that must remain writable after a project is sealed.
+  const unguarded = await query(`SELECT c.relname FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'project_id' AND NOT a.attisdropped
+    WHERE n.nspname = current_schema() AND c.relkind = 'r' AND a.atttypid = 'uuid'::regtype
+      AND c.relname NOT IN ('annual_project_seals', 'annual_project_corrections', 'audit_events',
+        'cbam_importer_packet_receipts', 'cbam_quarter_packet_receipt_claims', 'cbam_importer_packet_links')
+      AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid
+        AND t.tgname = 'annual_project_write_guard' AND NOT t.tgisinternal
+        AND t.tgfoid = 'reject_sealed_project_write()'::regprocedure
+        AND (t.tgtype & 31) = 31)
+    ORDER BY c.relname`);
+  assert.deepEqual(unguarded, [], "new project-owned tables must guard INSERT, UPDATE and DELETE when sealed");
+});
+
 test("only listed tenants are sent to the model", async () => {
   await upload(other, TEXT);
   calls.length = 0;
@@ -1749,13 +1767,6 @@ test("verification: Lumino records findings and closure, the customer answers, t
   await assert.rejects(db.sealAnnualProject(other.session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
   const sealed = await db.sealAnnualProject(who.session, { projectId });
   assert.equal(sealed.revision, 1);
-  const unguarded = await query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'project_id' AND NOT a.attisdropped
-    WHERE n.nspname = current_schema() AND c.relkind = 'r' AND a.atttypid = 'uuid'::regtype
-      AND c.relname NOT IN ('annual_project_seals', 'annual_project_corrections', 'audit_events',
-        'cbam_importer_packet_receipts', 'cbam_quarter_packet_receipt_claims', 'cbam_importer_packet_links')
-      AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = 'annual_project_write_guard')`);
-  assert.deepEqual(unguarded, [], "every project-owned table must have the seal write guard");
   const archive = await db.portalAnnualArchive(who.session);
   assert.deepEqual(archive.seals.map((item) => item.id), [sealed.id]);
   const frozen = parseXlsx((await db.annualSealedPackage(who.session, { sealId: sealed.id })).bytes);

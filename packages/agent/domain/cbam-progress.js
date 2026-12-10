@@ -184,8 +184,11 @@
     const current = (data.verification || []).find((item) => item.projectId === project.id)?.case;
     if (!current) return { state: "WAITING", summary: !byStageSigned(data, project) ? "专家签字后交付第三方核查" : fullYear(data, project) ? "等待 Lumino 发起第三方核查" : "全年数据覆盖并经专家签字后，发起年度核查", tasks: [] };
     // A conclusion is about the snapshot that was verified; a newer signed one needs its own.
-    const latest = (data.cbam || []).find((item) => item.projectId === project.id)?.snapshots?.[0];
-    if (current.status === "CLOSED" && current.conclusion !== "NOT_VERIFIED" && latest && current.snapshotId && current.snapshotId !== latest.id) {
+    const cbam = (data.cbam || []).find((item) => item.projectId === project.id);
+    const latest = cbam?.snapshots?.[0];
+    if (current.status === "CLOSED" && current.conclusion !== "NOT_VERIFIED" && latest
+      && (!latest.current || (current.snapshotId && current.snapshotId !== latest.id)
+        || (current.estimateSha256 && cbam?.estimate?.sha256 !== current.estimateSha256))) {
       return { state: "WAITING", summary: !byStageSigned(data, project) ? "数据已更新，专家签字后重新核查" : fullYear(data, project) ? "数据已更新，等待 Lumino 重新发起核查" : "数据已更新；全年数据覆盖后重新核查", tasks: [] };
     }
     if (current.status === "CLOSED") {

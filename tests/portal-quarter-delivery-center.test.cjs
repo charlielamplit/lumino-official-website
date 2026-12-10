@@ -17,6 +17,21 @@ const shipment = { id: "shipment-1", projectId: project.id, importerId: slot.imp
   quarter: 2, voidedAt: null };
 const base = { user: { roles: ["customer_owner"] }, deliveryPlans: [slot], exportShipments: [shipment] };
 
+test("a prior verification result is identified as history after a correction", () => {
+  const verification = { projectId: project.id, case: { status: "CLOSED", conclusion: "VERIFIED",
+    verifier: "核查机构", reportRef: "VR-2026", snapshotId: "snapshot-1", snapshotRevision: 1,
+    estimateSha256: "a".repeat(64) } };
+  const cbam = { projectId: project.id, snapshots: [{ id: "snapshot-1", current: false }],
+    estimate: { sha256: "a".repeat(64) } };
+  const corrected = render({ ...base, cbam: [cbam], verification: [verification] }, project);
+  assert.match(corrected, /上一版 · 核查机构 · 报告 VR-2026/);
+  assert.match(corrected, /送核查快照第 1 版；本版待核查/);
+  assert.doesNotMatch(corrected, /<td data-label="状态">核查通过<\/td>/);
+  const current = render({ ...base, cbam: [{ ...cbam, snapshots: [{ id: "snapshot-1", current: true }] }],
+    verification: [verification] }, project);
+  assert.match(current, /<td data-label="状态">核查通过<\/td>/);
+});
+
 test("delivery center shows the actual importer-quarter blockers and the year-specific path to fix them", () => {
   const html = render(base, project, { service: true });
   assert.match(html, /2026 Q2 · NordWerk &lt;GmbH&gt;/);
