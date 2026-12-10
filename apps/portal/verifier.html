@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Lumino · 第三方核查</title>
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261207-one3">
+  <link rel="stylesheet" href="/apps/portal/importer.css">
+  <link rel="stylesheet" href="/apps/portal/verifier.css">
+  <script src="/apps/portal/verifier.js" defer></script>
+</head>
+<body class="importer-page verifier-page">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="importer-header"><a class="brand" href="/apps/site/home.html" aria-label="返回 Lumino 官网">
+    <img src="/apps/site/site/assets/brand/mark-128.png" width="44" height="32" alt=""><span>LUMiNO</span>
+  </a><span>第三方核查员入口</span></header>
+  <main id="main" class="importer-main">
+    <p class="eyebrow">CBAM · INDEPENDENT VERIFICATION</p>
+    <h1>核查获授权的年度快照</h1>
+    <p>此入口只开放本次受邀核查。发现和关闭结论由你独立记录，企业与 Lumino 可回复，不能代你关闭。</p>
+    <section id="invitePanel" class="importer-card" hidden>
+      <h2>领取受限访问</h2>
+      <form id="inviteForm" class="account-form">
+        <label>受邀工作邮箱<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <label>你的姓名<input name="name" autocomplete="name" minlength="2" maxlength="200" required></label>
+        <button class="button button--primary" type="submit">打开核查项目</button>
+      </form><p id="inviteError" role="alert"></p>
+    </section>
+    <section id="casePanel" class="importer-card" hidden>
+      <div class="importer-card-head"><h2>本次核查</h2><button id="leaveButton" class="text-button" type="button">退出本次访问</button></div>
+      <dl class="importer-facts">
+        <div><dt>企业与年度</dt><dd id="enterprise"></dd></div>
+        <div><dt>核查机构</dt><dd id="organization"></dd></div>
+        <div><dt>授权快照</dt><dd id="snapshot"></dd></div>
+        <div><dt>当前状态</dt><dd id="caseStatus"></dd></div>
+      </dl>
+      <div class="importer-actions"><button id="downloadButton" class="button button--secondary" type="button">下载本次快照与证据索引</button></div>
+      <p id="caseError" role="alert"></p>
+      <section class="verifier-section"><h3>核查发现</h3><div id="findings"></div></section>
+      <form id="findingForm" class="account-form verifier-section" hidden>
+        <h3>提出一条发现</h3>
+        <label>编号<input name="ref" maxlength="40" placeholder="如 F-1" required></label>
+        <label>类别<select name="severity"><option value="NON_CONFORMITY">不符合项</option><option value="MISSTATEMENT">错报</option><option value="RECOMMENDATION">改进建议</option></select></label>
+        <label>发现内容<textarea name="text" rows="3" minlength="2" maxlength="2000" required></textarea></label>
+        <button class="button button--secondary" type="submit">记录发现</button>
+      </form>
+      <form id="conclusionForm" class="account-form verifier-section" hidden>
+        <h3>记录本次核查结论</h3>
+        <p>通过结论要求所有发现先由你关闭。请填写你出具的报告编号和日期。</p>
+        <label>结论<select name="conclusion"><option value="VERIFIED">核查通过</option><option value="VERIFIED_WITH_COMMENTS">核查通过（附意见）</option><option value="NOT_VERIFIED">核查未通过</option></select></label>
+        <label>核查报告编号<input name="reportRef" maxlength="120" required></label>
+        <label>报告日期<input name="reportDate" type="date" required></label>
+        <button class="button button--primary" type="submit">记录结论并结束核查</button>
+      </form>
+    </section>
+    <section id="emptyPanel" class="importer-card" hidden><h2>需要有效邀请链接</h2><p>请联系邀请你的 Lumino 专家重新生成。本入口的访问只限受邀核查项目。</p></section>
+    <p class="importer-note">平台记录受邀链接访问方的具名操作。工作邮箱填写与邀请链接本身尚不能独立证明机构身份；请通过已核对的工作渠道接收邀请。</p>
+  </main>
+</body>
+</html>

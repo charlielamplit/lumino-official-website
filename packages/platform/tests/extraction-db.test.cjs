@@ -1673,7 +1673,7 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   assert.equal((await db.listQuarterExportPacks(who.session, future)).find((item) => item.versionId === pack.id).current, false);
 });
 
-test("verification: Lumino records findings and closure, the customer answers, the conclusion closes the case", async () => {
+test("verification: invited verifier alone raises and closes findings for the authorized snapshot", async () => {
   const who = await estimable("verify");
   await who.state(true);
   await snapshot(who);
@@ -1706,44 +1706,72 @@ test("verification: Lumino records findings and closure, the customer answers, t
   await snapshot(who);
   await calculate(who);
   await sign();
-  await db.openVerification(expert, { projectId, verifier: "某核查机构" });
+  const opened = await db.openVerification(expert, { projectId, verifier: "某核查机构" });
   const signed = await cbam(who);
   await assert.rejects(db.openVerification(expert, { projectId, verifier: "另一家" }), { code: "CONFLICT" });
 
+  await assert.rejects(db.addFinding(expert, { projectId, ref: "X", text: "代录", severity: "RECOMMENDATION" }), { code: "CAPABILITY_FORBIDDEN" });
+  const firstInvite = await db.issueVerifierInvite(expert, { projectId, caseId: opened.id, email: "verifier@example.org" });
+  await assert.rejects(db.redeemVerifierInvite({ token: firstInvite.token, email: "wrong@example.org", name: "独立核查员" }), { code: "RESOURCE_NOT_FOUND" });
+  const firstSession = await db.redeemVerifierInvite({ token: firstInvite.token, email: "verifier@example.org", name: "独立核查员" });
+  await assert.rejects(db.redeemVerifierInvite({ token: firstInvite.token, email: "verifier@example.org", name: "独立核查员" }), { code: "RESOURCE_NOT_FOUND" });
+  assert.equal((await db.externalVerifierView(firstSession.token)).case.snapshotId, signed.snapshots[0].id);
+  process.env.PORTAL_AUTH_ENABLED = "1";
+  const { default: verifierHandler } = await import("../../../api/portal-workspace.js");
+  const verifierApi = async (method, token, body = null) => {
+    const response = { statusCode: 200, setHeader() { return this; }, status(code) { this.statusCode = code; return this; },
+      end(value) { this.body = value; return this; } };
+    await verifierHandler({ method, query: { external: "verifier" },
+      headers: token ? { authorization: `Bearer ${token}` } : {}, body }, response);
+    return { status: response.statusCode, body: JSON.parse(response.body) };
+  };
+  assert.equal((await verifierApi("GET", firstSession.token)).body.data.case.snapshotId, signed.snapshots[0].id);
+  assert.equal((await verifierApi("GET", null)).status, 401);
+  const secondInvite = await db.issueVerifierInvite(expert, { projectId, caseId: opened.id, email: "second@example.org" });
+  await assert.rejects(db.externalVerifierView(firstSession.token), { code: "AUTH_REQUIRED" });
+  assert.equal((await verifierApi("GET", firstSession.token)).status, 401);
+  const verifier = await db.redeemVerifierInvite({ token: secondInvite.token, email: "second@example.org", name: "独立核查员" });
+
   const binding = signed.bindings[0];
-  await db.addFinding(expert, { projectId, ref: "F-1", text: "钢坯领料单与产量期间不一致", severity: "MISSTATEMENT", bindingId: binding.id });
-  await db.addFinding(expert, { projectId, ref: "F-2", text: "建议补充计量器具校准记录", severity: "RECOMMENDATION" });
-  await assert.rejects(db.addFinding(expert, { projectId, ref: "F-1", text: "重复编号", severity: "RECOMMENDATION" }), { code: "CONFLICT" });
-  await assert.rejects(db.addFinding(expert, { projectId, ref: "F-3", text: "不在快照里的数据", severity: "RECOMMENDATION", bindingId: "00000000-0000-4000-8000-000000000000" }), { code: "VALIDATION_FAILED" });
+  assert.equal((await verifierApi("PATCH", verifier.token, { operation: "add_finding", ref: "F-1",
+    text: "钢坯领料单与产量期间不一致", severity: "MISSTATEMENT", bindingId: binding.id })).status, 200);
+  await db.externalAddFinding(verifier.token, { ref: "F-2", text: "建议补充计量器具校准记录", severity: "RECOMMENDATION" });
+  await assert.rejects(db.externalAddFinding(verifier.token, { ref: "F-1", text: "重复编号", severity: "RECOMMENDATION" }), { code: "CONFLICT" });
+  await assert.rejects(db.externalAddFinding(verifier.token, { ref: "F-3", text: "不在快照里的数据", severity: "RECOMMENDATION", bindingId: "00000000-0000-4000-8000-000000000000" }), { code: "VALIDATION_FAILED" });
   let current = await state();
   assert.deepEqual(current.findings.map((item) => [item.ref, item.status]), [["F-1", "OPEN"], ["F-2", "OPEN"]]);
   assert.equal(current.findings[0].bindingId, binding.id);
 
-  // The customer answers; a contributor may not; only Lumino records the verifier's closure.
+  // The customer answers; a contributor may not; Lumino cannot close on behalf of the verifier.
   const [first, second] = current.findings;
   await assert.rejects(db.recordFindingEvent((await member(who, "customer_contrib")).session, { projectId, findingId: first.id, kind: "RESPONSE", text: "说明" }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.recordFindingEvent(who.session, { projectId, findingId: first.id, kind: "CLOSED", text: "自行关闭" }), { code: "VALIDATION_FAILED" });
   await db.recordFindingEvent(who.session, { projectId, findingId: first.id, kind: "RESPONSE", text: "领料单为 2 月，产量覆盖 1–3 月，口径一致" });
-  await assert.rejects(db.closeVerification(expert, { projectId, conclusion: "VERIFIED", reportRef: "VR-2026-01", reportDate: "2027-03-15" }), { code: "VALIDATION_FAILED" });
-  for (const item of [first, second]) await db.recordFindingEvent(expert, { projectId, findingId: item.id, kind: "CLOSED", text: "核查机构 3 月 10 日邮件确认关闭", asExpert: true });
+  await assert.rejects(db.recordFindingEvent(expert, { projectId, findingId: first.id, kind: "CLOSED", text: "代关", asExpert: true }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.closeVerification(expert, { projectId, conclusion: "VERIFIED", reportRef: "VR-2026-01", reportDate: "2027-03-15" }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(query(`UPDATE verification_cases SET status = 'CLOSED', conclusion = 'VERIFIED',
+    report_ref = 'VR-2026-01', report_date = '2027-03-15', closed_by = $1, closed_at = now() WHERE id = $2`,
+  [expert.userId, opened.id]), /verification_cases_external_closure/, "the database also refuses a staff closure");
+  await assert.rejects(db.externalCloseVerification(verifier.token, { conclusion: "VERIFIED", reportRef: "VR-2026-01", reportDate: "2027-03-15" }), { code: "VALIDATION_FAILED" });
+  for (const item of [first, second]) await db.externalCloseFinding(verifier.token, { findingId: item.id, text: "已核对补充证据并关闭" });
   await assert.rejects(db.recordFindingEvent(who.session, { projectId, findingId: first.id, kind: "RESPONSE", text: "补充" }), { code: "CONFLICT" });
   current = await state();
   assert.deepEqual(current.findings.map((item) => item.status), ["CLOSED", "CLOSED"]);
-  assert.deepEqual(current.findings[0].history.map((event) => [event.kind, event.side]), [["RESPONSE", "CUSTOMER"], ["CLOSED", "LUMINO"]]);
+  assert.deepEqual(current.findings[0].history.map((event) => [event.kind, event.side]), [["RESPONSE", "CUSTOMER"], ["CLOSED", "VERIFIER"]]);
 
   // The package for the verifier: the deliverable, the source of every input and the findings.
   const { parseXlsx } = require("../evidence-xlsx.js");
-  const book = parseXlsx((await db.verificationPackage(who.session, { projectId })).bytes);
+  const book = parseXlsx((await db.externalVerificationPackage(verifier.token)).bytes);
   const sheet = (name) => book.sheets.find((item) => item.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
   assert.equal(sheet("证据索引").length - 1, signed.bindings.length);
   assert.ok(sheet("证据索引").slice(1).every((row) => /^[0-9a-f]{64}$/.test(row[8])));
   assert.deepEqual(sheet("核查发现").slice(1).map((row) => [row[0], row[3]]), [["F-1", "已关闭"], ["F-2", "已关闭"]]);
   assert.ok(sheet("说明").some((row) => row[0] === "核查机构" && row[1] === "某核查机构"));
 
-  await db.closeVerification(expert, { projectId, conclusion: "VERIFIED_WITH_COMMENTS", reportRef: "VR-2026-01", reportDate: "2027-03-15" });
+  await db.externalCloseVerification(verifier.token, { conclusion: "VERIFIED_WITH_COMMENTS", reportRef: "VR-2026-01", reportDate: "2027-03-15" });
   current = await state();
-  assert.deepEqual([current.status, current.conclusion, current.reportRef, current.reportDate, current.closedBy], ["CLOSED", "VERIFIED_WITH_COMMENTS", "VR-2026-01", "2027-03-15", "李娜"]);
-  await assert.rejects(db.addFinding(expert, { projectId, ref: "F-9", text: "结束后", severity: "RECOMMENDATION" }), { code: "VALIDATION_FAILED" });
+  assert.deepEqual([current.status, current.conclusion, current.reportRef, current.reportDate, current.closedBy], ["CLOSED", "VERIFIED_WITH_COMMENTS", "VR-2026-01", "2027-03-15", "独立核查员"]);
+  await assert.rejects(db.externalAddFinding(verifier.token, { ref: "F-9", text: "结束后", severity: "RECOMMENDATION" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(query("UPDATE verification_findings SET text = 'x'"), /immutable/);
   await assert.rejects(db.portalVerification(other.session).then((list) => { if (list.some((item) => item.projectId === projectId)) throw new Error("leak"); throw Object.assign(new Error("ok"), { code: "NONE" }); }), { code: "NONE" });
   // After the customer's data moves on, the package that went to the verifier can still be fetched as it was.

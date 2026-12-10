@@ -1,0 +1,9 @@
+.verifier-page .verifier-section { margin-top: 28px; border-top: 1px solid #dce4df; padding-top: 24px; }
+.verifier-page .verifier-section h3 { margin: 0 0 14px; }
+.verifier-page .verifier-finding { padding: 16px 0; border-bottom: 1px solid #dce4df; overflow-wrap: anywhere; }
+.verifier-page .verifier-finding p { margin: 8px 0; }
+.verifier-page .verifier-finding small { display: block; margin-top: 8px; color: #60716b; }
+.verifier-page .verifier-finding form { display: grid; gap: 10px; margin-top: 12px; }
+.verifier-page .verifier-finding textarea { min-height: 84px; width: 100%; }
+.verifier-page .verifier-finding button { justify-self: start; }
+.verifier-page #caseError { color: #a22f2f; }

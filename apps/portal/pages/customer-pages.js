@@ -721,7 +721,7 @@
   const verificationSeverity = { NON_CONFORMITY: "不符合项", MISSTATEMENT: "错报", RECOMMENDATION: "改进建议" };
   const verificationConclusion = { VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "核查通过（附意见）", NOT_VERIFIED: "核查未通过" };
   const verificationStatus = { OPEN: ["待回复", "warn"], ANSWERED: ["已回复，待核查机构关闭", ""], CLOSED: ["已关闭", ""] };
-  function verificationFindings(current, { bindings = [], facilities = new Map(), canRespond = false, lumino = false, projectId = "" } = {}) {
+  function verificationFindings(current, { bindings = [], facilities = new Map(), canRespond = false, lumino = false, canClose = lumino, projectId = "" } = {}) {
     const binding = (id) => { const item = bindings.find((row) => row.id === id); return item ? `${customerItemLabel(item.dataItemCode)} · ${facilities.get(item.facilityRecordId) || ""} · ${item.rawValue} ${item.rawUnit} · ${item.periodStart}` : ""; };
     const when = (value) => new Date(value).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
     return current.findings.map((item) => {
@@ -729,10 +729,10 @@
       const open = current.status === "OPEN" && item.status !== "CLOSED";
       return `<article class="verification-finding" data-finding="${safe(item.id)}" data-project="${safe(projectId)}">
         <div class="scope-candidate__head"><span class="status-chip ${tone}">${safe(label)}</span><strong>${safe(item.ref)} · ${safe(verificationSeverity[item.severity])}</strong></div>
-        <p>${safe(item.text)}</p>${item.bindingId ? `<small>涉及数据：${safe(binding(item.bindingId))}</small>` : ""}
-        ${item.history.length ? `<ul class="verification-history">${item.history.map((event) => `<li><strong>${event.kind === "CLOSED" ? "核查机构关闭" : event.side === "LUMINO" ? "Lumino 回复" : "企业回复"} · ${safe(event.author)}</strong> <small>${safe(when(event.at))}</small><br>${safe(event.text)}</li>`).join("")}</ul>` : ""}
-        ${open && canRespond ? `<div class="verification-reply"><textarea rows="2" maxlength="2000" aria-label="回复 ${safe(item.ref)}" placeholder="${lumino ? "Lumino 的说明，或核查机构关闭的依据（如邮件日期）" : "说明情况；需要补充资料时请先上传，再在这里写明文件名"}"></textarea>
-          <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-finding-action="respond">回复</button>${lumino ? '<button class="button button--secondary button--sm" type="button" data-finding-action="close">记录核查机构已关闭</button>' : ""}</div>
+        <p>${safe(item.text)}</p><small>${item.createdBySide === "VERIFIER" ? "核查员" : "Lumino 代录"} ${safe(item.createdBy || "")} 提出</small>${item.bindingId ? `<small>涉及数据：${safe(binding(item.bindingId))}</small>` : ""}
+        ${item.history.length ? `<ul class="verification-history">${item.history.map((event) => `<li><strong>${event.kind === "CLOSED" ? event.side === "VERIFIER" ? "核查员关闭" : "Lumino 代录关闭" : event.side === "LUMINO" ? "Lumino 回复" : "企业回复"} · ${safe(event.author)}</strong> <small>${safe(when(event.at))}</small><br>${safe(event.text)}</li>`).join("")}</ul>` : ""}
+        ${open && canRespond ? `<div class="verification-reply"><textarea rows="2" maxlength="2000" aria-label="回复 ${safe(item.ref)}" placeholder="${lumino ? canClose ? "Lumino 的说明，或代录关闭的依据" : "Lumino 对这一发现的说明" : "说明情况；需要补充资料时请先上传，再在这里写明文件名"}"></textarea>
+          <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-finding-action="respond">回复</button>${canClose ? '<button class="button button--secondary button--sm" type="button" data-finding-action="close">记录核查机构已关闭</button>' : ""}</div>
           <p class="scope-candidate__feedback" role="status"></p></div>` : ""}
       </article>`;
     }).join("") || '<p class="workbench-quiet">核查机构尚未提出发现。</p>';
