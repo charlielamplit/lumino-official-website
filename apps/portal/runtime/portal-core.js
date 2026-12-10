@@ -1,5 +1,7 @@
 "use strict";
 
+  // A person's sentence ends once: "…说明。" stays, "…说明" gets its full stop.
+  const endSentence = (value) => { const text = String(value ?? "").trim(); return /[。．.!！?？]$/.test(text) ? text : `${text}。`; };
   const safe = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
 
   const customerRoles = new Set(["customer_admin", "customer_owner", "customer_contrib", "customer_approver"]);
@@ -220,7 +222,9 @@
     const staffName = profile?.name || "";
     $("#profileName").textContent = staffName || config.title;
     $("#profileInitial").textContent = (staffName || config.title).slice(0, 1);
-    $("#profileRole").textContent = state.role === "ops" && isStaffAdmin() ? "平台管理员" : config.title;
+    // A reviewer works in the expert workbench but is named for what they do.
+    const reviewerOnly = state.role === "expert" && profile?.roles.includes("reviewer") && !profile.roles.includes("expert");
+    $("#profileRole").textContent = state.role === "ops" && isStaffAdmin() ? "平台管理员" : reviewerOnly ? "CBAM 复核专家" : config.title;
     // Colleagues with several roles switch views here.
     const views = staffViews();
     const roleWrap = $("#staffRoleWrap");

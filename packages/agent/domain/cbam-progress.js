@@ -152,7 +152,7 @@
     // The expert's review covers one snapshot and estimate; anything newer needs another.
     const review = state.review?.current ? state.review : null;
     if (review?.decision === "APPROVED" && state.approvalReturn?.current) {
-      return { tasks: [{ ...task("处理审批退回意见", `${state.approvalReturn.returnedBy}：${state.approvalReturn.reason}。补充资料或请专家说明处理结果，再由专家重新签字。`, "data-calculation"), returned: true }], summary: "审批人已退回" };
+      return { tasks: [{ ...task("处理审批退回意见", `${state.approvalReturn.returnedBy}：${/[。．.!！?？]$/.test(String(state.approvalReturn.reason).trim()) ? String(state.approvalReturn.reason).trim() : `${String(state.approvalReturn.reason).trim()}。`}补充资料或请专家说明处理结果，再由专家重新签字。`, "data-calculation"), returned: true }], summary: "审批人已退回" };
     }
     if (review?.decision === "APPROVED") return { tasks: [], summary: `快照第 ${snapshot.revision} 版已由 ${review.reviewer} 复核签字`, done: true };
     if (review?.decision === "RETURNED") return { tasks: [{ ...task("处理专家退回意见", `${review.reviewer}：${review.comment}`, "data-calculation"), returned: true }], summary: "专家已退回" };

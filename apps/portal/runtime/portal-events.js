@@ -1016,7 +1016,8 @@
           const profile = await staffPasswordLogin(email, password);
           saveStaffSession(profile);
           // Lumino administrators work in the operations view.
-          const staffRole = profile.role === "admin" ? "ops" : profile.role;
+          // Administrators work in the operations view; reviewers in the expert workbench (staffViews).
+          const staffRole = staffViews({ ...profile, roles: Array.isArray(profile.roles) && profile.roles.length ? profile.roles : [profile.role] })[0] || "ops";
           login(staffRole, { demo: false });
           toast(`已登录 ${profile.name || profile.email}，${{ expert: "查看指派给你的 CBAM 项目", ops: "查看客户与项目" }[staffRole] || "可查看线索收件箱"}`);
         } catch (error) {

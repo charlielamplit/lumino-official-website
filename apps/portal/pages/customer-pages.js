@@ -676,7 +676,7 @@
   }
 
   // 04: the monitoring plan. Shared by the customer's delivery page and the expert page.
-  const planStatus = { DRAFT: ["起草中", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
+  const planStatus = { DRAFT: ["起草中", "warn"], IN_REVIEW: ["待复核", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
   const planFrequency = { QUARTERLY: "每季度", ANNUAL: "每年" };
   function monitoringPlanHtml(plan, { editable = false, projectId = "" } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
@@ -947,7 +947,7 @@
     if (!cbam.snapshots[0].current) return `<section class="panel deliverable-approval"><div class="panel-head"><h2>批准发给进口商</h2>${statusChip("数据已变化", "warn")}</div>
       <p>快照第 ${safe(cbam.snapshots[0].revision)} 版之后数据有更正${cbam.approval?.current ? `，${safe(cbam.approval.approvedBy)} 批准的这一版不再是最新数据` : ""}。请重新锁定快照、测算并经 Lumino 专家签字后再批准；在此之前不要把这一版发给进口商。</p></section>`;
     if (cbam.approvalReturn?.current) return `<section class="panel deliverable-approval"><div class="panel-head"><h2>审批人退回补充</h2>${statusChip("待处理", "warn")}</div>
-      <p>${safe(cbam.approvalReturn.returnedBy)} 于 ${safe(when(cbam.approvalReturn.createdAt))} 退回：${safe(cbam.approvalReturn.reason)}。请补充资料或说明，由 Lumino 专家重新签字后再审批；这一版不能发给进口商。</p></section>`;
+      <p>${safe(cbam.approvalReturn.returnedBy)} 于 ${safe(when(cbam.approvalReturn.createdAt))} 退回：${safe(endSentence(cbam.approvalReturn.reason))}请补充资料或说明，由 Lumino 专家重新签字后再审批；这一版不能发给进口商。</p></section>`;
     if (cbam.approval?.current) {
       // Approved, then sent: the coordinator records to whom and on which day.
       const sent = cbam.approval.dispatches || [];

@@ -64,3 +64,19 @@ test("customer entry authenticates separately and never grants a sample workspac
   assert.match(boot, /lumino-portal-customer-token/);
   assert.match(boot, /sessionMode === "staff" && window\.LuminoLeadsClient\?\.hasStaffSession\(\)/);
 });
+
+test("a reviewer-only colleague lands in the expert workbench, named as reviewer", () => {
+  const events = read("runtime/portal-events.js");
+  const core = read("runtime/portal-core.js");
+  // Sign-in picks the view the same way the role switcher does; "reviewer" has no page of its own.
+  assert.match(events, /const staffRole = staffViews\(/);
+  assert.match(core, /has\("expert"\) \|\| has\("reviewer"\) \? "expert"/);
+  assert.match(core, /reviewerOnly \? "CBAM 复核专家"/);
+});
+
+test("every monitoring plan status has a label, and the next year follows the year rule", () => {
+  const pages = read("pages/customer-pages.js");
+  const real = read("pages/real-cbam-pages.js");
+  for (const status of ["DRAFT", "IN_REVIEW", "PUBLISHED", "CHANGES_REQUESTED", "SIGNED"]) assert.match(pages, new RegExp(`${status}: \\["`), `${status} 缺少中文状态`);
+  assert.match(real, /customerNextYear\(\) !== next/);
+});
