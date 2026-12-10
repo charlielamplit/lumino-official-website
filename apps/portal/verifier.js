@@ -7,14 +7,27 @@ if (window.location.hash) history.replaceState(null, "", window.location.pathnam
 if (invitation) sessionStorage.removeItem(sessionKey);
 let sessionToken = invitation ? null : sessionStorage.getItem(sessionKey);
 
-async function api(method, query = "", body = null) {
+// The API returns a code; the verifier reads the reason in Chinese, per action where it differs.
+const ERROR_TEXT = {
+  AUTH_REQUIRED: "访问已结束，或已被新的邀请替换。请联系邀请你的 Lumino 专家重新生成。",
+  RESOURCE_NOT_FOUND: "邀请链接无效、已使用或已过期，或填写的邮箱与邀请不一致。",
+  VALIDATION_FAILED: "填写内容不完整或不符合要求，请核对后重试。",
+  CONFLICT: "这个发现编号已经用过，请换一个编号。",
+  REVISION_CONFLICT: "核查状态已变化，请刷新页面后核对。",
+  CAPABILITY_FORBIDDEN: "本次访问不能执行这个操作。",
+};
+
+async function api(method, query = "", body = null, messages = {}) {
   const response = await fetch(`/api/portal-workspace?external=verifier${query}`, {
     method, headers: { ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}), cache: "no-store",
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !payload.ok) throw new Error(payload.error?.message || "请求失败，请稍后重试");
+  if (!response.ok || !payload.ok) {
+    const code = payload.error?.code;
+    throw new Error(messages[code] || ERROR_TEXT[code] || "请求失败，请稍后重试。");
+  }
   return payload.data;
 }
 
@@ -111,12 +124,18 @@ $("findings").addEventListener("submit", async (event) => {
 $("conclusionForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
+  const open = document.querySelectorAll("#findings form").length;
+  if (form.elements.conclusion.value !== "NOT_VERIFIED" && open) {
+    $("caseError").textContent = `还有 ${open} 条发现未关闭。通过结论要求所有发现先由你关闭；不通过时可直接记录。`;
+    return;
+  }
   if (!window.confirm("记录核查结论并结束本次核查？之后不能再新增发现。")) return;
   const button = form.querySelector("button");
   button.disabled = true; $("caseError").textContent = "";
   try {
     await api("PATCH", "", { operation: "close_verification", conclusion: form.elements.conclusion.value,
-      reportRef: form.elements.reportRef.value.trim(), reportDate: form.elements.reportDate.value });
+      reportRef: form.elements.reportRef.value.trim(), reportDate: form.elements.reportDate.value },
+    { VALIDATION_FAILED: "通过结论要求所有发现先关闭；请同时填写报告编号和日期。" });
     await showCase();
   } catch (error) { $("caseError").textContent = error.message; }
   finally { button.disabled = false; }
