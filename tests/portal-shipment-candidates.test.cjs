@@ -39,6 +39,25 @@ test("customer sees quoted customs candidates beside the existing named review f
   assert.match(blocked, /拒绝原因/);
 });
 
+test("a named China-to-EU code mapping is visible on the shipment review", () => {
+  const project = { id: "project-1", year: 2026 };
+  const data = { user: { roles: ["customer_owner"] }, capabilities: { evidenceUpload: true },
+    deliveryPlans: [{ projectId: project.id, importerId: "importer-1", importer: "NordWerk GmbH", quarter: 1 }],
+    records: [{ id: "product-1", projectId: project.id, kind: "product", name: "钢结构件", cnCode: "73089098" }],
+    exportShipments: [{ id: "shipment-1", projectId: project.id, productId: "product-1", importerId: "importer-1",
+      shippedOn: "2026-12-01", quarter: 4, importer: "NordWerk GmbH", product: "钢结构件",
+      cnCode: "73089098", quantityT: "12.500", sourceRef: "312620260000123" }],
+    evidence: [{ id: "file-1", projectId: project.id, declaredDocumentType: "CUSTOMS_EXPORT",
+      scanStatus: "CLEAN", filename: "报关单.pdf", version: 1 }],
+    shipmentReviews: [{ shipmentId: "shipment-1", status: "MATCHED", reviewedBy: "企业负责人",
+      filename: "报关单.pdf", sourceLocator: "第 1 页", cnMappingConfirmed: true,
+      observedCnCode: "7308909000", productCnCodeAtReview: "73089098" }] };
+  const html = render(data, project);
+  assert.match(html, /中国编码 7308909000 → 欧盟 CN 73089098，由 企业负责人 具名确认/);
+  assert.match(html, /data-cn-mapping-confirm hidden/);
+  assert.match(html, /登记值有误时先作废再重新登记/);
+});
+
 test("quarterly export evidence packet shows version, staleness, and a clear scope boundary", () => {
   const project = { id: "project-1", year: 2026 };
   const plan = { projectId: project.id, importerId: "importer-1", importer: "NordWerk GmbH", quarter: 2,

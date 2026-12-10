@@ -24,6 +24,7 @@
             "RESOURCE_NOT_FOUND",
             "METHOD_NOT_ALLOWED",
             "REVISION_CONFLICT",
+            "ANNUAL_SEALED",
             "RATE_LIMITED",
             "DEPENDENCY_UNAVAILABLE",
             "INTERNAL_ERROR"
@@ -34,7 +35,7 @@
         "retryable": { "type": "boolean" },
         "recovery": {
           "type": "string",
-          "enum": ["CORRECT_INPUT", "SIGN_IN", "CONTACT_ADMIN", "RETURN_TO_LIST", "NONE", "REFRESH_RESOURCE", "RETRY_LATER"]
+          "enum": ["CORRECT_INPUT", "SIGN_IN", "CONTACT_ADMIN", "RETURN_TO_LIST", "NONE", "REFRESH_RESOURCE", "OPEN_CORRECTION", "RETRY_LATER"]
         },
         "retryAfterSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
         "fieldErrors": {

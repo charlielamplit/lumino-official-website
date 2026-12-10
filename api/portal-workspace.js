@@ -43,6 +43,7 @@ async function customerWorkspace(session) {
   const workspace = {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       ...judgements,
+      annualArchive: scoped ? { ready: false, seals: [] } : await platformDb.portalAnnualArchive(session),
       quarterExportPacks: scoped ? [] : await platformDb.listQuarterExportPacks(session),
       quarterPacketShares: scoped ? [] : await platformDb.listQuarterPacketShares(session),
       quarterPacketReceiptClaims: scoped ? [] : await platformDb.listQuarterPacketReceiptClaims(session),
@@ -189,6 +190,16 @@ export default async function handler(request, response) {
     }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    if (request.method === "GET" && request.query?.export === "annual_seal") {
+      return sendFile(response, await platformDb.annualSealedPackage(session, { sealId: request.query?.sealId, requestId }));
+    }
+    if (request.method === "PATCH" && request.body?.operation === "seal_annual_project") {
+      return sendSuccess(response, await platformDb.sealAnnualProject(session, { projectId: request.body?.projectId, requestId }), { requestId });
+    }
+    if (request.method === "PATCH" && request.body?.operation === "begin_annual_correction") {
+      return sendSuccess(response, await platformDb.beginAnnualCorrection(session, { projectId: request.body?.projectId,
+        reason: request.body?.reason, requestId }), { requestId });
+    }
     if (platformDb.isScopedContributor(session) && request.method === "POST" && request.body?.operation === "ask_agent")
       return sendError(response, "CAPABILITY_FORBIDDEN", { requestId });
     // The Agent answers with the model only where the enterprise's Agent switch is on (the same
@@ -430,6 +441,7 @@ export default async function handler(request, response) {
           evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,
           observedRef: request.body?.observedRef, observedCnCode: request.body?.observedCnCode,
           observedQuantity: request.body?.observedQuantity, observedUnit: request.body?.observedUnit,
+          confirmCnMapping: request.body?.confirmCnMapping,
           candidateId: request.body?.candidateId, expectedRevision: request.body?.expectedRevision,
           requestId }), { requestId, httpStatus: 201 });
       }

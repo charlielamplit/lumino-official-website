@@ -118,6 +118,24 @@ test.after(async () => {
   await admin(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
 });
 
+test("every project-owned table created by migrations has the seal write guard", async () => {
+  // Run after all migrations: a table added after 059 must install this trigger
+  // in its own migration. The exceptions are immutable archives, audit events,
+  // and importer receipts that must remain writable after a project is sealed.
+  const unguarded = await query(`SELECT c.relname FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'project_id' AND NOT a.attisdropped
+    WHERE n.nspname = current_schema() AND c.relkind = 'r' AND a.atttypid = 'uuid'::regtype
+      AND c.relname NOT IN ('annual_project_seals', 'annual_project_corrections', 'audit_events',
+        'cbam_importer_packet_receipts', 'cbam_quarter_packet_receipt_claims', 'cbam_importer_packet_links')
+      AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid
+        AND t.tgname = 'annual_project_write_guard' AND NOT t.tgisinternal
+        AND t.tgfoid = 'reject_sealed_project_write()'::regprocedure
+        AND (t.tgtype & 31) = 31)
+    ORDER BY c.relname`);
+  assert.deepEqual(unguarded, [], "new project-owned tables must guard INSERT, UPDATE and DELETE when sealed");
+});
+
 test("only listed tenants are sent to the model", async () => {
   await upload(other, TEXT);
   calls.length = 0;
@@ -1743,6 +1761,27 @@ test("verification: Lumino records findings and closure, the customer answers, t
   await db.closeVerification(expert, { projectId, conclusion: "VERIFIED_WITH_COMMENTS", reportRef: "VR-2026-01", reportDate: "2027-03-15" });
   current = await state();
   assert.deepEqual([current.status, current.conclusion, current.reportRef, current.reportDate, current.closedBy], ["CLOSED", "VERIFIED_WITH_COMMENTS", "VR-2026-01", "2027-03-15", "李娜"]);
+  await assert.rejects(db.sealAnnualProject(who.session, { projectId }), { code: "VALIDATION_FAILED" }, "approval and dispatch are required");
+  await db.approveDeliverable(who.session, { projectId, reviewId: signed.review.id, note: "年度核查通过" });
+  await db.recordDispatch(who.session, { projectId, importer: "NordWerk GmbH", sentOn: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) });
+  await assert.rejects(db.sealAnnualProject(other.session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
+  const sealed = await db.sealAnnualProject(who.session, { projectId });
+  assert.equal(sealed.revision, 1);
+  const archive = await db.portalAnnualArchive(who.session);
+  assert.deepEqual(archive.seals.map((item) => item.id), [sealed.id]);
+  const frozen = parseXlsx((await db.annualSealedPackage(who.session, { sealId: sealed.id })).bytes);
+  assert.ok(frozen.sheets.some((item) => item.name === "年度封存"));
+  assert.equal(frozen.sheets.find((item) => item.name === "封存来源索引").rows.length - 1, signed.bindings.length);
+  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId, kind: "facility", record: { name: "新厂", location: "上海" } }), { code: "P2370" });
+  await assert.rejects(query("UPDATE portal_project_records SET payload = payload WHERE id = $1", [who.site.id]), { code: "P2370" });
+  await assert.rejects(db.beginAnnualCorrection(who.session, { projectId, reason: "太短" }), { code: "VALIDATION_FAILED" });
+  await db.beginAnnualCorrection(who.session, { projectId, reason: "核查后发现原始单据需要补充与重新测算" });
+  assert.equal((await db.portalWorkspace(who.session)).projects.find((item) => item.id === projectId).revision, 2);
+  assert.equal((await db.portalAnnualArchive(who.session)).seals[0].correction.revision, 2);
+  assert.equal((await cbam(who)).snapshots[0].current, false);
+  await assert.rejects(db.createCbamSnapshot(who.session, { projectId }), { code: "VALIDATION_FAILED" }, "a correction needs changed data");
+  await assert.rejects(db.createCbamEstimate(who.session, { snapshotId: signed.snapshots[0].id }), { code: "REVISION_CONFLICT" });
+  await assert.rejects(db.sealAnnualProject(who.session, { projectId }), { code: "VALIDATION_FAILED" }, "a correction needs a fresh snapshot");
   await assert.rejects(db.addFinding(expert, { projectId, ref: "F-9", text: "结束后", severity: "RECOMMENDATION" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(query("UPDATE verification_findings SET text = 'x'"), /immutable/);
   await assert.rejects(db.portalVerification(other.session).then((list) => { if (list.some((item) => item.projectId === projectId)) throw new Error("leak"); throw Object.assign(new Error("ok"), { code: "NONE" }); }), { code: "NONE" });
@@ -1750,9 +1789,29 @@ test("verification: Lumino records findings and closure, the customer answers, t
   assert.equal(current.packageFrozen, true);
   await who.state(false);
   const again = parseXlsx((await db.verificationPackage(expert, { projectId, asExpert: true })).bytes);
+  const frozenAgain = parseXlsx((await db.annualSealedPackage(who.session, { sealId: sealed.id })).bytes);
+  assert.deepEqual(frozenAgain.sheets.find((item) => item.name === "产品汇总"), frozen.sheets.find((item) => item.name === "产品汇总"));
   const before = (name) => again.sheets.find((item) => item.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
   assert.deepEqual(before("产品汇总"), sheet("产品汇总"));
   assert.equal(before("证据索引").length - 1, signed.bindings.length);
+  // A corrected revision must create and review a genuinely new baseline; the old seal remains downloadable.
+  await who.state(true);
+  await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product",
+    record: { name: "热轧钢板（卷）更正", cnCode: "72085120", precursors: [BILLET] } });
+  await snapshot(who);
+  await calculate(who);
+  await sign();
+  const corrected = await cbam(who);
+  assert.notEqual(corrected.snapshots[0].id, signed.snapshots[0].id);
+  await db.approveDeliverable(who.session, { projectId, reviewId: corrected.review.id, note: "已核对更正数值" });
+  await db.recordDispatch(who.session, { projectId, importer: "NordWerk GmbH", sentOn: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) });
+  await db.openVerification(expert, { projectId, verifier: "某核查机构" });
+  await db.closeVerification(expert, { projectId, conclusion: "VERIFIED", reportRef: "VR-2026-02", reportDate: "2027-04-15" });
+  const resealed = await db.sealAnnualProject(who.session, { projectId });
+  assert.equal(resealed.revision, 2);
+  assert.deepEqual((await db.portalAnnualArchive(who.session)).seals.map((item) => item.revision), [2, 1]);
+  assert.deepEqual(parseXlsx((await db.annualSealedPackage(who.session, { sealId: sealed.id })).bytes).sheets.find((item) => item.name === "产品汇总"),
+    frozen.sheets.find((item) => item.name === "产品汇总"));
 });
 
 test("the expert's list puts work first and a new year keeps last year's expert", async () => {

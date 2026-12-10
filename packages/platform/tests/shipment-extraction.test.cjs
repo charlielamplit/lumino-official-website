@@ -11,7 +11,7 @@ const item = { reference: "EXP-001", referenceRef: "P1L1", referenceQuote: "报�
   quantity: "12500", quantityRef: "P1L2", quantityQuote: "净重 12500",
   unit: "KG", unitRef: "P1L2", unitQuote: "12500 KG",
   destinationRef: "P1L1", destinationQuote: "最终目的国 德国" };
-const shipments = [{ id: "shipment-1", sourceRef: "EXP-001", cnCode: "73089098", quantityT: "12.500", voidedAt: null }];
+const shipments = [{ id: "shipment-1", sourceRef: "报关单 EXP-001", cnCode: "73089098", quantityT: "12.500", voidedAt: null }];
 
 test("locates quoted customs fields and matches exact tonnes to kilograms", () => {
   const [candidate] = validateShipmentItems({ items: [item] }, { segments, shipments });
@@ -47,4 +47,12 @@ test("non-EU or unmatched records require human correction", () => {
     { segments: changed, shipments: [] });
   assert.deepEqual(candidate.flags, ["NOT_EU_DESTINATION", "NO_LEDGER_MATCH"]);
   assert.equal(candidate.proposal.suggestedShipmentId, null);
+});
+
+test("a China customs code with different digits 7-8 still locates the shipment but asks for mapping confirmation", () => {
+  const changedSegments = segments.map((line) => ({ ...line, text: line.text.replace("7308909800", "7308909000") }));
+  const [candidate] = validateShipmentItems({ items: [{ ...item, cnCode: "7308909000", cnCodeQuote: "商品编码 7308909000" }] },
+    { segments: changedSegments, shipments });
+  assert.equal(candidate.proposal.suggestedShipmentId, "shipment-1");
+  assert.deepEqual(candidate.flags, ["CN_MAPPING_CONFIRMATION_REQUIRED"]);
 });
