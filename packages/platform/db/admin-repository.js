@@ -153,7 +153,7 @@ async function listTenants(staff, options = {}) {
   return withClient(async (client) => {
     const lumino = await ensureDefaultTenant(client);
     const rows = (await client.query(
-      `SELECT t.id, t.name, t.created_at, t.archived_at, t.agent_enabled,
+      `SELECT t.id, t.name, t.slug, t.created_at, t.archived_at, t.agent_enabled,
               (SELECT count(*)::int FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.is_active AND m.archived_at IS NULL) AS members,
               (SELECT count(*)::int FROM portal_annual_projects p WHERE p.tenant_id = t.id) AS projects,
               (SELECT max(created_at) FROM audit_events a WHERE a.tenant_id = t.id) AS last_activity
@@ -164,7 +164,7 @@ async function listTenants(staff, options = {}) {
        FROM tenant_memberships m JOIN users u ON u.id = m.user_id
        WHERE 'customer_admin' = ANY(m.roles) AND m.archived_at IS NULL AND u.archived_at IS NULL ORDER BY m.created_at`, [UNUSABLE],
     )).rows;
-    return rows.map((row) => ({ tenantId: row.id, name: row.name, createdAt: row.created_at, suspended: Boolean(row.archived_at), agentEnabled: row.agent_enabled,
+    return rows.map((row) => ({ tenantId: row.id, name: row.name, slug: row.slug, createdAt: row.created_at, suspended: Boolean(row.archived_at), agentEnabled: row.agent_enabled,
       members: row.members, projects: row.projects, lastActivity: row.last_activity,
       admins: admins.filter((item) => item.tenant_id === row.id).map((item) => ({ userId: item.id, name: item.name, email: item.email, active: item.active, pending: item.pending })) }));
   }, options);

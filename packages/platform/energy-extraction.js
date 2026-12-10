@@ -163,6 +163,15 @@ function validateItems(payload, { segments, requestedPeriod, facilityName, other
   return results;
 }
 
+// What the platform admin sees for one enterprise: whether the Agent actually reads its
+// documents, and why. The page switch and the server allowlist both turn it on.
+function agentReadingStatus({ slug, enabled }, env = process.env) {
+  let tenants = [];
+  try { tenants = modelConfig(env).tenants; } catch { return { effective: false, serverOff: true, allowlisted: false }; }
+  const allowlisted = tenants.includes(slug);
+  return { effective: Boolean(enabled) || allowlisted, serverOff: false, allowlisted };
+}
+
 function modelConfig(env = process.env) {
   const key = env.ADVISOR_OPENAI_API_KEY;
   const base = String(env.ADVISOR_OPENAI_BASE_URL || "").replace(/\/+$/, "");
@@ -206,4 +215,4 @@ function createModelExtractor(config, fetchImpl = fetch) {
   };
 }
 
-module.exports = { EXTRACTOR_VERSION, review, squash, containsNumber, mentionsPeriod, withoutValue, citer, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };
+module.exports = { agentReadingStatus, EXTRACTOR_VERSION, review, squash, containsNumber, mentionsPeriod, withoutValue, citer, toSegments, buildPrompt, parseNumber, requestedRange, isoDate, resolvePeriod, validateItems, modelConfig, createModelExtractor };

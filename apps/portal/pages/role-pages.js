@@ -679,6 +679,13 @@
     }
   });
 
+  // The switch is the page setting; the server allowlist can keep the Agent reading anyway.
+  const agentReadingNote = (enabled, reading) => !reading ? ""
+    : reading.serverOff ? (enabled ? "服务器未启用读资料，开关暂不生效" : "")
+    : reading.allowlisted ? (enabled ? "也在服务器名单内：关掉开关后仍会读资料" : "按服务器名单仍在读资料：关掉开关不会停止")
+    : "";
+  const agentReadingLabel = (enabled, reading) => reading?.serverOff ? "未生效（服务器未启用）"
+    : reading?.effective ? (enabled ? "已开启" : "开启（服务器名单）") : "关闭";
   // Enterprises: suspend or restore, the Agent switch, a new administrator.
   async function loadAdminTenants() {
     try { adminView.tenants = (await opsApi({ method: "GET" }, "&view=tenants")).tenants; adminView.tenantsError = ""; }
@@ -694,7 +701,8 @@
         <td><strong>${safe(row.name)}</strong><small>${safe(row.members)} 位成员 · ${safe(row.projects)} 个年度项目</small></td>
         <td class="admin-admins">${admins}</td>
         <td>${row.lastActivity ? safe(new Date(row.lastActivity).toLocaleDateString("zh-CN")) : "—"}</td>
-        <td><button class="admin-switch${row.agentEnabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${row.agentEnabled}" data-admin-agent="${safe(row.tenantId)}" data-on="${row.agentEnabled ? "1" : "0"}" data-name="${safe(row.name)}"${row.suspended ? " disabled" : ""}><span></span>${row.agentEnabled ? "已开启" : "关闭"}</button></td>
+        <td><button class="admin-switch${row.agentEnabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${row.agentEnabled}" data-admin-agent="${safe(row.tenantId)}" data-on="${row.agentEnabled ? "1" : "0"}" data-name="${safe(row.name)}" data-allowlisted="${row.agentReading?.allowlisted ? "1" : "0"}"${row.suspended ? " disabled" : ""}><span></span>页面开关：${row.agentEnabled ? "开" : "关"}</button>
+          <small class="admin-switch__state">实际：${safe(agentReadingLabel(row.agentEnabled, row.agentReading))}</small>${agentReadingNote(row.agentEnabled, row.agentReading) ? `<small class="admin-switch__note">${safe(agentReadingNote(row.agentEnabled, row.agentReading))}</small>` : ""}</td>
         <td>${row.suspended ? '<span class="status-chip warn">已停用</span>' : '<span class="status-chip">正常</span>'}</td>
         <td class="admin-actions">${row.suspended ? "" : `<button class="text-button" type="button" data-tenant-admin-edit="${safe(row.tenantId)}">更换管理员</button>`}
           <button class="text-button" type="button" data-tenant-active="${safe(row.tenantId)}" data-active="${row.suspended ? "1" : "0"}" data-name="${safe(row.name)}">${row.suspended ? "恢复" : "停用"}</button></td></tr>
@@ -719,7 +727,7 @@
     const agent = event.target.closest("[data-admin-agent]");
     if (agent) {
       const on = agent.dataset.on !== "1";
-      if (!window.confirm(on ? `为 ${agent.dataset.name} 开启 Agent？开启后，该企业上传的资料文字会发给模型服务商读取，Agent 回答开放问题时也会把该企业的进度与测算摘要发给模型。请确认已取得客户同意、模型数据条款已确认。` : `关闭 ${agent.dataset.name} 的 Agent？之后的资料需要手工录入数值。`)) return;
+      if (!window.confirm(on ? `为 ${agent.dataset.name} 开启 Agent？开启后，该企业上传的资料文字会发给模型服务商读取，Agent 回答开放问题时也会把该企业的进度与测算摘要发给模型。请确认已取得客户同意、模型数据条款已确认。` : agent.dataset.allowlisted === "1" ? `关闭 ${agent.dataset.name} 的页面开关？该企业在服务器名单内，Agent 仍会读资料；要停止读取，需同时从服务器名单移除。` : `关闭 ${agent.dataset.name} 的 Agent？之后的资料需要手工录入数值。`)) return;
       try { await opsApi({ method: "PATCH", body: JSON.stringify({ operation: "set_tenant_agent", tenantId: agent.dataset.adminAgent, enabled: on }) }); adminView.tenants = null; await loadAdminTenants(); }
       catch (error) { toast(tenantError(error)); }
       return;
@@ -798,7 +806,7 @@
       return `<tr><td>${safe(item.filename)}</td><td>${safe(String(item.createdAt || "").slice(0, 10))}</td><td>${safe(status)}</td></tr>`;
     }).join("");
     $("#main").innerHTML = `${pageHeader("只读查看 · Lumino 支持", d.tenant.name, `<div class="head-actions"><button class="button button--secondary button--sm" type="button" data-ops-view-back>← 返回客户与项目</button></div>`)}
-      <p class="support-note">以只读方式查看客户看到的进度与资料状态，不能修改；本次查看已记录在该企业的操作日志里。${d.tenant.suspended ? " 该企业已停用。" : ""} Agent 读资料：${d.tenant.agentEnabled ? "已开启" : "关闭"}。</p>
+      <p class="support-note">以只读方式查看客户看到的进度与资料状态，不能修改；本次查看已记录在该企业的操作日志里。${d.tenant.suspended ? " 该企业已停用。" : ""} Agent 读资料：${safe(agentReadingLabel(d.tenant.agentEnabled, d.tenant.agentReading))}${agentReadingNote(d.tenant.agentEnabled, d.tenant.agentReading) ? `（${safe(agentReadingNote(d.tenant.agentEnabled, d.tenant.agentReading))}）` : ""}。</p>
       <div class="support-grid">
         <section class="panel expert-panel"><div class="panel-head"><div><h2>${project ? `${safe(project.year)} 年度进度` : "尚未建立年度项目"}</h2><small>${progress?.next ? `下一步：${safe(progress.next.stageId)} ${safe(progress.next.title)}` : project ? "系统内的步骤已完成" : "客户需要先建立年度项目"}</small></div></div>${stages ? `<ul class="annual-stages support-stages">${stages}</ul>` : ""}</section>
         <section class="panel expert-panel"><div class="panel-head"><div><h2>待办</h2><small>客户各角色当前要处理的事</small></div></div>${open ? `<ul class="support-tasks">${open}</ul>` : '<p class="workbench-quiet">现在没有待办。</p>'}</section>
