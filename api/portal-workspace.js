@@ -7,6 +7,7 @@ import energyExtraction from "../packages/platform/energy-extraction.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
 import { handleImporterPacket } from "./_lib/importer-packet-handler.js";
+import progressDomain from "../packages/agent/domain/cbam-progress.js";
 
 // Each estimate next to the EU default value for the same goods (the cost scenarios).
 async function withScenarios(states) {
@@ -39,7 +40,7 @@ async function customerWorkspace(session) {
   const suggest = precursorSuggestConfig();
   const scoped = platformDb.isScopedContributor(session);
   const judgements = await platformDb.portalExpertJudgements(session);
-  return {
+  const workspace = {
       ...await platformDb.portalWorkspace(session, { includeEvidence: evidenceUpload }),
       ...judgements,
       annualArchive: scoped ? { ready: false, seals: [] } : await platformDb.portalAnnualArchive(session),
@@ -59,6 +60,19 @@ async function customerWorkspace(session) {
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
       capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
+  if (scoped) {
+    // Read the full tenant state only inside the server so the same progress
+    // rules apply to every role. The response gets a strict text-only summary.
+    const summarySession = { ...session, roles: ["customer_owner"] };
+    const full = await customerWorkspace(summarySession);
+    workspace.enterpriseProgress = full.projects.map((project) => {
+      const progress = progressDomain.cbamProgress(full, project.id);
+      return { projectId: project.id, phaseTitle: progress.next?.phaseTitle || progress.phases.current?.title || "全年完成",
+        nextTitle: progress.next?.title || "系统内的步骤已完成", nextWho: progress.next?.who || null,
+        phasesDone: progress.phases.done, phasesTotal: progress.phases.list.length };
+    });
+  }
+  return workspace;
 }
 
 export default async function handler(request, response) {
