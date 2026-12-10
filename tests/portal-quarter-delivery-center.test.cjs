@@ -88,3 +88,13 @@ test("quarter packet details follow the same viewer roles as the server", () => 
   assert.match(render({ ...base, user: { roles: ["customer_approver"] } }, project), /2026 Q2/);
   assert.doesNotMatch(render({ ...base, user: { roles: ["customer_contrib"] } }, project), /2026 Q2/);
 });
+
+test("importer quarters with no shipment and no pack are not listed as deliverables", () => {
+  const empty = { projectId: project.id, importerId: "importer-2", importer: "Delta Bouw BV", quarter: 1, shipmentCount: 0 };
+  const packed = { ...empty, quarter: 3 };
+  const html = render({ ...base, deliveryPlans: [slot, empty, packed],
+    quarterExportPacks: [{ projectId: project.id, importerId: "importer-2", quarter: 3, versionId: "v-1", revision: 1, current: false }] }, project, { service: true });
+  assert.match(html, /2026 Q2 · NordWerk/);
+  assert.doesNotMatch(html, /2026 Q1 · Delta Bouw BV/, "nothing shipped, nothing made: not a deliverable");
+  assert.match(html, /2026 Q3 · Delta Bouw BV/, "a quarter whose pack exists stays listed");
+});

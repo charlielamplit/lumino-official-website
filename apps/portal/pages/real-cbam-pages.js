@@ -202,7 +202,7 @@ function realDeliverableRows(data, project, { service = false } = {}) {
     const reviews = new Map((data.shipmentReviews || []).map((item) => [item.shipmentId, item]));
     const production = new Map((data.shipmentProduction || []).map((item) => [item.shipmentId, item]));
     const emissions = new Map((data.shipmentEmissions || []).map((item) => [item.shipmentId, item]));
-    for (const slot of (data.deliveryPlans || []).filter((item) => item.projectId === project.id)) {
+    for (const slot of realDeliverySlots(data, project)) {
       const pack = packs.get(`${slot.importerId}:${slot.quarter}`);
       const shares = (data.quarterPacketShares || []).filter((item) => item.versionId === pack?.versionId);
       const packetReceipt = (data.quarterPacketReceipts || []).find((item) => shares.some((share) => share.id === item.shareId));
@@ -228,6 +228,15 @@ function realDeliverableRows(data, project, { service = false } = {}) {
     }
   }
   return rows.join("");
+}
+
+// Importer quarters with something to deliver: a shipment, or a pack already made. Quarters
+// without either stay in the CBAM delivery plan (with their deadlines), not in the list of deliverables.
+function realDeliverySlots(data, project) {
+  const packs = new Set((data.quarterExportPacks || []).filter((item) => item.projectId === project.id && item.versionId)
+    .map((item) => `${item.importerId}:${item.quarter}`));
+  return (data.deliveryPlans || []).filter((item) => item.projectId === project.id
+    && (item.shipmentCount || packs.has(`${item.importerId}:${item.quarter}`)));
 }
 
 // 分配给我: a contributor's materials, nothing else.
