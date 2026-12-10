@@ -346,7 +346,7 @@ async function portalWorkspace(session, options = {}) {
       origin: !scoped && origin ? { leadId: origin.public_id, cnCode: /^\d{8}$/.test(String(origin.context?.cnCode || "")) ? origin.context.cnCode : null,
         quantity: Number(origin.context?.quantity) > 0 ? Number(origin.context.quantity) : null, year: origin.context?.year || null } : null,
       team,
-      today: (await client.query("SELECT current_date::text AS today")).rows[0].today,
+      today: (await client.query("SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date::text AS today")).rows[0].today,
       deliveryPlans: (scoped ? [] : deliveryPlans.rows).map((row) => ({ importerId: row.id, projectId: row.project_id, importer: row.name,
         packageId: row.package_id, quarter: row.quarter, dueDate: row.due_date,
         shipmentCount: row.shipment_count, declaredQuantityT: row.declared_quantity_t })),

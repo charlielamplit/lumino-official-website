@@ -1483,6 +1483,18 @@
       button.disabled = false;
     }
   });
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-deadline-reminder-read]");
+    if (!button) return;
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "read_deadline_notification", id: Number(button.dataset.deadlineReminderRead) } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) { button.disabled = false; toast(error.message || "处理提醒失败，请重试"); }
+  });
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-expert-answer]");
     if (!form) return;

@@ -75,16 +75,16 @@ async function listCustomers(staff, options = {}) {
               (SELECT status FROM verification_cases v WHERE v.project_id = p.id ORDER BY opened_at DESC LIMIT 1) AS verification_status,
               (SELECT max(created_at) FROM audit_events e WHERE e.tenant_id = p.tenant_id) AS last_activity,
               (SELECT count(*)::int FROM portal_project_records mr WHERE mr.project_id = p.id AND mr.kind = 'material_request'
-                 AND mr.payload->>'dueDate' < current_date::text
+                 AND mr.payload->>'dueDate' < ((now() AT TIME ZONE 'Asia/Shanghai')::date)::text
                  AND mr.payload->>'dataItemCode' NOT IN ('SCOPE_DOCUMENTS','UNFILED_DOCUMENTS')
                  AND NOT EXISTS (SELECT 1 FROM portal_evidence e WHERE e.material_request_id = mr.id AND e.status = 'STORED')) AS material_overdue,
               (SELECT count(*)::int FROM portal_project_records mr WHERE mr.project_id = p.id AND mr.kind = 'material_request'
-                 AND mr.payload->>'dueDate' BETWEEN current_date::text AND (current_date + 7)::text
+                 AND mr.payload->>'dueDate' BETWEEN ((now() AT TIME ZONE 'Asia/Shanghai')::date)::text AND (((now() AT TIME ZONE 'Asia/Shanghai')::date + 7))::text
                  AND mr.payload->>'dataItemCode' NOT IN ('SCOPE_DOCUMENTS','UNFILED_DOCUMENTS')
                  AND NOT EXISTS (SELECT 1 FROM portal_evidence e WHERE e.material_request_id = mr.id AND e.status = 'STORED')) AS material_soon,
-              (SELECT count(*)::int FROM cbam_quarter_packages q WHERE q.project_id = p.id AND q.due_date < current_date
+              (SELECT count(*)::int FROM cbam_quarter_packages q WHERE q.project_id = p.id AND q.due_date < (now() AT TIME ZONE 'Asia/Shanghai')::date
                  AND NOT EXISTS (SELECT 1 FROM cbam_quarter_export_pack_versions v WHERE v.package_id = q.id)) AS pack_overdue,
-              (SELECT count(*)::int FROM cbam_quarter_packages q WHERE q.project_id = p.id AND q.due_date BETWEEN current_date AND current_date + 7
+              (SELECT count(*)::int FROM cbam_quarter_packages q WHERE q.project_id = p.id AND q.due_date BETWEEN (now() AT TIME ZONE 'Asia/Shanghai')::date AND (now() AT TIME ZONE 'Asia/Shanghai')::date + 7
                  AND NOT EXISTS (SELECT 1 FROM cbam_quarter_export_pack_versions v WHERE v.package_id = q.id)) AS pack_soon,
               (SELECT json_agg(json_build_object('userId', u.id, 'name', u.name, 'email', u.email, 'assignedBy', a.assigned_by)) FROM service_assignments a JOIN users u ON u.id = a.staff_user_id
                  WHERE a.project_id = p.id AND a.role = 'EXPERT' AND a.revoked_at IS NULL) AS experts,
@@ -94,6 +94,42 @@ async function listCustomers(staff, options = {}) {
        LEFT JOIN LATERAL (SELECT id, snapshot_id, decision FROM cbam_reviews r WHERE r.project_id = p.id ORDER BY created_at DESC, id DESC LIMIT 1) r ON true
        WHERE p.tenant_id = ANY($1::uuid[]) ORDER BY p.service_year DESC`, [tenants.map((row) => row.id)],
     )).rows;
+    const blockers = tenants.length ? (await client.query(
+      `WITH today AS (SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS day)
+       SELECT mr.tenant_id, mr.project_id, mr.id AS target_id, 'material' AS kind,
+              mr.payload->>'title' AS title, mr.payload->>'dueDate' AS due_date,
+              coalesce(owner.name, coordinator.name, '企业负责人') AS owner_name,
+              coalesce(owner.email::text, coordinator.email::text, '') AS owner_email
+       FROM portal_project_records mr CROSS JOIN today
+       LEFT JOIN users owner ON owner.id::text = mr.payload->>'assigneeUserId' AND owner.is_active AND owner.archived_at IS NULL
+       LEFT JOIN LATERAL (
+         SELECT u.name, u.email FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.tenant_id = mr.tenant_id AND m.is_active AND m.archived_at IS NULL
+           AND u.is_active AND u.archived_at IS NULL AND m.roles && ARRAY['customer_admin','customer_owner']::text[]
+         ORDER BY CASE WHEN 'customer_owner' = ANY(m.roles) THEN 0 ELSE 1 END, m.created_at LIMIT 1
+       ) coordinator ON true
+       WHERE mr.tenant_id = ANY($1::uuid[]) AND mr.kind = 'material_request'
+         AND mr.payload->>'dueDate' ~ '^\\d{4}-\\d{2}-\\d{2}$'
+         AND (mr.payload->>'dueDate')::date <= today.day + 7
+         AND mr.payload->>'dataItemCode' NOT IN ('SCOPE_DOCUMENTS','UNFILED_DOCUMENTS')
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence e WHERE e.material_request_id = mr.id AND e.status = 'STORED')
+       UNION ALL
+       SELECT q.tenant_id, q.project_id, q.id AS target_id, 'quarter_pack' AS kind,
+              i.name || ' · Q' || q.quarter::text || ' 季度资料包' AS title, q.due_date::text AS due_date,
+              coalesce(coordinator.name, '企业负责人') AS owner_name,
+              coalesce(coordinator.email::text, '') AS owner_email
+       FROM cbam_quarter_packages q JOIN cbam_importers i ON i.id = q.importer_id AND i.tenant_id = q.tenant_id
+       CROSS JOIN today
+       LEFT JOIN LATERAL (
+         SELECT u.name, u.email FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.tenant_id = q.tenant_id AND m.is_active AND m.archived_at IS NULL
+           AND u.is_active AND u.archived_at IS NULL AND m.roles && ARRAY['customer_admin','customer_owner']::text[]
+         ORDER BY CASE WHEN 'customer_owner' = ANY(m.roles) THEN 0 ELSE 1 END, m.created_at LIMIT 1
+       ) coordinator ON true
+       WHERE q.tenant_id = ANY($1::uuid[]) AND q.due_date <= today.day + 7
+         AND NOT EXISTS (SELECT 1 FROM cbam_quarter_export_pack_versions v WHERE v.package_id = q.id)
+       ORDER BY due_date, title`, [tenants.map((row) => row.id)],
+    )).rows : [];
     const experts = (await client.query(
       `SELECT DISTINCT u.id, u.name, u.email, u.is_active AND m.is_active AS active FROM users u JOIN tenant_memberships m ON m.user_id = u.id AND 'expert' = ANY(m.roles) AND m.archived_at IS NULL
        WHERE u.archived_at IS NULL ORDER BY u.name`,
@@ -113,6 +149,11 @@ async function listCustomers(staff, options = {}) {
             lastActivity: last, idleDays: last ? Math.floor((now - last.getTime()) / 86400000) : null,
             deadlines: { overdueMaterials: row.material_overdue, soonMaterials: row.material_soon,
               overduePacks: row.pack_overdue, soonPacks: row.pack_soon },
+            blockers: blockers.filter((item) => item.tenant_id === tenant.id && item.project_id === row.id)
+              .map((item) => ({ targetId: item.target_id, kind: item.kind, title: item.title, dueDate: item.due_date,
+                ownerName: item.owner_name, ownerEmail: item.owner_email,
+                blocks: item.kind === 'material' ? '材料收集与数据核对；快照覆盖需复核' : '该进口商的季度资料包生成与交付',
+                nextAction: item.kind === 'material' ? '由责任人上传材料并核对数据' : '由企业负责人生成季度资料包并完成交付' })),
             experts: row.experts || [], reviewers: row.reviewers || [] };
         }),
       })),

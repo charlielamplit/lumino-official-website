@@ -74,6 +74,8 @@ DATABASE_URL=… node scripts/db/assign-expert.mjs --expert … --tenant … --y
 
 设置 `PORTAL_AUTH_ENABLED=1`，重启 `lumino-site`。
 
+开启 Portal 后启用期限提醒：`sudo systemctl enable --now lumino-worker@deadline-reminder`。它每小时把临近到期、到期当天和逾期（每周一次）的提醒写入责任人的站内提醒，按北京时间计算日期；不发邮件或短信。已封存年度不再生成提醒。
+
 ## 7. 冒烟测试
 
 2026-12-04 在本地服务上用合成账号运行：登录、工作区 10 个字段、退出全部通过；`release` 一项在本地失败，是因为本地没有 `RELEASE_SHA`，生产上有。

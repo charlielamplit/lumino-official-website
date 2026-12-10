@@ -6,6 +6,8 @@
     "db:migrate-leads-json": "node scripts/db/migrate-leads-json-to-pg.mjs",
     "db:outbox-worker": "node scripts/db/outbox-worker.mjs",
     "db:outbox-once": "node scripts/db/outbox-worker.mjs --once",
+    "db:deadline-reminder": "node scripts/db/deadline-reminder-worker.mjs",
+    "db:deadline-reminder-once": "node scripts/db/deadline-reminder-worker.mjs --once",
     "db:evidence-scan-worker": "node scripts/db/evidence-scan-worker.mjs",
     "db:extraction-worker": "node scripts/db/extraction-worker.mjs",
     "db:evidence-parse-worker": "node scripts/db/evidence-parse-worker.mjs",
