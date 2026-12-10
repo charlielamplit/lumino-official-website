@@ -171,7 +171,8 @@ async function portalWorkspace(session, options = {}) {
   return withClient(async (client) => {
     const scoped = isScopedContributor(session);
     const projects = await client.query(
-      `SELECT id, service_year, status, revision, created_at FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC`,
+      `SELECT id, service_year, status, revision, created_at, to_jsonb(portal_annual_projects)->>'sealed_at' AS sealed_at
+       FROM portal_annual_projects WHERE tenant_id = $1 ORDER BY service_year DESC`,
       [session.tenantId],
     );
     const deliveryPlans = await client.query(
@@ -368,7 +369,7 @@ async function portalWorkspace(session, options = {}) {
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
       projects: projects.rows.map((row) => ({
         id: row.id, year: row.service_year, status: row.status,
-        revision: row.revision, createdAt: row.created_at,
+        revision: row.revision, createdAt: row.created_at, sealedAt: row.sealed_at,
       })),
       records: visibleRecords.map((row) => ({
         id: row.id, projectId: row.project_id, kind: row.kind,

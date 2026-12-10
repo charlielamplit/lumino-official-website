@@ -204,7 +204,8 @@
   // Editors may void a file no confirmed value or adopted scope item came from.
   function customerCanVoid(data, evidence) {
     const editor = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
-    return Boolean(editor && !(data.usage?.facts || []).some((fact) => fact.evidenceId === evidence.id)
+    return Boolean(editor && !(data.projects || []).find((project) => project.id === evidence.projectId)?.sealedAt
+      && !(data.usage?.facts || []).some((fact) => fact.evidenceId === evidence.id)
       && !(data.scope?.candidates || []).some((item) => item.evidenceId === evidence.id && item.status === "ACCEPTED"));
   }
 
@@ -218,7 +219,7 @@
     const blockedCards = blocked.map((item) => `<div class="scope-candidate"><div class="scope-candidate__head"><span class="status-chip warn">已拦截</span><strong>${safe(item.filename)}</strong>
       <small>安全检查未通过，文件不会被读取或归类。</small></div>${customerCanVoid(data, item) ? `<div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-evidence-void="${safe(item.id)}" data-filename="${safe(item.filename)}">作为误传作废</button></div>` : ""}</div>`).join("");
     if (!files.length) return blockedCards ? `<section class="customer-filing"><h3>未通过安全检查 · ${blocked.length} 份</h3>${blockedCards}</section>` : "";
-    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
+    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
     const facilities = records.filter((record) => record.kind === "facility");
     const extraction = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
     const agentOn = Boolean(data.capabilities?.agentExtraction);
@@ -313,7 +314,7 @@
   function customerScopeConfirmation(data, project, records) {
     const scope = (data.scope?.states || []).find((item) => item.projectId === project?.id);
     if (!scope) return "";
-    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
+    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
     const name = (id) => { const record = records.find((item) => item.id === id); return record ? customerProductLabel(record) : "产品"; };
     const linkName = (id) => { const link = records.find((item) => item.id === id); return link ? `${name(link.productId)} · ${records.find((item) => item.id === link.facilityId)?.name || "设施"}` : "生产关系"; };
     const reason = (item) => ({ NO_PRODUCTS: "还没有登记出口欧盟的产品", CANDIDATES_OPEN: `还有 ${item.count} 条 Agent 候选未处理`,
@@ -338,7 +339,7 @@
 
   function customerScopeSection(data, project, records) {
     if (!project) return "";
-    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
+    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
     const facilities = records.filter((record) => record.kind === "facility");
     const requests = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "SCOPE_DOCUMENTS").map((record) => record.id));
     const files = (data.evidence || []).filter((item) => requests.has(item.materialRequestId));
@@ -410,7 +411,7 @@
   }
 
   function customerPrecursorForm(data, project, products) {
-    const canEdit = project?.status === "SETUP_DRAFT" && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canEdit = !project?.sealedAt && project?.status === "SETUP_DRAFT" && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
     if (!canEdit || !products.length) return "";
     return `<section class="customer-portal__panel customer-portal__next" aria-labelledby="customerPrecursorTitle"><div><h2 id="customerPrecursorTitle">前体与同 CN 产品</h2>
       <p>同一 CN 码的产品，只要前体不同就要单独列出，产量和后续核算分别进行。前体的 CN 码、来源、供应商、原产国或实际生产厂任一不同，即为不同前体。</p></div>
@@ -455,7 +456,7 @@
 
   // 03: the outsourcing statement belongs to the scope, on the products page.
   function customerScopeOutsourced(data, project, records) {
-    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project?.status === "SETUP_DRAFT";
+    const canEdit = !project?.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project?.status === "SETUP_DRAFT";
     const links = records.filter((record) => record.kind === "production_link");
     if (!canEdit || !links.length) return "";
     const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
@@ -489,7 +490,7 @@
   function customerCbamInputs(data, project, records, view = "data") {
     const state = (data.cbam || []).find((item) => item.projectId === project?.id);
     if (!state) return "";
-    const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
+    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
     const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
     const products = new Map(records.filter((record) => record.kind === "product").map((record) => [record.id, customerProductLabel(record)]));
     const links = records.filter((record) => record.kind === "production_link");
@@ -615,7 +616,7 @@
     ] : [];
     const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
+      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project?.sealedAt ? statusChip(`第 ${project.revision} 版 · 已封存`, "") : statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
       <section class="annual-real">
         ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
           <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
@@ -704,12 +705,12 @@
     const plan = state?.published;
     if (!plan) return `<section class="panel verification-panel"><div class="panel-head"><h2>监测计划</h2></div><p class="workbench-quiet">${state?.drafting ? "Lumino 正在起草监测计划，发布后在这里审阅、批注和签收。" : "年度范围确认后，Lumino 会起草监测计划。"}</p></section>`;
     const roles = data.user?.roles || [];
-    const canSign = roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
+    const canSign = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
     const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
     return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
         <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立材料计划。</small></div></div>
       ${monitoringPlanHtml(plan)}
-      ${plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
+      ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
         <label>批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交批注</button></div></form>` : ""}
       ${canSign ? `<form class="plan-decide" data-plan-decide="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><label>说明（要求修改时必填）<input name="note" maxlength="1000"></label>
         <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-plan-decision="sign">以我的名义签收第 ${safe(plan.revision)} 版</button><button class="button button--secondary" type="button" data-plan-decision="request_changes">要求修改</button></div>
@@ -741,7 +742,7 @@
   function customerProductScope(data, project, products) {
     if (!project) return "";
     const statements = (data.productScope || []).filter((item) => item.projectId === project.id);
-    const canEdit = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canEdit = !project.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const period = (data.export12m || []).find((item) => item.projectId === project.id);
     return `<section class="panel scope-confirm"><div class="panel-head"><div><h2>逐产品范围说明</h2><small>纳入和排除的理由属于本年度项目，不会自动沿用到下一年。</small></div></div>
       <p>上方已登记的产品纳入本年度范围；不纳入的产品在这里单独说明，不进入本厂排放核算。近 12 个月数量只统计 ${period ? `${safe(period.periodStart)} 至 ${safe(period.periodEnd)}` : "当前期间"} 已登记且未作废的发运；跨年只关联明确沿用的同一产品主档。缺少单据时不能视为全部出口量。</p>
@@ -769,7 +770,7 @@
       && ["UNCLASSIFIED", "OTHER"].includes(item.declaredDocumentType) && item.scanStatus === "CLEAN"
       && !(data.evidence || []).some((newer) => newer.supersedesEvidenceId === item.id));
     const names = [...new Map(plans.map((item) => [item.importerId, item.importer])).entries()];
-    const canAdd = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canAdd = !project.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const products = (data.records || []).filter((item) => item.projectId === project.id && item.kind === "product");
     const shipments = (data.exportShipments || []).filter((item) => item.projectId === project.id);
     const active = shipments.filter((item) => !item.voidedAt);
@@ -951,7 +952,7 @@
     if (cbam.approval?.current) {
       // Approved, then sent: the coordinator records to whom and on which day.
       const sent = cbam.approval.dispatches || [];
-      const canRecord = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+      const canRecord = !project.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
       const known = [...new Set((data.cbam || []).flatMap((item) => (item.approval?.dispatches || []).map((row) => row.importer)))];
       const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
       const list = sent.length ? `<ul class="deliverable-dispatch__list">${sent.map((row) => `<li>${safe(row.sentOn)} 发给 <strong>${safe(row.importer)}</strong>${row.note ? `：${safe(row.note)}` : ""} · ${safe(row.recordedBy)} 记录</li>`).join("")}</ul>` : "";
@@ -983,7 +984,7 @@
     const signed = cbam?.review?.current && cbam.review.decision === "APPROVED" && !cbam.approvalReturn?.current;
     if (!current) return `<section class="panel verification-panel"><div class="panel-head"><h2>第三方核查</h2></div><p class="workbench-quiet">${!signed ? "最新测算经 Lumino 专家签字后，才会提交第三方核查。" : (cbam.snapshots?.[0]?.coverage || []).every((line) => line.coveredDays >= line.daysInYear) ? "Lumino 将把交付包和证据索引提交给核查机构，发起核查后这里显示核查机构提出的问题。" : "年度核查要等全年数据齐全并经专家签字；在此之前可以下载季度交付包。"}</p></section>`;
     const roles = data.user?.roles || [];
-    const canRespond = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canRespond = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canDownload = roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
     const head = current.status === "CLOSED" ? `${verificationConclusion[current.conclusion]} · 报告 ${current.reportRef}（${current.reportDate}）` : `核查进行中 · ${current.verifier}`;
@@ -1017,7 +1018,7 @@
       $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({
         org: data.tenant.name,
         aside: `<div class="head-actions">${window.LuminoTenantAgent?.button(next?.stageId || "") || ""}${statusChip(`${project.year} · ${progress.phases.current ? progress.phases.current.title : "全年完成"}`, next ? "warn" : "")}</div>`,
-        nextAction: cbamNext + otherYears,
+        nextAction: (project.sealedAt ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">${safe(project.year)} 年度 · 第 ${safe(project.revision)} 版</small><strong>年度已封存，当前只读</strong><span>可查看历史包；如需修改，请在年度项目中开启更正修订。</span></div>${go("annual", "查看封存与更正")}</section>` : cbamNext) + otherYears,
         board: realCbamWorkBoard(data, project, progress),
       });
       return;
@@ -1086,7 +1087,7 @@
     if (!project) return "";
     const masters = data.masters || [];
     const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
-    const editable = canEdit && project.status === "SETUP_DRAFT";
+    const editable = canEdit && !project.sealedAt && project.status === "SETUP_DRAFT";
     const facts = data.usage?.facts || [];
     const years = (data.projects || []).map((item) => item.year);
     const nextYear = [2026, 2027].find((year) => !years.includes(year));

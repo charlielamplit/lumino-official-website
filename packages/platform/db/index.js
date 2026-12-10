@@ -18,6 +18,7 @@ const filing = require("./filing-repository");
 const agentLog = require("./agent-log-repository");
 const review = require("./review-repository");
 const expertJudgement = require("./expert-judgement-repository");
+const annualSeal = require("./annual-seal-repository");
 const admin = require("./admin-repository");
 const members = require("./members-repository");
 const ops = require("./ops-repository");
@@ -66,6 +67,7 @@ module.exports = {
   ...agentLog,
   ...review,
   ...expertJudgement,
+  ...annualSeal,
   ...members,
   ...ops,
   ...deadlines,

@@ -78,6 +78,7 @@ test("recovery actions distinguish correction, refresh, sign-in and retry", () =
   assert.equal(PLATFORM_API_ERROR_CATALOG.VALIDATION_FAILED.recovery, "CORRECT_INPUT");
   assert.equal(PLATFORM_API_ERROR_CATALOG.AUTH_REQUIRED.recovery, "SIGN_IN");
   assert.equal(PLATFORM_API_ERROR_CATALOG.REVISION_CONFLICT.recovery, "REFRESH_RESOURCE");
+  assert.equal(PLATFORM_API_ERROR_CATALOG.ANNUAL_SEALED.recovery, "OPEN_CORRECTION");
   assert.equal(PLATFORM_API_ERROR_CATALOG.DEPENDENCY_UNAVAILABLE.recovery, "RETRY_LATER");
   assert.equal(PLATFORM_API_ERROR_CATALOG.DEPENDENCY_UNAVAILABLE.retryable, true);
   const retry = buildErrorResponse("RATE_LIMITED", { requestId: "REQ-5", retryAfterSeconds: 30 });

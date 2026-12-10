@@ -7835,6 +7835,13 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .evidence-fold { margin-top: 12px; }
 .evidence-fold > summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--muted, #5b6b64); }
 .annual-context { display: grid; gap: 4px; margin-bottom: var(--space-md, 16px); }
+.annual-archive { order: -3; }
+.annual-archive > p { color: var(--muted); }
+.annual-archive [data-annual-correction] { grid-template-columns: minmax(0, 1fr); max-width: 720px; }
+.annual-archive [data-annual-correction] textarea { width: 100%; min-height: 84px; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.annual-archive__history { display: grid; gap: 0; margin: 8px 0 0; padding: 0; list-style: none; }
+.annual-archive__history li { padding: 12px 0; border-top: 1px solid var(--line); }
+.annual-archive__history small { display: block; margin-top: 5px; color: var(--muted); overflow-wrap: anywhere; }
 .annual-context small { color: var(--muted, #5b6b64); }
 .annual-context p { margin: 0; color: var(--muted, #5b6b64); }
 .annual-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: var(--space-md, 16px); }
