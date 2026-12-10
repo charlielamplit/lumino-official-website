@@ -2412,6 +2412,7 @@
       form.elements[key].value = proposal[key] || "";
     form.elements.candidateId.value = candidate.id;
     form.elements.expectedRevision.value = candidate.revision;
+    syncShipmentCnMapping(form);
     form.scrollIntoView({ behavior: "smooth", block: "center" });
     form.elements.sourceLocator.focus({ preventScroll: true });
   });
@@ -2438,12 +2439,29 @@
     }
   });
 
+  function syncShipmentCnMapping(form) {
+    const shipment = (customerPortalData?.exportShipments || []).find((item) => item.id === form.elements.shipmentId.value);
+    const chinaCode = form.elements.observedCnCode.value.trim();
+    const euCn = shipment?.cnCode || "";
+    const required = /^\d{8}(?:\d{2})?$/.test(chinaCode) && /^\d{8}(?:\d{2})?$/.test(euCn)
+      && chinaCode.slice(0, 6) === euCn.slice(0, 6) && chinaCode.slice(0, 8) !== euCn.slice(0, 8);
+    const label = form.querySelector("[data-cn-mapping-confirm]");
+    const input = form.elements.confirmCnMapping;
+    label.hidden = !required;
+    input.required = required;
+    if (!required) input.checked = false;
+    label.querySelector("[data-cn-mapping-label]").textContent = required
+      ? `中国商品编号 ${chinaCode} 与欧盟 CN ${euCn} 前 6 位一致、第 7–8 位不同。我已核对并以本人名义确认两者对应同一产品。`
+      : "我已核对中国商品编号与欧盟 CN 的对应关系，并以本人名义确认";
+  }
+
   $("#portal")?.addEventListener("input", (event) => {
     const form = event.target.closest("[data-shipment-evidence-review]");
-    if (form && event.target.name && !["candidateId", "expectedRevision"].includes(event.target.name)) {
+    if (form && event.target.name && !["candidateId", "expectedRevision", "confirmCnMapping"].includes(event.target.name)) {
       form.elements.candidateId.value = "";
       form.elements.expectedRevision.value = "";
     }
+    if (form && event.target.name === "observedCnCode") syncShipmentCnMapping(form);
   });
   $("#portal")?.addEventListener("change", (event) => {
     const form = event.target.closest("[data-shipment-evidence-review]");
@@ -2451,6 +2469,7 @@
       form.elements.candidateId.value = "";
       form.elements.expectedRevision.value = "";
     }
+    if (form && event.target.name === "shipmentId") syncShipmentCnMapping(form);
   });
 
   $("#portal")?.addEventListener("submit", async (event) => {
@@ -2467,10 +2486,14 @@
           evidenceId: form.elements.evidenceId.value, sourceLocator: form.elements.sourceLocator.value.trim(),
           observedRef: form.elements.observedRef.value.trim(), observedCnCode: form.elements.observedCnCode.value.trim(),
           observedQuantity: form.elements.observedQuantity.value, observedUnit: form.elements.observedUnit.value,
+          confirmCnMapping: form.elements.confirmCnMapping.checked,
           candidateId: form.elements.candidateId.value || null,
           expectedRevision: form.elements.expectedRevision.value || null } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      toast(result.matched ? "原件与发运登记逐项一致；已保存具名人工核对记录。" : "原件与发运登记不一致；请核对并更正。");
+      toast(result.matched ? result.cnMappingConfirmed
+        ? "原件与发运登记一致；中国编码与欧盟 CN 的对应关系已具名确认。"
+        : "原件与发运登记逐项一致；已保存具名人工核对记录。"
+        : "原件与发运登记不一致；请核对，登记值有误时作废并重新登记。");
     } catch (error) {
       feedback.textContent = error.code === "CANDIDATE_STALE" ? "候选值或原件已变化，请刷新后重新核对。"
         : error.code === "CANDIDATE_CHANGED" ? "字段与候选值不同；请手工核对原件后重新提交。"
