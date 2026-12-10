@@ -64,3 +64,12 @@ test("customer entry authenticates separately and never grants a sample workspac
   assert.match(boot, /lumino-portal-customer-token/);
   assert.match(boot, /sessionMode === "staff" && window\.LuminoLeadsClient\?\.hasStaffSession\(\)/);
 });
+
+test("a reviewer-only colleague lands in the expert workbench, named as reviewer", () => {
+  const events = read("runtime/portal-events.js");
+  const core = read("runtime/portal-core.js");
+  // Sign-in picks the view the same way the role switcher does; "reviewer" has no page of its own.
+  assert.match(events, /const staffRole = staffViews\(/);
+  assert.match(core, /has\("expert"\) \|\| has\("reviewer"\) \? "expert"/);
+  assert.match(core, /reviewerOnly \? "CBAM 复核专家"/);
+});
