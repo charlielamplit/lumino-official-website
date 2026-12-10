@@ -128,7 +128,8 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.view === "advisor") return sendSuccess(response, await platformDb.advisorSummary(staff), { requestId });
       // Platform administration (admin role; checked again in each repository call).
       if (request.method === "GET" && request.query?.view === "staff") return sendSuccess(response, { staff: await platformDb.listStaff(staff) }, { requestId });
-      if (request.method === "GET" && request.query?.view === "tenants") return sendSuccess(response, { tenants: await platformDb.listTenants(staff) }, { requestId });
+      if (request.method === "GET" && request.query?.view === "tenants") return sendSuccess(response, { tenants: (await platformDb.listTenants(staff)).map(({ slug, ...row }) => ({ ...row,
+        agentReading: energyExtraction.agentReadingStatus({ slug, enabled: row.agentEnabled }) })) }, { requestId });
       if (request.method === "GET" && request.query?.view === "system") return sendSuccess(response, await platformDb.systemStatus(staff), { requestId });
       if (request.method === "GET" && request.query?.view === "audit") {
         const q = request.query;
@@ -138,7 +139,8 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.view === "support") {
         const target = await platformDb.supportSession(staff, { tenantId: request.query?.tenantId, requestId });
         return sendSuccess(response, {
-          tenant: { tenantId: target.tenantId, name: target.tenantName, agentEnabled: target.agentEnabled, suspended: target.suspended },
+          tenant: { tenantId: target.tenantId, name: target.tenantName, agentEnabled: target.agentEnabled, suspended: target.suspended,
+            agentReading: energyExtraction.agentReadingStatus({ slug: target.tenantSlug, enabled: target.agentEnabled }) },
           workspace: {
             ...await platformDb.portalWorkspace(target, { includeEvidence: true }),
             usage: await platformDb.portalUsage(target),
