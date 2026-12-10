@@ -80,3 +80,8 @@ test("every monitoring plan status has a label, and the next year follows the ye
   for (const status of ["DRAFT", "IN_REVIEW", "PUBLISHED", "CHANGES_REQUESTED", "SIGNED"]) assert.match(pages, new RegExp(`${status}: \\["`), `${status} 缺少中文状态`);
   assert.match(real, /customerNextYear\(\) !== next/);
 });
+
+test("an approval of a version whose data changed is not shown as current", () => {
+  const real = read("pages/real-cbam-pages.js");
+  assert.match(real, /signed && !cbam\.snapshots\[0\]\.current \? "数据已更正，待重新签字"/);
+});

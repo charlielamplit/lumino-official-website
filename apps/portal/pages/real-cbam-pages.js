@@ -276,8 +276,8 @@ function renderRealApprovals(data, project) {
   panel.innerHTML = `
     ${pageHeader(`${project.year} · 内部审批`, "待我审批", statusChip(waiting ? "1 项等待决定" : "没有待审批事项", waiting ? "warn" : ""))}
     <div class="privacy-band"><strong>职责分离</strong><span>批准只决定这一版能否发给进口商，不会修改数据，也不会覆盖已锁定的历史版本。</span></div>
-    ${decision || `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">审批队列</small><strong>${cbam?.approvalReturn?.current ? "交付包已退回补充" : signed && cbam?.approval?.current ? "当前版本已批准" : "交付包还没有就绪"}</strong>
-      <span>${cbam?.approvalReturn?.current ? `退回原因：${safe(endSentence(cbam.approvalReturn.reason))}补充后由专家重新签字，才会再次进入审批队列。` : signed ? "数据有更正、重新签字后，会再次出现在这里。" : "Lumino 专家复核签字后，交付包会出现在这里等你批准。"}</span></div></section>`}
+    ${decision || `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">审批队列</small><strong>${cbam?.approvalReturn?.current ? "交付包已退回补充" : signed && !cbam.snapshots[0].current ? "数据已更正，待重新签字" : signed && cbam?.approval?.current ? "当前版本已批准" : "交付包还没有就绪"}</strong>
+      <span>${cbam?.approvalReturn?.current ? `退回原因：${safe(endSentence(cbam.approvalReturn.reason))}补充后由专家重新签字，才会再次进入审批队列。` : signed && !cbam.snapshots[0].current ? `快照第 ${cbam.snapshots[0].revision} 版之后数据或排放因子有变化，此前的批准不适用于新数据。重新锁定、测算并经复核签字后，会再次出现在这里等你批准。` : signed ? "数据有更正、重新签字后，会再次出现在这里。" : "Lumino 专家复核签字后，交付包会出现在这里等你批准。"}</span></div></section>`}
     <section class="panel"><div class="panel-head"><h2>已处理</h2></div><ul class="approval-history">${done || '<li><p class="workbench-quiet">还没有审批记录。</p></li>'}</ul></section>`;
 }
 
