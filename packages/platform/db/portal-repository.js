@@ -1115,13 +1115,16 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
 async function updateRecordWith(client, session, { recordId, kind, record, requestId = null }) {
   let payload = validatedRecord(kind, record);
   {
+    const found = (await client.query(
+      "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = $3",
+      [recordId, session.tenantId, kind],
+    )).rows[0];
+    if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+    // Lock the project before the record, matching adoption and the annual seal.
+    // The seal trigger also reads this row, so the reverse order can deadlock.
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id]);
     if (kind === "product") {
-      const found = (await client.query(
-        "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = 'product'", [recordId, session.tenantId],
-      )).rows[0];
-      if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
       // Serialises sibling checks with product creation, which locks the same row.
-      await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id]);
       const current = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0].payload;
       // Forms that do not show variants must not erase them.
       payload = validatedRecord(kind, { ...record, variant: record?.variant ?? current.variant, precursors: record?.precursors ?? current.precursors, origin: record?.origin ?? current.origin });
