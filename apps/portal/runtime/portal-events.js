@@ -2390,6 +2390,24 @@
     }
   });
 
+  // An older customs original: the enterprise asks the Agent to read its shipments.
+  $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-shipment-source-read]");
+    if (!button) return;
+    if (!window.confirm(`以你的名义请 Agent 读取「${button.dataset.name}」中的发运？读出的单据编号、编码和数量只作为待核对字段，仍需逐项人工核对。`)) return;
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "request_shipment_source_read", evidenceId: button.dataset.shipmentSourceRead } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已请求读取；读出后会列在“从报关单定位的待核对字段”。");
+    } catch (error) {
+      toast(error.message || "请求失败，请重试。");
+      button.disabled = false;
+    }
+  });
+
   $("#portal")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-review-evidence-download]");
     if (!button) return;

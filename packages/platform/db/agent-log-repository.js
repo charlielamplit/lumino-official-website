@@ -27,7 +27,7 @@ async function portalAgentLog(session, { limit = 40 } = {}, options = {}) {
        WHERE j.tenant_id = $1 ORDER BY j.updated_at DESC LIMIT $2`,
       [session.tenantId, limit],
     )).rows.map((row) => ({ at: row.updated_at, by: "AGENT", projectId: row.project_id, evidenceId: row.evidence_id, filename: row.filename,
-      action: row.extractor_version.endsWith("-filing") ? "FILING" : row.item === "SCOPE_DOCUMENTS" ? "SCOPE" : "USAGE", item: row.item, status: row.status, errorCode: row.error_code }));
+      action: row.extractor_version.endsWith("-filing") ? "FILING" : row.extractor_version.endsWith("-shipment") ? "SHIPMENT" : row.item === "SCOPE_DOCUMENTS" ? "SCOPE" : "USAGE", item: row.item, status: row.status, errorCode: row.error_code }));
     const decisions = (await client.query(
       `SELECT a.action, a.created_at, a.payload, u.name FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id
        WHERE a.tenant_id = $1 AND a.action = ANY($2::text[]) ORDER BY a.created_at DESC LIMIT $3`,

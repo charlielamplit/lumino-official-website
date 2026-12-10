@@ -438,6 +438,10 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.voidExportShipment(session, { shipmentId: request.body?.shipmentId,
           reason: request.body?.reason, requestId }), { requestId });
       }
+      if (request.body?.operation === "request_shipment_source_read") {
+        return sendSuccess(response, await platformDb.requestShipmentSourceRead(session, { evidenceId: request.body?.evidenceId,
+          agentOn: agentExtraction(session), requestId }), { requestId });
+      }
       if (request.body?.operation === "review_shipment_evidence") {
         return sendSuccess(response, await platformDb.reviewShipmentEvidence(session, { shipmentId: request.body?.shipmentId,
           evidenceId: request.body?.evidenceId, sourceLocator: request.body?.sourceLocator,

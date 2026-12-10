@@ -546,7 +546,8 @@ async function portalUsage(session, options = {}) {
          (e.material_request_id IS NOT NULL AND j.finished_at > now() - interval '10 minutes'
            AND EXISTS (SELECT 1 FROM filing_candidates f WHERE f.job_id = j.id)) AS awaiting_values
        FROM extraction_jobs j JOIN portal_evidence e ON e.id = j.evidence_id AND e.tenant_id = j.tenant_id
-       WHERE j.tenant_id = $1 ORDER BY j.evidence_id, j.created_at DESC, j.id DESC`, [session.tenantId],
+       WHERE j.tenant_id = $1 AND j.extractor_version NOT LIKE '%-shipment'
+       ORDER BY j.evidence_id, j.created_at DESC, j.id DESC`, [session.tenantId],
     )).rows;
     const common = (row) => ({ id: row.id, evidenceId: row.evidence_id, facilityRecordId: row.facility_record_id, facilityName: row.facility_name,
       dataItemCode: row.data_item_code, rawValue: row.raw_value, rawUnit: row.raw_unit, value: row.value, unit: row.unit,

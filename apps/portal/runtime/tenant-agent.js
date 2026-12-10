@@ -20,7 +20,7 @@
   };
   const STATE_CHIP = { DONE: ["已完成", ""], OPEN: ["待处理", "warn"], WAITING: ["等待前一步", "locked"], OFFLINE: ["线下进行", "locked"] };
   const LOG_LABELS = {
-    FILING: "判断资料归属", SCOPE: "读取范围资料", USAGE: "识别用量",
+    FILING: "判断资料归属", SCOPE: "读取范围资料", USAGE: "识别用量", SHIPMENT: "读取发运",
     "scope.candidate.accept": "采用 Agent 候选", "scope.candidate.reject": "不采用 Agent 候选", "scope.confirm": "确认年度范围", "evidence.file": "确认资料归类",
     "candidate.confirm": "确认用量", "candidate.reject": "退回用量", "candidate.return": "退回用量", "cbam.snapshot.create": "锁定输入快照", "cbam.estimate.create": "内部测算",
   };
