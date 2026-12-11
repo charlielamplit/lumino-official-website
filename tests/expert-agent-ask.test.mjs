@@ -64,3 +64,16 @@ test("rule answers join checks without doubled punctuation", () => {
   assert.doesNotMatch(text, /。；|。。|；；/);
   assert.match(text, /核对；二厂 · 产量：Q3 比 Q2 减少 8%。逐项/);
 });
+
+test("an unreachable model is reported as unavailable, so the API can fall back to rules", async () => {
+  const env = { PORTAL_EXTRACTION_ENABLED: "1", ADVISOR_OPENAI_API_KEY: "k", ADVISOR_OPENAI_BASE_URL: "https://api.aiberm.com/v1", PORTAL_INTAKE_MODEL: "m" };
+  await assert.rejects(askExpertAgent({ d, checks: [], task: "explain", env, fetchImpl: async () => { throw new TypeError("fetch failed"); } }), { code: "DEPENDENCY_UNAVAILABLE" });
+  await assert.rejects(askExpertAgent({ d, checks: [], task: "explain", env, fetchImpl: async () => ({ ok: false, status: 502 }) }), { code: "DEPENDENCY_UNAVAILABLE" });
+});
+
+test("a product without a result is described in Chinese, never by its internal code", () => {
+  const gap = { ...d, cbam: { ...d.cbam, estimate: { sha256: "e1", products: [{ productRecordId: "p1", name: "镀锌钢丝", cnCode: "72172030", see: null, output: 540, issues: [{ code: "OUTSOURCED_GAP" }], precursors: [] }] } } };
+  const draft = rulesAnswer("draft_return", gap, []);
+  assert.match(draft, /外协工序缺少用气数据/);
+  assert.doesNotMatch(draft + expertContext(gap, []), /OUTSOURCED_GAP/);
+});

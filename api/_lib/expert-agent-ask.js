@@ -1,4 +1,5 @@
 import energyExtraction from "../../packages/platform/energy-extraction.js";
+import estimateLabels from "../../packages/platform/estimate-labels.js";
 
 // The Agent on the expert review page (#244): explains the rule checks, says what the
 // customer still owes, and drafts a return note the expert edits and sends. It never
@@ -6,6 +7,8 @@ import energyExtraction from "../../packages/platform/energy-extraction.js";
 const ITEM = { PRODUCTION_T: "产量", PRECURSOR_T: "前体用量", PRECURSOR_SEE: "供应商排放声明", NATURAL_GAS_NM3: "天然气", OUTSOURCED_GAS_NM3: "外协工序用气" };
 export const EXPERT_TASKS = ["explain", "missing", "draft_return", "ask"];
 const clip = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+// Issue codes in the words the customer reads: a draft may be sent to them.
+const issues = (product) => (product.issues || []).map((issue) => estimateLabels.ISSUE_LABELS[issue.code] || "数据不完整").join("；");
 const num = (value) => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
 
 // Checks are computed on the page from the same data; only short plain lines are accepted.
@@ -32,7 +35,7 @@ export function missingItems(d) {
   else if (!snapshot.current) list.push("客户锁定快照后又改了数据，需要重新锁定快照并测算");
   if (snapshot && !cbam.estimate) list.push("还没有基于当前快照的测算");
   for (const product of cbam.estimate?.products || []) {
-    if (product.see === null) list.push(`${product.name}（CN ${product.cnCode}）没有算出结果：${(product.issues || []).map((issue) => issue.code).join("、")}`);
+    if (product.see === null) list.push(`${product.name}（CN ${product.cnCode}）没有算出结果：${issues(product)}`);
     (product.precursors || []).forEach((line, index) => {
       if (line.source !== "EU_DEFAULT") return;
       const decided = (d.defaultPaths || []).some((item) => item.productRecordId === product.productRecordId && item.precursorIndex === index && item.decision === "APPROVED"
@@ -67,7 +70,7 @@ export function expertContext(d, checks) {
     lines.push(`手工录入的数值：${facilities.get(row.facilityRecordId) || "设施"} · ${ITEM[row.dataItemCode] || row.dataItemCode}${row.productRecordId ? ` · ${products.get(row.productRecordId) || ""}` : ""} ${num(row.value)} ${row.unit}（${fact.enteredBy || "企业成员"}录入，${fact.confirmedBy || ""}确认，原件 ${clip(fact.filename, 60)}）`);
   }
   for (const product of cbam.estimate?.products || []) {
-    lines.push(`测算 · ${product.name}（CN ${product.cnCode}）：${product.see === null ? `未算出（${(product.issues || []).map((issue) => issue.code).join("、")}）` : `单位产品隐含排放 ${product.see} tCO2e/t，产量 ${product.output} t，前体 ${(product.precursors || []).map((line) => `${line.cnCode} ${line.quantity} t（${line.source === "EU_DEFAULT" ? "欧盟默认值" : "实测"}）`).join("、")}`}`);
+    lines.push(`测算 · ${product.name}（CN ${product.cnCode}）：${product.see === null ? `未算出（${issues(product)}）` : `单位产品隐含排放 ${product.see} tCO2e/t，产量 ${product.output} t，前体 ${(product.precursors || []).map((line) => `${line.cnCode} ${line.quantity} t（${line.source === "EU_DEFAULT" ? "欧盟默认值" : "实测"}）`).join("、")}`}`);
   }
   if (!cbam.estimate) lines.push("测算：尚未测算");
   for (const item of d.defaultPaths || []) lines.push(`默认值说明：${clip(item.reason, 120)}（${item.decision === "APPROVED" ? "已复核" : item.decision === "RETURNED" ? "被退回" : "待复核"}）`);
@@ -115,8 +118,11 @@ export async function askExpertAgent({ d, checks, task, question = "", env = pro
   try {
     const messages = [{ role: "system", content: `${SYSTEM}\n\n项目数据：\n${expertContext(d, checks)}` },
       { role: "user", content: `${TASK[task]}${task === "ask" ? `\n问题：${clip(question, 500)}` : ""}` }];
-    const upstream = await fetchImpl(`${config.base}/chat/completions`, { method: "POST", signal: controller.signal,
-      headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" }, body: JSON.stringify({ model: config.model, temperature: 0.2, messages }) });
+    let upstream;
+    try {
+      upstream = await fetchImpl(`${config.base}/chat/completions`, { method: "POST", signal: controller.signal,
+        headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" }, body: JSON.stringify({ model: config.model, temperature: 0.2, messages }) });
+    } catch { throw Object.assign(new Error("模型服务暂时不可用"), { code: "DEPENDENCY_UNAVAILABLE" }); }
     if (!upstream.ok) throw Object.assign(new Error(`模型服务暂时不可用（${upstream.status}）`), { code: "DEPENDENCY_UNAVAILABLE" });
     const payload = await upstream.json();
     const answer = String(payload?.choices?.[0]?.message?.content || "").replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, "").trim();

@@ -1186,11 +1186,13 @@
       const result = await expertApi("", { method: "POST", body: JSON.stringify({ operation: "ask_expert_agent", projectId: panel.dataset.expertAgent,
         assignmentRole: panel.dataset.role, task, question, checks: expertReview.checks || [] }) });
       const form = document.querySelector("[data-expert-review]");
-      out.innerHTML = `<p class="expert-agent__mode">${result.mode === "model" ? `模型回答 · ${safe(result.model || "")}` : "按规则整理（这家企业没有开启 Agent，不调用模型）"}${task === "draft_return" ? " · 草稿，不会自动发出" : ""}</p>
+      out.innerHTML = `<p class="expert-agent__mode">${result.mode === "model" ? `模型回答 · ${safe(result.model || "")}` : result.mode === "rules_fallback" ? "模型暂时不可用，以下按规则整理" : "按规则整理（这家企业没有开启 Agent，不调用模型）"}${task === "draft_return" ? " · 草稿，不会自动发出" : ""}</p>
         <p class="expert-agent__text">${safe(result.answer)}</p>${task === "draft_return" && form ? '<div class="action-bar"><button class="text-button" type="button" data-expert-agent-fill>填入复核意见（可修改）</button></div>' : ""}`;
       out.dataset.answer = result.answer;
     } catch (error) {
-      out.innerHTML = `<p class="estimate-review is-warn">${safe(error.code === "DEPENDENCY_UNAVAILABLE" ? "模型服务暂时不可用，请稍后再试。" : error.message || "Agent 暂时不可用")}</p>`;
+      const text = { DEPENDENCY_UNAVAILABLE: "模型服务暂时不可用，请稍后再试。", RESOURCE_NOT_FOUND: "这个项目不在你的指派范围内，或已被调整，请刷新。",
+        VALIDATION_FAILED: "请填写问题（500 字以内）。", AUTH_REQUIRED: "登录已过期，请重新登录。" }[error.code] || "Agent 暂时不可用，请稍后再试。";
+      out.innerHTML = `<p class="estimate-review is-warn">${safe(text)}</p>`;
     } finally { buttons.forEach((item) => { item.disabled = false; }); }
   }
   document.addEventListener("click", (event) => {

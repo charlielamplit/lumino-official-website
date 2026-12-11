@@ -121,7 +121,13 @@ export default async function handler(request, response) {
           [tenant.id, staff.userId, staff.email || null, body.projectId, JSON.stringify({ task: body.task, mode: model ? "model" : "rules_only", requestId })]));
         if (!model) return sendSuccess(response, { mode: "rules_only", answer: rulesAnswer(body.task, d, checks)
           || "这家企业没有开启 Agent，自由提问需要模型；可以用上面的三个按钮按规则整理。" }, { requestId });
-        return sendSuccess(response, { mode: "model", ...await askExpertAgent({ d, checks, task: body.task, question }) }, { requestId });
+        // A model that fails or times out leaves the expert with the rule answer, said as such.
+        try {
+          return sendSuccess(response, { mode: "model", ...await askExpertAgent({ d, checks, task: body.task, question }) }, { requestId });
+        } catch (error) {
+          console.error("[expert-agent] model unavailable", { requestId, code: error?.code || error?.name || "unknown" });
+          return sendSuccess(response, { mode: "rules_fallback", answer: rulesAnswer(body.task, d, checks) || "模型暂时不可用，请稍后再问。" }, { requestId });
+        }
       }
       if (request.method === "PATCH" && request.body?.operation === "review_estimate") {
         const result = await platformDb.reviewEstimate(staff, { projectId: request.body?.projectId, snapshotId: request.body?.snapshotId,
