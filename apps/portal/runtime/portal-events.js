@@ -246,8 +246,10 @@
     $("#serviceOverviewLayer").replaceChildren();
     $("#serviceOverviewDock").hidden = true;
     document.body.classList.remove("service-overview-open");
-    $("#drawerLayer").hidden = true;
-    $("#drawerBody").replaceChildren();
+    // A detail drawer stays open through a background refresh and shows the fresh data.
+    if (customerDrawerKey && !$("#drawerLayer").hidden) renderCustomerDrawer(customerDrawerKey);
+    else if (!$("#drawerLayer").hidden) closeCustomerDrawer();
+    syncCustomerBell(project);
     $("#agentRuntimeLayer").hidden = true;
     $("#agentRuntimeLayer").replaceChildren();
     const inCbam = REAL_CBAM_VIEWS.has(view) || view === "setup" || view === "new-year";
@@ -274,6 +276,124 @@
     } else $("#roleNav").replaceChildren();
     document.title = `${inCbam ? "CBAM" : view === "members" ? "成员与权限" : "企业工作台"} · Lumino`;
   }
+
+  // #243: record details in the drawer, search (⌘K) and the bell, from the workspace already loaded.
+  let customerDrawerKey = null;
+  const customerFinder = () => window.LuminoCustomerFinder;
+  function closeCustomerDrawer() { customerDrawerKey = null; closeDrawer(); }
+  function renderCustomerDrawer(key) {
+    const [kind, id] = String(key).split(":");
+    const finder = customerFinder();
+    const project = customerProject();
+    let content = null;
+    if (kind === "evidence") content = finder?.evidenceDetail(customerPortalData, id);
+    else if (kind === "fact") content = finder?.factDetail(customerPortalData, id);
+    else if (kind === "bell") {
+      const list = finder?.notifications(customerPortalData, project) || [];
+      content = { eyebrow: "通知", title: list.length ? `需要你留意的 · ${list.length}` : "没有新的通知",
+        html: list.length ? `<ul class="record-detail__list">${list.map((item) => `<li><button class="text-button" type="button" data-customer-view="${safe(item.action.view)}" ${item.action.projectId && item.action.projectId !== project?.id ? `data-notice-project="${safe(item.action.projectId)}"` : ""}>${safe(item.title)}</button><small>${safe(item.detail)}</small></li>`).join("")}</ul>`
+          : '<p class="muted">期限提醒、专家提问和等你确认的 Agent 结果会出现在这里。</p>' };
+    }
+    if (!content) { closeCustomerDrawer(); toast("这条记录已不在当前工作区，可能已被更正或移除。"); return; }
+    customerDrawerKey = key;
+    $("#drawerEyebrow").textContent = content.eyebrow;
+    $("#drawerTitle").textContent = content.title;
+    $("#drawerBody").innerHTML = `<div class="record-detail">${content.html}<p class="record-detail__status" role="status"></p></div>`;
+  }
+  function openCustomerDrawer(key, opener) {
+    if ($("#drawerLayer").hidden) drawerReturnFocus = opener || document.activeElement;
+    renderCustomerDrawer(key);
+    if (!customerDrawerKey) return;
+    $("#drawerLayer").hidden = false;
+    $("#portal").inert = true;
+    $("#portal").setAttribute("aria-hidden", "true");
+    document.body.classList.add("drawer-open");
+    $("#drawer").focus();
+  }
+  function syncCustomerBell(project) {
+    const bell = $("#notifButton");
+    if (!bell) return;
+    const count = customerFinder()?.notifications(customerPortalData, project).length || 0;
+    const dot = bell.querySelector(".notification-dot");
+    if (dot) { dot.textContent = count > 9 ? "9+" : String(count); dot.hidden = !count; }
+    bell.setAttribute("aria-label", count ? `通知，${count} 条需要留意` : "通知，没有新的");
+  }
+  // Pages this person has, for search: the global ones and their CBAM pages.
+  function customerSearchPages() {
+    const roles = customerPortalData?.user?.roles || [];
+    const pages = [["home", "工作台"], ["tasks", "我的任务"], ["assets", "数据资产"], ["deliverables", "交付中心"], ["services", "服务目录"]];
+    if (customerProject()) pages.push(...customerCbamNav(roles).map(([view, , label]) => [view, `CBAM · ${label}`]));
+    if (canManageMembers()) pages.push(["members", "成员与权限"]);
+    return pages;
+  }
+  let customerSearchList = [];
+  function renderCustomerSearch() {
+    const finder = customerFinder();
+    const query = $("#cmdkInput").value;
+    customerSearchList = finder ? finder.searchFilter(finder.searchItems(customerPortalData, customerProject(), customerSearchPages()), query) : [];
+    $("#cmdkResults").innerHTML = customerSearchList.length
+      ? customerSearchList.map((item, index) => `<button class="cmdk-item" type="button" role="option" data-cmdk-index="${index}"><strong>${safe(item.label)}</strong><span>${safe(item.group)}${item.hint ? ` · ${safe(item.hint)}` : ""}</span></button>`).join("")
+      : `<p class="cmdk-empty">没有找到“${safe(query)}”。可以搜页面、产品、设施、材料计划或原件文件名。</p>`;
+  }
+  function openCustomerSearch() {
+    if (!customerPortalData || !$("#portal").classList.contains("portal--real-customer")) return;
+    $("#cmdkLayer").hidden = false;
+    $("#cmdkInput").value = "";
+    renderCustomerSearch();
+    $("#cmdkInput").focus();
+  }
+  function closeCustomerSearch() { $("#cmdkLayer").hidden = true; $("#cmdkTrigger").focus(); }
+  function runCustomerSearch(index) {
+    const item = customerSearchList[index];
+    if (!item) return;
+    $("#cmdkLayer").hidden = true;
+    if (item.action.detail) openCustomerDrawer(item.action.detail, $("#cmdkTrigger"));
+    else setCustomerPortalView(item.action.view, true);
+  }
+  $("#cmdkTrigger")?.addEventListener("click", openCustomerSearch);
+  $("#cmdkBackdrop")?.addEventListener("click", closeCustomerSearch);
+  $("#cmdkInput")?.addEventListener("input", renderCustomerSearch);
+  $("#cmdkResults")?.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-cmdk-index]");
+    if (item) runCustomerSearch(Number(item.dataset.cmdkIndex));
+  });
+  $("#cmdkLayer")?.addEventListener("keydown", (event) => {
+    const items = [...$("#cmdkResults").querySelectorAll("[data-cmdk-index]")];
+    const at = items.indexOf(document.activeElement);
+    if (event.key === "Escape") { event.preventDefault(); closeCustomerSearch(); }
+    else if (event.key === "ArrowDown" && items.length) { event.preventDefault(); items[Math.min(at + 1, items.length - 1)].focus(); }
+    else if (event.key === "ArrowUp" && items.length) { event.preventDefault(); (at <= 0 ? $("#cmdkInput") : items[at - 1]).focus(); }
+    else if (event.key === "Enter" && event.target === $("#cmdkInput")) { event.preventDefault(); runCustomerSearch(0); }
+  });
+  document.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && customerPortalData && $("#portal").classList.contains("portal--real-customer") && !$("#portal").hidden) {
+      event.preventDefault();
+      if ($("#cmdkLayer").hidden) openCustomerSearch(); else closeCustomerSearch();
+    } else if (event.key === "Escape" && customerDrawerKey && !$("#drawerLayer").hidden) closeCustomerDrawer();
+  });
+  $("#notifButton")?.addEventListener("click", (event) => {
+    if (customerPortalData && $("#portal").classList.contains("portal--real-customer")) openCustomerDrawer("bell", event.currentTarget);
+  });
+  // Inside the drawer: open another record, download the original, or go to a page.
+  $("#drawerBody")?.addEventListener("click", (event) => {
+    if (!customerDrawerKey) return;
+    const detail = event.target.closest("[data-customer-detail]");
+    if (detail) { renderCustomerDrawer(detail.dataset.customerDetail); $("#drawer").focus(); return; }
+    const download = event.target.closest("[data-customer-evidence-download]");
+    if (download) {
+      const evidence = (customerPortalData?.evidence || []).find((item) => item.id === download.dataset.customerEvidenceDownload);
+      if (evidence) downloadCustomerEvidence({ id: evidence.id, filename: evidence.filename }, download, $("#drawerBody .record-detail__status"));
+      return;
+    }
+    const go = event.target.closest("[data-customer-view]");
+    if (go) {
+      closeCustomerDrawer();
+      if (go.dataset.noticeProject) { selectCustomerProject(go.dataset.noticeProject); }
+      setCustomerPortalView(go.dataset.customerView, true);
+    }
+  });
+  $("#drawerClose")?.addEventListener("click", () => { customerDrawerKey = null; });
+  $("#drawerBackdrop")?.addEventListener("click", () => { customerDrawerKey = null; });
 
   const customerTrialCn = () => state.importedTrial?.cnCode || customerPortalData?.origin?.cnCode || null;
   async function loadCustomerCnCatalog() {
@@ -1320,6 +1440,8 @@
       }
       return;
     }
+    const detailButton = event.target.closest("[data-customer-detail]");
+    if (detailButton) { openCustomerDrawer(detailButton.dataset.customerDetail, detailButton); return; }
     const assetDownload = event.target.closest("[data-customer-evidence-download]");
     if (assetDownload) {
       const asset = customerPortalData?.assets?.find((item) => item.evidenceId === assetDownload.dataset.customerEvidenceDownload);
