@@ -21,7 +21,7 @@ test("a sealed prior verification does not count as this revision's verification
     snapshotId: "snapshot-1", estimateSha256: "a".repeat(64), reportRef: "VR-2026" } }];
   const cbam = (current) => [{ projectId: P, ready: true, bindings: [], coverage: [], snapshots: [{ id: "snapshot-1", current }],
     estimate: { sha256: "a".repeat(64) } }];
-  assert.equal(stage(base({ cbam: cbam(true), verification }), "09").state, "DONE");
+  assert.equal(stage(base({ cbam: cbam(true), verification, projects: [{ id: P, year: "2026", status: "ACTIVE", sealedAt: "2026-12-11" }] }), "09").state, "DONE");
   const corrected = stage(base({ cbam: cbam(false), verification }), "09");
   assert.equal(corrected.state, "WAITING");
   assert.match(corrected.summary, /重新核查/);
@@ -188,12 +188,15 @@ test("verification follows the case: answers from the customer, closure and conc
   const closed = { status: "CLOSED", conclusion: "VERIFIED", reportRef: "R-1", snapshotId: "s0", findings: [] };
   const later = signedWith(90);
   assert.deepEqual([stage({ ...later, verification: [{ projectId: P, case: closed }] }, "09").state, stage({ ...later, verification: [{ projectId: P, case: closed }] }, "09").summary], ["WAITING", "数据已更新；全年数据覆盖后重新核查"]);
-  assert.equal(stage({ ...later, verification: [{ projectId: P, case: { ...closed, snapshotId: "s1" } }] }, "09").state, "DONE");
+  assert.equal(stage({ ...later, verification: [{ projectId: P, case: { ...closed, snapshotId: "s1" } }] }, "09").state, "OPEN");
   const open = stage(withCase({ status: "OPEN", verifier: "某核查机构", findings: [finding("OPEN"), finding("ANSWERED")] }), "09");
   assert.deepEqual([open.state, open.tasks[0].title, open.tasks[0].view], ["OPEN", "回复 1 条核查发现", "cbam-deliverables"]);
   assert.equal(stage(withCase({ status: "OPEN", verifier: "某核查机构", findings: [finding("ANSWERED"), finding("CLOSED")] }), "09").summary, "核查进行中：1 条发现待核查机构关闭");
   const done = stage(withCase({ status: "CLOSED", conclusion: "VERIFIED_WITH_COMMENTS", reportRef: "VR-1", findings: [] }), "09");
-  assert.deepEqual([done.state, done.summary], ["DONE", "核查通过（附意见） · 报告 VR-1"]);
+  // Verified, not yet sealed: sealing is the customer's last step of the year.
+  assert.deepEqual([done.state, done.summary, done.tasks[0].title, done.tasks[0].view, done.tasks[0].canAct], ["OPEN", "核查通过（附意见） · 报告 VR-1", "封存 2026 年度", "cbam-deliverables", true]);
+  const sealed = stage({ ...withCase({ status: "CLOSED", conclusion: "VERIFIED_WITH_COMMENTS", reportRef: "VR-1", findings: [] }), projects: [{ id: P, year: "2026", status: "ACTIVE", sealedAt: "2026-12-11" }] }, "09");
+  assert.deepEqual([sealed.state, sealed.summary], ["DONE", "核查通过（附意见） · 报告 VR-1 · 已封存"]);
   assert.equal(stage(withCase({ status: "CLOSED", conclusion: "NOT_VERIFIED", reportRef: "VR-2", findings: [] }), "09").state, "OPEN");
 });
 

@@ -54,7 +54,9 @@
     }
     const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
     const { task, company } = customerPersonalNext(progress);
-    if (!task && !company) return { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
+    if (!task && !company) return project.sealedAt
+      ? { title: `${project.year} 年度已封存`, detail: "数据只读，封存包可随时下载；需要修改时在年度项目中开启更正版本。", view: "cbam-deliverables", label: "查看封存包" }
+      : { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
     if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
     // Nothing of theirs in this year: their work in another year comes first.
     const elsewhere = customerMineAll(data, project).find((item) => item.other);

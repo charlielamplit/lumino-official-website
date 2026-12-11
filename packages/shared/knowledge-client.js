@@ -4,9 +4,9 @@
   const STORAGE_KEY = "lumino.knowledge.overrides.v1";
   const CATALOG_URL = "/apps/site/knowledge/catalog.json";
   const STATUS_LABELS = {
-    draft: "??",
-    published: "???",
-    archived: "???",
+    draft: "草稿",
+    published: "已发布",
+    archived: "已下架",
   };
 
   function readOverrides() {
@@ -28,7 +28,7 @@
 
   async function loadCatalog() {
     const response = await fetch(CATALOG_URL, { cache: "no-store" });
-    if (!response.ok) throw new Error("?????????");
+    if (!response.ok) throw new Error("知识库目录读取失败");
     const data = await response.json();
     const overrides = readOverrides();
     const articles = (data.articles || []).map((article) => mergeArticle(article, overrides[article.id]));
@@ -72,11 +72,11 @@
     }
     const catalog = await loadCatalog();
     const article = catalog.articles.find((a) => a.id === id);
-    if (!article) throw new Error("?????");
+    if (!article) throw new Error("没有这篇文章");
     const path = article.paths?.[lang] || article.paths?.zh;
-    if (!path) throw new Error("??????");
+    if (!path) throw new Error("这篇文章没有该语言版本");
     const mdResponse = await fetch(path, { cache: "no-store" });
-    if (!mdResponse.ok) throw new Error("???? Markdown");
+    if (!mdResponse.ok) throw new Error("文章正文读取失败");
     const markdown = await mdResponse.text();
     return { ok: true, article, lang, markdown, source: "static" };
   }

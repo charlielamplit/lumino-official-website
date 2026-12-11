@@ -32,7 +32,7 @@
   // Where on the page a task is done, so "去处理" lands there and not just on the page.
   const FOCUS = [[/关联生产设施/, "#customerProductionLinkForm"], [/外协工序/, "#customerOutsourcedForm"], [/项产品的前体/, ".scope-agent"], [/归类/, "#customerFilingPanel"], [/补录/, "#customerUsageForm"], [/确认 \d+ 条/, ".batch-bar, .customer-usage"], [/上传/, ".customer-evidence"],
     [/燃料/, "#customerFuelTitle, .customer-cbam-snapshot"], [/选择|改用|选用/, ".customer-usage"], [/前体与产量/, ".period-mismatch"], [/锁定|测算/, "#customerCbamSnapshotTitle, .customer-cbam-snapshot"],
-    [/签收/, ".monitoring-plan, .plan-section"], [/核查/, ".verification-panel"], [/批准/, ".deliverable-approval"], [/候选|采用/, ".scope-agent"], [/确认 \d{4} 年度范围|重新确认/, ".scope-confirmation, [data-scope-confirm]"]];
+    [/签收/, ".monitoring-plan, .plan-section"], [/封存/, ".annual-archive"], [/核查/, ".verification-panel"], [/批准/, ".deliverable-approval"], [/候选|采用/, ".scope-agent"], [/确认 \d{4} 年度范围|重新确认/, ".scope-confirmation, [data-scope-confirm]"]];
   const task = (title, detail, view, roles = null) => ({ title, detail, view, focus: (FOCUS.find(([pattern]) => pattern.test(title)) || [null, null])[1], ...(roles ? { roles } : {}) });
 
   function scopeTasks(records, candidates) {
@@ -193,9 +193,10 @@
     }
     if (current.status === "CLOSED") {
       const summary = `${CONCLUSION[current.conclusion]} · 报告 ${current.reportRef}`;
-      return current.conclusion === "NOT_VERIFIED"
-        ? { state: "OPEN", summary, tasks: [task("按核查意见修改后重新核查", "修改数据、重新锁定快照并测算，经专家签字后再交核查。", "data-calculation")] }
-        : { state: "DONE", summary, tasks: [] };
+      if (current.conclusion === "NOT_VERIFIED") return { state: "OPEN", summary, tasks: [task("按核查意见修改后重新核查", "修改数据、重新锁定快照并测算，经专家签字后再交核查。", "data-calculation")] };
+      // Verified: the year is finished only once this version is sealed.
+      return project.sealedAt ? { state: "DONE", summary: `${summary} · 已封存`, tasks: [] }
+        : { state: "OPEN", summary, tasks: [{ ...task(`封存 ${project.year} 年度`, "交付和第三方核查都已完成。封存后本年度数据只读，留作进口商申报和日后核查的依据；需要修改时开启更正版本。", "cbam-deliverables"), seal: true }] };
     }
     const open = current.findings.filter((item) => item.status === "OPEN");
     if (open.length) return { state: "OPEN", summary: `回复 ${open.length} 条核查发现`, tasks: [task(`回复 ${open.length} 条核查发现`, `${current.verifier} 提出的问题需要企业说明或补充资料。`, "cbam-deliverables")] };
@@ -294,7 +295,7 @@
     // Someone outside is waiting on a reply to a verification finding or an expert's return;
     // otherwise the first open stage, except that 06 only waiting on later quarters gives way
     // to a later stage with work that can be done now.
-    const waitedOn = stages.find((stage) => stage.state === "OPEN" && (stage.id === "09" || (stage.id === "07" && stage.tasks[0]?.returned)));
+    const waitedOn = stages.find((stage) => stage.state === "OPEN" && ((stage.id === "09" && !stage.tasks[0]?.seal) || (stage.id === "07" && stage.tasks[0]?.returned)));
     const firstOpen = stages.find((stage) => stage.state === "OPEN" && !stage.tasks.every((item) => item.ongoing));
     const current = waitedOn || firstOpen || stages.find((stage) => stage.state === "OPEN") || null;
     const next = current ? { stageId: current.id, stageTitle: current.title, phaseTitle: (PHASES.find((phase) => phase.stages.includes(current.id)) || {}).title, owner: current.owner, who: current.tasks[0]?.who || current.owner,
