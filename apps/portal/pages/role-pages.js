@@ -541,7 +541,7 @@
         project.deadlines?.overdueMaterials ? statusChip(`材料逾期 ${safe(project.deadlines.overdueMaterials)} 项`, "danger") : "",
         project.deadlines?.overduePacks ? statusChip(`季度资料包逾期 ${safe(project.deadlines.overduePacks)} 项`, "danger") : "",
         project.deadlines?.soonMaterials || project.deadlines?.soonPacks ? statusChip(`7 天内到期 ${safe((project.deadlines.soonMaterials || 0) + (project.deadlines.soonPacks || 0))} 项`, "warn") : "",
-      ].filter(Boolean).join(" ") || "—" : "—"}</td>
+      ].filter(Boolean).join(" ") + (project.blockers?.length ? `<details class="ops-blockers"><summary>查看 ${safe(project.blockers.length)} 项期限与责任</summary><ul>${project.blockers.map((item) => `<li><strong>${safe(item.title)}</strong><span${item.ownerEmail ? ` title="${safe(item.ownerEmail)}"` : ""}>${safe(item.dueDate)} · 责任人 ${safe(item.ownerName)}</span><small>影响：${safe(item.blocks)}</small><small>下一步：${safe(item.nextAction)}</small></li>`).join("")}</ul></details>` : "") || "—" : "—"}</td>
       <td data-label="最近动静">${project?.lastActivity ? `${project.idleDays === 0 ? "今天" : `${safe(project.idleDays)} 天前`}${project.idleDays >= 7 && project.stage !== "DONE" ? ` ${statusChip("停滞", "warn")}` : ""}` : "—"}</td></tr>`).join("");
     const link = opsView.link ? `<div class="member-link" role="status"><strong>${safe(opsView.link.title)}</strong><p>把链接发给 ${safe(opsView.link.email)}。只能用一次，${safe(new Date(opsView.link.expiresAt).toLocaleString("zh-CN", { hour12: false }))} 前有效；系统不会代发邮件。</p>
       <div class="member-link__row"><input readonly value="${safe(opsSetupUrl(opsView.link.token))}" aria-label="设置密码链接" data-ops-link-input><button class="button button--secondary button--sm" type="button" data-ops-copy>复制链接</button></div></div>` : "";

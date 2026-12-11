@@ -48,6 +48,29 @@ test("customer deadlines are tenant-scoped, audited, and shown in operations SLA
   const ops = await db.resolveOpsSession(await staff(`ops-${suffix}@lumino.tech`));
   const status = (await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines;
   assert.deepEqual(status, { overdueMaterials: 0, soonMaterials: 1, overduePacks: 0, soonPacks: 1 });
+  const blockers = (await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].blockers;
+  assert.deepEqual(blockers.map((item) => [item.kind, item.dueDate, item.ownerName]).sort(),
+    [["material", today, "期限负责人"], ["quarter_pack", today, "期限负责人"]]);
+  assert.ok(blockers.every((item) => item.blocks && item.nextAction));
+  assert.equal(db.stageFor(today, today), "DUE");
+  assert.equal(db.stageFor("2026-01-08", "2026-01-01"), "SOON");
+  assert.equal(db.stageFor("2026-01-01", "2026-01-09"), "OVERDUE_1");
+  assert.equal((await db.planDeadlineNotifications({ today })).created, 2);
+  assert.equal((await db.planDeadlineNotifications({ today })).created, 0, "an hourly worker retry cannot duplicate reminders");
+  const notices = await db.portalDeadlineNotifications(actor);
+  assert.deepEqual(notices.map((item) => item.kind).sort(), ["material", "quarter_pack"]);
+  assert.deepEqual(await db.portalDeadlineNotifications(session), [], "another tenant cannot read the reminders");
+  await assert.rejects(db.readPortalDeadlineNotification(session, { id: notices[0].id }), { code: "RESOURCE_NOT_FOUND" });
+  await db.readPortalDeadlineNotification(actor, { id: notices[0].id });
+  assert.equal((await db.portalDeadlineNotifications(actor)).length, 1);
+  const contributorEmail = `deadline-contrib-${suffix}@example.com`;
+  const invited = await db.inviteMember(actor, { email: contributorEmail, name: "资料责任人", role: "customer_contrib" });
+  await db.completeAccountSetup({ token: invited.link.token, password: "DeadlineContrib-2026!" });
+  const contributor = await login(contributorEmail, "DeadlineContrib-2026!");
+  await db.assignPortalMaterialRequest(actor, { materialRequestId: request.id, assigneeUserId: invited.userId });
+  assert.equal((await db.planDeadlineNotifications({ today })).created, 1, "new assignee receives this deadline");
+  assert.deepEqual((await db.portalDeadlineNotifications(contributor)).map((item) => item.kind), ["material"]);
+  assert.ok((await db.portalDeadlineNotifications(actor)).every((item) => item.kind !== "material"), "the prior owner no longer sees the reassigned task");
   assert.equal((await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: today })).changed, false);
   const yesterday = (await db.withClient((client) => client.query("SELECT (current_date - 1)::text AS day"))).rows[0].day;
   if (yesterday.startsWith(`${year}-`)) {
@@ -55,6 +78,8 @@ test("customer deadlines are tenant-scoped, audited, and shown in operations SLA
     await db.setPortalDeadline(actor, { projectId: project.id, kind: "quarter_pack", targetId: slot.packageId, dueDate: yesterday });
     const late = (await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines;
     assert.deepEqual(late, { overdueMaterials: 1, soonMaterials: 0, overduePacks: 1, soonPacks: 0 });
+    assert.deepEqual(await db.portalDeadlineNotifications(actor), [], "deadline changes hide reminders for the old date");
+    assert.equal((await db.planDeadlineNotifications({ today })).created, 2, "a new due-date version receives fresh reminders");
   }
   const bytes = Buffer.from("deadline fixture");
   const evidence = await db.reservePortalEvidence(actor, { materialRequestId: request.id, filename: "deadline.txt",
@@ -72,6 +97,9 @@ test("customer deadlines are tenant-scoped, audited, and shown in operations SLA
   await db.createQuarterExportPack(actor, { projectId: project.id, importerId: importer.id, quarter: 1 });
   const finished = (await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines;
   assert.deepEqual(finished, { overdueMaterials: 0, soonMaterials: 0, overduePacks: 0, soonPacks: 0 });
+  assert.deepEqual((await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].blockers, []);
+  assert.deepEqual(await db.portalDeadlineNotifications(actor), [], "completed work hides pending reminders");
+  assert.deepEqual(await db.portalDeadlineNotifications(contributor), [], "completed work disappears for the assignee");
   await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: null });
   await db.setPortalDeadline(actor, { projectId: project.id, kind: "quarter_pack", targetId: slot.packageId, dueDate: null });
   assert.equal((await db.listCustomers(ops)).customers.find((item) => item.tenantId === actor.tenantId).projects[0].deadlines.soonPacks, 0);

@@ -3,6 +3,7 @@
 #   lumino-worker@evidence-parse   turns clean originals into text derivatives
 #   lumino-worker@extraction       Agent reading, filing and scope candidates (model)
 #   lumino-worker@outbox           lead notifications
+#   lumino-worker@deadline-reminder  in-app due-date reminders
 # Install once:  sudo cp deploy/systemd/lumino-worker@.service /etc/systemd/system/ && sudo systemctl daemon-reload
 # Enable each only after its prerequisites are in place, e.g.:
 #   sudo systemctl enable --now lumino-worker@evidence-parse

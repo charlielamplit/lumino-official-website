@@ -58,6 +58,7 @@ async function customerWorkspace(session) {
       filing: { candidates: scoped ? [] : await platformDb.listFilingCandidates(session) },
       agentLog: scoped ? [] : await platformDb.portalAgentLog(session),
       verification: scoped ? [] : await platformDb.portalVerification(session),
+      deadlineNotifications: await platformDb.portalDeadlineNotifications(session),
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
       capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
@@ -480,6 +481,10 @@ export default async function handler(request, response) {
       if (request.body?.operation === "set_deadline") {
         return sendSuccess(response, await platformDb.setPortalDeadline(session, { projectId: request.body?.projectId,
           kind: request.body?.kind, targetId: request.body?.targetId, dueDate: request.body?.dueDate, requestId }), { requestId });
+      }
+      if (request.body?.operation === "read_deadline_notification") {
+        return sendSuccess(response, await platformDb.readPortalDeadlineNotification(session,
+          { id: request.body?.id, requestId }), { requestId });
       }
       if (request.body?.operation === "decide_plan") {
         return sendSuccess(response, await platformDb.decideMonitoringPlan(session, { projectId: request.body?.projectId, decision: request.body?.decision,
