@@ -232,6 +232,17 @@ async function expertEvidence(staff, evidenceId, requestId = null, options = {})
 }
 
 // The assigned preparer freezes the exact estimate they have checked.
+// The customer has signed the monitoring plan of the scope as it now stands (the latest
+// revision the customer has seen; one still with Lumino does not undo it): the method the
+// numbers were collected by. Without it there is nothing to sign against or verify against.
+async function planSignedForScope(client, tenantId, projectId) {
+  if (!(await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) return false;
+  const plan = (await client.query(
+    "SELECT status, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status IN ('PUBLISHED', 'CHANGES_REQUESTED', 'SIGNED') ORDER BY revision DESC LIMIT 1", [projectId],
+  )).rows[0];
+  return plan?.status === "SIGNED" && plan.scope_sha256 === (await scopeContent(client, tenantId, projectId)).sha256;
+}
+
 async function prepareEstimate(staff, { projectId, snapshotId, estimateSha256, requestId = null } = {}, options = {}) {
   if (!/^[0-9a-f-]{36}$/i.test(String(snapshotId || "")) || !/^[0-9a-f]{64}$/.test(String(estimateSha256 || "")))
     throw fail("VALIDATION_FAILED", 400, "测算版本不正确");
@@ -245,6 +256,8 @@ async function prepareEstimate(staff, { projectId, snapshotId, estimateSha256, r
     if (!await defaultPathSchemaReady(client)) throw fail("DEPENDENCY_UNAVAILABLE", 503, "专家逐项判断的数据表尚未就绪");
     const unchecked = await uncheckedDefaultPaths(client, projectId, state);
     if (unchecked.length) throw fail("VALIDATION_FAILED", 400, `有 ${unchecked.length} 项前体默认值尚未经具名复核，请逐项说明后再提交测算`);
+    if (!await planSignedForScope(client, found.tenant_id, projectId))
+      throw fail("VALIDATION_FAILED", 400, "企业尚未签收当前年度范围的监测计划，不能提交测算复核；请先起草并发布监测计划");
     const row = (await client.query(
       `INSERT INTO cbam_estimate_preparations (tenant_id, project_id, snapshot_id, estimate_sha256, prepared_by, preparer_name)
        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, created_at`,
@@ -292,6 +305,8 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
     if (decision === "APPROVED" && JSON.parse(latest.content).products.some((item) => item.see === null && !item.issues.some((issue) => NOT_CALCULABLE.has(issue.code)))) {
       throw fail("VALIDATION_FAILED", 400, "仍有产品没有算出数值，不能签字；请确定排放因子或退回给客户");
     }
+    if (decision === "APPROVED" && !await planSignedForScope(client, found.tenant_id, projectId))
+      throw fail("VALIDATION_FAILED", 400, "企业尚未签收当前年度范围的监测计划，不能签字；可以退回，或等监测计划签收后再签");
     const reviewed = (await client.query(
       `SELECT r.id, r.decision, EXISTS (SELECT 1 FROM deliverable_returns d WHERE d.review_id = r.id) AS approver_returned
        FROM cbam_reviews r WHERE r.snapshot_id = $1 AND r.estimate_sha256 = $2 ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
@@ -639,4 +654,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { proposeFuelFactor, reviewFuelFactor, prepareEstimate, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, reviewerAssignment, assignedStaffProject, samePersonReason, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };
+module.exports = { planSignedForScope, proposeFuelFactor, reviewFuelFactor, prepareEstimate, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, reviewerAssignment, assignedStaffProject, samePersonReason, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };

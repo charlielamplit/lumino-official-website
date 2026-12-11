@@ -27,6 +27,20 @@ async function grantReviewer(staff, projectId) {
     SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [projectId, staff.userId]);
   return { ...staff, roles: [...staff.roles, "reviewer"] };
 }
+// The customer's signature on the monitoring plan of the scope as it stands (the plan flow
+// itself is tested in scope-db); submitting and verifying require it.
+async function signedPlan(projectId, userId) {
+  const { scopeContent } = require("../db/scope-repository");
+  await db.withClient(async (client) => {
+    const [{ tenant_id: tenantId }] = (await client.query("SELECT tenant_id FROM portal_annual_projects WHERE id = $1", [projectId])).rows;
+    const { sha256 } = await scopeContent(client, tenantId, projectId);
+    const latest = (await client.query("SELECT status, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status <> 'DRAFT' ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
+    if (latest?.status === "SIGNED" && latest.scope_sha256 === sha256) return;
+    await client.query(`INSERT INTO monitoring_plans (tenant_id, project_id, revision, scope_sha256, content, content_sha256, status, prepared_by, published_by, published_at, decided_by, decided_at)
+      SELECT $1, $2, COALESCE(max(revision), 0) + 1, $3, '{}'::jsonb, $3, 'SIGNED', $4, $4, now(), $4, now() FROM monitoring_plans WHERE project_id = $2`,
+    [tenantId, projectId, sha256, userId]);
+  });
+}
 async function submitEstimate(who, expert, reviewer) {
   const current = await cbam(who);
   if (current.estimatePreparation) return;
@@ -38,6 +52,7 @@ async function submitEstimate(who, expert, reviewer) {
     await db.reviewDefaultPath(reviewer, { projectId: current.project.id, proposalId: proposal.id, decision: "APPROVED",
       samePersonReason: reviewer.userId === expert.userId ? "本次仅一名专家在岗" : null });
   }
+  await signedPlan(current.project.id, expert.userId);
   await db.prepareEstimate(expert, { projectId: current.project.id,
     snapshotId: current.snapshots[0].id, estimateSha256: current.estimate.sha256 });
 }
@@ -1396,6 +1411,12 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   const target = { projectId, snapshotId: state.snapshots[0].id, estimateSha256: state.estimate.sha256 };
   await assert.rejects(db.reviewEstimate(reviewer, { ...target, decision: "RETURNED", comment: "" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.reviewEstimate(reviewer, { ...target, estimateSha256: "0".repeat(64), decision: "APPROVED" }), { code: "CONFLICT" });
+  // Lumino publishes a revised plan the customer has not signed: no signature until it is, a return still goes.
+  await query(`INSERT INTO monitoring_plans (tenant_id, project_id, revision, scope_sha256, content, content_sha256, status, prepared_by, published_by, published_at)
+    SELECT tenant_id, project_id, revision + 1, scope_sha256, content, content_sha256, 'PUBLISHED', prepared_by, prepared_by, now() FROM monitoring_plans
+    WHERE project_id = $1 ORDER BY revision DESC LIMIT 1`, [projectId]);
+  await assert.rejects(db.reviewEstimate(reviewer, { ...target, decision: "APPROVED" }), { code: "VALIDATION_FAILED", message: /监测计划/ });
+  await signedPlan(projectId, expert.userId);
   await db.reviewEstimate(reviewer, { ...target, decision: "RETURNED", comment: "请补充钢坯供应商声明" });
   await assert.rejects(db.cbamDeliverable(who.session, { projectId }), { code: "VALIDATION_FAILED" }, "returned estimates are not delivered");
   assert.deepEqual((await cbam(who)).review, { ...(await cbam(who)).review, decision: "RETURNED", reviewer: "李专家", comment: "请补充钢坯供应商声明", independentReview: true, current: true });
@@ -1500,6 +1521,9 @@ test("expert asks for one material, customer links its original, and default pat
   assert.equal((await api(customerToken)).data.questions[0].status, "CLOSED");
   assert.equal((await api(customerToken)).data.defaultPaths[0].decision, "APPROVED");
   assert.equal((await api(expertToken, { as: "expert", projectId: who.project.id })).data.materialRequests.some((item) => item.id === who.outputRequest), true);
+  // Every default path is reviewed, but the customer has not signed the monitoring plan.
+  await assert.rejects(db.prepareEstimate(expert, target), { code: "VALIDATION_FAILED", message: /监测计划/ });
+  await signedPlan(target.projectId, expert.userId);
   await db.prepareEstimate(expert, target);
   await who.state(false);
   await assert.rejects(db.proposeDefaultPath(expert, { ...line, reason: "旧快照不能再接受新的默认值判断" }), { code: "CONFLICT" });
@@ -1745,6 +1769,12 @@ test("verification: invited verifier alone raises and closes findings for the au
   await snapshot(who);
   await calculate(who);
   await sign();
+  // A newer plan revision the customer has not signed yet: nothing to verify against.
+  await query(`INSERT INTO monitoring_plans (tenant_id, project_id, revision, scope_sha256, content, content_sha256, status, prepared_by, published_by, published_at)
+    SELECT tenant_id, project_id, revision + 1, scope_sha256, content, content_sha256, 'PUBLISHED', prepared_by, prepared_by, now() FROM monitoring_plans
+    WHERE project_id = $1 ORDER BY revision DESC LIMIT 1`, [projectId]);
+  await assert.rejects(db.openVerification(expert, { projectId, verifier: "某核查机构" }), { code: "VALIDATION_FAILED", message: /监测计划/ });
+  await signedPlan(projectId, expert.userId);
   const opened = await db.openVerification(expert, { projectId, verifier: "某核查机构" });
   const signed = await cbam(who);
   await assert.rejects(db.openVerification(expert, { projectId, verifier: "另一家" }), { code: "CONFLICT" });
