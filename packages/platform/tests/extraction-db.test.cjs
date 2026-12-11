@@ -281,6 +281,27 @@ test("provider outages retry three times and every attempt is recorded", async (
   assert.equal((await query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'ops.job.retry' AND entity_id = $1", [file.id]))[0].n, 1);
 });
 
+test("a picture or scan that went to a person can be read again once text recognition is on", async () => {
+  const who = await tenant("ocrretry");
+  const file = await upload(who, TEXT);
+  const [job] = await query("SELECT id FROM evidence_parse_jobs WHERE evidence_id = $1", [file.id]);
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `ocrops-${suffix}@lumino.tech:Ocrops-${suffix}-2026!:ops:运营`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const ops = await db.resolveOpsSession((await db.authenticateStaff({ email: `ocrops-${suffix}@lumino.tech`, password: `Ocrops-${suffix}-2026!` })).token);
+  try {
+    await query("UPDATE evidence_parse_jobs SET status = 'NEEDS_MANUAL_REVIEW', error_code = 'ROTATED_TEXT' WHERE id = $1", [job.id]);
+    await assert.rejects(db.retryJob(ops, { stage: "parse", jobId: job.id }), { code: "RESOURCE_NOT_FOUND" }, "other reasons stay with a person");
+    await query("UPDATE evidence_parse_jobs SET status = 'NEEDS_MANUAL_REVIEW', error_code = 'SCANNED_PAGE' WHERE id = $1", [job.id]);
+    assert.equal((await db.retryJob(ops, { stage: "parse", jobId: job.id })).status, "QUEUED");
+    assert.equal((await query("SELECT status FROM evidence_parse_jobs WHERE id = $1", [job.id]))[0].status, "QUEUED");
+  } finally {
+    // Leave no job in the queue for the tests that follow.
+    await query("UPDATE evidence_parse_jobs SET status = 'SUCCEEDED', error_code = NULL, finished_at = now() WHERE id = $1", [job.id]);
+  }
+});
+
 test("a lost lease cannot write candidates", async () => {
   const who = await tenant("lease");
   const file = await upload(who, TEXT);

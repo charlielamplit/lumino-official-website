@@ -24,6 +24,8 @@ function toSegments(derivative) {
   const items = derivative?.format === "XLSX" ? derivative.sheets.flatMap((sheet) => sheet.rows.map((row) => ({ ref: `S${sheet.index}R${row.row}`, scope: sheet.index,
       locator: { sheet: sheet.name, line: row.row }, text: row.cells.map((cell) => cell.text).join(" | ") })))
     : derivative?.format === "PDF" ? derivative.pages.flatMap((page) => page.lines.map((item) => ({ ref: `P${page.page}L${item.line}`, locator: { page: page.page, line: item.line }, text: item.text })))
+    // A scan read by OCR: same pages and lines, marked so each value says it came from a scan.
+    : derivative?.format === "OCR" ? derivative.pages.flatMap((page) => page.lines.map((item) => ({ ref: `P${page.page}L${item.line}`, locator: { page: page.page, line: item.line, ocr: true }, text: item.text })))
     : derivative?.format === "CSV" ? derivative.rows.map((row) => ({ line: row.line, text: row.cells.join(" | ") }))
     : derivative?.format === "TXT" ? derivative.lines : null;
   if (!items) throw review("UNSUPPORTED_DERIVATIVE");

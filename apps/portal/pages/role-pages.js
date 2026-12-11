@@ -916,7 +916,7 @@
     const problems = d ? Object.entries(d.stages).flatMap(([key, stage]) => stage.problems.map((item) => ({ ...item, key, label: stage.label })))
       .sort((a, b) => String(b.at).localeCompare(String(a.at))).map((item) => `<tr><td>${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</td><td>${safe(item.tenant)}</td><td>${safe(item.filename)}</td>
         <td>${safe(item.label)}</td><td>${statusChip(JOB_STATUS[item.status] || item.status, "warn")}<small>${safe(item.errorCode || "")} · 第 ${safe(item.attempts)} 次</small></td>
-        <td>${item.status === "FAILED" ? `<button class="text-button" type="button" data-retry-job="${safe(item.jobId)}" data-stage="${safe(item.key)}">重试</button>` : '<small class="muted">由客户补录或重传</small>'}</td></tr>`).join("") : "";
+        <td>${item.status === "FAILED" || (item.key === "parse" && ["IMAGE_NO_TEXT", "SCANNED_PAGE", "PAGE_WITHOUT_TEXT", "OCR_NO_TEXT"].includes(item.errorCode)) ? `<button class="text-button" type="button" data-retry-job="${safe(item.jobId)}" data-stage="${safe(item.key)}">${item.status === "FAILED" ? "重试" : "用文字识别重试"}</button>` : '<small class="muted">由客户补录或重传</small>'}</td></tr>`).join("") : "";
     const outbox = d ? Object.entries(d.outbox).map(([status, n]) => `${({ pending: "待发送", sent: "已发送", failed: "失败", dead: "放弃" })[status] || status} ${n}`).join(" · ") || "无" : "";
     $("#main").innerHTML = `${pageHeader("LUMINO 平台管理", "系统状态", `<div class="head-actions"><button class="button button--secondary button--sm" type="button" data-system-refresh>刷新</button></div>`)}
       <div class="admin-page">
