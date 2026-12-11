@@ -122,7 +122,7 @@
       this.innerHTML = `<footer class="site-footer"><div class="site-footer__inner">
         <div class="footer-brand">
           <a class="footer-brand__link" href="${withLang("/apps/site/home.html")}" aria-label="Lumino">
-            <img class="brand-lockup-img" src="/apps/site/site/assets/brand/footer-final-1680.png" width="1680" height="458" alt="${L === "en" ? "Lumino logo · Lumino Enviromental Technology(Shanghai) Co.,Ltd." : "铄垣 Lumino 标识 · 上海铄垣环保科技有限公司"}" decoding="async">
+            <img class="brand-lockup-img" src="/apps/site/site/assets/brand/footer-final-1680.png" width="1680" height="458" alt="${L === "en" ? "Lumino logo · Lumino Environmental Technology(Shanghai) Co.,Ltd." : "铄垣 Lumino 标识 · 上海铄垣环保科技有限公司"}" decoding="async">
           </a>
           <p data-i18n-zh="出口与制造企业的碳与 ESG 合规服务" data-i18n-en="Carbon and ESG compliance for exporters and manufacturers"></p>
         </div>
@@ -132,7 +132,7 @@
           ${col("公司", "Company", company)}
         </nav>
         <div class="copyright">
-          <span data-i18n-zh="© 2026 上海铄垣环保科技有限公司 · Lumino" data-i18n-en="© 2026 Lumino Enviromental Technology(Shanghai) Co.,Ltd. · Lumino"></span>
+          <span data-i18n-zh="© 2026 上海铄垣环保科技有限公司 · Lumino" data-i18n-en="© 2026 Lumino Environmental Technology(Shanghai) Co.,Ltd. · Lumino"></span>
           <span class="footer-icp" data-icp hidden></span>
         </div>
       </div></footer>`;
