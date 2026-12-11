@@ -6,6 +6,7 @@ import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-sugg
 import energyExtraction from "../packages/platform/energy-extraction.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
+import { askExpertAgent, cleanChecks, EXPERT_TASKS, rulesAnswer } from "./_lib/expert-agent-ask.js";
 import { handleImporterPacket } from "./_lib/importer-packet-handler.js";
 import { handleExternalVerifier } from "./_lib/verifier-handler.js";
 import progressDomain from "../packages/agent/domain/cbam-progress.js";
@@ -101,6 +102,26 @@ export default async function handler(request, response) {
         return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), ...await platformDb.expertJudgements(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
           monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
+      }
+      // #244: the expert's Agent. Same access as the review page; the model only where the
+      // enterprise agreed to it (its Agent switch), otherwise the three tasks by rule.
+      if (request.method === "POST" && request.body?.operation === "ask_expert_agent") {
+        const body = request.body || {};
+        const question = String(body.question || "").trim();
+        if (!EXPERT_TASKS.includes(body.task) || question.length > 500 || (body.task === "ask" && !question)) return sendError(response, "VALIDATION_FAILED", { requestId });
+        const d = { ...await platformDb.expertProject(staff, body.projectId, { assignmentRole: body.assignmentRole }),
+          ...await platformDb.expertJudgements(staff, body.projectId), monitoringPlan: await platformDb.expertMonitoringPlan(staff, body.projectId) };
+        const checks = cleanChecks(body.checks);
+        const tenant = (await platformDb.withClient((client) => client.query(
+          `SELECT t.id, t.slug, t.agent_enabled FROM portal_annual_projects p JOIN tenants t ON t.id = p.tenant_id WHERE p.id = $1`, [body.projectId]))).rows[0];
+        const model = energyExtraction.agentReadingStatus({ slug: tenant.slug, enabled: tenant.agent_enabled }).effective;
+        await platformDb.withClient((client) => client.query(
+          `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+           VALUES ($1, $2, $3, 'portal.expert.agent.ask', 'portal_annual_project', $4, $5::jsonb)`,
+          [tenant.id, staff.userId, staff.email || null, body.projectId, JSON.stringify({ task: body.task, mode: model ? "model" : "rules_only", requestId })]));
+        if (!model) return sendSuccess(response, { mode: "rules_only", answer: rulesAnswer(body.task, d, checks)
+          || "这家企业没有开启 Agent，自由提问需要模型；可以用上面的三个按钮按规则整理。" }, { requestId });
+        return sendSuccess(response, { mode: "model", ...await askExpertAgent({ d, checks, task: body.task, question }) }, { requestId });
       }
       if (request.method === "PATCH" && request.body?.operation === "review_estimate") {
         const result = await platformDb.reviewEstimate(staff, { projectId: request.body?.projectId, snapshotId: request.body?.snapshotId,

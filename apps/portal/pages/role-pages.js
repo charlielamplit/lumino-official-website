@@ -265,10 +265,16 @@
       const canPrepareEstimate = Boolean(d.judgementsReady !== false && d.assignmentRole === "EXPERT" && snapshot?.current && cbam.estimate && !cbam.estimatePreparation && !pendingDefaults.length);
       const unsigned = (cbam.estimate?.products || []).filter((item) => item.see === null && !item.issues.some((issue) => ["RESALE_PRODUCT", "SECTOR_NOT_SUPPORTED"].includes(issue.code)));
       const history = d.reviews.map((item) => `<li>${safe(new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(item.reviewer)} · ${item.decision === "APPROVED" ? "复核通过并签字" : `退回：${safe(item.comment)}`}</li>`).join("");
+      expertReview.checks = checks.map((item) => item.text);
+      const agentPanel = `<section class="panel expert-panel expert-agent" data-expert-agent="${safe(d.projectId)}" data-role="${safe(d.assignmentRole)}"><div class="panel-head"><div><h2>Agent 助手</h2><small>只用本项目的汇总数据，不读原件内容；企业开启 Agent 时用模型回答，否则按规则整理。结论由你决定，Agent 不会签字、退回或联系客户。</small></div></div>
+        <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-expert-agent-task="explain">解释需要留意的条目</button><button class="button button--secondary button--sm" type="button" data-expert-agent-task="missing">这家客户还缺什么</button>${canDecide ? '<button class="button button--secondary button--sm" type="button" data-expert-agent-task="draft_return">起草退回意见</button>' : ""}</div>
+        <form class="expert-agent__ask" data-expert-agent-ask><label>问 Agent<input name="question" maxlength="500" placeholder="例如：钢结构件的结果为什么低于纯默认值？" required></label><button class="button button--secondary button--sm" type="submit">提问</button></form>
+        <div class="expert-agent__answer" aria-live="polite"></div></section>`;
       const checkList = checks.length ? `<ul class="expert-checks">${checks.map((item) => `<li class="is-${item.level}"><span>${item.level === "warn" ? "留意" : "提示"}</span>${safe(item.text)}</li>`).join("")}</ul>`
         : '<p class="workbench-quiet">没有发现需要特别留意的地方：各季度齐全、波动在 30% 以内、单耗在常见范围内。</p>';
       body = `${expertSteps(d, cbam)}
         <section class="panel expert-panel"><div class="panel-head"><div><h2>需要留意</h2><small>按固定规则检查：手工补录、缺季度、季度波动超过 30%、前体单耗超出 1.0–1.3、使用默认值。规则检查，不调用模型。</small></div><span class="status-chip ${checks.some((item) => item.level === "warn") ? "warn" : ""}">${checks.length} 项</span></div>${checkList}</section>
+        ${agentPanel}
         <section class="panel expert-panel" id="expertData"><div class="panel-head"><div><h2>数据与原件</h2><small>${snapshot ? `快照第 ${safe(snapshot.revision)} 版 · ${safe(snapshot.createdBy)} · ${safe(String(snapshot.createdAt).slice(0, 10))}${snapshot.current ? "" : " · 客户的输入已变化，等待新快照"}` : "客户尚未锁定快照"} · 每个数值都可看原文出处并打开原件（打开会留下记录）</small></div></div>
           ${snapshot?.periodException ? `<p class="estimate-review is-warn">前体与产量的季度不一致：${snapshot.periodException.mismatches.map((item) => `产量 ${safe(item.production.join("、") || "无")}，前体 ${safe(item.precursor.join("、") || "无")}`).join("；")}。客户说明（${safe(snapshot.periodException.acceptedBy)}）：${safe(snapshot.periodException.reason)}</p>` : ""}
           <p class="expert-groups-note">共 ${groups.length} 组、${(cbam.bindings || []).length} 条数值；点开一组看每条的原文出处和原件。有提示的组已展开。</p><div class="expert-groups">${expertDataTable(d, cbam, groups, new Set(checks.map((item) => item.target)))}</div></section>
@@ -1169,3 +1175,41 @@
       refreshKnowledgeArticles({ render: true });
     }
   }
+
+  // #244: the Agent on the review page. It explains, summarises and drafts; the expert decides.
+  async function askExpertAgentFor(panel, task, question = "") {
+    const out = panel.querySelector(".expert-agent__answer");
+    const buttons = [...panel.querySelectorAll("button")];
+    buttons.forEach((item) => { item.disabled = true; });
+    out.innerHTML = '<p class="workbench-quiet">Agent 正在整理…</p>';
+    try {
+      const result = await expertApi("", { method: "POST", body: JSON.stringify({ operation: "ask_expert_agent", projectId: panel.dataset.expertAgent,
+        assignmentRole: panel.dataset.role, task, question, checks: expertReview.checks || [] }) });
+      const form = document.querySelector("[data-expert-review]");
+      out.innerHTML = `<p class="expert-agent__mode">${result.mode === "model" ? `模型回答 · ${safe(result.model || "")}` : "按规则整理（这家企业没有开启 Agent，不调用模型）"}${task === "draft_return" ? " · 草稿，不会自动发出" : ""}</p>
+        <p class="expert-agent__text">${safe(result.answer)}</p>${task === "draft_return" && form ? '<div class="action-bar"><button class="text-button" type="button" data-expert-agent-fill>填入复核意见（可修改）</button></div>' : ""}`;
+      out.dataset.answer = result.answer;
+    } catch (error) {
+      out.innerHTML = `<p class="estimate-review is-warn">${safe(error.code === "DEPENDENCY_UNAVAILABLE" ? "模型服务暂时不可用，请稍后再试。" : error.message || "Agent 暂时不可用")}</p>`;
+    } finally { buttons.forEach((item) => { item.disabled = false; }); }
+  }
+  document.addEventListener("click", (event) => {
+    const task = event.target.closest("[data-expert-agent-task]");
+    if (task) { void askExpertAgentFor(task.closest("[data-expert-agent]"), task.dataset.expertAgentTask); return; }
+    const fill = event.target.closest("[data-expert-agent-fill]");
+    if (!fill) return;
+    const form = document.querySelector("[data-expert-review]");
+    const text = fill.closest(".expert-agent__answer")?.dataset.answer || "";
+    if (!form || !text) return;
+    form.elements.comment.value = text.slice(0, 2000);
+    form.elements.comment.focus();
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-expert-agent-ask]");
+    if (!form) return;
+    event.preventDefault();
+    const question = form.elements.question.value.trim();
+    if (question) void askExpertAgentFor(form.closest("[data-expert-agent]"), "ask", question);
+  });
+
