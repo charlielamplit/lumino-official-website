@@ -86,20 +86,42 @@ async function sealAnnualProject(session, { projectId, requestId = null } = {}, 
        FROM service_input_snapshot_items i JOIN activity_fact_versions v ON v.id = i.fact_version_id AND v.tenant_id = i.tenant_id
        WHERE i.snapshot_id = $1 AND i.tenant_id = $2 ORDER BY i.binding_id`, [snapshot.id, project.tenant_id],
     )).rows;
+    // What each value is and which file it came from, in words a verifier reads; the IDs stay for tracing.
+    const named = new Map((await client.query(
+      `SELECT i.binding_id, f.data_item_code, fac.payload->>'name' AS facility, prod.payload->>'name' AS product,
+              v.period_start::text AS period_start, v.period_end::text AS period_end, v.value::text AS value, v.unit, e.filename
+       FROM service_input_snapshot_items i
+       JOIN activity_fact_versions v ON v.id = i.fact_version_id AND v.tenant_id = i.tenant_id
+       JOIN activity_facts f ON f.id = i.fact_id AND f.tenant_id = i.tenant_id
+       LEFT JOIN portal_project_records fac ON fac.id = f.facility_record_id
+       LEFT JOIN portal_project_records prod ON prod.id = f.product_record_id
+       LEFT JOIN portal_evidence e ON e.id = v.evidence_id
+       WHERE i.snapshot_id = $1 AND i.tenant_id = $2`, [snapshot.id, project.tenant_id],
+    )).rows.map((row) => [row.binding_id, row]));
+    const ITEM = { PRODUCTION_T: "产量", PRECURSOR_T: "前体用量", PRECURSOR_SEE: "供应商排放声明", NATURAL_GAS_NM3: "天然气", OUTSOURCED_GAS_NM3: "外协工序用气" };
+    // The seal time is fixed here so the package and the record say the same.
+    const sealedAt = new Date();
+    const sealedBy = session.name || session.email;
+    const when = sealedAt.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
     const sheets = [...deliverableSheets({ tenantName: project.tenant_name, year: String(project.service_year), content, cbam }),
-      { name: "年度封存", rows: [["年度修订", String(project.revision)], ["快照", snapshot.id],
+      { name: "年度封存", rows: [["年度修订", String(project.revision)], ["封存人", sealedBy], ["封存时间（北京时间）", when], ["快照", snapshot.id],
         ["测算 SHA-256", cbam.estimate.sha256], ["第三方核查报告", verification.report_ref],
         ["企业批准", cbam.approval.approvedBy], ["已记录交付", String(cbam.approval.dispatches.length)]], widths: [22, 72] },
-      { name: "封存来源索引", rows: [["使用记录", "事实版本", "原件", "原件 SHA-256"],
-        ...sourceManifest.map((item) => [item.binding_id, item.fact_version_id, item.evidence_id, item.evidence_sha256])],
-      widths: [40, 40, 40, 68] }];
+      { name: "封存来源索引", rows: [["数据项", "设施", "产品", "期间", "数值", "原件文件名", "原件 SHA-256", "使用记录", "事实版本", "原件"],
+        ...sourceManifest.map((item) => {
+          const row = named.get(item.binding_id) || {};
+          const period = row.period_start === row.period_end ? row.period_start : `${row.period_start || ""} 至 ${row.period_end || ""}`;
+          return [ITEM[row.data_item_code] || row.data_item_code || "", row.facility || "", row.product || "", period,
+            row.value ? `${Number(row.value)} ${row.unit}` : "", row.filename || "", item.evidence_sha256, item.binding_id, item.fact_version_id, item.evidence_id];
+        })],
+      widths: [12, 12, 14, 24, 14, 36, 68, 38, 38, 38] }];
     const row = (await client.query(
       `INSERT INTO annual_project_seals (tenant_id, project_id, revision, snapshot_id, estimate_sha256,
-         approval_id, verification_case_id, package_sheets, package_sha256, source_manifest, sealed_by, sealed_by_name)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12) RETURNING id, sealed_at`,
+         approval_id, verification_case_id, package_sheets, package_sha256, source_manifest, sealed_by, sealed_by_name, sealed_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13) RETURNING id, sealed_at`,
       [project.tenant_id, projectId, project.revision, snapshot.id, cbam.estimate.sha256,
         cbam.approval.id, verification.id, JSON.stringify(sheets), digest(sheets), JSON.stringify(sourceManifest),
-        session.userId, session.name || session.email],
+        session.userId, sealedBy, sealedAt],
     )).rows[0];
     await client.query("UPDATE portal_annual_projects SET sealed_at = $2, updated_at = now() WHERE id = $1", [projectId, row.sealed_at]);
     await client.query(
@@ -162,7 +184,8 @@ async function annualSealedPackage(session, { sealId, requestId = null } = {}, o
       [row.tenant_id, session.userId, session.email, sealId, JSON.stringify({ projectId: row.project_id, revision: row.revision, requestId })],
     );
     return { bytes: writeXlsx(JSON.parse(row.package_sheets)),
-      filename: `CBAM年度封存包-${row.tenant_name}-${row.service_year}-修订${row.revision}.xlsx` };
+      filename: `CBAM年度封存包-${row.tenant_name}-${row.service_year}-修订${row.revision}.xlsx`,
+      asciiName: `cbam-annual-seal-${row.service_year}-r${row.revision}.xlsx` };
   }, options);
 }
 
