@@ -533,7 +533,7 @@
     // Each row says what the filters need: facility, item, the quarters it covers, its status.
     const quartersOf = (item) => { const from = Math.ceil(Number(String(item.periodStart).slice(5, 7)) / 3); const to = Math.ceil(Number(String(item.periodEnd).slice(5, 7)) / 3); return Array.from({ length: Math.max(1, to - from + 1) }, (_, i) => from + i).join(" "); };
     const row = (item, chip, actions, status) => `<tr class="shared-row" data-usage-row data-facility="${safe(item.facilityRecordId)}" data-item="${safe(item.dataItemCode)}" data-quarters="${safe(quartersOf(item))}" data-status="${safe(status)}"><td data-label="用量">${amount(item)}</td><td data-label="设施"><strong>${safe(facilities.get(item.facilityRecordId) || "设施待核对")}</strong>${productLine(item)}${customerPrecursorLines(item)}</td>
-      <td data-label="CBAM 使用">${chip}</td><td data-label="操作"><div class="customer-usage__actions">${canEdit ? actions : ""}</div></td></tr>`;
+      <td data-label="CBAM 使用">${chip}</td><td data-label="操作"><div class="customer-usage__actions">${canEdit ? actions : ""}<button class="text-button" type="button" data-customer-detail="fact:${safe(item.factId || item.id)}">出处</button></div></td></tr>`;
     const boundRows = state.bindings.map((item) => {
       const latest = facts.find((fact) => fact.id === item.factId);
       const outdated = item.revision !== item.latestRevision;
@@ -1336,7 +1336,7 @@
       <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset, data.usage), customerEvidenceStatusTone(asset))}</td>
       <td data-label="操作">${!project?.sealedAt && asset.scanStatus === "FAILED" && asset.scanErrorCode !== "OBJECT_INTEGRITY_MISMATCH" && data.capabilities?.evidenceUpload
         ? `<button class="text-button" type="button" data-customer-evidence-retry="${safe(asset.evidenceId)}">重试检查</button>`
-        : `<button class="text-button" type="button" data-customer-evidence-download="${safe(asset.evidenceId)}" ${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "" : "disabled"}>${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "下载" : "暂不可下载"}</button>`}</td></tr>`).join("");
+        : `<button class="text-button" type="button" data-customer-detail="evidence:${safe(asset.evidenceId)}">详情</button> <button class="text-button" type="button" data-customer-evidence-download="${safe(asset.evidenceId)}" ${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "" : "disabled"}>${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "下载" : "暂不可下载"}</button>`}</td></tr>`).join("");
     const assetRecords = projectRecords.filter((record) => ["product", "facility"].includes(record.kind));
     const confirmation = (data.scope?.states || []).find((item) => item.projectId === project?.id)?.confirmation;
     const scopeChip = confirmation?.current ? statusChip(`第 ${confirmation.revision} 版已确认`) : statusChip(confirmation ? "确认后有改动" : "范围草稿", "warn");
