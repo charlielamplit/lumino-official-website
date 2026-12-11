@@ -68,7 +68,11 @@ test("only a clean customs original in this project can support a named comparis
   assert.equal((await compare(pending.id, { observedRef: "OTHER-001" })).matched, false);
   assert.equal((await compare(pending.id, { observedRef: "报关单 EXP-001" })).matched, true,
     "a descriptive prefix and whitespace do not change the customs reference");
-  await assert.rejects(compare(pending.id, { observedCnCode: "7308909000" }), { code: "CN_MAPPING_CONFIRMATION_REQUIRED" });
+  await assert.rejects(compare(pending.id, { observedCnCode: "7308909000" }), (error) => error.code === "CN_MAPPING_CONFIRMATION_REQUIRED"
+    && error.fieldErrors?.[0]?.code === "CN_MAPPING_CONFIRMATION_REQUIRED" && error.fieldErrors[0].field === "confirmCnMapping",
+  "the reason travels as a field error the API keeps");
+  const unequal = await compare(pending.id, { observedCnCode: "7308909000", observedQuantity: "12499", confirmCnMapping: true });
+  assert.deepEqual([unequal.matched, unequal.cnMappingConfirmed], [false, false], "a mismatched review does not record the correspondence as confirmed");
   const mapped = await compare(pending.id, { observedCnCode: "7308909000", confirmCnMapping: true });
   assert.equal(mapped.matched, true, "China code and EU CN share HS6 after named confirmation");
   workspace = await db.portalWorkspace(session);

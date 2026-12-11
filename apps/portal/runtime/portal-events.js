@@ -408,11 +408,19 @@
         : code === "ANNUAL_SEALED" ? "本年度已封存。请到“年度项目”说明原因并开启更正修订。"
         : code === "RATE_LIMITED" ? "尝试次数过多，已锁定 15 分钟。忘记密码请联系企业管理员在“成员与权限”重新生成设置密码链接。"
           : code === "DEPENDENCY_UNAVAILABLE" ? `${path === "/api/portal-login" ? "企业登录服务" : "项目服务"}暂不可用，请稍后重试或联系管理员`
-            : code === "VALIDATION_FAILED" ? "请检查填写内容"
+            : code === "VALIDATION_FAILED" ? (fieldErrorText(payload.error?.fieldErrors) || "请检查填写内容")
               : "服务暂时不可用，请稍后重试";
-      throw Object.assign(new Error(message), { code, status: response.status });
+      throw Object.assign(new Error(message), { code, status: response.status, fieldErrors: payload.error?.fieldErrors || [] });
     }
     return payload.data;
+  }
+
+  // A field error the server names by code, said in Chinese; the code also reaches the caller.
+  const FIELD_ERROR_TEXT = {
+    CN_MAPPING_CONFIRMATION_REQUIRED: "原件上的中国商品编码与欧盟 CN 前 6 位相同、第 7–8 位不同。请核对产品归类，并勾选确认对应关系后再提交。",
+  };
+  function fieldErrorText(fieldErrors) {
+    return (fieldErrors || []).map((item) => FIELD_ERROR_TEXT[item.code]).find(Boolean) || "";
   }
 
   function clearPortalCustomerSession() {

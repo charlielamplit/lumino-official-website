@@ -7936,3 +7936,11 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
   .plan-checklist td[data-label="收资期限"] .deadline-form,
   .plan-checklist td[data-label="负责人"] .deadline-form { grid-column: 2; margin-left: 0; }
 }
+
+/* Delivery centre for a scoped contributor: the enterprise's phase per year, no deliverables. */
+.contributor-deliverables__years { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.contributor-deliverables__years li { display: grid; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); }
+.contributor-deliverables__years small { color: var(--muted); }
+.contributor-deliverables > ul, .contributor-deliverables > p { padding: 0 20px; }
+.contributor-deliverables > p { padding-bottom: 16px; }
+.contributor-deliverables__years li:first-child { border-top: 0; }

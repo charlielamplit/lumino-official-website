@@ -19,6 +19,20 @@
   const customerScopedContributor = (data) => (data.user?.roles || []).includes("customer_contrib")
     && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
   const customerEnterpriseProgress = (data, project) => (data.enterpriseProgress || []).find((item) => item.projectId === project?.id);
+  // A scoped contributor does not receive the estimate, approval or plan, so the delivery
+  // centre shows the enterprise's phase from the server and says who handles deliverables.
+  function contributorDeliverablesBody(data) {
+    const years = [...(data.projects || [])].sort((a, b) => Number(b.year) - Number(a.year)).map((project) => {
+      const summary = customerEnterpriseProgress(data, project);
+      const phase = summary ? `${summary.phaseTitle}（${summary.phasesDone}/${summary.phasesTotal} 阶段已完成）` : "进度待同步";
+      const next = summary?.nextTitle ? `${summary.nextTitle}${summary.nextWho ? ` · 由${summary.nextWho}处理` : ""}` : "";
+      return `<li><strong>${safe(project.year)} 年度 CBAM</strong><span>当前：${safe(phase)}</span>${next ? `<small>${safe(next)}</small>` : ""}</li>`;
+    }).join("");
+    return `<section class="ds-card contributor-deliverables" aria-label="企业交付进度"><header class="ds-card__head"><h2>交付由项目协调人和审批人处理</h2>
+      <span>交付包、监测计划和核查报告不在资料员的权限范围内，这里只显示企业整体进度。</span></header>
+      ${years ? `<ul class="contributor-deliverables__years">${years}</ul>` : "<p>企业还没有建立年度项目。</p>"}
+      <p><button class="text-button" type="button" data-customer-view="tasks">查看分配给我的材料 →</button></p></section>`;
+  }
   // This person's next step: the enterprise's, if it is theirs; else the first open step
   // that is theirs; else the enterprise's, saying who does it.
   function customerPersonalNext(progress) {
@@ -1336,8 +1350,10 @@
       body: `<p id="customerAssetsFeedback" role="status"></p>${customerMasterSection(data, project)}${customerUsageSection(data, project)}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>${voidedNote}`,
     });
 
-    document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = listPageShell({
-      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip(`${(data.deliveryPlans || []).length} 个进口商季度 · ${(data.projects || []).length} 个年度`),
+    document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = customerScopedContributor(data) ? listPageShell({
+      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip("仅显示企业进度", "locked"), body: contributorDeliverablesBody(data),
+    }) : listPageShell({
+      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip(`${(data.projects || []).reduce((sum, item) => sum + realDeliverySlots(data, item).length, 0)} 个进口商季度 · ${(data.projects || []).length} 个年度`),
       body: `<section class="ds-table shared-list shared-list--deliverables" aria-label="交付文件列表"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead><tbody>${[...(data.projects || [])].sort((a, b) => Number(b.year) - Number(a.year)).map((item) => realDeliverableRows(data, item, { service: true })).join("") || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无交付文件", reason: "正式文件会在数据确认、核算与复核后形成。", primary: { label: "查看 CBAM 项目", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>`,
     });
 

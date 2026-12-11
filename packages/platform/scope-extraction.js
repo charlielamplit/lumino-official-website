@@ -39,7 +39,7 @@ function buildScopePrompt(segments) {
     "kind 只能是 PRODUCT（出口或列出的成品）、PRECURSOR（用于生产成品的钢铁、铝等外购材料）、OUTSOURCED（委托外厂进行的加工工序）。",
     "name 逐字复制品名、材料名或工序名。code 逐字复制原文写出的商品编码（HS 或 CN），原文没有就留空，不得推测。",
     "PRODUCT 有目的国或收货方时返回 destination 与 importer；PRECURSOR 有供应商或所用于的成品时返回 supplier 与 product；OUTSOURCED 有外协厂或所加工的产品时返回 contractor 与 product，写明所用能源（电、天然气等）时返回 energy。",
-    "每个 Quote 必须逐字复制自对应 Ref 的同一行。同一品名、同一编码只返回一次。没有可用结果时返回 {\"items\":[]}。",
+    "每个 Quote 必须逐字复制自对应 Ref 的同一行。PRODUCT 同一品名、同一编码只返回一次；PRECURSOR 和 OUTSOURCED 按所用于的成品逐行返回，同一材料或工序用于几个成品就返回几条，每条的 product 引用各自那一行。没有可用结果时返回 {\"items\":[]}。",
     "资料：",
     ...segments.map((item) => `[${item.ref}] ${item.text}`),
   ].join("\n");
