@@ -23,10 +23,11 @@ function agentExtraction(session) {
   try { const config = energyExtraction.modelConfig(); return !session.isDemo && (session.agentEnabled || config.tenants.includes(session.tenantSlug)); } catch { return false; }
 }
 
-function sendFile(response, { bytes, filename }) {
+// filename* carries the full name; the plain name is for clients that ignore it.
+function sendFile(response, { bytes, filename, asciiName = "cbam-deliverable.xlsx" }) {
   response.statusCode = 200;
   response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  response.setHeader("Content-Disposition", `attachment; filename="cbam-deliverable.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  response.setHeader("Content-Disposition", `attachment; filename="${asciiName.replace(/[^A-Za-z0-9._-]/g, "")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
   response.setHeader("Cache-Control", "no-store");
   response.end(bytes);
 }

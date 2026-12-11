@@ -347,6 +347,19 @@ function realAnnualCards(data, project, records, progress) {
     && verification?.status === "CLOSED" && ["VERIFIED", "VERIFIED_WITH_COMMENTS"].includes(verification.conclusion)
     && verification.snapshotId === cbam.snapshots[0].id && verification.estimateSha256 === cbam.estimate.sha256
     && archive[0]?.snapshotId !== cbam.snapshots[0].id;
+  // What sealing still waits for, step by step, so a grey button says why.
+  const snapshotNow = cbam?.snapshots?.[0];
+  const verifiedNow = verification?.status === "CLOSED" && ["VERIFIED", "VERIFIED_WITH_COMMENTS"].includes(verification.conclusion)
+    && verification.snapshotId === snapshotNow?.id && verification.estimateSha256 === cbam?.estimate?.sha256;
+  const sealSteps = [
+    ["锁定当前快照并测算", Boolean(snapshotNow?.current && cbam?.estimate)],
+    ["Lumino 专家复核签字", Boolean(cbam?.review?.current && cbam.review.decision === "APPROVED")],
+    ["企业审批人批准交付包", Boolean(cbam?.approval?.current && !cbam?.approvalReturn?.current)],
+    ["记录交付包已发给进口商", Boolean(cbam?.approval?.dispatches?.length)],
+    ["第三方核查通过当前快照", Boolean(verifiedNow)],
+    ...(archive[0]?.snapshotId && archive[0].snapshotId === snapshotNow?.id ? [["更正后重新锁定快照（当前快照已封存过）", false]] : []),
+  ];
+  const sealChecklist = `<ul class="annual-archive__steps">${sealSteps.map(([label, done]) => `<li class="${done ? "is-done" : "is-open"}"><span aria-hidden="true">${done ? "✓" : "○"}</span>${safe(label)}<small>${done ? "已完成" : "待完成"}</small></li>`).join("")}</ul>`;
   const archiveRows = archive.map((item) => `<li><strong>第 ${safe(item.revision)} 次封存</strong> · ${safe(realWhen(item.sealedAt))} · ${safe(item.sealedBy)}
     <button class="text-button" type="button" data-annual-seal-download="${safe(item.id)}">下载封存包</button>
     ${item.correction ? `<small>第 ${safe(item.correction.revision)} 版更正由 ${safe(item.correction.openedBy)} 于 ${safe(realWhen(item.correction.openedAt))} 开启：${safe(item.correction.reason)}</small>` : ""}</li>`).join("");
@@ -356,7 +369,7 @@ function realAnnualCards(data, project, records, progress) {
       ${project.sealedAt ? `<p>本年度已封存。项目数据只读；需要修改时，由企业负责人或项目协调人说明原因，开启下一版更正。</p>
         ${realIsEditor(data) ? `<form data-annual-correction="${safe(project.id)}" class="account-form"><label>更正原因<textarea name="reason" required minlength="10" maxlength="2000" rows="3" placeholder="说明发现的问题及需要更正的内容"></textarea></label>
           <button class="button button--secondary" type="submit">开启第 ${safe(Number(project.revision || 1) + 1)} 版更正</button></form>` : ""}`
-        : realIsEditor(data) ? `<p>${sealReady ? "当前版本已完成交付和第三方核查，可以封存。" : "完成当前快照测算、专家签字、企业批准、交付和第三方核查后，可封存本年度。更正版本还需重新锁定快照。"}</p>
+        : realIsEditor(data) ? `<p>${sealReady ? "当前版本已完成交付和第三方核查，可以封存。" : `封存前还差 ${sealSteps.filter(([, done]) => !done).length} 步：`}</p>${sealReady ? "" : sealChecklist}
           <button class="button button--secondary" type="button" data-annual-seal="${safe(project.id)}" ${sealReady ? "" : "disabled"}>封存当前版本</button>` : ""}
       ${archive.length ? `<h3>历史封存版本</h3><ul class="annual-archive__history">${archiveRows}</ul>` : ""}
       <p id="customerAnnualFeedback" role="status"></p></section>` : "";

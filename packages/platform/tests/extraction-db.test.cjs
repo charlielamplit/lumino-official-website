@@ -1828,6 +1828,15 @@ test("verification: invited verifier alone raises and closes findings for the au
   const frozen = parseXlsx((await db.annualSealedPackage(who.session, { sealId: sealed.id })).bytes);
   assert.ok(frozen.sheets.some((item) => item.name === "年度封存"));
   assert.equal(frozen.sheets.find((item) => item.name === "封存来源索引").rows.length - 1, signed.bindings.length);
+  // The package names who sealed it and when, and each value with its original, not just IDs.
+  const sealSheet = frozen.sheets.find((item) => item.name === "年度封存").rows.map((row) => row.cells.map((cell) => cell.text));
+  assert.ok(sealSheet.some(([label, value]) => label === "封存人" && value), "who sealed it");
+  assert.ok(sealSheet.some(([label, value]) => label === "封存时间（北京时间）" && value), "and when");
+  const index = frozen.sheets.find((item) => item.name === "封存来源索引").rows.map((row) => row.cells.map((cell) => cell.text));
+  assert.deepEqual(index[0].slice(0, 6), ["数据项", "设施", "产品", "期间", "数值", "原件文件名"]);
+  assert.ok(index.slice(1).every((row) => row[0] && row[3] && row[5]), "every value has its item, period and file name");
+  const download = await db.annualSealedPackage(who.session, { sealId: sealed.id });
+  assert.match(download.asciiName, /^cbam-annual-seal-\d{4}-r1\.xlsx$/);
   await assert.rejects(db.createPortalProjectRecord(who.session, { projectId, kind: "facility", record: { name: "新厂", location: "上海" } }), { code: "P2370" });
   await assert.rejects(query("UPDATE portal_project_records SET payload = payload WHERE id = $1", [who.site.id]), { code: "P2370" });
   await assert.rejects(db.beginAnnualCorrection(who.session, { projectId, reason: "太短" }), { code: "VALIDATION_FAILED" });
