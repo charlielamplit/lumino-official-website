@@ -1674,8 +1674,6 @@ button:active, a:active { transform: translateY(1px); }
 .customer-portal__next > ul li span { min-width: 0; overflow-wrap: anywhere; }
 .customer-portal__next > ul li button { flex: none; }
 .customer-portal__page[data-customer-view-panel="setup"] { gap: 0; }
-.portal--real-customer #cmdkTrigger,
-.portal--real-customer #notifButton,
 .portal--real-customer .topbar-actions > [data-drawer],
 .portal--real-customer #mobileMenu,
 .portal--real-customer #accountMenu [data-account-action],
@@ -7953,3 +7951,19 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-agent__answer { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); }
 .expert-agent__mode { margin: 0 0 6px; color: var(--muted); font-size: .75rem; }
 .expert-agent__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* #243 record details in the drawer, and the bell's count. */
+.notification-dot[hidden] { display: none; }
+.record-detail { display: grid; gap: 20px; }
+.record-detail__facts { display: grid; gap: 12px; margin: 0; }
+.record-detail__facts > div { display: grid; grid-template-columns: 96px 1fr; gap: 12px; }
+.record-detail__facts dt { color: var(--muted); font-size: .8125rem; }
+.record-detail__facts dd { margin: 0; overflow-wrap: anywhere; }
+.record-detail__facts dd small, .record-detail__list small { display: block; margin-top: 2px; color: var(--muted); font-size: .75rem; }
+.record-detail__section h3 { margin: 0 0 8px; font-size: .875rem; }
+.record-detail__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.record-detail__list li { padding-top: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.record-detail__list li:first-child { border-top: 0; padding-top: 0; }
+.record-detail__list .text-button { text-align: left; }
+.record-detail__status:empty { display: none; }
+@media (max-width: 560px) { .record-detail__facts > div { grid-template-columns: 1fr; gap: 2px; } }
