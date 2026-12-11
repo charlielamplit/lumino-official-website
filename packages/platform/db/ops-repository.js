@@ -31,12 +31,17 @@ async function audit(client, tenantId, staff, action, entityType, entityId, payl
 }
 
 // Where a project stands, from what has been saved; the customer's page has the detail.
+// The order after approval follows the customer's progress (cbam-progress.js): send to the
+// importer, then third-party verification, then seal the year.
 const STAGES = {
   SCOPE: ["03", "确认年度范围", "客户"], PLAN: ["04", "监测计划", "Lumino 专家"], PLAN_SIGN: ["04", "监测计划签收", "客户"],
   DATA: ["06", "季度数据采集", "客户"], REVIEW: ["07", "专家复核", "Lumino 专家"], RETURNED: ["07", "按退回意见修改", "客户"],
-  APPROVAL: ["08", "批准交付包", "客户"], APPROVER_RETURN: ["08", "按审批退回意见补充", "客户与 Lumino 专家"], DISPATCH: ["08", "发给进口商并记录", "客户"], VERIFY: ["09", "年度核查", "Lumino 专家"], DONE: ["09", "已完成核查", "—"],
+  APPROVAL: ["08", "批准交付包", "客户"], APPROVER_RETURN: ["08", "按审批退回意见补充", "客户与 Lumino 专家"], DISPATCH: ["08", "发给进口商并记录", "客户"],
+  VERIFY: ["09", "发起第三方核查", "Lumino 专家"], VERIFY_ANSWER: ["09", "回复核查发现", "客户"], VERIFYING: ["09", "第三方核查进行中", "核查机构"],
+  VERIFY_FAILED: ["09", "按核查意见修改", "客户"], SEAL: ["09", "封存本年度", "客户"], DONE: ["09", "已封存", "—"],
 };
 function stageOf(row) {
+  if (row.sealed_at) return "DONE";
   if (!row.scope_confirmed) return "SCOPE";
   if (!row.plan_status || row.plan_status === "DRAFT" || row.plan_status === "IN_REVIEW" || row.plan_status === "CHANGES_REQUESTED") return "PLAN";
   if (row.plan_status === "PUBLISHED") return "PLAN_SIGN";
@@ -45,8 +50,12 @@ function stageOf(row) {
   if (row.review_decision === "RETURNED") return "RETURNED";
   if (row.deliverable_returned) return "APPROVER_RETURN";
   if (!row.deliverable_approved) return "APPROVAL";
-  if (row.verification_status === "CLOSED") return row.dispatched ? "DONE" : "DISPATCH";
-  return "VERIFY";
+  if (!row.dispatched) return "DISPATCH";
+  // A verification of an earlier snapshot does not count for the current one.
+  if (!row.verification_status || row.verification_snapshot !== row.snapshot_id) return "VERIFY";
+  if (row.verification_status !== "CLOSED") return row.verification_open_findings ? "VERIFY_ANSWER" : "VERIFYING";
+  if (row.verification_conclusion === "NOT_VERIFIED") return "VERIFY_FAILED";
+  return "SEAL";
 }
 
 async function listCustomers(staff, options = {}) {
@@ -72,7 +81,9 @@ async function listCustomers(staff, options = {}) {
               EXISTS (SELECT 1 FROM deliverable_approvals d WHERE d.review_id = r.id) AS deliverable_approved,
               EXISTS (SELECT 1 FROM deliverable_returns d WHERE d.review_id = r.id) AS deliverable_returned,
               EXISTS (SELECT 1 FROM deliverable_dispatches x JOIN deliverable_approvals d ON d.id = x.approval_id WHERE d.review_id = r.id) AS dispatched,
-              (SELECT status FROM verification_cases v WHERE v.project_id = p.id ORDER BY opened_at DESC LIMIT 1) AS verification_status,
+              p.sealed_at, vc.status AS verification_status, vc.conclusion AS verification_conclusion, vc.snapshot_id AS verification_snapshot,
+              (SELECT count(*)::int FROM verification_findings f WHERE f.case_id = vc.id
+                 AND NOT EXISTS (SELECT 1 FROM verification_events e WHERE e.finding_id = f.id)) AS verification_open_findings,
               (SELECT max(created_at) FROM audit_events e WHERE e.tenant_id = p.tenant_id) AS last_activity,
               (SELECT count(*)::int FROM portal_project_records mr WHERE mr.project_id = p.id AND mr.kind = 'material_request'
                  AND mr.payload->>'dueDate' < ((now() AT TIME ZONE 'Asia/Shanghai')::date)::text
@@ -92,6 +103,7 @@ async function listCustomers(staff, options = {}) {
                  WHERE a.project_id = p.id AND a.role = 'REVIEWER' AND a.revoked_at IS NULL) AS reviewers
        FROM portal_annual_projects p
        LEFT JOIN LATERAL (SELECT id, snapshot_id, decision FROM cbam_reviews r WHERE r.project_id = p.id ORDER BY created_at DESC, id DESC LIMIT 1) r ON true
+       LEFT JOIN LATERAL (SELECT id, status, conclusion, snapshot_id FROM verification_cases v WHERE v.project_id = p.id ORDER BY opened_at DESC LIMIT 1) vc ON true
        WHERE p.tenant_id = ANY($1::uuid[]) ORDER BY p.service_year DESC`, [tenants.map((row) => row.id)],
     )).rows;
     const blockers = tenants.length ? (await client.query(
@@ -319,4 +331,4 @@ async function advisorSummary(staff, options = {}) {
   }, options);
 }
 
-module.exports = { advisorSummary, resolveOpsSession, listCustomers, createCustomer, reissueAdminLink, setProjectExpert, setProjectReviewer, setExpertActive, OPS_STAGES: STAGES };
+module.exports = { advisorSummary, resolveOpsSession, listCustomers, createCustomer, reissueAdminLink, setProjectExpert, setProjectReviewer, setExpertActive, OPS_STAGES: STAGES, opsStageOf: stageOf };
