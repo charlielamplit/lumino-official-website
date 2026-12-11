@@ -7967,3 +7967,17 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .record-detail__list .text-button { text-align: left; }
 .record-detail__status:empty { display: none; }
 @media (max-width: 560px) { .record-detail__facts > div { grid-template-columns: 1fr; gap: 2px; } }
+
+/* #298 the expert's data groups at phone width: one card per value instead of five squeezed columns. */
+@media (max-width: 640px) {
+  .expert-group > summary { flex-wrap: wrap; gap: 4px 8px; }
+  .expert-group > summary > span { white-space: normal; flex-basis: 100%; }
+  .expert-rows thead { display: none; }
+  .expert-rows, .expert-rows tbody { display: block; width: 100%; min-width: 0; }
+  .expert-rows tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 10px 14px; border-top: 1px solid var(--line-soft); }
+  .expert-rows td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+  .expert-rows td.num { text-align: right; }
+  .expert-rows td:nth-child(3), .expert-rows td:nth-child(4) { grid-column: 1 / -1; }
+  .expert-rows td:nth-child(5) { grid-column: 1 / -1; }
+  .expert-rows td small { display: block; }
+}
