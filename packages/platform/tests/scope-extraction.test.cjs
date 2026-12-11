@@ -72,3 +72,19 @@ test("a BOM naming a product already in scope does not propose it again", () => 
   assert.deepEqual(items.map((item) => [item.kind, item.proposal.name]), [["PRODUCT", "新型钢管"], ["PRECURSOR", "热轧带钢"]]);
   assert.equal(items[1].proposal.productRecordId, "p1");
 });
+
+test("one material for two products gives one precursor candidate per product", () => {
+  const lines = [
+    { ref: "S1R3", text: "冷轧钢板 | 一厂 | 热轧卷板 | 7208390000 | 甲钢厂" },
+    { ref: "S1R4", text: "热镀锌钢板 | 一厂 | 热轧卷板 | 7208390000 | 甲钢厂" },
+  ];
+  const products = [{ id: "cold", name: "冷轧钢板", cnCode: "72091690" }, { id: "galv", name: "热镀锌钢板", cnCode: "72104900" }];
+  const row = (ref, product) => ({ kind: "PRECURSOR", name: "热轧卷板", nameRef: ref, nameQuote: "热轧卷板", code: "7208390000", codeRef: ref, codeQuote: "7208390000",
+    supplierRef: ref, supplierQuote: "甲钢厂", productRef: ref, productQuote: product });
+  const items = validateScopeItems({ items: [row("S1R3", "冷轧钢板"), row("S1R4", "热镀锌钢板")] }, { segments: lines, catalog: [{ cnCode: "72083900" }], products });
+  assert.deepEqual(items.map((item) => item.proposal.productRecordId), ["cold", "galv"]);
+  // The prompt no longer tells the model to merge the same material across products.
+  const prompt = buildScopePrompt(lines);
+  assert.match(prompt, /PRODUCT 同一品名、同一编码只返回一次/);
+  assert.match(prompt, /同一材料或工序用于几个成品就返回几条/);
+});

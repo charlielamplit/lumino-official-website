@@ -1346,7 +1346,7 @@
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = customerScopedContributor(data) ? listPageShell({
       meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip("仅显示企业进度", "locked"), body: contributorDeliverablesBody(data),
     }) : listPageShell({
-      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip(`${(data.deliveryPlans || []).length} 个进口商季度 · ${(data.projects || []).length} 个年度`),
+      meta: `${safe(data.tenant.name)} / 交付中心`, title: "交付中心", aside: statusChip(`${(data.projects || []).reduce((sum, item) => sum + realDeliverySlots(data, item).length, 0)} 个进口商季度 · ${(data.projects || []).length} 个年度`),
       body: `<section class="ds-table shared-list shared-list--deliverables" aria-label="交付文件列表"><table><thead><tr><th>服务</th><th>交付物</th><th>接收方 · 更新</th><th>状态</th><th></th></tr></thead><tbody>${[...(data.projects || [])].sort((a, b) => Number(b.year) - Number(a.year)).map((item) => realDeliverableRows(data, item, { service: true })).join("") || `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "暂无交付文件", reason: "正式文件会在数据确认、核算与复核后形成。", primary: { label: "查看 CBAM 项目", attrs: 'data-customer-view="cbam"' } })}</td></tr>`}</tbody></table></section>`,
     });
 

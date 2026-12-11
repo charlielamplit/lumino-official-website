@@ -39,8 +39,10 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
     )).rows[0];
     if (!shipment) throw fail("RESOURCE_NOT_FOUND", 404, "发运记录不存在或当前账号不能核对");
     const mappingRequired = needsCnMapping(cnCode, shipment.cn_code);
+    // The API carries the reason as a field error, so a page or an Agent acting for someone can tell why.
     if (mappingRequired && confirmCnMapping !== true)
-      throw fail("CN_MAPPING_CONFIRMATION_REQUIRED", 400, `中国商品编码 ${cnCode} 与欧盟 CN ${shipment.cn_code} 的第 7–8 位不同，请核对产品归类并具名确认对应关系`);
+      throw Object.assign(fail("CN_MAPPING_CONFIRMATION_REQUIRED", 400, `中国商品编码 ${cnCode} 与欧盟 CN ${shipment.cn_code} 的第 7–8 位不同，请核对产品归类并具名确认对应关系`),
+        { fieldErrors: [{ field: "confirmCnMapping", code: "CN_MAPPING_CONFIRMATION_REQUIRED", messageKey: "portal.shipment.cnMappingConfirmationRequired" }] });
     const evidence = (await client.query(
       `SELECT e.id, e.sha256 FROM portal_evidence e
        JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
@@ -88,6 +90,8 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
       && sameHs6(cnCode, shipment.cn_code)
       && (observedUnit === "T" ? scaled(quantity) === scaled(shipment.quantity_t)
         : scaled(quantity) === scaled(shipment.quantity_t) * 1000n);
+    // A correspondence is recorded as confirmed only on a review where everything else agrees.
+    const confirmed = mappingRequired && matched;
     const last = (await client.query(
       `SELECT id, evidence_id, evidence_sha256, source_locator, observed_ref, observed_cn_code,
               observed_quantity::text, observed_unit, product_cn_code_at_review, cn_mapping_confirmed, matched
@@ -98,8 +102,8 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
       && last.source_locator === locator && last.observed_ref === reference && last.observed_cn_code === cnCode
       && scaled(last.observed_quantity) === scaled(quantity) && last.observed_unit === observedUnit
       && last.product_cn_code_at_review === shipment.cn_code
-      && last.cn_mapping_confirmed === mappingRequired && last.matched === matched) {
-      return { id: last.id, matched, cnMappingConfirmed: mappingRequired, unchanged: true };
+      && last.cn_mapping_confirmed === confirmed && last.matched === matched) {
+      return { id: last.id, matched, cnMappingConfirmed: confirmed, unchanged: true };
     }
     const review = (await client.query(
       `INSERT INTO cbam_shipment_evidence_reviews
@@ -108,7 +112,7 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
           matched, reviewed_by, source_locators)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric, $10, $11, $12, $13, $14, $15::jsonb) RETURNING id`,
       [session.tenantId, shipment.project_id, shipmentId, evidenceId, evidence.sha256, locator, reference,
-        cnCode, quantity, observedUnit, shipment.cn_code, mappingRequired, matched, session.userId,
+        cnCode, quantity, observedUnit, shipment.cn_code, confirmed, matched, session.userId,
         candidate ? JSON.stringify(candidate.source_locators) : null],
     )).rows[0];
     if (candidate) await client.query(
@@ -122,10 +126,10 @@ async function reviewShipmentEvidence(session, { shipmentId, evidenceId, sourceL
       [session.tenantId, session.userId, session.email || null, shipmentId,
         JSON.stringify({ projectId: shipment.project_id, reviewId: review.id, evidenceId, evidenceSha256: evidence.sha256,
           sourceLocator: locator, observedRef: reference, observedCnCode: cnCode, observedQuantity: quantity, observedUnit,
-          matched, cnMappingConfirmed: mappingRequired, productCnCode: shipment.cn_code,
+          matched, cnMappingConfirmed: confirmed, mappingRequired, productCnCode: shipment.cn_code,
           candidateId: candidate?.id || null, requestId })],
     );
-    return { id: review.id, matched, cnMappingConfirmed: mappingRequired };
+    return { id: review.id, matched, cnMappingConfirmed: confirmed };
   }, options);
 }
 
