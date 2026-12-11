@@ -64,7 +64,7 @@ export function sendDomainError(response, error, { requestId, fieldErrors } = {}
     });
   }
   if (error?.httpStatus === 400) {
-    return sendError(response, "VALIDATION_FAILED", { requestId, fieldErrors });
+    return sendError(response, "VALIDATION_FAILED", { requestId, fieldErrors: fieldErrors || error.fieldErrors });
   }
   if (error?.httpStatus === 401) {
     return sendError(response, "AUTH_REQUIRED", { requestId });
