@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/apps/portal/styles.css?v=20261207-one3">
   <link rel="stylesheet" href="/apps/portal/importer.css">
   <link rel="stylesheet" href="/apps/portal/verifier.css">
-  <script src="/apps/portal/verifier.js" defer></script>
+  <script src="/apps/portal/verifier.js?v=20261211-binding284" defer></script>
 </head>
 <body class="importer-page verifier-page">
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -45,6 +45,7 @@
         <h3>提出一条发现</h3>
         <label>编号<input name="ref" maxlength="40" placeholder="如 F-1" required></label>
         <label>类别<select name="severity"><option value="NON_CONFORMITY">不符合项</option><option value="MISSTATEMENT">错报</option><option value="RECOMMENDATION">改进建议</option></select></label>
+        <label>关联数据（可选）<select name="bindingId"><option value="">不对应具体数据</option></select></label>
         <label>发现内容<textarea name="text" rows="3" minlength="2" maxlength="2000" required></textarea></label>
         <button class="button button--secondary" type="submit">记录发现</button>
       </form>

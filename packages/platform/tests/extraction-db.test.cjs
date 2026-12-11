@@ -1759,6 +1759,12 @@ test("verification: invited verifier alone raises and closes findings for the au
   let current = await state();
   assert.deepEqual(current.findings.map((item) => [item.ref, item.status]), [["F-1", "OPEN"], ["F-2", "OPEN"]]);
   assert.equal(current.findings[0].bindingId, binding.id);
+  // The linked value is named, with the original it came from, for the customer and the verifier.
+  assert.equal(current.findings[0].binding.bindingId, binding.id);
+  assert.ok(current.findings[0].binding.evidenceId && current.findings[0].binding.label && current.findings[0].binding.value, "label, value and original");
+  assert.equal(current.findings[1].binding, null);
+  const offered = (await db.externalVerifierView(verifier.token)).case.snapshotItems.map((item) => item.bindingId);
+  assert.ok(offered.includes(binding.id), "the verifier may choose from the authorised snapshot's values");
 
   // The customer answers; a contributor may not; Lumino cannot close on behalf of the verifier.
   const [first, second] = current.findings;
