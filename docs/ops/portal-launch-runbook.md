@@ -34,6 +34,7 @@
 | `PORTAL_EVIDENCE_UPLOAD_ENABLED` | `1` | 第 5 步 |
 | `PORTAL_EVIDENCE_SCAN_ENABLED` / `EVIDENCE_CLAMSCAN_BIN` | `1` / `/usr/bin/clamscan` | 第 5 步 |
 | `PORTAL_EXTRACTION_ENABLED` / `PORTAL_EXTRACTION_TENANTS` / `PORTAL_INTAKE_MODEL` | `1` / 试跑企业的 slug / 模型名 | 第 8 步，前置条件 4 之后 |
+| `EVIDENCE_OCR_PROVIDER` 及其配置 | `off`（默认）/ `tesseract` / `tencent` | 第 8 步之后，单独同意 |
 | `STAFF_SESSION_TTL_HOURS` | `12` | 第 4 步 |
 
 ## 3. 建库与迁移【需同意】
@@ -90,6 +91,11 @@ SMOKE_EXPERT_EMAIL=… SMOKE_EXPERT_PASSWORD=… node scripts/ops/portal-smoke.m
 ## 8. Agent 识别【需同意】
 
 前置条件 4 完成后，设置 `PORTAL_EXTRACTION_*`，启用 `lumino-worker@extraction`。先只对试跑企业开启。
+
+扫描件与照片（#204，单独同意）：设置 `EVIDENCE_OCR_PROVIDER` 后重启 `lumino-worker@evidence-parse`。只对开启 Agent 的企业识别。
+- `tesseract`：本机识别、资料不外传；服务器需 `apt install tesseract-ocr tesseract-ocr-chi-sim poppler-utils`。中文与“Nm³”等符号的准确度有限，单位的常见误读会自动校正并记录在识别结果里。
+- `tencent`：腾讯云 OCR，准确度更高；须开通 OCR 服务（按量计费）并为其单独建受限子账号密钥（`EVIDENCE_OCR_SECRET_ID/KEY`），开通与费用需负责人同意。
+- 开启前上传、已转人工的图片和扫描件：在“系统状态”点“用文字识别重试”。
 
 ## 9. 备份与恢复
 

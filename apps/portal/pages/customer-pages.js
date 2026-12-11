@@ -1136,7 +1136,7 @@
     if (item.scanStatus !== "CLEAN") return scan[item.scanStatus] || scan.QUEUED;
     const reasons = { EMPTY_CONTENT: "文件没有可读内容", UNSUPPORTED_ENCODING: "编码无法识别", BINARY_CONTENT: "不是文本文件",
       MALFORMED_CSV: "表格结构不完整", AMBIGUOUS_DELIMITER: "分隔符无法确定", TOO_LARGE: "内容超出处理上限", UNSUPPORTED_FORMAT: "格式暂不支持",
-      IMAGE_NO_TEXT: "图片不做文字识别，请对照原件补录", SCANNED_PAGE: "扫描件不做文字识别，请对照原件补录", PAGE_WITHOUT_TEXT: "有页面没有文字，请对照原件补录", INVISIBLE_TEXT: "含不可见文字，请对照原件补录",
+      IMAGE_NO_TEXT: "图片暂未做文字识别，请对照原件补录", SCANNED_PAGE: "扫描件暂未做文字识别，请对照原件补录", OCR_NO_TEXT: "扫描件中没有识别出文字，请对照原件补录", OCR_UNAVAILABLE: "文字识别服务暂时不可用，稍后自动重试", PAGE_WITHOUT_TEXT: "有页面没有文字，请对照原件补录", INVISIBLE_TEXT: "含不可见文字，请对照原件补录",
       ROTATED_TEXT: "含旋转文字，请对照原件补录", OVERLAPPING_TEXT: "文字重叠，请对照原件补录", UNREADABLE_TEXT: "文字无法还原，请对照原件补录", FORM_FIELDS: "含表单填写内容，请对照原件补录",
       HIDDEN_CONTENT: "含隐藏的工作表、行列或图层，请取消隐藏后重新上传", NUMBER_FORMAT_UNSUPPORTED: "有单元格显示值与实际值不一致，请改为普通数字后重新上传", ERROR_CELLS: "有公式错误单元格", FORMULA_WITHOUT_VALUE: "公式没有保存结果，请用表格软件保存后重新上传",
       DATE_INVALID: "日期单元格不正确", ENCRYPTED_FILE: "文件已加密，请去除密码后重新上传", MALFORMED_FILE: "文件结构不完整", PARSE_TIMEOUT: "处理超时" };
@@ -1186,11 +1186,11 @@
     const origin = (item) => (item.origin === "MANUAL" ? `补录 · ${safe(item.enteredBy)}` : "系统提取");
     const source = (item) => item.sourceLocators?.manual ? `录入说明：${safe(item.sourceLocators.manual.note)}` : ["quantity", "unit", "period", "metric", "material", "document", "supplier", "product"].map((key) => item.sourceLocators?.[key]).filter(Boolean)
       .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index)
-      .map((place) => `${place.sheet ? `工作表「${safe(place.sheet)}」` : place.page ? `第 ${safe(place.page)} 页` : ""}第 ${safe(place.line)} 行「${safe(place.quote)}」`).join("<br>");
+      .map((place) => `${place.sheet ? `工作表「${safe(place.sheet)}」` : place.page ? `第 ${safe(place.page)} 页` : ""}第 ${safe(place.line)} 行「${safe(place.quote)}」${place.ocr ? "（扫描识别）" : ""}`).join("<br>");
     const amount = customerAmount;
     const candidateRows = usage.candidates.map((item) => {
       const conflicts = item.conflictingFactIds || [];
-      const notes = [item.outdated ? "原文件已有更正版，不能确认" : "", item.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称，请核对" : "",
+      const notes = [item.outdated ? "原文件已有更正版，不能确认" : "", item.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称，请核对" : "", item.flags?.includes("OCR_TEXT") ? "识别自扫描件，请对照原件逐项核对" : "",
         item.flags?.includes("PRECURSOR_MATCHED") ? "前体由系统匹配，请核对物料和供应商" : "", item.flags?.includes("PRECURSOR_UNRESOLVED") || item.flags?.includes("PRODUCT_UNRESOLVED") ? "请选择对应的前体" : "",
         conflicts.length === 1 ? (item.documentRef ? "该单据已有确认的数据" : "该期间已有确认的数据") : conflicts.length > 1 ? "与多条已确认数据重叠，请退回" : ""].filter(Boolean);
       const attrs = `data-candidate-id="${safe(item.id)}" data-candidate-revision="${safe(item.revision)}"`;

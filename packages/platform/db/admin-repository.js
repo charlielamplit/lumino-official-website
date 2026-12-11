@@ -3,6 +3,7 @@
 // Lumino platform administration. The admin role is the platform super-administrator:
 // it manages Lumino staff accounts (and, in later slices, enterprises, logs and system
 // state). Every change is recorded in audit_events.
+const { OCR_CODES } = require("../evidence-ocr.js");
 const { withClient, withTransaction } = require("./pool");
 const { ensureDefaultTenant } = require("./identity-repository");
 const { issueLink, UNUSABLE } = require("./members-repository");
@@ -323,7 +324,8 @@ async function systemStatus(staff, options = {}) {
   }, options);
 }
 
-// A failed job back in the queue (not a file that needs a person, and not a tampered one).
+// A failed job back in the queue (not a tampered one). A picture or scan that went to a person
+// may be tried again once text recognition is on.
 async function retryJob(staff, { stage, jobId, requestId = null } = {}, options = {}) {
   if (!staff?.roles?.some((role) => OPS_ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "由 Lumino 运营或管理员操作");
   const target = STAGES[stage];
@@ -332,9 +334,10 @@ async function retryJob(staff, { stage, jobId, requestId = null } = {}, options 
     const notBefore = stage === "scan" ? "" : ", not_before = now()";
     const row = (await client.query(
       `UPDATE ${target.table} j SET status = 'QUEUED', error_code = NULL, lease_until = NULL, finished_at = NULL, updated_at = now()${notBefore}
-       FROM tenants t WHERE j.id = $1 AND t.id = j.tenant_id AND NOT t.is_demo AND j.status = 'FAILED'
+       FROM tenants t WHERE j.id = $1 AND t.id = j.tenant_id AND NOT t.is_demo
+         AND (j.status = 'FAILED' OR ($2 AND j.status = 'NEEDS_MANUAL_REVIEW' AND j.error_code = ANY($3::text[])))
          AND j.error_code IS DISTINCT FROM 'OBJECT_INTEGRITY_MISMATCH' AND j.error_code IS DISTINCT FROM 'DERIVATIVE_INTEGRITY_MISMATCH' ${target.extra}
-       RETURNING j.tenant_id, j.evidence_id`, [jobId],
+       RETURNING j.tenant_id, j.evidence_id`, [jobId, stage === "parse", [...OCR_CODES, "OCR_NO_TEXT"]],
     )).rows[0];
     if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "这个任务不能重试（不是失败状态，或文件校验不一致）");
     await client.query(

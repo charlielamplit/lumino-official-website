@@ -86,10 +86,13 @@ async function processExtractionJob(db, store, extractor) {
     } else {
       stage = "EXTRACTOR_ERROR";
       const { prompt, validate, select = (all) => all } = plan(job);
-      const segments = select(toSegments(JSON.parse(bytes.toString("utf8"))));
+      const derivative = JSON.parse(bytes.toString("utf8"));
+      const segments = select(toSegments(derivative));
       const located = await extractor.locate(segments, prompt);
       usage = located.usage || null;
       outcome = job.span === "YEAR" ? bySheet(validate, located.payload, job, segments) : { status: "SUCCEEDED", candidates: validate(located.payload, { ...job, segments }) };
+      // Read from a scan: every value is to be checked against the original, one by one.
+      if (derivative.format === "OCR") for (const item of outcome.candidates || []) item.flags = [...new Set([...(item.flags || []), "OCR_TEXT"])];
     }
   } catch (error) {
     if (error.manualReview) outcome = { status: "NEEDS_MANUAL_REVIEW", errorCode: error.code };

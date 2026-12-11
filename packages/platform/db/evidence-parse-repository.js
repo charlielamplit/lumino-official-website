@@ -37,9 +37,10 @@ async function claimEvidenceParseJob({ parserName, parserVersion }, options = {}
       [parserName, parserVersion, MAX_ATTEMPTS],
     );
     const job = (await client.query(
-      `SELECT j.id, j.tenant_id, j.evidence_id, j.source_sha256, e.object_key, e.byte_length, e.media_type
+      `SELECT j.id, j.tenant_id, j.evidence_id, j.source_sha256, e.object_key, e.byte_length, e.media_type, t.slug AS tenant_slug, t.agent_enabled
        FROM evidence_parse_jobs j
        JOIN portal_evidence e ON e.id = j.evidence_id AND e.tenant_id = j.tenant_id
+       JOIN tenants t ON t.id = j.tenant_id
        JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
          AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
        WHERE j.parser_name = $1 AND j.parser_version = $2
@@ -57,7 +58,9 @@ async function claimEvidenceParseJob({ parserName, parserVersion }, options = {}
       [job.id],
     )).rows[0];
     return { id: job.id, tenantId: job.tenant_id, evidenceId: job.evidence_id, attempt: attempts,
-      objectKey: job.object_key, byteLength: job.byte_length, mediaType: job.media_type, sha256: job.source_sha256 };
+      objectKey: job.object_key, byteLength: job.byte_length, mediaType: job.media_type, sha256: job.source_sha256,
+      // Reading a scan sends it to the OCR engine: only where the enterprise turned its Agent on.
+      tenantSlug: job.tenant_slug, agentEnabled: Boolean(job.agent_enabled) };
   }, options);
 }
 

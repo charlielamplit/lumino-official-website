@@ -16,7 +16,7 @@
   const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false }).replace(/:\d{2}$/, "") : "—");
   const period = (fact) => (fact.periodStart === fact.periodEnd ? fact.periodStart : `${fact.periodStart} 至 ${fact.periodEnd}`);
   const amount = (fact) => `${Number(fact.value).toLocaleString("zh-CN", { maximumFractionDigits: 6 })} ${fact.unit}`;
-  const where = (locator) => [locator.sheet ? `工作表“${locator.sheet}”` : "", locator.page ? `第 ${locator.page} 页` : "", locator.line ? `第 ${locator.line} 行` : ""].filter(Boolean).join(" · ") || locator.ref || "";
+  const where = (locator) => [locator.sheet ? `工作表“${locator.sheet}”` : "", locator.page ? `第 ${locator.page} 页` : "", locator.line ? `第 ${locator.line} 行` : "", locator.ocr ? "扫描识别" : ""].filter(Boolean).join(" · ") || locator.ref || "";
 
   function cbamState(data, projectId) { return (data.cbam || []).find((item) => item.projectId === projectId) || null; }
   function factUse(data, fact, projectId) {
