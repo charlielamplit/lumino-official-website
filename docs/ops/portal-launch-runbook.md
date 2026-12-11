@@ -1,6 +1,6 @@
 # CBAM 正式 Portal 上线运行手册
 
-跟踪：[#181](https://github.com/charlielamplit/lumino-official-website/issues/181) · 日期：2026-12-02，2026-12-04 更新（迁移到 039、演练重做、服务器容量、试跑剧本）
+跟踪：[#181](https://github.com/charlielamplit/lumino-official-website/issues/181) · 日期：2026-12-02，2026-12-04 更新（迁移到 039、演练重做、服务器容量、试跑剧本），2026-12-11 更新（迁移到 063、正式桶已建）
 
 本手册写明正式 Portal 从关闭到首家客户试跑的步骤。标 **【需同意】** 的步骤涉及购买、云配置、外部条款或生产数据，须负责人逐项同意后执行。不在公开仓库或 issue 中写服务器地址、账号和密钥。
 
@@ -15,7 +15,7 @@
 | # | 事项 | 说明 | 状态 |
 |---|---|---|---|
 | 1 | 购买 PostgreSQL【需同意】 | 规格与预算见本地成本核算表；开启自动备份（保留 ≥ 7 天）、仅内网访问、独立账号 | 未开始 |
-| 2 | 新建 COS 桶【需同意】 | 私有读写；版本控制开启；服务端加密 SSE-COS；不开静态网站与 CORS；生命周期：非当前版本 90 天后删除；子账号只授权该桶 `portal-evidence/*` 读写 | 未开始 |
+| 2 | 新建 COS 桶【需同意】 | 私有读写；版本控制开启；服务端加密 SSE-COS；不开静态网站与 CORS；生命周期：非当前版本 90 天后删除；子账号只授权该桶 `portal-evidence/*` 读写 | 桶 `lumino-0001`（上海）已于 2026-12-05 建好，已开版本控制、SSE-COS、非当前版本 90 天生命周期；其余设置与正式子账号待核对和新建 |
 | 3 | 安装 ClamAV【需同意】 | 服务器 `apt install clamav`，`freshclam` 定时更新；`EVIDENCE_CLAMSCAN_BIN=/usr/bin/clamscan` | 未开始 |
 | 4 | 模型数据条款【需同意】 | aiberm 条款书面确认，隐私说明补充稿审定发布后，才设置 `PORTAL_EXTRACTION_ENABLED` | 未开始 |
 | 5 | 隐私说明【需同意】 | 见 `docs/legal/drafts/2026-12-02-portal-launch-privacy-addendum.md` | 草稿 |
@@ -40,11 +40,12 @@
 ## 3. 建库与迁移【需同意】
 
 ```bash
-DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–039
+DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–063
 DATABASE_URL=… node scripts/db/migrate.mjs             # 执行；重复执行全部跳过
 ```
 
 演练（2026-12-04，本地合成库）：
+- 2026-12-11 起迁移共 63 个（到 063）；上线前须按当前代码重做下面两项演练。
 - 新库 001→039 全部成功，用时不到 1 秒；重复执行 39 个全部 `skip`。
 - 升级：先用 030 时的代码建库并开通一个企业，再用当前代码执行，031→039 依次成功，企业与用户数据不变。
 

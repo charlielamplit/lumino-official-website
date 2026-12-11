@@ -1,0 +1,3 @@
+# The frozen prototype is a design reference with made-up data: local and demo kits only,
+# never on production (Tencent copies only the runtime folders, see scripts/deploy-tencent.sh).
+/apps/portal-prototype
