@@ -763,7 +763,10 @@
       const open = current.status === "OPEN" && item.status !== "CLOSED";
       return `<article class="verification-finding" data-finding="${safe(item.id)}" data-project="${safe(projectId)}">
         <div class="scope-candidate__head"><span class="status-chip ${tone}">${safe(label)}</span><strong>${safe(item.ref)} · ${safe(verificationSeverity[item.severity])}</strong></div>
-        <p>${safe(item.text)}</p><small>${item.createdBySide === "VERIFIER" ? "核查员" : "Lumino 代录"} ${safe(item.createdBy || "")} 提出</small>${item.bindingId ? `<small>涉及数据：${safe(binding(item.bindingId))}</small>` : ""}
+        <p>${safe(item.text)}</p><small>${item.createdBySide === "VERIFIER" ? "核查员" : "Lumino 代录"} ${safe(item.createdBy || "")} 提出</small>${item.binding ? `<small class="verification-finding__data">涉及数据：${safe(item.binding.label)} · ${safe(item.binding.period)} · ${safe(item.binding.value)}${item.binding.filename ? ` · 原件 ${safe(item.binding.filename)}` : ""}
+          ${item.binding.evidenceId ? (lumino ? `<button class="text-button" type="button" data-expert-evidence="${safe(item.binding.evidenceId)}" data-filename="${safe(item.binding.filename || "原件")}">查看原件</button>`
+            : `<button class="text-button" type="button" data-customer-detail="evidence:${safe(item.binding.evidenceId)}">查看原件与出处</button>`) : ""}</small>`
+          : item.bindingId ? `<small>涉及数据：${safe(binding(item.bindingId))}</small>` : ""}
         ${item.history.length ? `<ul class="verification-history">${item.history.map((event) => `<li><strong>${event.kind === "CLOSED" ? event.side === "VERIFIER" ? "核查员关闭" : "Lumino 代录关闭" : event.side === "LUMINO" ? "Lumino 回复" : "企业回复"} · ${safe(event.author)}</strong> <small>${safe(when(event.at))}</small><br>${safe(event.text)}</li>`).join("")}</ul>` : ""}
         ${open && canRespond ? `<div class="verification-reply"><textarea rows="2" maxlength="2000" aria-label="回复 ${safe(item.ref)}" placeholder="${lumino ? canClose ? "Lumino 的说明，或代录关闭的依据" : "Lumino 对这一发现的说明" : "说明情况；需要补充资料时请先上传，再在这里写明文件名"}"></textarea>
           <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-finding-action="respond">回复</button>${canClose ? '<button class="button button--secondary button--sm" type="button" data-finding-action="close">记录核查机构已关闭</button>' : ""}</div>

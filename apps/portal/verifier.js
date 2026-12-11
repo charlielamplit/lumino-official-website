@@ -49,6 +49,7 @@ function renderFindings(current) {
     const severity = { NON_CONFORMITY: "不符合项", MISSTATEMENT: "错报", RECOMMENDATION: "改进建议" }[finding.severity];
     card.append(node("strong", `${finding.ref} · ${severity} · ${status}`), node("p", finding.text),
       node("small", `${finding.createdBy || "核查员"} 提出 · ${dateTime(finding.createdAt)}`));
+    if (finding.binding) card.append(node("small", `关联数据：${finding.binding.label} · ${finding.binding.period} · ${finding.binding.value}${finding.binding.filename ? ` · 原件 ${finding.binding.filename}` : ""}`));
     for (const event of finding.history) card.append(node("small", `${dateTime(event.at)} · ${event.author} · ${event.kind === "CLOSED" ? "关闭依据" : "回复"}：${event.text}`));
     if (current.status === "OPEN" && finding.status !== "CLOSED") {
       const form = document.createElement("form");
@@ -78,6 +79,12 @@ async function showCase() {
   $("caseStatus").textContent = current.status === "OPEN" ? "核查进行中"
     : `${{ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "核查未通过" }[current.conclusion]} · ${current.reportRef} · ${current.closedBy}`;
   $("findingForm").hidden = current.status !== "OPEN";
+  // The values of the authorised snapshot, to point a finding at one.
+  const select = $("findingForm").elements.bindingId;
+  const chosen = select.value;
+  select.replaceChildren(new Option("不对应具体数据", ""), ...(current.snapshotItems || []).map((item) =>
+    new Option(`${item.label} · ${item.period} · ${item.value}`, item.bindingId)));
+  select.value = chosen;
   $("conclusionForm").hidden = current.status !== "OPEN";
   renderFindings(current);
 }
@@ -103,7 +110,8 @@ $("findingForm").addEventListener("submit", async (event) => {
   button.disabled = true; $("caseError").textContent = "";
   try {
     await api("PATCH", "", { operation: "add_finding", ref: form.elements.ref.value.trim(),
-      severity: form.elements.severity.value, text: form.elements.text.value.trim() });
+      severity: form.elements.severity.value, text: form.elements.text.value.trim(), bindingId: form.elements.bindingId.value || null },
+    { VALIDATION_FAILED: "请填写编号和内容；关联的数据必须属于本次授权的快照。" });
     form.reset(); await showCase();
   } catch (error) { $("caseError").textContent = error.message; }
   finally { button.disabled = false; }

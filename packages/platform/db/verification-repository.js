@@ -54,6 +54,27 @@ async function access(client, actor, projectId, { asExpert = false, roles = VIEW
 async function externalSchemaReady(client) {
   return (await client.query("SELECT to_regclass('verification_external_invites') IS NOT NULL AND to_regclass('verification_external_sessions') IS NOT NULL AS ready")).rows[0].ready;
 }
+// The values in a verified snapshot, named so a verifier can point a finding at one,
+// and the customer and expert can open the original it came from.
+const ITEM_LABELS = { PRODUCTION_T: "产量", PRECURSOR_T: "前体用量", PRECURSOR_SEE: "供应商排放声明", NATURAL_GAS_NM3: "天然气", OUTSOURCED_GAS_NM3: "外协工序用气" };
+async function snapshotItems(client, tenantId, snapshotId) {
+  return (await client.query(
+    `SELECT i.binding_id, i.fact_id, v.evidence_id, e.filename, f.data_item_code, fac.payload->>'name' AS facility, prod.payload->>'name' AS product,
+            v.period_start::text AS period_start, v.period_end::text AS period_end, v.value::text AS value, v.unit
+     FROM service_input_snapshot_items i
+     JOIN activity_fact_versions v ON v.id = i.fact_version_id AND v.tenant_id = i.tenant_id
+     JOIN activity_facts f ON f.id = i.fact_id AND f.tenant_id = i.tenant_id
+     LEFT JOIN portal_project_records fac ON fac.id = f.facility_record_id
+     LEFT JOIN portal_project_records prod ON prod.id = f.product_record_id
+     LEFT JOIN portal_evidence e ON e.id = v.evidence_id
+     WHERE i.snapshot_id = $1 AND i.tenant_id = $2
+     ORDER BY fac.payload->>'name', f.data_item_code, prod.payload->>'name', v.period_start`, [snapshotId, tenantId],
+  )).rows.map((row) => ({ bindingId: row.binding_id, factId: row.fact_id, evidenceId: row.evidence_id, filename: row.filename,
+    label: [row.facility, ITEM_LABELS[row.data_item_code] || row.data_item_code, row.product].filter(Boolean).join(" · "),
+    period: row.period_start === row.period_end ? row.period_start : `${row.period_start} 至 ${row.period_end}`,
+    value: `${Number(row.value).toLocaleString("zh-CN", { maximumFractionDigits: 6 })} ${row.unit}` }));
+}
+
 async function caseState(client, tenantId, projectId, caseId = null) {
   if (!(await client.query("SELECT to_regclass('verification_cases') IS NOT NULL AS ready")).rows[0].ready) return null;
   const found = (await client.query(
@@ -79,8 +100,11 @@ async function caseState(client, tenantId, projectId, caseId = null) {
     "SELECT finding_id, kind, text, author_name, author_side, created_at FROM verification_events WHERE tenant_id = $1 AND finding_id = ANY($2::uuid[]) ORDER BY created_at, id",
     [tenantId, findings.map((row) => row.id)],
   )).rows;
+  const items = await snapshotItems(client, tenantId, found.snapshot_id);
+  const byBinding = new Map(items.map((item) => [item.bindingId, item]));
   return {
     id: found.id, verifier: found.verifier, status: found.status, openedBy: found.opened_by_name, openedAt: found.opened_at, snapshotId: found.snapshot_id,
+    snapshotItems: items,
     externalRequired: Boolean(found.external_required), externalReady,
     externalInvite: invitation ? { recipientEmail: invitation.recipient_email, redeemed: Boolean(invitation.redeemed_at),
       active: !invitation.revoked_at && new Date(invitation.expires_at).getTime() > Date.now() } : null,
@@ -89,7 +113,7 @@ async function caseState(client, tenantId, projectId, caseId = null) {
     findings: findings.map((row) => {
       const history = events.filter((event) => event.finding_id === row.id).map((event) => ({ kind: event.kind, text: event.text, author: event.author_name, side: event.author_side, at: event.created_at }));
       const status = history.some((event) => event.kind === "CLOSED") ? "CLOSED" : history.some((event) => event.kind === "RESPONSE") ? "ANSWERED" : "OPEN";
-      return { id: row.id, ref: row.ref, text: row.text, severity: row.severity, bindingId: row.binding_id,
+      return { id: row.id, ref: row.ref, text: row.text, severity: row.severity, bindingId: row.binding_id, binding: byBinding.get(row.binding_id) || null,
         createdBy: row.created_by_name, createdBySide: row.created_by_side, createdAt: row.created_at, status, history };
     }),
   };
