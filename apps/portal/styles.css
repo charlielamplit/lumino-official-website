@@ -7981,3 +7981,17 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
   .expert-rows td:nth-child(5) { grid-column: 1 / -1; }
   .expert-rows td small { display: block; }
 }
+
+/* #280 what sealing still waits for, and room inside the archive card at every width. */
+.annual-archive { padding: 18px 20px; }
+.annual-archive__steps { list-style: none; margin: 8px 0 14px; padding: 0; display: grid; gap: 6px; }
+.annual-archive__steps li { display: flex; align-items: baseline; gap: 8px; font-size: .875rem; }
+.annual-archive__steps li span { width: 16px; color: var(--muted); }
+.annual-archive__steps li.is-done span { color: var(--green, #176b4b); }
+.annual-archive__steps li small { margin-left: auto; color: var(--muted); }
+.annual-archive__steps li.is-open { font-weight: 600; }
+@media (max-width: 640px) {
+  .annual-archive { padding: 16px; }
+  .annual-archive__steps li small { margin-left: 0; }
+  .annual-archive__steps li { flex-wrap: wrap; }
+}
