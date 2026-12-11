@@ -5,7 +5,7 @@ const { withClient, withTransaction } = require("./pool");
 const { hashToken } = require("./identity-repository");
 const { portalCbam } = require("./service-binding-repository");
 const { scopeContent } = require("./scope-repository");
-const { assignment, assignedStaffProject } = require("./review-repository");
+const { assignment, assignedStaffProject, planSignedForScope } = require("./review-repository");
 const { deliverableSheets } = require("../cbam-deliverable.js");
 const { writeXlsx } = require("../xlsx-writer.js");
 const { DATA_ITEMS } = require("../data-items.js");
@@ -310,6 +310,7 @@ async function openVerification(expert, { projectId, verifier, requestId = null 
     if (!cbam?.review?.current || cbam.review.decision !== "APPROVED" || cbam.approvalReturn?.current) throw fail("VALIDATION_FAILED", 400, "最新测算经专家签字且未被审批人退回后，才能交付核查");
     // Verification is of the year: quarterly packs may go out earlier, the annual report may not.
     if (!(cbam.snapshots[0].coverage || []).every((line) => line.coveredDays >= line.daysInYear)) throw fail("VALIDATION_FAILED", 400, "全年数据尚未覆盖，不能发起年度核查");
+    if (!await planSignedForScope(client, found.tenant_id, projectId)) throw fail("VALIDATION_FAILED", 400, "企业尚未签收当前年度范围的监测计划，不能发起核查");
     if ((await client.query("SELECT 1 FROM verification_cases WHERE project_id = $1 AND status = 'OPEN'", [projectId])).rowCount) throw fail("CONFLICT", 409, "已有进行中的核查");
     // The sheets of the signed version are frozen with the case.
     const sheets = deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content: (await scopeContent(client, found.tenant_id, projectId)).content, cbam });

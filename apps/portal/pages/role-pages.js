@@ -49,12 +49,16 @@
   }
 
   // 09 on the expert side: open the case and invite the independent verifier.
+  // The customer signed the monitoring plan of the scope as it stands (the server checks the same).
+  const planSigned = (d) => d.monitoringPlan?.published?.status === "SIGNED" && d.monitoringPlan.published.current !== false;
+  const PLAN_NOT_SIGNED = "企业尚未签收当前年度范围的监测计划：先起草、复核并发布监测计划，客户签收后才能提交测算复核和发起第三方核查。";
   function expertVerification(d, cbam, facilities) {
     const current = d.verification;
     const signed = cbam.review?.current && cbam.review.decision === "APPROVED" && !cbam.approvalReturn?.current;
     if (!current || current.status === "CLOSED" && signed && current.snapshotId !== cbam.snapshots?.[0]?.id) {
       const short = (cbam.snapshots?.[0]?.coverage || []).filter((line) => line.coveredDays < line.daysInYear);
       const last = current ? `<p>上次：${safe(verificationConclusion[current.conclusion])} · 报告 ${safe(current.reportRef)}${current.packageFrozen ? ` <button class="text-button" type="button" data-expert-package="${safe(d.projectId)}">下载当时的核查资料包</button>` : ""}</p>` : "";
+      if (signed && !planSigned(d)) return `<div class="evidence-box expert-verification"><h3>第三方核查</h3>${last}<p>${PLAN_NOT_SIGNED}</p></div>`;
       if (signed && short.length) return `<div class="evidence-box expert-verification"><h3>第三方核查</h3>${last}<p>年度核查要等全年数据：还有 ${short.length} 项数据未覆盖全年（如 ${safe(customerItemLabel(short[0].dataItemCode))} ${safe(short[0].coveredDays)} / ${safe(short[0].daysInYear)} 天）。季度交付包不受影响。</p></div>`;
       return signed ? `<div class="evidence-box expert-verification"><h3>第三方核查</h3>${current ? `<p>上次：${safe(verificationConclusion[current.conclusion])} · 报告 ${safe(current.reportRef)}${current.packageFrozen ? ` <button class="text-button" type="button" data-expert-package="${safe(d.projectId)}">下载当时的核查资料包</button>` : ""}</p>` : ""}
         <form class="expert-verify-open" data-project="${safe(d.projectId)}"><label>核查机构<input name="verifier" maxlength="200" required placeholder="核查机构名称"></label>
@@ -188,7 +192,7 @@
     const snapshot = cbam.snapshots?.[0];
     const steps = [
       ["范围", d.scope.confirmation?.current ? "done" : "wait", d.scope.confirmation?.current ? `第 ${d.scope.confirmation.revision} 版已确认` : "等客户确认"],
-      ["监测计划", plan?.status === "SIGNED" ? "done" : plan ? "open" : d.scope.confirmation?.current ? "open" : "wait", plan?.status === "SIGNED" ? "客户已签收" : plan?.status === "DRAFT" ? "草稿未发布" : plan ? "等客户签收" : "待起草"],
+      ["监测计划", planSigned(d) ? "done" : plan ? "open" : d.scope.confirmation?.current ? "open" : "wait", planSigned(d) ? "客户已签收" : d.monitoringPlan?.published?.status === "SIGNED" ? "范围已改动，需重新起草" : plan?.status === "DRAFT" ? "草稿未发布" : plan ? "等客户签收" : "待起草"],
       ["数据与原件", snapshot?.current ? "done" : snapshot ? "open" : "wait", snapshot ? `快照第 ${snapshot.revision} 版${snapshot.current ? "" : " · 已过期"}` : "等客户锁定快照"],
       ["排放因子", (cbam.missingFactors || []).length ? "open" : "done", (cbam.missingFactors || []).length ? `${cbam.missingFactors.length} 项待确定` : "已确定"],
       ["测算", cbam.estimate ? "done" : "wait", cbam.estimate ? "已测算" : "等客户测算"],
@@ -289,14 +293,16 @@
           ${cbam.approvalReturn?.current ? `<p>审批人 ${safe(cbam.approvalReturn.returnedBy)} 退回：${safe(endSentence(cbam.approvalReturn.reason))}请核对补充内容；如数值未变，重新签字时写明处理结果。</p>` : ""}
           ${history ? `<ul class="expert-history">${history}</ul>` : ""}
           ${cbam.review?.current && cbam.review.decision === "APPROVED" ? `<div class="action-bar"><button class="button button--secondary" type="button" data-expert-deliverable="${safe(d.projectId)}">下载交付包（Excel）</button></div>` : ""}
-          ${canPrepareEstimate ? `<p>请核对本页数据、来源和测算后，提交此快照与测算版本给复核人。</p><div class="action-bar"><button class="button button--primary" type="button" data-prepare-estimate="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">提交测算复核</button></div><p class="expert-review-feedback" role="status"></p>` : ""}
+          ${canPrepareEstimate && !planSigned(d) ? `<p class="estimate-review is-warn">${PLAN_NOT_SIGNED}</p>` : ""}
+          ${canPrepareEstimate && planSigned(d) ? `<p>请核对本页数据、来源和测算后，提交此快照与测算版本给复核人。</p><div class="action-bar"><button class="button button--primary" type="button" data-prepare-estimate="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">提交测算复核</button></div><p class="expert-review-feedback" role="status"></p>` : ""}
           ${d.judgementsReady !== false && d.assignmentRole === "EXPERT" && pendingDefaults.length ? `<p class="estimate-review is-warn">还有 ${pendingDefaults.length} 项前体默认值未获逐项复核通过；请在“前体默认值路径决定”中处理后提交测算。</p>` : ""}
           ${cbam.estimatePreparation && !cbam.review?.current ? `<p>制备专家 ${safe(cbam.estimatePreparation.preparedBy)} 已提交，等待复核人处理。</p>` : ""}
           ${canDecide && unsigned.length ? `<p class="estimate-review is-warn">${unsigned.length} 项产品没有算出数值（${unsigned.map((item) => safe(item.name)).join("、")}），不能签字。请先确定排放因子，或写明意见退回给客户。</p>` : ""}
           ${canDecide ? `<form class="expert-review-form" data-expert-review="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}">
             <label>${cbam.approvalReturn?.current ? "审批退回处理结果（重新签字必填）" : "复核意见（退回时必填，客户可见）"}<textarea name="comment" rows="3" maxlength="2000" ${cbam.approvalReturn?.current ? "required" : ""}></textarea></label>
             <label>同一人制备与复核的原因（兼任时必填）<input name="samePersonReason" maxlength="500" placeholder="由不同人员复核时留空"></label>
-            <div class="action-bar">${unsigned.length ? "" : '<button class="button button--primary" type="button" data-expert-decision="APPROVED">复核通过并签字</button>'}${cbam.approvalReturn?.current ? "" : '<button class="button button--secondary" type="button" data-expert-decision="RETURNED">退回给客户</button>'}</div>
+            ${planSigned(d) ? "" : `<p class="estimate-review is-warn">${PLAN_NOT_SIGNED}可以先退回。</p>`}
+            <div class="action-bar">${unsigned.length || !planSigned(d) ? "" : '<button class="button button--primary" type="button" data-expert-decision="APPROVED">复核通过并签字</button>'}${cbam.approvalReturn?.current ? "" : '<button class="button button--secondary" type="button" data-expert-decision="RETURNED">退回给客户</button>'}</div>
             <p class="expert-review-feedback" role="status"></p></form>` : (cbam.review?.current || canPrepareEstimate || cbam.estimatePreparation ? "" : '<p class="workbench-quiet">客户锁定快照并完成测算、制备专家提交后，复核人才能签字或退回。</p>')}</section>`;
     }
     const title = d ? `${d.tenantName} · ${d.year} 年度` : "指派给我的项目";
