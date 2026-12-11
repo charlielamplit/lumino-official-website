@@ -7943,6 +7943,15 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .contributor-deliverables > p { padding-bottom: 16px; }
 .contributor-deliverables__years li:first-child { border-top: 0; }
 
+/* #244 the Agent on the expert review page. */
+.expert-agent .action-bar { flex-wrap: wrap; }
+.expert-agent__ask { display: flex; gap: 8px; align-items: end; margin-top: 12px; flex-wrap: wrap; }
+.expert-agent__ask label { flex: 1 1 260px; display: grid; gap: 4px; font-size: .8125rem; color: var(--muted); }
+.expert-agent__answer:empty { display: none; }
+.expert-agent__answer { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); }
+.expert-agent__mode { margin: 0 0 6px; color: var(--muted); font-size: .75rem; }
+.expert-agent__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* #243 record details in the drawer, and the bell's count. */
 .notification-dot[hidden] { display: none; }
 .record-detail { display: grid; gap: 20px; }
