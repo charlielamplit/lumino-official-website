@@ -3,6 +3,8 @@
   // Real Lumino experts: the customer projects assigned to them, with the confirmed
   // scope, the snapshot inputs and the internal estimate, and one decision per estimate.
   const expertReview = { projects: null, detail: null, selected: null, error: "", loading: false };
+  // States where the next step is the expert's own ("待你处理"); the rest wait on the customer.
+  const EXPERT_ACTION = ["FINDINGS", "MATERIAL_ANSWER", "DEFAULT_REVIEW", "DEFAULT_PATH", "FACTORS", "APPROVER_RETURN", "REVIEW", "PLAN_REVIEW", "PLAN", "PLAN_REVISE"];
   async function expertApi(query, init = {}) {
     const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
     const response = await fetch(`/api/portal-workspace?as=expert${query}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
@@ -246,7 +248,7 @@
     if (expertReview.projects === null && !expertReview.loading && !expertReview.error) { void loadExpertReview(); }
     const d = expertReview.detail;
     const projects = expertReview.projects || [];
-    const due = projects.filter((item) => ["FINDINGS", "MATERIAL_ANSWER", "DEFAULT_REVIEW", "DEFAULT_PATH", "FACTORS", "REVIEW", "PLAN_REVIEW", "PLAN", "PLAN_REVISE"].includes(item.attention)).length;
+    const due = projects.filter((item) => EXPERT_ACTION.includes(item.attention)).length;
     const switcher = projects.length ? `<label class="expert-switch">项目<select data-expert-switch>${projects.map((item) => { const key = `${item.projectId}:${item.assignmentRole}`; return `<option value="${safe(key)}"${key === expertReview.selected ? " selected" : ""}>${safe(item.tenantName)} · ${safe(item.year)} · ${item.assignmentRole === "REVIEWER" ? "复核" : "制备"}${item.attentionLabel ? ` · ${safe(item.attentionLabel)}` : ""}</option>`; }).join("")}</select></label>` : "";
     let body = `<section class="panel"><p class="workbench-quiet">${safe(expertReview.error || (expertReview.loading ? "加载中…" : "暂无指派给你的项目。"))}</p></section>`;
     if (d) {
@@ -301,7 +303,7 @@
     $("#main").innerHTML = `<div data-template="T1" class="expert-workbench">${pageHeader(d?.assignmentRole === "REVIEWER" ? "CBAM · 复核专家" : "CBAM · 制备专家", title, `<div class="head-actions">${switcher}</div>`)}
       <p class="expert-note">${due ? `待你处理 ${due} 项。` : "目前没有待你处理的项目。"}只显示指派给你的项目；你的结论记在客户项目里，客户可见。</p>
       ${projects.length > 0 ? `<section class="expert-queue ds-card" aria-label="判断队列"><header class="ds-card__head"><h2>判断队列</h2><span>指派给你的全部项目 · 最急的在前</span></header>
-        <ul class="cbam-work__list">${projects.map((item) => { const key = `${item.projectId}:${item.assignmentRole}`; const urgent = ["FINDINGS", "MATERIAL_ANSWER", "DEFAULT_REVIEW", "DEFAULT_PATH", "FACTORS", "REVIEW", "PLAN_REVIEW", "PLAN", "PLAN_REVISE"].includes(item.attention); return `<li><button type="button" class="cbam-work__row${key === expertReview.selected ? " is-current" : ""}" data-expert-open="${safe(key)}">
+        <ul class="cbam-work__list">${projects.map((item) => { const key = `${item.projectId}:${item.assignmentRole}`; const urgent = EXPERT_ACTION.includes(item.attention); return `<li><button type="button" class="cbam-work__row${key === expertReview.selected ? " is-current" : ""}" data-expert-open="${safe(key)}">
           <span class="cbam-work__row-copy"><strong>${safe(item.tenantName)} · ${safe(item.year)} 年度 · ${item.assignmentRole === "REVIEWER" ? "复核" : "制备"}</strong><small>${safe(item.attentionLabel || "")}</small></span>
           ${statusChip(urgent ? "待你处理" : item.attention === "DONE" ? "已签字" : "等待客户", urgent ? "warn" : item.attention === "DONE" ? "" : "locked")}<span class="cbam-work__go">${key === expertReview.selected ? "当前" : "打开 →"}</span></button></li>`; }).join("")}</ul></section>` : ""}
       ${body}</div>`;
@@ -468,6 +470,8 @@
     const comment = form.elements.comment.value.trim();
     const feedback = form.querySelector(".expert-review-feedback");
     if (decision === "RETURNED" && comment.length < 2) { feedback.textContent = "退回时请写明意见。"; return; }
+    // After the approver returned it, signing again needs what was done about it.
+    if (form.elements.comment.required && comment.length < 2) { feedback.textContent = "请写明审批退回的处理结果，再签字。"; form.elements.comment.focus(); return; }
     if (!window.confirm(decision === "APPROVED" ? "以你的名义对这一版测算复核通过并签字？" : "以你的名义把这一版测算退回给客户？")) return;
     try {
       form.querySelectorAll("button").forEach((item) => { item.disabled = true; });
