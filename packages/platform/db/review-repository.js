@@ -9,7 +9,8 @@ const { buildDeliverable } = require("../cbam-deliverable.js");
 const { REFERENCE, FACTOR_ITEMS } = require("../fuel-factors.js");
 
 function fail(code, httpStatus, message) {
-  return Object.assign(new Error(message), { code, httpStatus });
+  // These refusals are written for the expert or verifier, so the page may show them.
+  return Object.assign(new Error(message), { code, httpStatus, publicDetail: httpStatus < 500 });
 }
 
 // The workbench serves preparers and independent reviewers; project assignments

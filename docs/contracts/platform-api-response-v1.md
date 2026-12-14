@@ -49,6 +49,8 @@ Portal、Agent Gateway 和后台 Worker 不应通过中文错误文案、数据�
 
 字段校验失败可以附带 `fieldErrors[]`，每项只含 `field`、稳定 `code` 和 `messageKey`，不得回显敏感原值。
 
+`VALIDATION_FAILED`、`REVISION_CONFLICT`、`CAPABILITY_FORBIDDEN`、`RESOURCE_NOT_FOUND` 可以附带 `detail`（不超过 300 字），用来告诉用户这次被拒绝的具体原因，例如“企业尚未签收当前年度范围的监测计划，不能发起核查”。只有领域层明确标记为写给用户看的拒绝（`publicDetail: true`）才带回；它不得包含提交字段的原值或内部信息。前端有 `detail` 时优先显示它。
+
 ## 4. 稳定错误码与前端映射
 
 | code | HTTP | retryable | recovery | Portal 行为 |

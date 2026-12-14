@@ -145,18 +145,23 @@
     const step = tenantNextStep(data, project);
     const summary = customerEnterpriseProgress(data, project);
     const scoped = customerScopedContributor(data);
-    const dueMaterials = customerPlanFiles(data, project).filter((item) => !item.files && item.record.dueDate)
+    // Deadlines go to the people who act on them: coordinators see materials and quarterly packs,
+    // contributors their own materials; an approver alone has nothing to collect (#311).
+    const roles = data.user?.roles || [];
+    const coordinator = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const collector = coordinator || roles.includes("customer_contrib");
+    const dueMaterials = !collector ? [] : customerPlanFiles(data, project).filter((item) => !item.files && item.record.dueDate)
       .map((item) => customerDeadline(item.record.dueDate, data.today, false)[1]);
     const packVersions = new Map((data.quarterExportPacks || []).filter((item) => item.projectId === project?.id)
       .map((item) => [`${item.importerId}:${item.quarter}`, item]));
-    const duePacks = (data.deliveryPlans || []).filter((item) => item.projectId === project?.id && item.dueDate
+    const duePacks = !coordinator ? [] : (data.deliveryPlans || []).filter((item) => item.projectId === project?.id && item.dueDate
       && !packVersions.get(`${item.importerId}:${item.quarter}`)?.versionId)
       .map((item) => customerDeadline(item.dueDate, data.today, false)[1]);
     const overdueCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "danger").length;
     const soonCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "warn").length;
     const deadlineNotice = !data.tenant?.isDemo && (overdueCount || soonCount)
-      ? `<section class="ds-card customer-portal__panel" role="status"><strong>收资与资料包期限：${overdueCount ? `${overdueCount} 项已逾期` : ""}${overdueCount && soonCount ? " · " : ""}${soonCount ? `${soonCount} 项 7 天内到期` : ""}</strong>
-        <p>材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。</p></section>` : "";
+      ? `<section class="ds-card customer-portal__panel" role="status"><strong>${coordinator ? "收资与资料包期限" : "收资期限"}：${overdueCount ? `${overdueCount} 项已逾期` : ""}${overdueCount && soonCount ? " · " : ""}${soonCount ? `${soonCount} 项 7 天内到期` : ""}</strong>
+        <p>${coordinator ? "材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。" : "期限由企业负责人设置。进入“我的任务”查看分配给你的材料。"}</p></section>` : "";
     const nextAction = `${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
       <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
       <button class="button button--primary" type="button" ${step.switchTo ? customerTaskAttrs({ other: true, projectId: step.switchTo, view: step.view, focus: step.focus }) : `data-customer-view="${safe(step.view)}" data-focus="${safe(step.focus || "")}"`}>${safe(step.label)} <span aria-hidden="true">→</span></button>
@@ -1125,6 +1130,15 @@
   };
 
   // usage (optional): once values are read from the file, say where they stand.
+  // What the file actually covers, once its values are confirmed: earliest start to latest end of those values.
+  function customerEvidenceCoverage(item, usage = null) {
+    const evidenceId = item.evidenceId || item.id;
+    const facts = (usage?.facts || []).filter((fact) => fact.evidenceId === evidenceId && fact.periodStart && fact.periodEnd);
+    if (!facts.length) return (usage?.candidates || []).some((candidate) => candidate.evidenceId === evidenceId) ? "文件实际覆盖期待确认数值后核定" : "文件实际覆盖期仍待核验";
+    const start = facts.map((fact) => fact.periodStart).sort()[0];
+    const end = facts.map((fact) => fact.periodEnd).sort().at(-1);
+    return `已确认覆盖 ${start.slice(0, 10)} 至 ${end.slice(0, 10)}`;
+  }
   function customerEvidenceStatusLabel(item, usage = null) {
     const evidenceId = item.evidenceId || item.id;
     const confirmed = (usage?.facts || []).filter((fact) => fact.evidenceId === evidenceId).length;
@@ -1318,7 +1332,7 @@
     const questionSection = questions.length ? `<section class="ds-card customer-portal__panel"><h2>专家逐项要材料 · ${questions.filter((item) => item.status === "OPEN").length} 项待回复</h2><p class="muted">原件上传到对应材料计划后，可在回复中关联；专家会记录处理结论。</p>${questionRows}</section>` : "";
     const currentCbam = (data.cbam || []).find((item) => item.projectId === project?.id);
     const defaultPaths = (data.defaultPaths || []).filter((item) => item.projectId === project?.id && item.snapshotId === currentCbam?.snapshots?.[0]?.id && item.estimateSha256 === currentCbam?.estimate?.sha256);
-    const defaultSection = defaultPaths.length ? `<section class="ds-card customer-portal__panel"><h2>前体默认值路径判断</h2><p class="muted">这些判断绑定当前测算版本；若客户补充经核查的供应商声明，需要重新测算与复核。</p><ul class="verification-history">${defaultPaths.map((item) => `<li><strong>${safe(item.productName)} · CN ${safe(item.precursorCnCode)} · ${safe(item.precursorSupplier)}</strong> ${statusChip(item.decision === "APPROVED" ? "复核通过" : item.decision === "RETURNED" ? "复核退回" : "待复核", item.decision === "APPROVED" ? "" : "warn")}<br>${safe(item.proposedBy)}：${safe(item.reason)}${item.reviewedBy ? `<br>${safe(item.reviewedBy)}：${safe(item.note || (item.decision === "APPROVED" ? "复核通过" : "退回"))}` : ""}</li>`).join("")}</ul></section>` : "";
+    const defaultSection = defaultPaths.length ? `<section class="ds-card customer-portal__panel"><h2>前体默认值路径判断</h2><p class="muted">这些判断绑定当前测算版本；若客户补充经核查的供应商声明，需要重新测算与复核。</p><ul class="verification-history">${defaultPaths.map((item) => `<li><strong>${safe(item.productName)} · 前体 CN ${safe(item.precursorCnCode)} · 供应商 ${safe(item.precursorSupplier)}</strong> ${statusChip(item.decision === "APPROVED" ? "复核通过" : item.decision === "RETURNED" ? "复核退回" : "待复核", item.decision === "APPROVED" ? "" : "warn")}<br>${safe(item.proposedBy)}：${safe(item.reason)}${item.reviewedBy ? `<br>${safe(item.reviewedBy)}：${safe(item.note || (item.decision === "APPROVED" ? "复核通过" : "退回"))}` : ""}</li>`).join("")}</ul></section>` : "";
     const planRows = plans.map((item) => { const [label, tone] = customerPlanStatus(data, item); const [dueLabel, dueTone] = customerDeadline(item.record.dueDate, data.today, item.files ? "已上传" : ""); return `<tr class="shared-row"><td data-label="资料"><strong>${safe(item.record.title)}</strong></td>
       <td data-label="状态">${statusChip(label, tone)}</td>
       <td data-label="负责人">${canSetDeadline && item.record.facilityId ? `<form class="deadline-form" data-material-assignment="${safe(item.record.id)}"><label class="sr-only" for="assignee-${safe(item.record.id)}">${safe(item.record.title)}的负责人</label><select id="assignee-${safe(item.record.id)}" name="assigneeUserId"><option value="">项目协调人</option>${contributors.map((member) => `<option value="${safe(member.id)}" ${member.id === item.record.assigneeUserId ? "selected" : ""}>${safe(member.name)}</option>`).join("")}</select><button class="text-button" type="submit">保存负责人</button><span role="status"></span></form>` : safe(contributors.find((member) => member.id === item.record.assigneeUserId)?.name || "项目协调人")}</td>
@@ -1337,7 +1351,7 @@
     const voided = (data.voidedEvidence || []).filter((item) => item.projectId === project?.id);
     const voidedNote = voided.length ? `<details class="customer-portal__panel voided-evidence"><summary>已作废的文件 · ${voided.length}</summary><ul>${voided.map((item) => `<li>${safe(item.filename)} · ${safe(item.voidedBy)} 于 ${safe(new Date(item.voidedAt).toLocaleString("zh-CN", { hour12: false }))} 作废：${safe(item.reason)}</li>`).join("")}</ul></details>` : "";
     const evidenceRows = evidenceAssets.map((asset) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">原始证据 · ${safe(asset.classLabel)}</small><strong>${safe(asset.filename)}</strong><small>${safe(documentLabels[asset.declaredDocumentType] || documentLabels.UNCLASSIFIED)}</small></td>
-      <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资期间 ${safe(asset.requestedPeriod)}</strong><small>文件实际覆盖期仍待核验</small></td>
+      <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资期间 ${safe(asset.requestedPeriod)}</strong><small>${safe(customerEvidenceCoverage(asset, data.usage))}</small></td>
       <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset, data.usage), customerEvidenceStatusTone(asset))}</td>
       <td data-label="操作">${!project?.sealedAt && asset.scanStatus === "FAILED" && asset.scanErrorCode !== "OBJECT_INTEGRITY_MISMATCH" && data.capabilities?.evidenceUpload
         ? `<button class="text-button" type="button" data-customer-evidence-retry="${safe(asset.evidenceId)}">重试检查</button>`

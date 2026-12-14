@@ -528,7 +528,8 @@
         : code === "ANNUAL_SEALED" ? "本年度已封存。请到“年度项目”说明原因并开启更正修订。"
         : code === "RATE_LIMITED" ? "尝试次数过多，已锁定 15 分钟。忘记密码请联系企业管理员在“成员与权限”重新生成设置密码链接。"
           : code === "DEPENDENCY_UNAVAILABLE" ? `${path === "/api/portal-login" ? "企业登录服务" : "项目服务"}暂不可用，请稍后重试或联系管理员`
-            : code === "VALIDATION_FAILED" ? (fieldErrorText(payload.error?.fieldErrors) || "请检查填写内容")
+            : code === "VALIDATION_FAILED" ? (payload.error?.detail || fieldErrorText(payload.error?.fieldErrors) || "请检查填写内容")
+              : payload.error?.detail && ["REVISION_CONFLICT", "CAPABILITY_FORBIDDEN", "RESOURCE_NOT_FOUND"].includes(code) ? payload.error.detail
               : "服务暂时不可用，请稍后重试";
       throw Object.assign(new Error(message), { code, status: response.status, fieldErrors: payload.error?.fieldErrors || [] });
     }

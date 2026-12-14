@@ -26,7 +26,8 @@ const DOCUMENTS = { ENERGY_INVOICE: "能源账单", METER_RECORD: "仪表读数"
 const SEVERITY_LABELS = { NON_CONFORMITY: "不符合项", MISSTATEMENT: "错报", RECOMMENDATION: "改进建议" };
 
 function fail(code, httpStatus, message) {
-  return Object.assign(new Error(message), { code, httpStatus });
+  // These refusals are written for the expert or verifier, so the page may show them.
+  return Object.assign(new Error(message), { code, httpStatus, publicDetail: httpStatus < 500 });
 }
 
 const clean = (value, min, max, message) => {
