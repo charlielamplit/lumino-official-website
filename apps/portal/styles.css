@@ -7846,7 +7846,12 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .evidence-fold { margin-top: 12px; }
 .evidence-fold > summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--muted, #5b6b64); }
 .annual-context { display: grid; gap: 4px; margin-bottom: var(--space-md, 16px); }
-.annual-archive { order: -3; }
+.annual-archive { margin-top: var(--space-md, 16px); }
+.annual-archive > summary { cursor: pointer; list-style: none; }
+.annual-archive > summary::-webkit-details-marker { display: none; }
+.annual-archive > summary h2::after { content: " ▸"; color: var(--muted); font-weight: 400; }
+.annual-archive[open] > summary h2::after { content: " ▾"; }
+.annual-section-title { margin: var(--space-lg, 24px) 0 var(--space-sm, 8px); font-size: 1.05rem; }
 .annual-archive > p { color: var(--muted); }
 .annual-archive [data-annual-correction] { grid-template-columns: minmax(0, 1fr); max-width: 720px; }
 .annual-archive [data-annual-correction] textarea { width: 100%; min-height: 84px; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
@@ -7870,9 +7875,8 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .annual-team__mark.is-lumino { background: #f1efe8; color: #6b5d3e; }
 .annual-phases { display: grid; gap: 12px; }
 @media (max-width: 1100px) { .annual-cards { grid-template-columns: 1fr; } }
-.annual-real > .annual-context, .annual-real > .annual-cards, .annual-real > .annual-phases, .annual-real > .panel { grid-column: 1 / -1; }
-.annual-real > .annual-context { order: -2; }
-.annual-real > .annual-cards { order: -1; }
+.annual-real > * { grid-column: 1 / -1; }
+/* Source order is the reading order: overall status, phases, current state, then sealing. */
 .annual-cards .ds-card__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .annual-cards .ds-card__head h2 { writing-mode: horizontal-tb; white-space: nowrap; }
 .annual-context { padding: 16px 20px; }

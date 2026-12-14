@@ -653,9 +653,8 @@
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project?.sealedAt ? statusChip(`第 ${project.revision} 版 · 已封存`, "") : statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
       <section class="annual-real">
-        ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
-          <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
-        ${realAnnualCards(data, project, records, progress)}`
+        ${project ? realAnnualCards(data, project, records, progress, `<section class="panel"><div class="panel-head"><div><h3>各项当前版本</h3><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
+          <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>`)
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section>`;
 
