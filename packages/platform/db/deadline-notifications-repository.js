@@ -111,7 +111,10 @@ async function portalDeadlineNotifications(session, options = {}) {
            SELECT 1 FROM cbam_quarter_packages q WHERE q.id = n.target_id AND q.tenant_id = n.tenant_id
              AND q.project_id = n.project_id AND q.due_date = n.due_date
              AND NOT EXISTS (SELECT 1 FROM cbam_quarter_export_pack_versions v WHERE v.package_id = q.id)
-         ))) ORDER BY n.created_at DESC, n.id DESC LIMIT 30`,
+         )) OR (n.kind = 'natural_seal' AND n.target_id = n.project_id
+           AND m.roles && ARRAY['customer_admin','customer_owner']::text[]
+           AND NOT EXISTS (SELECT 1 FROM annual_project_seals s WHERE s.project_id = n.project_id)))
+         ORDER BY n.created_at DESC, n.id DESC LIMIT 30`,
       [session.tenantId, session.userId],
     )).rows;
     return rows.map((row) => ({ id: row.id, projectId: row.project_id, targetId: row.target_id,

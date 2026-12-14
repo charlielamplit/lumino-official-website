@@ -215,6 +215,43 @@ async function quarterPacketVersionCurrent(client, actor, row, options = {}) {
   return digest(fresh) === row.content_sha256;
 }
 
+// What still has to reach importers before a person may seal the year (#308): every
+// importer and quarter with shipments needs its current, complete packet shared.
+async function quarterPacksPendingSeal(client, actor, projectId, options = {}) {
+  const rows = (await client.query(
+    `SELECT p.importer_id, p.quarter, i.name AS importer, project.service_year, t.name AS tenant_name,
+            v.id AS version_id, v.content, v.content_sha256,
+            EXISTS (SELECT 1 FROM cbam_quarter_packet_shares share WHERE share.version_id = v.id) AS shared
+     FROM cbam_quarter_packages p
+     JOIN cbam_importers i ON i.id = p.importer_id AND i.tenant_id = p.tenant_id AND i.project_id = p.project_id
+     JOIN portal_annual_projects project ON project.id = p.project_id AND project.tenant_id = p.tenant_id
+     JOIN tenants t ON t.id = p.tenant_id
+     LEFT JOIN LATERAL (SELECT * FROM cbam_quarter_export_pack_versions
+       WHERE tenant_id = p.tenant_id AND project_id = p.project_id AND package_id = p.id
+       ORDER BY revision DESC LIMIT 1) v ON true
+     WHERE p.tenant_id = $1 AND p.project_id = $2
+       AND EXISTS (SELECT 1 FROM cbam_export_shipments s WHERE s.tenant_id = p.tenant_id AND s.project_id = p.project_id
+         AND s.importer_id = p.importer_id AND s.voided_at IS NULL AND extract(quarter FROM s.shipped_on) = p.quarter)
+     ORDER BY i.name, p.quarter`, [actor.tenantId, projectId],
+  )).rows;
+  if (!rows.length) return [];
+  const emissionRows = await listShipmentEmissions(actor, { client, asOf: options.asOf });
+  const pending = [];
+  for (const row of rows) {
+    let reason = null;
+    if (!row.version_id) reason = "NOT_CREATED";
+    else {
+      const fresh = await sourceContent(client, actor, projectId, row.importer_id,
+        { quarter: row.quarter, importer: row.importer }, row.service_year, row.tenant_name, emissionRows);
+      if (digest(fresh) !== row.content_sha256) reason = "STALE";
+      else if (row.content?.summary?.status !== "QUARTER_DATA_READY") reason = "NOT_READY";
+      else if (!row.shared) reason = "NOT_SHARED";
+    }
+    if (reason) pending.push({ importerId: row.importer_id, importer: row.importer, quarter: row.quarter, reason });
+  }
+  return pending;
+}
+
 async function createQuarterExportPack(actor, { projectId, importerId, quarter, requestId = null } = {}, options = {}) {
   assertActor(actor, projectId);
   return withTransaction(async (client) => {
@@ -540,4 +577,4 @@ async function quarterExportPackFile(actor, { versionId, requestId = null } = {}
 module.exports = { createQuarterExportPack, quarterExportPackFile, listQuarterExportPacks,
   listQuarterPacketShares, recordQuarterPacketShare,
   listQuarterPacketReceiptClaims, recordQuarterPacketReceiptClaim,
-  quarterPacketVersionCurrent, packetSheets, digest };
+  quarterPacketVersionCurrent, quarterPacksPendingSeal, packetSheets, digest };

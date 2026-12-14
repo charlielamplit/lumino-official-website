@@ -342,7 +342,10 @@ function realAnnualCards(data, project, records, progress) {
   const cbam = realCbamState(data, project);
   const verification = realVerification(data, project);
   const archive = (data.annualArchive?.seals || []).filter((item) => item.projectId === project.id);
-  const sealReady = cbam?.snapshots?.[0]?.current && cbam?.estimate && cbam?.review?.current && cbam.review.decision === "APPROVED"
+  // Quarterly packs go out before a person seals the year; a year never sealed seals itself later (#308).
+  const sealGate = (data.annualArchive?.projects || []).find((item) => item.projectId === project.id);
+  const pendingPacks = sealGate?.pendingPacks || [];
+  const sealReady = !pendingPacks.length && cbam?.snapshots?.[0]?.current && cbam?.estimate && cbam?.review?.current && cbam.review.decision === "APPROVED"
     && cbam?.approval?.current && !cbam?.approvalReturn?.current && cbam.approval.dispatches?.length
     && verification?.status === "CLOSED" && ["VERIFIED", "VERIFIED_WITH_COMMENTS"].includes(verification.conclusion)
     && verification.snapshotId === cbam.snapshots[0].id && verification.estimateSha256 === cbam.estimate.sha256
@@ -357,20 +360,27 @@ function realAnnualCards(data, project, records, progress) {
     ["企业审批人批准交付包", Boolean(cbam?.approval?.current && !cbam?.approvalReturn?.current)],
     ["记录交付包已发给进口商", Boolean(cbam?.approval?.dispatches?.length)],
     ["第三方核查通过当前快照", Boolean(verifiedNow)],
+    ["本年度季度资料包都已发给进口商", !pendingPacks.length],
     ...(archive[0]?.snapshotId && archive[0].snapshotId === snapshotNow?.id ? [["更正后重新锁定快照（当前快照已封存过）", false]] : []),
   ];
   const sealChecklist = `<ul class="annual-archive__steps">${sealSteps.map(([label, done]) => `<li class="${done ? "is-done" : "is-open"}"><span aria-hidden="true">${done ? "✓" : "○"}</span>${safe(label)}<small>${done ? "已完成" : "待完成"}</small></li>`).join("")}</ul>`;
+  const PACK_REASON = { NOT_CREATED: "尚未生成", STALE: "来源已变化，需重新生成", NOT_READY: "数据尚未就绪", NOT_SHARED: "尚未记录发出" };
+  const packList = pendingPacks.length ? `<ul class="annual-archive__packs">${pendingPacks.map((item) => `<li>${safe(item.importer)} · 第 ${safe(item.quarter)} 季度：${safe(PACK_REASON[item.reason] || item.reason)}</li>`).join("")}</ul>
+    <button class="text-button" type="button" data-customer-view="cbam-deliverables">去处理季度资料包 →</button>` : "";
+  const naturalNote = !project.sealedAt && sealGate?.naturalSealOn ? `<p class="muted">如未人工封存，系统将于 ${safe(sealGate.naturalSealOn)} 自然封存（生产年度结束满一年，数据不再变动）。自然封存只记录当时的状态，未完成的步骤不会视为完成。</p>` : "";
+  const naturalSealed = project.sealedAt && archive[0]?.kind === "NATURAL";
   const archiveRows = archive.map((item) => `<li><strong>第 ${safe(item.revision)} 次封存</strong> · ${safe(realWhen(item.sealedAt))} · ${safe(item.sealedBy)}
     <button class="text-button" type="button" data-annual-seal-download="${safe(item.id)}">下载封存包</button>
     ${item.correction ? `<small>第 ${safe(item.correction.revision)} 版更正由 ${safe(item.correction.openedBy)} 于 ${safe(realWhen(item.correction.openedAt))} 开启：${safe(item.correction.reason)}</small>` : ""}</li>`).join("");
   const archivePanel = data.annualArchive?.ready ? `<section class="panel annual-archive" aria-label="年度封存与更正">
       <div class="panel-head"><div><h2>年度封存与更正</h2><small>当前第 ${safe(project.revision || 1)} 版 · ${project.sealedAt ? `已于 ${safe(realWhen(project.sealedAt))} 封存` : "可继续工作"}</small></div>
       ${statusChip(project.sealedAt ? "只读" : "进行中", project.sealedAt ? "" : "warn")}</div>
-      ${project.sealedAt ? `<p>本年度已封存。项目数据只读；需要修改时，由企业负责人或项目协调人说明原因，开启下一版更正。</p>
+      ${project.sealedAt ? `<p>${naturalSealed ? "本年度由系统自然封存：生产年度结束已满一年，数据不再变动。封存包记录了封存时各步骤的完成情况。" : "本年度已封存。"}项目数据只读；需要修改时，由企业负责人或项目协调人说明原因，开启下一版更正。</p>
         ${realIsEditor(data) ? `<form data-annual-correction="${safe(project.id)}" class="account-form"><label>更正原因<textarea name="reason" required minlength="10" maxlength="2000" rows="3" placeholder="说明发现的问题及需要更正的内容"></textarea></label>
           <button class="button button--secondary" type="submit">开启第 ${safe(Number(project.revision || 1) + 1)} 版更正</button></form>` : ""}`
-        : realIsEditor(data) ? `<p>${sealReady ? "当前版本已完成交付和第三方核查，可以封存。" : `封存前还差 ${sealSteps.filter(([, done]) => !done).length} 步：`}</p>${sealReady ? "" : sealChecklist}
+        : realIsEditor(data) ? `<p>${sealReady ? "当前版本已完成交付和第三方核查，可以封存。" : `封存前还差 ${sealSteps.filter(([, done]) => !done).length} 步：`}</p>${sealReady ? "" : sealChecklist}${packList}
           <button class="button button--secondary" type="button" data-annual-seal="${safe(project.id)}" ${sealReady ? "" : "disabled"}>封存当前版本</button>` : ""}
+      ${naturalNote}
       ${archive.length ? `<h3>历史封存版本</h3><ul class="annual-archive__history">${archiveRows}</ul>` : ""}
       <p id="customerAnnualFeedback" role="status"></p></section>` : "";
   const names = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
