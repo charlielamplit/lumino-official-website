@@ -52,7 +52,7 @@ test("scope is open until every product has a facility, precursors and an outsou
 test("data collection points at the most urgent open item first", () => {
   const data = base({ usage: { candidates: [{ id: "c1", projectId: P, evidenceId: "e1" }], facts: [] } });
   assert.equal(cbamProgress(data, P).next.title, "确认 1 条待确认数据");
-  assert.equal(cbamProgress(data, P).next.view, "assets");
+  assert.equal(cbamProgress(data, P).next.view, "data-calculation", "confirmed where the CBAM work is, not on the asset page");
   assert.equal(cbamProgress(base({ records: [facility, product("a"), link("a")] }), P).next.title, "上传本年度的用量资料");
   // Work that can be done now comes before uploads for later quarters.
   assert.deepEqual(stage(base({ evidence: [] }), "06").tasks.map((item) => item.title), ["说明 1 座设施的厂内燃料", "上传 1 项材料计划的文件"]);

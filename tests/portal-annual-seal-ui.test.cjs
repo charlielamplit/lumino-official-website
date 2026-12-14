@@ -21,8 +21,8 @@ test("a sealed project keeps assets readable without offering manual entry", () 
   const data = { user: { roles: ["customer_owner"] }, usage: { candidates: [], facts: [] },
     assets: [{ evidenceId: "file-1", projectId: "project-1", dataItemCode: "PRODUCTION_T",
       scanStatus: "CLEAN", filename: "产量.csv", facilityName: "一厂", requestedPeriod: "2026-Q1" }] };
-  assert.match(usageSection(data, { id: "project-1" }), /id="customerUsageForm"/);
-  assert.doesNotMatch(usageSection(data, { id: "project-1", sealedAt: "2027-01-01T00:00:00Z" }), /id="customerUsageForm"/);
+  assert.match(usageSection(data, { id: "project-1" }), /data-usage-form/);
+  assert.doesNotMatch(usageSection(data, { id: "project-1", sealedAt: "2027-01-01T00:00:00Z" }), /data-usage-form/);
 });
 
 test("a sealed project's tasks no longer appear as actions to take", () => {
