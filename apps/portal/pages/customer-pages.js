@@ -887,7 +887,7 @@
         .filter((id) => facilityNames.has(id));
       const status = !assignment?.id ? "尚未确认生产设施" : !assignment.current
         ? "设施与产品关系已变更，需重新确认" : emission?.decision?.current
-          ? `本笔嵌入排放 ${safe(emission.decision.embeddedTco2e)} tCO₂e · ${safe(emission.decision.see)} tCO₂e/t`
+          ? `本笔嵌入排放 ${safe(emission.decision.embeddedTco2e)} tCO₂e · ${safe(emission.decision.see)} tCO₂e/t${emission.decision.provisionalThrough ? `（暂定，数据截至 ${safe(emission.decision.provisionalThrough)}）` : ""}`
           : emission?.decision ? "排放强度适用性已失效，需重新确认"
             : reporting?.current ? "生产年度已确认；排放强度待核对" : "生产年度待确认";
       return `<details class="shipment-production"><summary>生产设施与排放来源 · ${status}</summary>
@@ -916,7 +916,7 @@
           : assignment?.current && !productionEvidence.length ? '<p>请先在“当前工作”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}
         ${reporting?.current ? emission?.candidate?.reason
           ? `<p>年度排放来源未就绪：${safe(emission.candidate.reason)}</p>`
-          : emission?.candidate ? `<p>候选年度来源：${safe(emission.candidate.reportingYear)} 年 · ${safe(emission.candidate.product)} / ${safe(emission.candidate.facility)} · ${safe(emission.candidate.see)} tCO₂e/t · 快照第 ${safe(emission.candidate.snapshotRevision)} 版 · 专家 ${safe(emission.candidate.reviewer)} 批准 · SHA-256 ${safe(emission.candidate.estimateSha256.slice(0, 12))}…</p>`
+          : emission?.candidate ? `<p>候选年度来源：${safe(emission.candidate.reportingYear)} 年 · ${safe(emission.candidate.product)} / ${safe(emission.candidate.facility)} · ${safe(emission.candidate.see)} tCO₂e/t${emission.candidate.provisionalThrough ? `（暂定：生产年度数据截至 ${safe(emission.candidate.provisionalThrough)}，年度确定后需重新确认）` : "（全年）"} · 快照第 ${safe(emission.candidate.snapshotRevision)} 版 · 专家 ${safe(emission.candidate.reviewer)} 批准 · SHA-256 ${safe(emission.candidate.estimateSha256.slice(0, 12))}…</p>`
             : "" : ""}
         ${emission?.decision ? `<p>适用性第 ${safe(emission.decision.revision)} 版 · ${emission.decision.current ? "当前有效" : "来源已变化"} · ${safe(emission.decision.confirmedBy)} 确认 · 依据：${safe(emission.decision.note)}</p>` : ""}
         ${canAdd && reporting?.current && emission?.candidate && !emission.candidate.reason ? `<form class="account-form" data-shipment-emission-confirm="${safe(row.id)}">
@@ -940,7 +940,7 @@
           const shares = packetShares.filter((row) => row.importerId === item.importerId && row.quarter === item.quarter);
           const ready = pack?.current && pack.summary?.status === "QUARTER_DATA_READY";
           return `<li><strong>${safe(item.importer)} · Q${item.quarter}</strong> · ${pack?.versionId
-            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔报关原件一致 · ${pack.summary?.reportingConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔生产年度有效 · ${pack.summary?.emissionConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔排放适用性有效 · ${ready ? `季度数据就绪 · 嵌入排放 ${safe(pack.summary.embeddedTco2e)} tCO₂e` : "资料包未就绪"} · ${pack.current ? "内容与当前来源一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
+            ? `第 ${pack.revision} 版 · ${pack.summary?.reviewedCount || 0}/${pack.summary?.shipmentCount || 0} 笔报关原件一致 · ${pack.summary?.reportingConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔生产年度有效 · ${pack.summary?.emissionConfirmedCount || 0}/${pack.summary?.shipmentCount || 0} 笔排放适用性有效 · ${ready ? `季度数据就绪 · 嵌入排放 ${safe(pack.summary.embeddedTco2e)} tCO₂e${pack.summary.provisionalCount ? `（${pack.summary.provisionalCount} 笔为暂定值，数据截至 ${safe(pack.summary.provisionalThrough)}，年度确定后出新版本）` : ""}` : "资料包未就绪"} · ${pack.current ? "内容与当前来源一致" : "源数据已变化，需生成新版本"} · SHA-256 ${safe(pack.sha256.slice(0, 12))}…`
             : "尚未生成"}
             ${pack?.versionId ? `<button class="text-button" type="button" data-quarter-export-pack-download="${safe(pack.versionId)}">下载此版</button>` : ""}
             ${canAdd && item.shipmentCount && !pack?.current ? `<button class="text-button" type="button" data-quarter-export-pack-create="${safe(project.id)}" data-importer-id="${safe(item.importerId)}" data-quarter="${item.quarter}">${pack?.versionId ? "生成新版本" : "生成资料包"}</button>` : ""}

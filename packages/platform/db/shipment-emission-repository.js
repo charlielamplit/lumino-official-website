@@ -10,9 +10,8 @@ const fail = (code, httpStatus, message) => Object.assign(new Error(message), { 
 
 async function candidateFor(client, actor, shipment, production, states, today) {
   if (!production?.reporting?.current) return { reason: "请先确认有效的生产设施、生产日期与批次原件" };
-  if (production.reporting.reportingYear >= Number(today.slice(0, 4))) {
-    return { reason: `${production.reporting.reportingYear} 生产年度尚未结束，年度平均强度不能作为已完成报告年度的本笔排放` };
-  }
+  // The production year need not be over (#315): before it ends, the intensity rests on approved data
+  // from 1 January to a date and is provisional; the full-year figure later replaces it in a new pack version.
   const source = (await client.query(
     `SELECT year.id AS project_id, product.record_id AS product_id, facility.record_id AS facility_id,
             pr.payload->>'name' AS product_name, fr.payload->>'name' AS facility_name,
@@ -43,15 +42,19 @@ async function candidateFor(client, actor, shipment, production, states, today) 
   }
   const product = state.estimate.products.find((item) => item.productRecordId === source.product_id
     && item.facilityRecordId === source.facility_id && item.cnCode === shipment.cn_code);
-  if (!product || !product.fullYear || product.issues?.length || !Number.isFinite(product.see) || product.see < 0) {
-    return { reason: "该产品与设施没有覆盖完整生产年度且可核算的专家批准强度" };
+  if (!product || product.issues?.length || !Number.isFinite(product.see) || product.see < 0) {
+    return { reason: "该产品与设施没有可核算的专家批准强度" };
+  }
+  const final = product.fullYear;
+  if (!final && !product.outputThrough) {
+    return { reason: "该产品与设施的产量数据还没有从 1 月 1 日起连续覆盖；补齐后重新锁定快照、测算并经专家复核，才能按截至当时的数据给出暂定强度" };
   }
   return { sourceProjectId: source.project_id, sourceProductId: source.product_id,
     sourceFacilityId: source.facility_id, product: source.product_name, facility: source.facility_name,
     reportingYear: production.reporting.reportingYear, snapshotId: state.snapshots[0].id,
     snapshotRevision: state.snapshots[0].revision, estimateId: state.estimate.id,
     estimateSha256: state.estimate.sha256, reviewId: state.review.id, reviewer: state.review.reviewer,
-    see: product.see, unit: "tCO2e/t" };
+    see: product.see, unit: "tCO2e/t", provisionalThrough: final ? null : product.outputThrough };
 }
 
 const isCurrent = (link, candidate, production, quantityT) => Boolean(link && candidate && !candidate.reason
@@ -60,6 +63,7 @@ const isCurrent = (link, candidate, production, quantityT) => Boolean(link && ca
   && link.source_facility_record_id === candidate.sourceFacilityId && link.source_snapshot_id === candidate.snapshotId
   && link.source_estimate_id === candidate.estimateId && link.source_estimate_sha256 === candidate.estimateSha256
   && link.source_review_id === candidate.reviewId && Number(link.source_see) === candidate.see
+  && (link.provisional_through_text || null) === (candidate.provisionalThrough || null)
   && Number(link.quantity_t) === Number(quantityT));
 
 async function listShipmentEmissions(actor, options = {}) {
@@ -73,7 +77,8 @@ async function listShipmentEmissions(actor, options = {}) {
        WHERE s.tenant_id = $1 AND s.voided_at IS NULL`, [actor.tenantId],
     )).rows;
     const latest = (await client.query(
-      `SELECT DISTINCT ON (a.shipment_id) a.*, p.service_year AS reporting_year, u.name AS confirmed_by_name
+      `SELECT DISTINCT ON (a.shipment_id) a.*, a.provisional_through::text AS provisional_through_text,
+              p.service_year AS reporting_year, u.name AS confirmed_by_name
        FROM cbam_shipment_emission_applicability a
        JOIN portal_annual_projects p ON p.id = a.source_project_id AND p.tenant_id = a.tenant_id
        JOIN users u ON u.id = a.confirmed_by
@@ -82,9 +87,7 @@ async function listShipmentEmissions(actor, options = {}) {
     const byShipment = new Map(shipments.map((item) => [item.id, item]));
     const byLink = new Map(latest.map((item) => [item.shipment_id, item]));
     const today = options.asOf || (await client.query("SELECT current_date::text AS today")).rows[0].today;
-    const states = production.some((item) => item.reporting?.current
-      && item.reporting.reportingYear < Number(today.slice(0, 4)))
-      ? await portalCbam(actor, { client }) : [];
+    const states = production.some((item) => item.reporting?.current) ? await portalCbam(actor, { client }) : [];
     const result = [];
     for (const assigned of production) {
       const shipment = byShipment.get(assigned.shipmentId);
@@ -97,6 +100,7 @@ async function listShipmentEmissions(actor, options = {}) {
           snapshotId: link.source_snapshot_id, estimateSha256: link.source_estimate_sha256,
           reviewId: link.source_review_id, see: Number(link.source_see), quantityT: link.quantity_t,
           embeddedTco2e: link.embedded_tco2e, note: link.applicability_note,
+          provisionalThrough: link.provisional_through_text || null,
           confirmedBy: link.confirmed_by_name || null,
           current: isCurrent(link, candidate, assigned, shipment.quantity_t) } : null });
     }
@@ -131,12 +135,11 @@ async function confirmShipmentEmission(actor, { shipmentId, applicabilityNote, e
     )).rows[0];
     if (!annual) throw fail("VALIDATION_FAILED", 400, "请先建立该生产年度的项目及年度测算");
     const today = options.asOf || (await client.query("SELECT current_date::text AS today")).rows[0].today;
-    const candidate = await candidateFor(client, actor, shipment, production,
-      production.reporting.reportingYear < Number(today.slice(0, 4)) ? await portalCbam(actor, { client }) : [], today);
+    const candidate = await candidateFor(client, actor, shipment, production, await portalCbam(actor, { client }), today);
     if (candidate.reason) throw fail("VALIDATION_FAILED", 400, candidate.reason);
     const last = (await client.query(
-      `SELECT * FROM cbam_shipment_emission_applicability WHERE tenant_id = $1 AND shipment_id = $2
-       ORDER BY revision DESC LIMIT 1`, [actor.tenantId, shipmentId],
+      `SELECT *, provisional_through::text AS provisional_through_text FROM cbam_shipment_emission_applicability
+       WHERE tenant_id = $1 AND shipment_id = $2 ORDER BY revision DESC LIMIT 1`, [actor.tenantId, shipmentId],
     )).rows[0];
     if ((last?.revision || 0) !== expectedRevision) throw fail("REVISION_CONFLICT", 409, "排放强度适用性已更新，请刷新后重试");
     if (last && isCurrent(last, candidate, production, shipment.quantity_t) && last.applicability_note === note) {
@@ -147,13 +150,14 @@ async function confirmShipmentEmission(actor, { shipmentId, applicabilityNote, e
        (tenant_id, project_id, shipment_id, reporting_period_id, source_project_id,
         source_product_record_id, source_facility_record_id, source_snapshot_id,
         source_estimate_id, source_estimate_sha256, source_review_id, source_see,
-        quantity_t, applicability_note, revision, confirmed_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        quantity_t, applicability_note, revision, confirmed_by, provisional_through)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
        RETURNING id, embedded_tco2e::text AS embedded_tco2e`,
       [actor.tenantId, shipment.project_id, shipmentId, production.reporting.id,
         candidate.sourceProjectId, candidate.sourceProductId, candidate.sourceFacilityId,
         candidate.snapshotId, candidate.estimateId, candidate.estimateSha256, candidate.reviewId,
-        String(candidate.see), shipment.quantity_t, note, expectedRevision + 1, actor.userId],
+        String(candidate.see), shipment.quantity_t, note, expectedRevision + 1, actor.userId,
+        candidate.provisionalThrough || null],
     )).rows[0];
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
@@ -161,9 +165,10 @@ async function confirmShipmentEmission(actor, { shipmentId, applicabilityNote, e
       [actor.tenantId, actor.userId, actor.email || null, row.id,
         JSON.stringify({ shipmentId, sourceProjectId: candidate.sourceProjectId, snapshotId: candidate.snapshotId,
           estimateSha256: candidate.estimateSha256, reviewId: candidate.reviewId,
-          reportingPeriodId: production.reporting.id, revision: expectedRevision + 1, requestId })],
+          reportingPeriodId: production.reporting.id, revision: expectedRevision + 1,
+          provisionalThrough: candidate.provisionalThrough || null, requestId })],
     );
-    return { id: row.id, revision: expectedRevision + 1, see: candidate.see,
+    return { id: row.id, revision: expectedRevision + 1, see: candidate.see, provisionalThrough: candidate.provisionalThrough || null,
       embeddedTco2e: row.embedded_tco2e, created: true };
   }, options);
 }

@@ -116,6 +116,8 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
   let reviewed = 0;
   let reportingConfirmed = 0;
   let emissionConfirmed = 0;
+  let provisional = 0;
+  const provisionalDates = [];
   const emissions = new Map((emissionRows || await listShipmentEmissions(actor, { client }))
     .map((item) => [item.shipmentId, item.decision]));
   const shipments = rows.map((row) => {
@@ -136,6 +138,7 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
     const emission = emissions.get(row.id);
     const emissionCurrent = Boolean(emission?.current && reportingCurrent);
     if (emissionCurrent) { emissionConfirmed += 1; embedded += micro(emission.embeddedTco2e); }
+    if (emissionCurrent && emission.provisionalThrough) { provisional += 1; provisionalDates.push(emission.provisionalThrough); }
     return { shipmentId: row.id, shippedOn: row.shipped_on, quantityT: row.quantity_t,
       sourceRef: row.source_ref, product: row.product_name, cnCode: row.cn_code, status,
       evidenceId: row.evidence_id || null, evidenceFilename: row.filename || null,
@@ -167,7 +170,8 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
       sourceSnapshotId: emission?.snapshotId || null,
       sourceEstimateSha256: emission?.estimateSha256 || null, sourceReviewId: emission?.reviewId || null,
       sourceSee: emission?.see ?? null, embeddedTco2e: emission?.embeddedTco2e || null,
-      applicabilityNote: emission?.note || null, applicabilityConfirmedBy: emission?.confirmedBy || null };
+      applicabilityNote: emission?.note || null, applicabilityConfirmedBy: emission?.confirmedBy || null,
+      ...(emission?.provisionalThrough ? { provisionalThrough: emission.provisionalThrough } : {}) };
   });
   const ready = shipments.length && reviewed === shipments.length && reportingConfirmed === shipments.length
     && emissionConfirmed === shipments.length;
@@ -177,8 +181,12 @@ async function sourceContent(client, actor, projectId, importerId, slot, year, t
       reportingConfirmedCount: reportingConfirmed, emissionConfirmedCount: emissionConfirmed,
       quantityT: tonnes(total), embeddedTco2e: ready ? emissionTonnes(embedded) : null,
       status: ready ? "QUARTER_DATA_READY"
-        : shipments.length && reviewed === shipments.length ? "EXPORT_EVIDENCE_READY" : "REVIEW_PENDING" },
-    notice: ready
+        : shipments.length && reviewed === shipments.length ? "EXPORT_EVIDENCE_READY" : "REVIEW_PENDING",
+      // Before the year's figures are final, say so and how far the data reaches (#315).
+      ...(provisional ? { provisionalCount: provisional, provisionalThrough: provisionalDates.sort()[0] } : {}) },
+    notice: ready && provisional
+      ? `含企业登记发运、报关单人工核对、生产期间原件及具名确认适用的专家批准嵌入排放。其中 ${provisional} 笔的生产年度数据尚未完整，强度按截至 ${provisionalDates.sort()[0]} 的已批准数据计算，属暂定值；年度数据确定后会出新版本更新。仍须进口商核对并取得回执。不是欧盟法定季度申报表或已送达凭据。`
+      : ready
       ? "含企业登记发运、报关单人工核对、生产期间原件及具名确认适用的专家批准年度平均嵌入排放；仍须进口商核对并取得回执。不是欧盟法定季度申报表或已送达凭据。"
       : "部分发运缺少有效报关单核对、生产年度或批次排放强度适用性确认；这是未就绪资料包，不是完整季度排放数据包、CBAM 申报表或进口商回执。" };
 }
@@ -250,8 +258,9 @@ function packetSheets(content, meta) {
       ["批次排放适用性有效笔数", content.summary.emissionConfirmedCount || 0],
       ["发运合计吨数", content.summary.quantityT],
       ["嵌入排放合计 tCO2e", content.summary.embeddedTco2e || "未就绪"],
+      ...(content.summary.provisionalCount ? [["暂定强度笔数", `${content.summary.provisionalCount}（数据截至 ${content.summary.provisionalThrough}，年度确定后更新）`]] : []),
       ["说明", content.notice]], widths: [24, 100] },
-    { name: "发运与出处", rows: [["发运日期", "产品", "CN 码", "出口吨数", "单据编号", "核对状态", "报关单文件", "报关单 SHA-256", "原件位置", "核对人", "发运记录 ID", "人工核对记录 ID", "生产设施归属", "归属确认人", "归属版本", "生产年度归属", "实际生产日期", "生产记录文件", "生产记录 SHA-256", "原件位置", "原文摘录", "批次编号", "关联说明", "归属确认人", "归属版本", "归属决定 ID", "排放适用性状态", "年度平均强度 tCO2e/t", "本笔嵌入排放 tCO2e", "测算年度", "快照 ID", "测算 SHA-256", "专家复核 ID", "适用性说明", "适用性确认人", "适用性版本", "适用性决定 ID"],
+    { name: "发运与出处", rows: [["发运日期", "产品", "CN 码", "出口吨数", "单据编号", "核对状态", "报关单文件", "报关单 SHA-256", "原件位置", "核对人", "发运记录 ID", "人工核对记录 ID", "生产设施归属", "归属确认人", "归属版本", "生产年度归属", "实际生产日期", "生产记录文件", "生产记录 SHA-256", "原件位置", "原文摘录", "批次编号", "关联说明", "归属确认人", "归属版本", "归属决定 ID", "排放适用性状态", "强度口径", "年度平均强度 tCO2e/t", "本笔嵌入排放 tCO2e", "测算年度", "快照 ID", "测算 SHA-256", "专家复核 ID", "适用性说明", "适用性确认人", "适用性版本", "适用性决定 ID"],
       ...content.shipments.map((row) => [row.shippedOn, row.product, row.cnCode, row.quantityT, row.sourceRef,
         { MATCHED: "人工逐项一致", MISMATCH: "人工比对不一致", STALE: "原件或产品已变更", UNREVIEWED: "未核对" }[row.status],
         row.evidenceFilename || "", row.evidenceSha256 || "", row.reviewSourceLocator || "", row.reviewer || "", row.shipmentId, row.reviewId || "",
@@ -263,11 +272,12 @@ function packetSheets(content, meta) {
         row.productionTraceabilityNote || "", row.reportingDecidedBy || "", row.reportingRevision || "",
         row.reportingDecisionId || "",
         row.emissionCurrent ? "具名确认有效" : row.emissionDecisionId ? "来源已失效" : "待确认",
+        !row.emissionCurrent ? "" : row.provisionalThrough ? `暂定：截至 ${row.provisionalThrough} 的数据` : "全年",
         row.emissionCurrent ? row.sourceSee : "", row.emissionCurrent ? row.embeddedTco2e : "",
         row.sourceReportingYear || "", row.sourceSnapshotId || "", row.sourceEstimateSha256 || "",
         row.sourceReviewId || "", row.applicabilityNote || "", row.applicabilityConfirmedBy || "",
         row.emissionRevision || "", row.emissionDecisionId || ""])],
-      widths: [14, 30, 14, 14, 24, 20, 34, 68, 30, 20, 40, 40, 24, 20, 12, 18, 16, 34, 68, 30, 50, 24, 50, 20, 12, 40, 20, 20, 22, 14, 40, 68, 40, 50, 20, 12, 40] },
+      widths: [14, 30, 14, 14, 24, 20, 34, 68, 30, 20, 40, 40, 24, 20, 12, 18, 16, 34, 68, 30, 50, 24, 50, 20, 12, 40, 20, 24, 20, 22, 14, 40, 68, 40, 50, 20, 12, 40] },
   ];
 }
 

@@ -39,7 +39,8 @@ async function showPacket() {
   $("period").textContent = `${data.year} 年 Q${data.quarter}`;
   $("version").textContent = `第 ${data.revision} 版 · SHA-256 ${data.sha256}`;
   $("sharedAt").textContent = when(data.sharedAt);
-  $("summary").textContent = `${data.summary.shipmentCount} 笔 · ${data.summary.quantityT} 吨 · ${data.summary.embeddedTco2e} tCO₂e`;
+  $("summary").textContent = `${data.summary.shipmentCount} 笔 · ${data.summary.quantityT} 吨 · ${data.summary.embeddedTco2e} tCO₂e`
+    + (data.summary.provisionalCount ? `（其中 ${data.summary.provisionalCount} 笔为暂定值：出口方生产年度数据尚未完整，按截至 ${data.summary.provisionalThrough} 的数据计算；年度确定后会发新版本）` : "");
   $("packetStatus").textContent = data.receipt ? `${data.receipt.recipientName} 已于 ${when(data.receipt.confirmedAt)} 通过受邀链接确认收到这一版。`
     : data.current ? `当前版本 · 访问人 ${data.recipientName}（${data.recipientEmail}）` : "来源或版本已变化：这是历史资料包，不能再确认当前版本。请联系发送方。";
   $("receiptForm").hidden = Boolean(data.receipt) || !data.current;
