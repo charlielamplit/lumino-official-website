@@ -2393,6 +2393,9 @@ body.drawer-open { overflow: hidden; }
 
 /* New-year preview spans the content column like every other page. */
 .inheritance-panel { margin: 16px 0 0; overflow: hidden; }
+.year-setup + .inheritance-panel { margin-top: 16px; }
+.inheritance-panel .data-table tbody th[scope="row"] { background: var(--white); color: var(--ink, inherit); font-weight: 600; }
+.inheritance-panel .customer-portal__form-actions { margin: 0; padding: 16px 20px; border-top: 1px solid var(--line); }
 .inheritance-table { display: grid; }
 .inheritance-row { display: grid; grid-template-columns: minmax(210px, .85fr) minmax(280px, 1.3fr) 110px; align-items: center; gap: 16px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
 .inheritance-row:last-child { border-bottom: 0; }
