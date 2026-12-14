@@ -333,9 +333,9 @@ function renderRealNewYear(data, project) {
         <button class="button button--secondary" type="button" data-customer-view="annual">返回年度项目</button></div></section>`;
 }
 
-// 年度项目: the year at a glance, as the demo shows it: how the three lines run together,
-// the scope in numbers, the plan, the team, then the five phases.
-function realAnnualCards(data, project, records, progress) {
+// 年度项目: the year as a whole first (status, five phases), then where each part stands now
+// (current versions, scope, plan, team), and the rare year-end sealing folded at the bottom.
+function realAnnualCards(data, project, records, progress, versionsPanel = "") {
   const count = (kind) => records.filter((record) => record.kind === kind).length;
   const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
   const plan = realPlanState(data, project);
@@ -363,33 +363,52 @@ function realAnnualCards(data, project, records, progress) {
   const archiveRows = archive.map((item) => `<li><strong>第 ${safe(item.revision)} 次封存</strong> · ${safe(realWhen(item.sealedAt))} · ${safe(item.sealedBy)}
     <button class="text-button" type="button" data-annual-seal-download="${safe(item.id)}">下载封存包</button>
     ${item.correction ? `<small>第 ${safe(item.correction.revision)} 版更正由 ${safe(item.correction.openedBy)} 于 ${safe(realWhen(item.correction.openedAt))} 开启：${safe(item.correction.reason)}</small>` : ""}</li>`).join("");
-  const archivePanel = data.annualArchive?.ready ? `<section class="panel annual-archive" aria-label="年度封存与更正">
-      <div class="panel-head"><div><h2>年度封存与更正</h2><small>当前第 ${safe(project.revision || 1)} 版 · ${project.sealedAt ? `已于 ${safe(realWhen(project.sealedAt))} 封存` : "可继续工作"}</small></div>
-      ${statusChip(project.sealedAt ? "只读" : "进行中", project.sealedAt ? "" : "warn")}</div>
+  // Sealing is the year's last, rare step: folded at the bottom unless it is what to do now.
+  const archiveOpen = Boolean(sealReady);
+  const archivePanel = data.annualArchive?.ready ? `<details class="panel annual-archive" aria-label="年度封存与更正" ${archiveOpen ? "open" : ""}>
+      <summary class="panel-head"><div><h2>年度封存与更正</h2><small>当前第 ${safe(project.revision || 1)} 版 · ${project.sealedAt ? `已于 ${safe(realWhen(project.sealedAt))} 封存；需要修改时在这里开启更正` : sealReady ? "可以封存" : "核查通过后才能封存"}</small></div>
+      ${statusChip(project.sealedAt ? "只读" : sealReady ? "可封存" : "未到封存", project.sealedAt || !sealReady ? "" : "warn")}</summary>
       ${project.sealedAt ? `<p>本年度已封存。项目数据只读；需要修改时，由企业负责人或项目协调人说明原因，开启下一版更正。</p>
         ${realIsEditor(data) ? `<form data-annual-correction="${safe(project.id)}" class="account-form"><label>更正原因<textarea name="reason" required minlength="10" maxlength="2000" rows="3" placeholder="说明发现的问题及需要更正的内容"></textarea></label>
           <button class="button button--secondary" type="submit">开启第 ${safe(Number(project.revision || 1) + 1)} 版更正</button></form>` : ""}`
         : realIsEditor(data) ? `<p>${sealReady ? "当前版本已完成交付和第三方核查，可以封存。" : `封存前还差 ${sealSteps.filter(([, done]) => !done).length} 步：`}</p>${sealReady ? "" : sealChecklist}
           <button class="button button--secondary" type="button" data-annual-seal="${safe(project.id)}" ${sealReady ? "" : "disabled"}>封存当前版本</button>` : ""}
       ${archive.length ? `<h3>历史封存版本</h3><ul class="annual-archive__history">${archiveRows}</ul>` : ""}
-      <p id="customerAnnualFeedback" role="status"></p></section>` : "";
+      <p id="customerAnnualFeedback" role="status"></p></details>` : "";
   const names = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
-  const team = (data.team || []).filter((member) => member.active !== false).map((member) => `<li><span class="annual-team__mark" aria-hidden="true">${safe(member.name.slice(0, 1))}</span><div><strong>${safe(member.name)}</strong><small>${safe(member.roles.map((role) => names[role]).filter(Boolean).join(" · "))}</small></div></li>`).join("");
-  const lumino = `<li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.expert || "待指派")}</strong><small>Lumino 制备专家</small></div></li>
-    <li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.assignedReviewer || cbam?.review?.reviewer || "待指派")}</strong><small>${cbam?.review?.independentReview === false ? "复核人 · 未独立复核" : "Lumino 复核人"}</small></div></li>`;
-  return `${archivePanel}<section class="annual-context ds-card"><small>年度执行</small><strong>范围、监测计划与季度收资同步推进</strong>
-      <p>产品范围与监测计划按变化确认，不阻断首轮收资；${safe(project.year)} 年的数据在 ${Number(project.year) + 1} 年汇总、复核、核查并交付进口商，项目不会在 12 月 31 日自动结束。</p></section>
+  const person = (name, role, lumino = false) => `<li><span class="annual-team__mark${lumino ? " is-lumino" : ""}" aria-hidden="true">${name ? safe(name.slice(0, 1)) : "?"}</span><div><strong>${safe(name || "待指派")}</strong><small>${safe(role)}</small></div></li>`;
+  const members = (data.team || []).filter((member) => member.active !== false);
+  const team = members.map((member) => person(member.name, member.roles.map((role) => names[role]).filter(Boolean).join(" · "))).join("");
+  const luminoPeople = [[cbam?.expert, "制备专家"],
+    [cbam?.assignedReviewer || cbam?.review?.reviewer, cbam?.review?.independentReview === false ? "复核人 · 未独立复核" : "复核人"]];
+  const lumino = luminoPeople.map(([name, role]) => person(name, role, true)).join("");
+  const teamCount = members.length + luminoPeople.filter(([name]) => name).length;
+  // The plan card says who signed which version, not only what a plan is.
+  const planLine = plan?.signed ? `${safe(plan.signed.decidedBy)} 于 ${safe(realWhen(plan.signed.decidedAt))} 签收${plan.signed.reviewedBy ? ` · Lumino 复核 ${safe(plan.signed.reviewedBy)}` : ""}${plan.signed.current === false ? " · 范围有改动，修订中" : ""}`
+    : plan?.published ? `第 ${safe(plan.published.revision)} 版已发布，等待企业签收` : "Lumino 正在起草，发布后由企业签收";
+  const planSections = (plan?.signed || plan?.published)?.content?.sections?.length || 0;
+  // First the year as a whole, then where it stands now, then the rare year-end actions.
+  const { list: phases, done: phasesDone, current: phaseNow } = progress.phases;
+  const overall = project.sealedAt ? `第 ${safe(project.revision || 1)} 版已于 ${safe(realWhen(project.sealedAt))} 封存，数据只读`
+    : phasesDone === phases.length ? "五个阶段都已完成" : `进行中 · 当前阶段：${safe(phaseNow?.title || "")}`;
+  return `<section class="annual-context ds-card"><small>整体状态</small><strong>${overall}</strong>
+      <p>${phasesDone}/${phases.length} 个阶段已完成。产品范围与监测计划按变化确认，不阻断首轮收资；${safe(project.year)} 年的数据在 ${Number(project.year) + 1} 年汇总、复核、核查并交付进口商，项目不会在 12 月 31 日自动结束。</p></section>
+    <section class="annual-phases">${realPhasePanel(progress)}${realStageDetails(progress)}</section>
+    <h2 class="annual-section-title">当前状态</h2>
+    ${versionsPanel}
     <div class="annual-cards">
       <article class="ds-card"><header class="ds-card__head"><h2>产品与年度范围</h2>${statusChip(scope ? `第 ${scope.revision} 版${scope.current ? " · 已确认" : " · 有改动待确认"}` : "待确认", scope?.current ? "" : "warn")}</header>
         <dl class="annual-figures"><div><dt>${count("product")}</dt><dd>产品</dd></div><div><dt>${count("facility")}</dt><dd>生产设施</dd></div><div><dt>${count("production_link")}</dt><dd>生产关系</dd></div></dl>
         <button class="text-button" type="button" data-customer-view="products">查看产品与范围 →</button></article>
       <article class="ds-card"><header class="ds-card__head"><h2>监测计划</h2>${statusChip(plan?.signed ? `第 ${plan.signed.revision} 版 · 已签收` : plan?.published ? "待签收" : "起草中", plan?.signed?.current ? "" : "warn")}</header>
-        <p>每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。</p>
+        <p class="annual-card__fact">${planLine}</p>
+        <p>每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值${planSections ? `。共 ${planSections} 章` : ""}。</p>
         <button class="text-button" type="button" data-customer-view="plan">查看监测计划 →</button></article>
-      <article class="ds-card"><header class="ds-card__head"><h2>项目团队</h2><span>企业与 Lumino 分工</span></header>
-        <ul class="annual-team">${team}${lumino}</ul></article>
+      <article class="ds-card annual-card--team"><header class="ds-card__head"><h2>项目团队</h2><span>${teamCount} 人</span></header>
+        <p class="annual-team__group">企业</p><ul class="annual-team">${team}</ul>
+        <p class="annual-team__group">Lumino</p><ul class="annual-team">${lumino}</ul></article>
     </div>
-    <section class="annual-phases">${realPhasePanel(progress)}${realStageDetails(progress)}</section>`;
+    ${archivePanel}`;
 }
 
 function renderRealCbamPages(data, project) {
