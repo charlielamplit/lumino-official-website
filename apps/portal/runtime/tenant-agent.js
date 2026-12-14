@@ -50,7 +50,9 @@
         label: `归类：${itemLabel(item.proposal.dataItemCode)}`, file: files.get(item.evidenceId), sources: Object.values(item.sourceLocators || {}), view: "cbam" }));
       const usage = (d.usage?.candidates || []).filter((item) => item.projectId === p.id).map((item) => ({
         label: `用量：${itemLabel(item.dataItemCode)} ${item.rawValue} ${item.rawUnit} · ${item.facilityName}`, file: item.filename,
-        sources: Object.values(item.sourceLocators || {}).filter((locator) => locator && locator.quote), view: "data-calculation",
+        // In the page's order: the value, its unit, the period, then what it is.
+        sources: ["quantity", "unit", "period", "metric", "material", "document", "supplier", "product"].map((key) => item.sourceLocators?.[key])
+          .filter((locator) => locator && locator.quote), view: "data-calculation",
         focus: "[data-usage-pending]", candidate: item }));
       return [...filing, ...usage];
     }
