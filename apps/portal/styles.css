@@ -7825,7 +7825,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-chain__steps li { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
 .plan-chain__steps li small { color: var(--muted, #5b6b64); }
 .plan-chain__steps li span { font-size: 13px; color: var(--muted, #5b6b64); }
-.road-steps { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.road-steps { list-style: none; margin: 0; padding: 14px 20px; display: grid; gap: 8px; border-top: 1px solid var(--line); }
 .road-steps li { display: flex; gap: 10px; align-items: baseline; }
 .road-steps small { color: var(--muted, #5b6b64); }
 .assigned-rows { list-style: none; margin: 0; padding: 0; }
