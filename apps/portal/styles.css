@@ -8001,3 +8001,16 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
   .annual-archive__steps li small { margin-left: 0; }
   .annual-archive__steps li { flex-wrap: wrap; }
 }
+
+/* Agent dialog: a read value with its source, confirmed or returned in place. */
+.rt-chg-card { display: grid; gap: 8px; padding: 12px 14px; border-top: 1px solid #E2E7E4; }
+.rt-chg-card:first-child { border-top: 0; }
+.rt-chg-card__head strong { display: block; font-size: 13px; }
+.rt-chg-card__head small { display: block; font-size: 11px; color: var(--muted); }
+.rt-chg-card__src { margin: 0; padding: 8px 10px; list-style: none; display: grid; gap: 2px; font-size: 12px; color: var(--ink-secondary, var(--muted)); background: var(--surface-subtle); border-radius: var(--radius-sm); }
+.rt-chg-card__note { margin: 0; font-size: 12px; color: #8a5a00; }
+.rt-chg-card__field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.rt-chg-card__field select { width: 100%; }
+.rt-chg-card__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rt-chg-card__actions .text-button { margin-left: auto; }
+div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--surface-subtle); border-top: 1px solid #E2E7E4; }

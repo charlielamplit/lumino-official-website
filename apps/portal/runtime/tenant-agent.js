@@ -50,7 +50,8 @@
         label: `归类：${itemLabel(item.proposal.dataItemCode)}`, file: files.get(item.evidenceId), sources: Object.values(item.sourceLocators || {}), view: "cbam" }));
       const usage = (d.usage?.candidates || []).filter((item) => item.projectId === p.id).map((item) => ({
         label: `用量：${itemLabel(item.dataItemCode)} ${item.rawValue} ${item.rawUnit} · ${item.facilityName}`, file: item.filename,
-        sources: Object.values(item.sourceLocators || {}).filter((locator) => locator && locator.quote), view: "assets" }));
+        sources: Object.values(item.sourceLocators || {}).filter((locator) => locator && locator.quote), view: "data-calculation",
+        focus: "[data-usage-pending]", candidate: item }));
       return [...filing, ...usage];
     }
     return [];
@@ -102,6 +103,35 @@
     return `<p class="rt-right__hint">这一阶段在系统中还没有产物。</p>`;
   }
 
+  // A value the Agent read, confirmed or returned right here in the person's own name, through
+  // the same call and the same "以你的名义" question as on the page. Values that need a
+  // precursor or a verification report chosen, or that overlap confirmed data, go to the page.
+  function candidateCard(item) {
+    const c = item.candidate;
+    const d = data();
+    const roles = d?.user?.roles || [];
+    const sealed = Boolean(project()?.sealedAt);
+    const canConfirm = !sealed && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canReject = !sealed && (canConfirm || roles.includes("customer_contrib"));
+    const items = typeof customerDataItems !== "undefined" ? customerDataItems : {};
+    const conflicts = c.conflictingFactIds || [];
+    const onPage = items[c.dataItemCode]?.perPrecursor || items[c.dataItemCode]?.verified || conflicts.length > 1 || c.outdated;
+    const notes = [c.outdated ? "原文件已有更正版" : "", c.flags?.includes("OCR_TEXT") ? "识别自扫描件，请对照原件核对" : "",
+      c.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称" : "", conflicts.length === 1 ? "该期间已有确认的数据，确认即作为更正" : "",
+      onPage && !c.outdated ? "需要在页面选择前体或核查报告" : ""].filter(Boolean);
+    const attrs = `data-candidate-id="${esc(c.id)}" data-candidate-revision="${esc(c.revision)}"`;
+    const volume = !onPage && canConfirm && items[c.dataItemCode]?.gasVolume && typeof customerVolumeReferences !== "undefined"
+      ? `<label class="rt-chg-card__field">气体计量温度（以表具或账单为准）<select data-volume-reference><option value="">不清楚</option>${Object.entries(customerVolumeReferences).map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select></label>` : "";
+    const actions = [
+      !onPage && canConfirm ? `<button type="button" class="button button--primary button--sm" data-candidate-decision="confirm" ${attrs} ${conflicts.length ? `data-replaces-fact="${esc(conflicts[0])}"` : ""}>${conflicts.length ? "以我的名义作为更正确认" : "以我的名义确认"}</button>` : "",
+      canReject ? `<button type="button" class="button button--secondary button--sm" data-candidate-decision="reject" ${attrs}>退回</button>` : "",
+      `<button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(item.view)}" data-focus="${esc(item.focus || "")}">在页面查看 →</button>`].join("");
+    return `<div class="rt-chg-card" data-candidate-card><div class="rt-chg-card__head"><strong>${esc(item.label)}</strong><small>${esc(item.file || "")}${c.periodStart ? ` · ${esc(c.periodStart)} 至 ${esc(c.periodEnd)}` : ""}</small></div>
+      ${item.sources.length ? `<ul class="rt-chg-card__src">${item.sources.slice(0, 4).map((locator) => `<li>${esc(where(locator))}「${esc(locator.quote)}」</li>`).join("")}</ul>` : ""}
+      ${notes.length ? `<p class="rt-chg-card__note">${esc(notes.join("；"))}</p>` : ""}${volume}
+      <div class="rt-chg-card__actions">${actions}</div></div>`;
+  }
+
   function table(title, cols, rows, note = "") {
     const grid = `repeat(${cols.length}, minmax(0, 1fr))`;
     return `<div class="rt-art__head"><strong>${esc(title)}</strong>${note ? `<small>${esc(note)}</small>` : ""}</div>
@@ -118,9 +148,9 @@
     else if (ui.tab === "chg") {
       // The items behind "现在的情况", one by one; a long list is cut and handled on the page.
       const shown = items.slice(0, 8);
-      body = `<p class="rt-right__hint">“现在的情况”中待确认事项的逐条明细。Agent 不直接写入，要由具名人员在页面上采用、归类或确认。</p>
+      body = `<p class="rt-right__hint">“现在的情况”中待确认事项的逐条明细。Agent 不直接写入：读出的数值请对照原文核对，在这里确认或退回，记录为你本人的操作；需要选前体或核查报告的，到页面处理。</p>
         ${items.length > shown.length ? `<p class="rt-right__hint">另有 ${items.length - shown.length} 条，可在页面上批量处理。<button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(items[0].view)}">去页面 →</button></p>` : ""}
-        <div class="rt-chg">${shown.map((item) => `<span class="rt-chg-row"><span>${esc(item.label)}<small>${esc(item.file || "")}</small></span>
+        <div class="rt-chg">${shown.map((item) => item.candidate ? candidateCard(item) : `<span class="rt-chg-row"><span>${esc(item.label)}<small>${esc(item.file || "")}</small></span>
           <button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(item.view)}">去确认 →</button></span>`).join("") || '<p class="rt-right__hint">这一阶段没有待确认的事项。</p>'}</div>`;
     } else if (ui.tab === "src") {
       body = `<div class="rt-src">${items.filter((item) => item.sources.length).map((item) => `<span class="rt-src-row"><span class="rt-src-row__icon" aria-hidden="true">▢</span>
