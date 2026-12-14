@@ -61,6 +61,7 @@ async function customerWorkspace(session) {
       agentLog: scoped ? [] : await platformDb.portalAgentLog(session),
       verification: scoped ? [] : await platformDb.portalVerification(session),
       deadlineNotifications: await platformDb.portalDeadlineNotifications(session),
+      guides: await platformDb.portalGuides(session),
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
       capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
@@ -246,6 +247,11 @@ export default async function handler(request, response) {
       const result = await askTenantAgent({ data: await customerWorkspace(session), projectId: request.body?.projectId || null, question,
         history: Array.isArray(request.body?.history) ? request.body.history : [] });
       return sendSuccess(response, { mode: "model", ...result }, { requestId });
+    }
+    // #322: closing or reopening an in-page guide is this person's own preference.
+    if (request.method === "PATCH" && request.body?.operation === "set_guide") {
+      return sendSuccess(response, await platformDb.setPortalGuide(session, { key: request.body?.key,
+        dismissed: request.body?.dismissed !== false, reset: request.body?.reset === true, requestId }), { requestId });
     }
     if (request.method === "GET" && request.query?.view === "members") {
       return sendSuccess(response, { members: await platformDb.listMembers(session) }, { requestId });

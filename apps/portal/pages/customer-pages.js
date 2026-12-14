@@ -157,10 +157,13 @@
     const deadlineNotice = !data.tenant?.isDemo && (overdueCount || soonCount)
       ? `<section class="ds-card customer-portal__panel" role="status"><strong>收资与资料包期限：${overdueCount ? `${overdueCount} 项已逾期` : ""}${overdueCount && soonCount ? " · " : ""}${soonCount ? `${soonCount} 项 7 天内到期` : ""}</strong>
         <p>材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。</p></section>` : "";
-    const nextAction = `${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
+    // #322: the welcome comes first, once per person; the checklist follows the next step.
+    const guides = window.LuminoGuides;
+    const progress = project && !scoped ? window.LuminoCbamProgress?.cbamProgress(data, project.id) : null;
+    const nextAction = `${guides?.welcome(data, progress) || ""}${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
       <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
       <button class="button button--primary" type="button" ${step.switchTo ? customerTaskAttrs({ other: true, projectId: step.switchTo, view: step.view, focus: step.focus }) : `data-customer-view="${safe(step.view)}" data-focus="${safe(step.focus || "")}"`}>${safe(step.label)} <span aria-hidden="true">→</span></button>
-    </section>${customerOtherYears(data, project)}`;
+    </section>${guides?.checklist(data, project, progress) || ""}${customerOtherYears(data, project)}`;
     const queuePreview = customerMineList(customerMineAll(data, project)) || `<p class="workbench-quiet">${project ? "现在没有需要你做的事。轮到你时会列在这里。" : step.detail}</p>`;
     const meta = project ? scoped ? `${project.year} · CBAM 年度项目` : `${project.year} · ${counts.product} 项产品 · ${counts.facility} 座设施` : "待建立年度项目";
     const serviceCards = `<button class="workbench-service-card" type="button" data-customer-view="cbam">
