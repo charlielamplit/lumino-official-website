@@ -40,12 +40,12 @@
 ## 3. 建库与迁移【需同意】
 
 ```bash
-DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–064
+DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–066（065 随 #323）
 DATABASE_URL=… node scripts/db/migrate.mjs             # 执行；重复执行全部跳过
 ```
 
 演练（2026-12-04，本地合成库）：
-- 2026-12-14 起迁移共 64 个（到 064）；上线前须按当前代码重做下面两项演练。
+- 2026-12-14 起迁移到 066（065 随 #323 合入）；上线前须按当前代码重做下面两项演练。
 - 新库 001→039 全部成功，用时不到 1 秒；重复执行 39 个全部 `skip`。
 - 升级：先用 030 时的代码建库并开通一个企业，再用当前代码执行，031→039 依次成功，企业与用户数据不变。
 
@@ -77,6 +77,8 @@ DATABASE_URL=… node scripts/db/assign-expert.mjs --expert … --tenant … --y
 设置 `PORTAL_AUTH_ENABLED=1`，重启 `lumino-site`。
 
 开启 Portal 后启用期限提醒：`sudo systemctl enable --now lumino-worker@deadline-reminder`。它每小时把临近到期、到期当天和逾期（每周一次）的提醒写入责任人的站内提醒，按北京时间计算日期；不发邮件或短信。已封存年度不再生成提醒。
+
+同一个任务还负责**自然封存**（#308）：从未人工封存过的年度，在生产年度结束满 12 个月后（年度 N 在 N+2 年 1 月 1 日，北京时间）由系统封存，封存记录写明“系统自然封存”和当时各步骤的完成情况；到期前 30 天给企业管理员和项目协调人发站内提醒。期限可用 `ANNUAL_NATURAL_SEAL_MONTHS`（1–60，默认 12）和 `ANNUAL_NATURAL_SEAL_NOTICE_DAYS`（1–180，默认 30）调整。人工封存过、之后开启了更正的年度不会被自然封存，须由人再次封存。
 
 ## 7. 冒烟测试
 

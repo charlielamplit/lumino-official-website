@@ -7990,6 +7990,9 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .annual-archive__steps li.is-done span { color: var(--green, #176b4b); }
 .annual-archive__steps li small { margin-left: auto; color: var(--muted); }
 .annual-archive__steps li.is-open { font-weight: 600; }
+/* #308 the quarterly packs still to send before a person may seal the year. */
+.annual-archive__packs { margin: -6px 0 8px 24px; padding: 0; display: grid; gap: 4px; font-size: .8125rem; color: var(--muted); }
+.annual-archive__packs + .text-button { display: inline-block; margin: 0 0 14px 24px; }
 @media (max-width: 640px) {
   .annual-archive { padding: 16px; }
   .annual-archive__steps li small { margin-left: 0; }

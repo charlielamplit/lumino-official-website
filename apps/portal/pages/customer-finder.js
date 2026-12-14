@@ -128,8 +128,8 @@
     const coordinator = roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const list = [];
     for (const item of data.deadlineNotifications || []) {
-      const stage = item.stage?.startsWith("OVERDUE") ? "已逾期" : item.stage === "DUE" ? "即将到期" : "7 天内到期";
-      list.push({ kind: "deadline", title: item.title, detail: `${stage} · ${item.dueDate}`, action: { view: item.kind === "material" ? "tasks" : "cbam-deliverables", projectId: item.projectId } });
+      const stage = item.kind === "natural_seal" ? "到期自动封存" : item.stage?.startsWith("OVERDUE") ? "已逾期" : item.stage === "DUE" ? "即将到期" : "7 天内到期";
+      list.push({ kind: "deadline", title: item.title, detail: `${stage} · ${item.dueDate}`, action: { view: item.kind === "material" ? "tasks" : item.kind === "natural_seal" ? "annual" : "cbam-deliverables", projectId: item.projectId } });
     }
     for (const question of (data.questions || []).filter((item) => item.status === "OPEN" && item.projectId === project?.id))
       list.push({ kind: "question", title: `专家提问：${question.materialTitle || question.title || "材料"}`, detail: question.question || question.text || "请回复专家", action: { view: "tasks" } });

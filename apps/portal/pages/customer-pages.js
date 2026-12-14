@@ -1293,9 +1293,10 @@
     const reminders = (data.deadlineNotifications || []).filter((item) => (data.projects || []).some((year) => year.id === item.projectId));
     const reminderSection = reminders.length ? `<section class="ds-card customer-portal__panel" aria-label="期限提醒"><h2>期限提醒 · ${reminders.length}</h2><p class="muted">提醒只发给当前责任人；临近到期和逾期按固定频率生成。完成任务或修改期限后，旧提醒不再显示。</p><ul class="deadline-reminders">${reminders.map((item) => {
       const other = item.projectId !== project?.id;
-      const view = item.kind === "material" ? "tasks" : "cbam-deliverables";
-      const stage = item.stage.startsWith("OVERDUE") ? "已逾期" : item.stage === "DUE" ? "即将到期" : "7 天内到期";
-      return `<li><div><strong>${safe(item.title)}</strong><small>${safe(stage)} · ${safe(item.dueDate)} · ${item.kind === "material" ? "请上传材料并核对数据" : "请准备并交付季度资料包"}</small></div><div class="action-bar"><button class="text-button" type="button" ${other ? `data-customer-switch-project="${safe(item.projectId)}" data-then-view="${view}"` : `data-customer-view="${view}"`}>去处理</button><button class="text-button" type="button" data-deadline-reminder-read="${safe(item.id)}">已知悉</button></div></li>`;
+      const view = item.kind === "material" ? "tasks" : item.kind === "natural_seal" ? "annual" : "cbam-deliverables";
+      const stage = item.kind === "natural_seal" ? "到期自动封存" : item.stage.startsWith("OVERDUE") ? "已逾期" : item.stage === "DUE" ? "即将到期" : "7 天内到期";
+      const hint = item.kind === "material" ? "请上传材料并核对数据" : item.kind === "natural_seal" ? "封存后该年度只读；还要补的资料或要发的季度包，请在此之前处理" : "请准备并交付季度资料包";
+      return `<li><div><strong>${safe(item.title)}</strong><small>${safe(stage)} · ${safe(item.dueDate)} · ${safe(hint)}</small></div><div class="action-bar"><button class="text-button" type="button" ${other ? `data-customer-switch-project="${safe(item.projectId)}" data-then-view="${view}"` : `data-customer-view="${view}"`}>去处理</button><button class="text-button" type="button" data-deadline-reminder-read="${safe(item.id)}">已知悉</button></div></li>`;
     }).join("")}</ul></section>` : "";
     const waiting = scoped && summary ? `企业整体：${summary.phaseTitle} · ${summary.nextTitle}${summary.nextWho ? `，由${summary.nextWho}处理` : ""}。` : progress?.next && !progress.next.canAct ? `企业整体的下一步：${progress.next.title}，由${progress.next.who}处理。` : "";
     // As in the demo: mine, waiting on others, done.

@@ -1913,7 +1913,19 @@ test("verification: invited verifier alone raises and closes findings for the au
   await db.approveDeliverable(who.session, { projectId, reviewId: signed.review.id, note: "年度核查通过" });
   await db.recordDispatch(who.session, { projectId, importer: "NordWerk GmbH", sentOn: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) });
   await assert.rejects(db.sealAnnualProject(other.session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
+  // Quarterly packs go out before a person seals the year (#308): an unsent quarter blocks it.
+  const gateImporter = await db.addImporter(who.session, { projectId, name: "Seal Gate Importer GmbH" });
+  const gateShipment = await db.addExportShipment(who.session, { projectId, importerId: gateImporter.id, productId: who.steel.id,
+    shippedOn: "2026-02-10", quantityT: "1.000", sourceRef: `SEAL-GATE-${suffix}` });
+  const gate = async () => (await db.portalAnnualArchive(who.session)).projects.find((item) => item.projectId === projectId);
+  assert.deepEqual((await gate()).pendingPacks.map((item) => [item.importer, item.quarter, item.reason]), [["Seal Gate Importer GmbH", 1, "NOT_CREATED"]]);
+  assert.equal((await gate()).naturalSealOn, "2028-01-01");
+  await assert.rejects(db.sealAnnualProject(who.session, { projectId }), (error) => error.code === "VALIDATION_FAILED" && /季度资料包/.test(error.message));
+  await db.voidExportShipment(who.session, { shipmentId: gateShipment.id, reason: "测试登记，作废" });
+  assert.deepEqual((await gate()).pendingPacks, []);
   const sealed = await db.sealAnnualProject(who.session, { projectId });
+  assert.equal((await gate()).naturalSealOn, null, "a year sealed by a person is never sealed by the system");
+  assert.equal((await db.portalAnnualArchive(who.session)).seals[0].kind, "MANUAL");
   assert.equal(sealed.revision, 1);
   const archive = await db.portalAnnualArchive(who.session);
   assert.deepEqual(archive.seals.map((item) => item.id), [sealed.id]);
