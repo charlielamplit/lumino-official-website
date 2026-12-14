@@ -64,7 +64,7 @@
   --radius-card: 8px;
   --radius-pill: 4px;
   --radius: var(--radius-card);
-  --content-max: 1200px;
+  --content-max: 1440px;
   --shadow: none;
   --duration-fast: 160ms;
   --ease-out: cubic-bezier(.22, 1, .36, 1);
@@ -7896,6 +7896,9 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .data-flow small { color: var(--muted, #5b6b64); }
 @media (max-width: 900px) { .data-groups, .data-flow { grid-template-columns: 1fr 1fr; } }
 .portal--real-customer .workbench-queue__code { white-space: nowrap; font-size: 11px; }
+/* Phase names (e.g. 季度数据循环, 计算与年度报告) need more than the old 52px code column; same width on every row keeps titles aligned. */
+.portal--real-customer .workbench-queue li { grid-template-columns: 7.5rem minmax(0, 1fr) auto auto; }
+.portal--real-customer .workbench-queue__code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .route-facility { border-top: 1px solid var(--line); padding: 16px 20px; display: grid; gap: 10px; }
 .route-facility header { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .route-facility header small { color: var(--muted, #5b6b64); }
@@ -7911,6 +7914,9 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .cbam-work__row.is-current { background: var(--mint, #e6f4ec); }
 .task-done > summary { cursor: pointer; list-style: none; }
 .task-done > summary h2 { display: inline; }
+.task-done > summary::-webkit-details-marker { display: none; }
+.task-done > summary::after { content: "展开 ▸"; margin-left: 12px; color: var(--green); font-size: 13px; }
+.task-done[open] > summary::after { content: "收起 ▾"; }
 
 .plan-chain__steps { margin: 0 20px 20px; }
 .plan-table th { white-space: nowrap; }
