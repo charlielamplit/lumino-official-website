@@ -488,7 +488,7 @@ button:active, a:active { transform: translateY(1px); }
 .security-note { display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: center; max-width: 1460px; margin: 18px auto 0; padding: 16px 20px; color: var(--forest); background: var(--mint); border-radius: 10px; }
 .security-note strong { font-size: 12px; }
 .security-note p { margin: 0; color: var(--muted); font-size: 11px; }
-.year-setup { display: grid; max-width: 900px; margin: 0 auto; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.year-setup { display: grid; margin: 0; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .year-step { display: grid; grid-template-columns: 54px 1fr; gap: 17px; padding: 24px 28px; border-bottom: 1px solid var(--line); }
 .year-step > span { display: grid; place-items: center; width: var(--control-sm); height: var(--control-sm); color: var(--green); background: var(--mint); border-radius: 50%; font: 600 var(--type-caption)/1 var(--font-label); }
 .year-step small, .year-step strong { display: block; }
@@ -2391,7 +2391,8 @@ body.drawer-open { overflow: hidden; }
 .document-sheet h3 { margin: 10px 0 20px; font-size: 21px; }
 .document-sheet p { margin: 18px 0 0; color: var(--muted); font-size: 11px; line-height: 1.65; }
 
-.inheritance-panel { max-width: 980px; margin: 16px auto 0; overflow: hidden; }
+/* New-year preview spans the content column like every other page. */
+.inheritance-panel { margin: 16px 0 0; overflow: hidden; }
 .inheritance-table { display: grid; }
 .inheritance-row { display: grid; grid-template-columns: minmax(210px, .85fr) minmax(280px, 1.3fr) 110px; align-items: center; gap: 16px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
 .inheritance-row:last-child { border-bottom: 0; }
