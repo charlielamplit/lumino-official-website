@@ -208,14 +208,19 @@
         <button type="submit" class="button button--secondary">发送</button></form>
       <small class="tenant-agent-note">${d.capabilities?.agentAsk ? "常见问题按本企业数据直接回答；其他问题交给模型，模型只看到本企业的进度与测算摘要，回答需你核对。" : "只根据本企业已保存的数据回答，不调用外部模型；企业开通 Agent 后可开放提问。"}</small></div>`;
     layer.hidden = false;
-    layer.className = "agent-runtime-layer is-modal";
+    layer.className = `agent-runtime-layer is-modal${ui.pane === "right" ? " is-mobile-right" : ""}`;
+    // On a narrow screen the three columns become a stage picker and a switch between the
+    // situation and the items to confirm, which are confirmed there.
+    const waiting = pending(stage.id).length;
+    const mobileBar = `<div class="rt-mobile-bar"><label><span>阶段</span><select data-tenant-agent-stage aria-label="选择阶段">${progress.stages.map((item) => `<option value="${esc(item.id)}"${item.id === stage.id ? " selected" : ""}>${esc(item.id)} · ${esc(item.title)} · ${esc(STATE_CHIP[item.state][0])}</option>`).join("")}</select></label>
+      <span class="rt-mobile-views" role="radiogroup" aria-label="Agent 面板">${[["center", "现在的情况"], ["right", waiting ? `待确认 ${waiting}` : "产物与依据"]].map(([id, label]) => `<button type="button" role="radio" aria-checked="${(ui.pane || "center") === id}" class="${(ui.pane || "center") === id ? "is-on" : ""}" data-tenant-agent="pane" data-pane="${id}">${esc(label)}</button>`).join("")}</span></div>`;
     layer.innerHTML = `<button type="button" class="rt-backdrop" data-tenant-agent="close" aria-label="关闭 Agent"></button>
       <div class="rt-dialog" role="dialog" aria-modal="true" aria-label="Lumino Agent">
         <header class="rt-head"><span class="rt-head__mark" aria-hidden="true">✦</span><strong class="rt-head__brand">Lumino Agent</strong><span class="rt-head__sep" aria-hidden="true"></span>
           <strong class="rt-head__title">${esc(stage.id)} · ${esc(stage.title)}</strong><span class="status-chip ${tone}">${esc(chip)}</span>
           <span class="rt-head__context">${esc(d.tenant.name)} · ${esc(p.year)} 年度项目</span><span class="rt-spacer"></span>
           <button type="button" class="rt-close" data-tenant-agent="close" aria-label="关闭">×</button></header>
-        <div class="rt-grid"><aside class="rt-left">${left}</aside><div class="rt-center"><div class="rt-body">${center}</div>${ask}</div>${right(stage.id)}</div>
+        ${mobileBar}<div class="rt-grid"><aside class="rt-left">${left}</aside><div class="rt-center"><div class="rt-body">${center}</div>${ask}</div>${right(stage.id)}</div>
       </div>`;
     layer.querySelector(".rt-close")?.focus();
   }
@@ -281,7 +286,7 @@
       + (d.usage?.candidates || []).filter((item) => item.projectId === p.id).length;
   }
 
-  function open(stageId = null) { ui.open = true; ui.stageId = stageId; ui.tab = "chg"; render(); }
+  function open(stageId = null) { ui.open = true; ui.stageId = stageId; ui.tab = "chg"; ui.pane = "center"; render(); }
   function close() { ui.open = false; render(); }
 
   document.addEventListener("click", (event) => {
@@ -292,9 +297,14 @@
     if (action === "close") close();
     if (action === "stage") { ui.stageId = el.dataset.stage; render(); }
     if (action === "tab") { ui.tab = el.dataset.tab; render(); }
+    if (action === "pane") { ui.pane = el.dataset.pane; if (ui.pane === "right") ui.tab = "chg"; render(); }
     if (action === "ask") void ask(el.dataset.question);
     if (action === "act") act(el.dataset.index);
     if (action === "go") { close(); if (typeof setCustomerPortalView === "function") setCustomerPortalView(el.dataset.view, true); if (el.dataset.focus && typeof focusCustomerSection === "function") focusCustomerSection(el.dataset.focus); }
+  });
+  document.addEventListener("change", (event) => {
+    const select = event.target.closest("[data-tenant-agent-stage]");
+    if (select) { ui.stageId = select.value; render(); }
   });
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-tenant-agent-form]");
