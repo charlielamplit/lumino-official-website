@@ -7874,7 +7874,18 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .annual-team__mark { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--mint, #e6f4ec); color: var(--green-2, #1d6b45); font-weight: 600; font-size: 13px; flex: none; }
 .annual-team__mark.is-lumino { background: #f1efe8; color: #6b5d3e; }
 .annual-phases { display: grid; gap: 12px; }
-@media (max-width: 1100px) { .annual-cards { grid-template-columns: 1fr; } }
+/* Scope and plan stacked on the left, the team beside them: no tall empty cards. */
+.annual-cards { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.annual-cards > article:not(.annual-card--team) { grid-column: 1; }
+.annual-cards > .annual-card--team { grid-column: 2; grid-row: 1 / span 2; }
+.annual-cards article { display: flex; flex-direction: column; gap: 12px; }
+.annual-cards article > :not(.ds-card__head) { align-self: flex-start; }
+.annual-cards article > .annual-figures, .annual-cards article > .annual-team { align-self: stretch; }
+.annual-cards article > .text-button { margin-top: auto; }
+.annual-card__fact { color: var(--ink) !important; font-weight: 500; }
+.annual-team__group { margin: 4px 20px -4px !important; color: var(--muted, #5b6b64); font-size: 12px !important; letter-spacing: .04em; }
+.annual-card--team .ds-card__head span { color: var(--muted, #5b6b64); font-size: 13px; }
+@media (max-width: 1100px) { .annual-cards { grid-template-columns: 1fr; } .annual-cards > article, .annual-cards > .annual-card--team { grid-column: 1; grid-row: auto; } }
 .annual-real > * { grid-column: 1 / -1; }
 /* Source order is the reading order: overall status, phases, current state, then sealing. */
 .annual-cards .ds-card__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }

@@ -376,9 +376,17 @@ function realAnnualCards(data, project, records, progress, versionsPanel = "") {
       ${archive.length ? `<h3>历史封存版本</h3><ul class="annual-archive__history">${archiveRows}</ul>` : ""}
       <p id="customerAnnualFeedback" role="status"></p></details>` : "";
   const names = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
-  const team = (data.team || []).filter((member) => member.active !== false).map((member) => `<li><span class="annual-team__mark" aria-hidden="true">${safe(member.name.slice(0, 1))}</span><div><strong>${safe(member.name)}</strong><small>${safe(member.roles.map((role) => names[role]).filter(Boolean).join(" · "))}</small></div></li>`).join("");
-  const lumino = `<li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.expert || "待指派")}</strong><small>Lumino 制备专家</small></div></li>
-    <li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.assignedReviewer || cbam?.review?.reviewer || "待指派")}</strong><small>${cbam?.review?.independentReview === false ? "复核人 · 未独立复核" : "Lumino 复核人"}</small></div></li>`;
+  const person = (name, role, lumino = false) => `<li><span class="annual-team__mark${lumino ? " is-lumino" : ""}" aria-hidden="true">${name ? safe(name.slice(0, 1)) : "?"}</span><div><strong>${safe(name || "待指派")}</strong><small>${safe(role)}</small></div></li>`;
+  const members = (data.team || []).filter((member) => member.active !== false);
+  const team = members.map((member) => person(member.name, member.roles.map((role) => names[role]).filter(Boolean).join(" · "))).join("");
+  const luminoPeople = [[cbam?.expert, "制备专家"],
+    [cbam?.assignedReviewer || cbam?.review?.reviewer, cbam?.review?.independentReview === false ? "复核人 · 未独立复核" : "复核人"]];
+  const lumino = luminoPeople.map(([name, role]) => person(name, role, true)).join("");
+  const teamCount = members.length + luminoPeople.filter(([name]) => name).length;
+  // The plan card says who signed which version, not only what a plan is.
+  const planLine = plan?.signed ? `${safe(plan.signed.decidedBy)} 于 ${safe(realWhen(plan.signed.decidedAt))} 签收${plan.signed.reviewedBy ? ` · Lumino 复核 ${safe(plan.signed.reviewedBy)}` : ""}${plan.signed.current === false ? " · 范围有改动，修订中" : ""}`
+    : plan?.published ? `第 ${safe(plan.published.revision)} 版已发布，等待企业签收` : "Lumino 正在起草，发布后由企业签收";
+  const planSections = (plan?.signed || plan?.published)?.content?.sections?.length || 0;
   // First the year as a whole, then where it stands now, then the rare year-end actions.
   const { list: phases, done: phasesDone, current: phaseNow } = progress.phases;
   const overall = project.sealedAt ? `第 ${safe(project.revision || 1)} 版已于 ${safe(realWhen(project.sealedAt))} 封存，数据只读`
@@ -393,10 +401,12 @@ function realAnnualCards(data, project, records, progress, versionsPanel = "") {
         <dl class="annual-figures"><div><dt>${count("product")}</dt><dd>产品</dd></div><div><dt>${count("facility")}</dt><dd>生产设施</dd></div><div><dt>${count("production_link")}</dt><dd>生产关系</dd></div></dl>
         <button class="text-button" type="button" data-customer-view="products">查看产品与范围 →</button></article>
       <article class="ds-card"><header class="ds-card__head"><h2>监测计划</h2>${statusChip(plan?.signed ? `第 ${plan.signed.revision} 版 · 已签收` : plan?.published ? "待签收" : "起草中", plan?.signed?.current ? "" : "warn")}</header>
-        <p>每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。</p>
+        <p class="annual-card__fact">${planLine}</p>
+        <p>每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值${planSections ? `。共 ${planSections} 章` : ""}。</p>
         <button class="text-button" type="button" data-customer-view="plan">查看监测计划 →</button></article>
-      <article class="ds-card"><header class="ds-card__head"><h2>项目团队</h2><span>企业与 Lumino 分工</span></header>
-        <ul class="annual-team">${team}${lumino}</ul></article>
+      <article class="ds-card annual-card--team"><header class="ds-card__head"><h2>项目团队</h2><span>${teamCount} 人</span></header>
+        <p class="annual-team__group">企业</p><ul class="annual-team">${team}</ul>
+        <p class="annual-team__group">Lumino</p><ul class="annual-team">${lumino}</ul></article>
     </div>
     ${archivePanel}`;
 }
