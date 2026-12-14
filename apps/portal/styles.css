@@ -7603,6 +7603,12 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .customer-usage tr[hidden] { display: none; }
 .usage-files { display: grid; gap: 6px; margin-top: 16px; }
 .usage-files h3 { margin: 0 0 4px; font-size: .9375rem; }
+/* The values still waiting for a person, on the CBAM data page and the asset page alike. */
+.usage-work { display: grid; gap: 12px; margin-top: 16px; }
+.usage-pending { display: grid; gap: 8px; }
+.usage-pending h3 { margin: 0; font-size: .9375rem; }
+.usage-feedback:empty { display: none; }
+.usage-files__link { display: flex; align-items: baseline; gap: 4px; margin: 0; }
 .usage-file > summary { cursor: pointer; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
 .usage-file[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 

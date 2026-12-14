@@ -688,7 +688,7 @@
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${dataTab === "data" && project ? realDataOverview(data, project) : ""}${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${dataTab === "data" && project ? `${realDataOverview(data, project)}<section class="usage-work" aria-label="确认与补录">${customerUsageSection(data, project, { facts: false })}</section>` : ""}${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
       ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
@@ -1180,7 +1180,9 @@
       ${rows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="企业主档"><table><thead><tr><th>主档</th><th>使用年度</th><th>当前年度</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>` : ""}`;
   }
 
-  function customerUsageSection(data, project) {
+  // Confirming and entering values is one piece, used where the work is: the CBAM data page
+  // and the asset page. Without the confirmed list (facts: false) it shows only what is open.
+  function customerUsageSection(data, project, { facts: showFacts = true } = {}) {
     const usage = data.usage || { candidates: [], facts: [] };
     const roles = data.user?.roles || [];
     const canConfirm = !project?.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
@@ -1234,9 +1236,10 @@
     const factRows = [...byFile.values()].length ? "x" : "";
     const factGroups = [...byFile.entries()].sort(([a], [b]) => a.localeCompare(b, "zh-CN")).map(([file, items]) => `<details class="usage-file"><summary>${safe(file)} · 已确认 ${items.length} 条</summary>
       <section class="ds-table shared-list shared-list--assets customer-usage"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${items.sort((x, y) => String(x.periodStart).localeCompare(String(y.periodStart))).map(factRowOf).join("")}</tbody></table></section></details>`).join("");
-    const list = !candidateRows && !factRows ? "" : `${batch}${candidateRows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="待确认数据"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}</tbody></table></section>` : ""}
-      ${factGroups ? `<section class="usage-files" aria-label="已确认数据"><h3>已确认数据 · ${usage.facts.length} 条，按文件</h3>${factGroups}</section>` : ""}`;
-    return list + (canReject ? customerUsageForm(data) : "");
+    const pending = candidateRows ? `<div class="usage-pending" data-usage-pending><h3>待确认数据 · ${usage.candidates.length} 条</h3>${batch}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="待确认数据"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}</tbody></table></section></div>` : "";
+    const confirmed = showFacts ? factGroups ? `<section class="usage-files" aria-label="已确认数据"><h3>已确认数据 · ${usage.facts.length} 条，按文件</h3>${factGroups}</section>` : ""
+      : factRows ? `<p class="muted usage-files__link">已确认的 ${usage.facts.length} 条数据按文件列在<button class="text-button" type="button" data-customer-view="assets">数据资产</button>。</p>` : "";
+    return `<p class="usage-feedback" role="status" data-usage-feedback></p>${pending}${confirmed}${canReject ? customerUsageForm(data) : ""}`;
   }
 
   function customerUsageForm(data) {
@@ -1252,7 +1255,7 @@
     const options = choices.map((asset) => `<option value="${safe(asset.evidenceId)}" data-period="${safe(asset.requestedPeriod)}" data-item="${safe(asset.dataItemCode)}" data-facility="${safe(asset.facilityRecordId)}" data-project="${safe(asset.projectId)}" data-document="${safe(asset.declaredDocumentType)}">${safe(customerItemLabel(asset.dataItemCode))} · ${safe(asset.facilityName)} · ${safe(asset.requestedPeriod)} · ${safe(asset.filename)}</option>`).join("");
     return `<details class="customer-portal__panel customer-portal__next customer-usage-entry" ${returned.length ? "open" : ""}><summary>补录数据（系统未能识别时）${returned.length ? ` · ${returned.length} 条被退回` : ""}</summary>${returnedNotes}
       <p>数据以上传的原文件为准，由系统识别后交企业核对。只有系统未能识别时，才对照原文件补录；补录后仍需企业管理员或负责人确认。</p>
-      <form id="customerUsageForm">
+      <form data-usage-form>
         <label class="customer-portal__wide-field">依据的资料<select name="evidenceId" required>${options}</select></label>
         <label class="customer-portal__wide-field" data-usage-doctype hidden>资料种类（上传时未选，这里补选）<select name="documentType" disabled></select></label>
         <label class="customer-portal__wide-field" data-usage-facility hidden>这个数值属于哪个设施<select name="facilityId"></select></label>
@@ -1275,7 +1278,7 @@
         <label>截止日期<input name="periodEnd" type="date" required></label>
         <label class="customer-portal__wide-field">在原文件中的位置<textarea name="sourceNote" rows="2" minlength="2" maxlength="300" required placeholder="例如：第 2 页合计行"></textarea></label>
         <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">提交待确认</button></div>
-      </form><p id="customerUsageFeedback" role="status"></p></details>`;
+      </form><p role="status" data-usage-form-feedback></p></details>`;
   }
 
   function renderTenantGlobalPages(data, project, projectRecords, links) {
@@ -1352,7 +1355,7 @@
     const assetEmpty = `<tr class="shared-empty-row"><td colspan="5">${systemStatePanel({ title: "尚无资料或项目范围", reason: "进入 CBAM 项目设置后，可选择产品 CN 码并登记生产设施。上传资料后，原始证据会列在这里。", primary: { label: "前往项目设置", attrs: 'data-customer-view="setup"' } })}</td></tr>`;
     document.querySelector('[data-customer-view-panel="assets"]').innerHTML = listPageShell({
       meta: `${safe(data.tenant.name)} / 数据资产`, title: "数据资产", aside: statusChip(`${evidenceAssets.length} 份原始证据 · ${assetRecords.length} 项项目范围`),
-      body: `<p id="customerAssetsFeedback" role="status"></p>${customerMasterSection(data, project)}${customerUsageSection(data, project)}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>${voidedNote}`,
+      body: `<p id="customerAssetsFeedback" role="status"></p>${data.usage?.candidates?.length ? `${customerUsageSection(data, project)}${customerMasterSection(data, project)}` : `${customerMasterSection(data, project)}${customerUsageSection(data, project)}`}<section class="ds-table shared-list shared-list--assets" aria-label="数据资产列表"><table><thead><tr><th>资产</th><th>期间 · 责任</th><th>服务使用</th><th>状态</th><th></th></tr></thead><tbody>${evidenceRows + scopeRows || assetEmpty}</tbody></table></section>${voidedNote}`,
     });
 
     document.querySelector('[data-customer-view-panel="deliverables"]').innerHTML = customerScopedContributor(data) ? listPageShell({

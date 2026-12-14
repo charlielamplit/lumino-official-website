@@ -1006,8 +1006,7 @@
           : `Agent 已读出 ${waitingProducts} 项产品候选。完成引导后，在“产品与设施”页逐条采用。`;
       $("#customerCompleteSetup").disabled = !productsReady || !counts.facility;
     }
-    const usageForm = $("#customerUsageForm");
-    if (usageForm) syncCustomerUsageForm(usageForm);
+    document.querySelectorAll("[data-usage-form]").forEach((usageForm) => syncCustomerUsageForm(usageForm));
     const precursorForm = $("#customerPrecursorForm");
     if (precursorForm) syncCustomerPrecursorForm(precursorForm);
     if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
@@ -1894,7 +1893,7 @@
   });
 
   function limitCustomerUsageDates(event) {
-    const form = event.target.closest("#customerUsageForm");
+    const form = event.target.closest("[data-usage-form]");
     if (form && (["evidenceId", "facilityId", "documentType"].includes(event.target.name) || !form.elements.unit.options.length)) syncCustomerUsageForm(form);
     const period = form?.elements.evidenceId.selectedOptions[0]?.dataset.period || "";
     if (/^\d{4}$/.test(period)) {
@@ -1915,11 +1914,11 @@
   $("#portal")?.addEventListener("focusin", limitCustomerUsageDates);
   $("#portal")?.addEventListener("change", limitCustomerUsageDates);
   $("#portal")?.addEventListener("submit", async (event) => {
-    const form = event.target.closest("#customerUsageForm");
+    const form = event.target.closest("[data-usage-form]");
     if (!form) return;
     event.preventDefault();
     const button = form.querySelector('[type="submit"]');
-    const feedback = $("#customerUsageFeedback");
+    const feedback = form.parentElement.querySelector("[data-usage-form-feedback]");
     const { precursorChoice, stepChoice, totalBase, ownBase, baseUnit, supportEvidence, monthly, ...values } = Object.fromEntries(new FormData(form));
     if (stepChoice) {
       const { item, document: declared } = form.elements.evidenceId.selectedOptions[0].dataset;
@@ -1960,7 +1959,7 @@
       }
     }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { form.reset(); button.disabled = false; }
-    $("#customerAssetsFeedback").textContent = `已提交 ${done} 条，等待具名确认。`;
+    customerUsageFeedback().textContent = `已提交 ${done} 条，等待具名确认。`;
   });
 
   const CUSTOMER_REJECT_REASONS = ["数值与原件不符", "期间不对", "不是本厂的单据", "单位不对", "产品或口径不对"];
@@ -1990,15 +1989,20 @@
     if (cancel) cancel.closest("[data-reject-box]").remove();
   });
 
+  // Where a confirm or entry says what happened: the usage piece on the page in view.
+  const customerUsageFeedback = () => ({ set textContent(text) {
+    const node = [...document.querySelectorAll("[data-usage-feedback]")].find((item) => item.offsetParent) || $("#customerAssetsFeedback");
+    if (node) node.textContent = text;
+  } });
   async function decideCustomerCandidate(button) {
     const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
     const select = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-candidate-choice]") : null;
-    if (select && !select.value) { $("#customerAssetsFeedback").textContent = "请先选择对应的前体。"; select.focus(); return; }
+    if (select && !select.value) { customerUsageFeedback().textContent = "请先选择对应的前体。"; select.focus(); return; }
     const choice = select ? JSON.parse(select.value) : {};
     const report = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-verification-report]") : null;
     if (report?.value) {
       choice.verification = { evidenceId: report.value, verifier: button.closest("tr").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr").querySelector("[data-verification-no]").value.trim() };
-      if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { $("#customerAssetsFeedback").textContent = "请填写核查机构和核查报告编号。"; return; }
+      if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { customerUsageFeedback().textContent = "请填写核查机构和核查报告编号。"; return; }
     }
     const volume = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-volume-reference]") : null;
     if (volume?.value) choice.volumeReference = volume.value;
@@ -2011,7 +2015,7 @@
       note = window.prompt(`原文供应商为「${quoted}」，与所选前体不一致。请说明原因，例如：单据上是贸易商，实际由所选供应商生产。`);
       if (note === null) return;
       note = note.trim();
-      if (note.length < 2) { $("#customerAssetsFeedback").textContent = "供应商与原文不一致时须说明原因。"; return; }
+      if (note.length < 2) { customerUsageFeedback().textContent = "供应商与原文不一致时须说明原因。"; return; }
     }
     if (candidateDecision === "reject") {
       // A rejected value says why, for whoever enters it again: written under the row, not in a dialog.
@@ -2028,7 +2032,7 @@
         expectedRevision: Number(candidateRevision), decision: candidateDecision, replacesFactId: replacesFact || null, note, ...choice } });
     } catch (error) { message = error.code === "REVISION_CONFLICT" ? "资料或数据已变化，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
-    $("#customerAssetsFeedback").textContent = message;
+    customerUsageFeedback().textContent = message;
   }
 
   async function retryCustomerEvidenceScan(evidenceId, button, feedback = $("#customerEvidenceFeedback")) {
@@ -2281,7 +2285,7 @@
         (item) => portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "file_evidence", ...item } }), "#customerEvidenceFeedback"]
       : button.dataset.candidateAll
         ? [JSON.parse(button.dataset.candidateAll), (n) => `以你的名义确认这 ${n} 条 Agent 读出的数据？每条都有原文出处；确认后记录为正式数据。`,
-          ([candidateId, revision]) => portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId, expectedRevision: Number(revision), decision: "confirm" } }), "#customerAssetsFeedback"]
+          ([candidateId, revision]) => portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId, expectedRevision: Number(revision), decision: "confirm" } }), "usage"]
         : [JSON.parse(button.dataset.cbamBindAll), (n) => `把这 ${n} 条已确认数据全部用于 ${project.year} 年度 CBAM？`,
           ([factId, factVersionId]) => portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "bind_cbam_usage", projectId: project.id, factId, factVersionId, replacesBindingId: null } }), "#customerCbamFeedback"];
     if (!window.confirm(question(items.length))) return;
@@ -2292,7 +2296,7 @@
       try { await call(item); done += 1; } catch (error) { failed.push(error.message || "失败"); }
     }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
-    const node = $(feedback);
+    const node = feedback === "usage" ? customerUsageFeedback() : $(feedback);
     if (node) node.textContent = `已处理 ${done} 项${failed.length ? `；${failed.length} 项未完成（${[...new Set(failed)].slice(0, 2).join("；")}），请逐条处理` : ""}。`;
   });
 
@@ -2335,7 +2339,7 @@
 
   // Manual entry from a scan: the original beside the form, and months typed in one go.
   document.addEventListener("input", (event) => {
-    if (event.target.name !== "monthly" || !event.target.closest("#customerUsageForm")) return;
+    if (event.target.name !== "monthly" || !event.target.closest("[data-usage-form]")) return;
     const form = event.target.form;
     const several = Boolean(event.target.value.trim());
     for (const name of ["value", "periodStart", "periodEnd"]) form.elements[name].required = !several;
@@ -2343,7 +2347,7 @@
   document.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-usage-preview]");
     if (!button) return;
-    const form = button.closest("#customerUsageForm");
+    const form = button.closest("[data-usage-form]");
     const box = $("#customerUsagePreview");
     const evidence = (customerPortalData?.evidence || []).find((item) => item.id === form.elements.evidenceId.value);
     if (!evidence) return;
@@ -2357,7 +2361,7 @@
         : /\.(jpe?g|png)$/i.test(evidence.filename) ? `<img src="${url}" alt="${safe(evidence.filename)}">` : `<p>这类文件不能在页面上预览，请下载后查看。</p>`;
       box.dataset.evidence = evidence.id;
       box.hidden = false;
-    } catch (error) { $("#customerUsageFeedback").textContent = error.message; }
+    } catch (error) { const note = form.parentElement.querySelector("[data-usage-form-feedback]"); if (note) note.textContent = error.message; }
     finally { button.disabled = false; }
   });
 

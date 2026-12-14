@@ -30,7 +30,7 @@
 
   // One open item: what to do, why, where, and whether this user can do it.
   // Where on the page a task is done, so "去处理" lands there and not just on the page.
-  const FOCUS = [[/关联生产设施/, "#customerProductionLinkForm"], [/外协工序/, "#customerOutsourcedForm"], [/项产品的前体/, ".scope-agent"], [/归类/, "#customerFilingPanel"], [/补录/, "#customerUsageForm"], [/确认 \d+ 条/, ".batch-bar, .customer-usage"], [/上传/, ".customer-evidence"],
+  const FOCUS = [[/关联生产设施/, "#customerProductionLinkForm"], [/外协工序/, "#customerOutsourcedForm"], [/项产品的前体/, ".scope-agent"], [/归类/, "#customerFilingPanel"], [/补录/, "[data-usage-form]"], [/确认 \d+ 条/, "[data-usage-pending]"], [/上传/, ".customer-evidence"],
     [/燃料/, "#customerFuelTitle, .customer-cbam-snapshot"], [/选择|改用|选用/, ".customer-usage"], [/前体与产量/, ".period-mismatch"], [/锁定|测算/, "#customerCbamSnapshotTitle, .customer-cbam-snapshot"],
     [/签收/, ".monitoring-plan, .plan-section"], [/封存/, ".annual-archive"], [/核查/, ".verification-panel"], [/批准/, ".deliverable-approval"], [/候选|采用/, ".scope-agent"], [/确认 \d{4} 年度范围|重新确认/, ".scope-confirmation, [data-scope-confirm]"]];
   const task = (title, detail, view, roles = null) => ({ title, detail, view, focus: (FOCUS.find(([pattern]) => pattern.test(title)) || [null, null])[1], ...(roles ? { roles } : {}) });
@@ -121,11 +121,11 @@
     // ongoing and give way to later stages (see cbamProgress).
     return [
       ...filing,
-      ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
+      ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "data-calculation")] : []),
       ...(returned.length ? [{ ...task(`按退回意见重新录入 ${returned.length} 条数据`,
-        `${returned[0].decidedBy} 退回了 ${returned[0].filename}${returned[0].enteredBySelf ? "（你录入的）" : returned[0].enteredBy ? `（${returned[0].enteredBy} 录入）` : ""}：${returned[0].note}`, "assets", UPLOADERS),
+        `${returned[0].decidedBy} 退回了 ${returned[0].filename}${returned[0].enteredBySelf ? "（你录入的）" : returned[0].enteredBy ? `（${returned[0].enteredBy} 录入）` : ""}：${returned[0].note}`, "data-calculation", UPLOADERS),
         focus: "#customerUsageForm", returnedToMe: returned.some((item) => item.enteredBySelf) }] : []),
-      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在数据资产页对照原件补录。", "assets", UPLOADERS)] : []),
+      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在“数据与核算”页对照原件补录。", "data-calculation", UPLOADERS)] : []),
       ...(state.blockers?.includes("PERIOD_MISMATCH") ? [task("核对前体与产量的季度", "两者覆盖的季度不一致，单位排放会算错；补齐缺少的季度，或写明原因后锁定。", "data-calculation")] : []),
       ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
