@@ -208,6 +208,8 @@ function estimate(content, lookup) {
     const allocation = see === null ? { sefa: null, issues: [] } : freeAllocation(product, lines, output.quantity, year, lookup);
     return { allocation, ...certificates(see, allocation.sefa, lookup), facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
       fullYear: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) && output.spans[0][1] === day(`${year}-12-31`),
+      // Output data with no gap from 1 January: the last day it reaches, so a provisional intensity can say "as of" (#315).
+      outputThrough: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) ? new Date(output.spans[0][1] * dayMs).toISOString().slice(0, 10) : null,
       ownDirect: see === null ? null : round(direct / output.quantity), outsourced: (link.outsourced || []).map((row) => ({ ...row, status: stepStatus(row) })), precursors: lines, see, issues };
   });
   // One CN code of one facility is reported as the output-weighted average of its products.

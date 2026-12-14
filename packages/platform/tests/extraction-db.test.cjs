@@ -1529,6 +1529,66 @@ test("expert asks for one material, customer links its original, and default pat
   await assert.rejects(db.proposeDefaultPath(expert, { ...line, reason: "旧快照不能再接受新的默认值判断" }), { code: "CONFLICT" });
 });
 
+test("before the year's data is complete, a quarter pack carries a provisional intensity, labelled with how far the data reaches (#315)", async () => {
+  const who = await estimable("ship-prov");
+  await who.state(true);
+  await snapshot(who);
+  await calculate(who);
+  const projectId = who.project.id;
+  const before = await cbam(who);
+  const calculated = before.estimate.products.find((item) => item.productRecordId === who.steel.id);
+  assert.equal(calculated.fullYear, false);
+  assert.match(String(calculated.outputThrough), /^2026-\d\d-\d\d$/, "partial output from 1 January says where it ends");
+
+  const staffPassword = `Prov-${suffix}-2026!`;
+  const saved = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `prov-expert-${suffix}@lumino.tech:${staffPassword}:expert:王专家,prov-reviewer-${suffix}@lumino.tech:${staffPassword}:expert:李专家`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = saved;
+  const staff = async (email) => db.resolveExpertSession((await db.authenticateStaff({ email, password: staffPassword })).token);
+  const expert = await staff(`prov-expert-${suffix}@lumino.tech`);
+  const reviewer = await grantReviewer(await staff(`prov-reviewer-${suffix}@lumino.tech`), projectId);
+  await db.assignExpert({ staffEmail: `prov-expert-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  await submitEstimate(who, expert, reviewer);
+  await db.reviewEstimate(reviewer, { projectId, snapshotId: before.snapshots[0].id,
+    estimateSha256: before.estimate.sha256, decision: "APPROVED" });
+
+  const importer = await db.addImporter(who.session, { projectId, name: "Early Importer GmbH" });
+  const shipment = await db.addExportShipment(who.session, { projectId, importerId: importer.id,
+    productId: who.steel.id, shippedOn: "2026-02-12", quantityT: "10.000", sourceRef: "SHIP-P1" });
+  await db.assignShipmentProduction(who.session, { shipmentId: shipment.id, facilityId: who.site.id, expectedRevision: 0 });
+  const request = await db.createPortalMaterialRequest(who.session, { projectId, facilityId: who.site.id, dataItemCode: "SCOPE_DOCUMENTS" });
+  const source = await upload({ ...who, materialRequestId: request.record.id },
+    "批次 P-1 于 2026-01-20 生产，发运单 SHIP-P1", { declared: "PRODUCTION_RECORD" });
+  await db.assignShipmentReportingPeriod(who.session, { shipmentId: shipment.id, evidenceId: source.id,
+    productionOn: "2026-01-20", sourceLocator: "第 1 行", sourceQuote: "批次 P-1 于 2026-01-20 生产",
+    batchRef: "P-1", traceabilityNote: "批次 P-1 对应发运单 SHIP-P1", expectedRevision: 0 });
+  const now = { asOf: "2026-12-14" };
+  const listed = (await db.listShipmentEmissions(who.session, now)).find((item) => item.shipmentId === shipment.id);
+  assert.deepEqual([listed.candidate.reason, listed.candidate.provisionalThrough], [undefined, calculated.outputThrough]);
+  const confirmed = await db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
+    applicabilityNote: "批次 P-1 使用一厂相同工艺和原料，先按截至目前已批准的数据给出暂定强度", expectedRevision: 0 }, now);
+  assert.equal(confirmed.provisionalThrough, calculated.outputThrough);
+  const decided = (await db.listShipmentEmissions(who.session, now)).find((item) => item.shipmentId === shipment.id);
+  assert.deepEqual([decided.decision.current, decided.decision.provisionalThrough], [true, calculated.outputThrough]);
+
+  const customs = await upload({ ...who, materialRequestId: request.record.id },
+    "出口报关单 SHIP-P1，CN 72085120，10.000 吨", { declared: "CUSTOMS_EXPORT" });
+  await db.reviewShipmentEvidence(who.session, { shipmentId: shipment.id, evidenceId: customs.id,
+    sourceLocator: "第 1 行", observedRef: "SHIP-P1", observedCnCode: "72085120", observedQuantity: "10.000", observedUnit: "T" });
+  const pack = await db.createQuarterExportPack(who.session, { projectId, importerId: importer.id, quarter: 1 }, now);
+  const listedPack = (await db.listQuarterExportPacks(who.session, now)).find((item) => item.versionId === pack.id);
+  assert.deepEqual([listedPack.summary.status, listedPack.summary.provisionalCount, listedPack.summary.provisionalThrough, listedPack.current],
+    ["QUARTER_DATA_READY", 1, calculated.outputThrough, true]);
+  const file = await db.quarterExportPackFile(who.session, { versionId: pack.id });
+  const book = require("../evidence-xlsx.js").parseXlsx(file.bytes);
+  const cover = book.sheets.find((item) => item.name === "说明").rows.map((line) => line.cells.map((cell) => cell.text));
+  assert.ok(cover.some((line) => line[0] === "暂定强度笔数" && line[1].includes(calculated.outputThrough)));
+  assert.ok(cover.some((line) => line[0] === "说明" && /暂定值；年度数据确定后会出新版本更新/.test(line[1])));
+  const lines = book.sheets.find((item) => item.name === "发运与出处").rows.map((line) => line.cells.map((cell) => cell.text));
+  assert.equal(lines[1][27], `暂定：截至 ${calculated.outputThrough} 的数据`);
+});
+
 test("a shipment pins a reviewed full-year intensity only after named batch applicability confirmation", async () => {
   const who = await estimable("ship-emission", true);
   await who.state(true);
@@ -1564,8 +1624,9 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   await db.assignShipmentReportingPeriod(who.session, { shipmentId: shipment.id, evidenceId: source.id,
     productionOn: "2026-05-20", sourceLocator: "第 1 行", sourceQuote: "批次 B-204 于 2026-05-20 生产",
     batchRef: "B-204", traceabilityNote: "批次 B-204 对应发运单 SHIP-001", expectedRevision: 0 });
-  const duringYear = (await db.listShipmentEmissions(who.session)).find((item) => item.shipmentId === shipment.id);
-  assert.match(duringYear.candidate.reason, /生产年度尚未结束/);
+  // #315: a reviewed full-year intensity is usable at once; no waiting for the calendar year to end.
+  const duringYear = (await db.listShipmentEmissions(who.session, { asOf: "2026-12-14" })).find((item) => item.shipmentId === shipment.id);
+  assert.deepEqual([duringYear.candidate.reason, duringYear.candidate.see, duringYear.candidate.provisionalThrough], [undefined, calculated.see, null]);
   const future = { asOf: "2027-03-02" };
   const pending = (await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id);
   assert.equal(pending.candidate.see, calculated.see);
@@ -1574,7 +1635,7 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   await assert.rejects(db.confirmShipmentEmission(other.session, { shipmentId: shipment.id,
     applicabilityNote: note, expectedRevision: 0 }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
-    applicabilityNote: note, expectedRevision: 0 }), { code: "VALIDATION_FAILED" });
+    applicabilityNote: "太短", expectedRevision: 0 }, future), { code: "VALIDATION_FAILED" });
   const first = await db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
     applicabilityNote: note, expectedRevision: 0 }, future);
   assert.equal(first.revision, 1);
@@ -1598,7 +1659,8 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   assert.match(file.filename, /CBAM季度数据包/);
   const book = require("../evidence-xlsx.js").parseXlsx(file.bytes);
   const lines = book.sheets.find((item) => item.name === "发运与出处").rows.map((line) => line.cells.map((cell) => cell.text));
-  assert.equal(Number(lines[1][28]), Number(first.embeddedTco2e));
+  assert.equal(lines[1][27], "全年");
+  assert.equal(Number(lines[1][29]), Number(first.embeddedTco2e));
   const transfer = { projectId, importerId: importer.id, quarter: 2, versionId: pack.id,
     recipient: "Anna Buyer", recipientContact: "anna@importer.example", channel: "EMAIL",
     deliveryRef: "message-2027-001", sharedAt: new Date().toISOString() };
