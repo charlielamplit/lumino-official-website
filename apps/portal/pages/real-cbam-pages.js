@@ -328,7 +328,7 @@ function renderRealNewYear(data, project) {
       <p>设施、产品和工艺作为待确认的草稿带入；产量、能耗、采购量和核算结果不会复制。第二年只需要确认变化。</p></div></div></section>
     <section class="panel inheritance-panel"><div class="panel-head"><div><h2>${safe(latest.year)} → ${next} 继承清单</h2><span>继承的是可复用的结构；年度事实和结论始终重新取得</span></div></div>
       <table class="data-table"><thead><tr><th>内容</th><th>${safe(latest.year)} 年度</th><th>${next} 年度</th><th>说明</th></tr></thead>
-        <tbody>${rows.map(([name, size, how, note]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(size)}</td><td>${statusChip(how, tone(how))}</td><td><small>${safe(note)}</small></td></tr>`).join("")}</tbody></table>
+        <tbody>${rows.map(([name, size, how, note]) => `<tr><th scope="row">${safe(name)}</th><td data-label="${safe(latest.year)} 年度：">${safe(size)}</td><td>${statusChip(how, tone(how))}</td><td><small>${safe(note)}</small></td></tr>`).join("")}</tbody></table>
       <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-customer-new-year="${next}" data-previewed="1">创建 ${next} 年度项目</button>
         <button class="button button--secondary" type="button" data-customer-view="annual">返回年度项目</button></div></section>`;
 }

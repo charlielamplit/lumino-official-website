@@ -2395,6 +2395,19 @@ body.drawer-open { overflow: hidden; }
 .inheritance-panel { margin: 0; overflow: hidden; }
 .inheritance-panel .data-table tbody th[scope="row"] { background: var(--white); color: var(--ink, inherit); font-weight: 600; }
 .inheritance-panel .customer-portal__form-actions { margin: 0; padding: 16px 20px; border-top: 1px solid var(--line); }
+/* On a phone each line stacks: what, how it carries over, then last year's count and why. */
+@media (max-width: 640px) {
+  .inheritance-panel .data-table thead { display: none; }
+  .inheritance-panel .data-table, .inheritance-panel .data-table tbody { display: block; width: 100%; }
+  .inheritance-panel .data-table tr { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name how" "size size" "note note"; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .inheritance-panel .data-table th, .inheritance-panel .data-table td { display: block; padding: 0; border: 0; }
+  .inheritance-panel .data-table th[scope="row"] { grid-area: name; }
+  .inheritance-panel .data-table td:nth-child(2) { grid-area: size; color: var(--muted); font-size: 12px; }
+  .inheritance-panel .data-table td:nth-child(2)::before { content: attr(data-label); }
+  .inheritance-panel .data-table td:nth-child(3) { grid-area: how; }
+  .inheritance-panel .data-table td:nth-child(4) { grid-area: note; }
+  .inheritance-panel .customer-portal__form-actions { padding: 16px; }
+}
 .inheritance-table { display: grid; }
 .inheritance-row { display: grid; grid-template-columns: minmax(210px, .85fr) minmax(280px, 1.3fr) 110px; align-items: center; gap: 16px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
 .inheritance-row:last-child { border-bottom: 0; }
