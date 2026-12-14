@@ -126,6 +126,8 @@ function buildSuccessResponse(data, options = {}) {
   return response;
 }
 
+const DETAIL_CODES = new Set(["VALIDATION_FAILED", "REVISION_CONFLICT", "CAPABILITY_FORBIDDEN", "RESOURCE_NOT_FOUND"]);
+
 function buildErrorResponse(code, options = {}) {
   const safeCode = Object.hasOwn(PLATFORM_API_ERROR_CATALOG, code) ? code : "INTERNAL_ERROR";
   const definition = PLATFORM_API_ERROR_CATALOG[safeCode];
@@ -140,6 +142,9 @@ function buildErrorResponse(code, options = {}) {
     const fieldErrors = normalizeFieldErrors(options.fieldErrors);
     if (fieldErrors.length) error.fieldErrors = fieldErrors;
   }
+  // A domain refusal may carry its own user-facing reason (opt-in via publicDetail).
+  const detail = typeof options.detail === "string" ? options.detail.trim().slice(0, 300) : "";
+  if (detail && DETAIL_CODES.has(safeCode)) error.detail = detail;
   if (options.retryAfterSeconds != null) {
     if (!definition.retryable
       || !Number.isInteger(options.retryAfterSeconds)

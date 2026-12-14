@@ -2,6 +2,18 @@
 
   // Real Lumino experts: the customer projects assigned to them, with the confirmed
   // scope, the snapshot inputs and the internal estimate, and one decision per estimate.
+  // The server's reason when it gave one; otherwise a Chinese sentence for the code, never the English fallback.
+  const STAFF_ERROR_TEXT = {
+    VALIDATION_FAILED: "提交的内容不符合要求，请核对后再试。",
+    REVISION_CONFLICT: "内容已有更新，请刷新后核对。",
+    CAPABILITY_FORBIDDEN: "当前账号不能执行这个操作。",
+    RESOURCE_NOT_FOUND: "没有找到这条记录，请刷新列表。",
+    AUTH_REQUIRED: "登录已过期，请重新登录。",
+    ANNUAL_SEALED: "本年度已封存，需要先由客户开启更正版本。",
+    RATE_LIMITED: "操作太频繁，请稍后再试。",
+    DEPENDENCY_UNAVAILABLE: "服务暂时不可用，请稍后再试。",
+  };
+  const staffErrorText = (error) => error?.detail || STAFF_ERROR_TEXT[error?.code] || "请求失败，请稍后再试。";
   const expertReview = { projects: null, detail: null, selected: null, error: "", loading: false };
   // States where the next step is the expert's own ("待你处理"); the rest wait on the customer.
   const EXPERT_ACTION = ["FINDINGS", "MATERIAL_ANSWER", "DEFAULT_REVIEW", "DEFAULT_PATH", "FACTORS", "APPROVER_RETURN", "REVIEW", "PLAN_REVIEW", "PLAN", "PLAN_REVISE"];
@@ -9,7 +21,7 @@
     const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
     const response = await fetch(`/api/portal-workspace?as=expert${query}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || "请求失败"), { code: body.error?.code });
+    if (!response.ok || body.ok === false) throw Object.assign(new Error(staffErrorText(body.error)), { code: body.error?.code });
     return body.data;
   }
   async function loadExpertReview(selection = expertReview.selected) {
@@ -239,7 +251,7 @@
       const previous = (d.defaultPaths || []).find((item) => item.snapshotId === snapshot?.id && item.estimateSha256 === cbam.estimate.sha256
         && item.productRecordId === product.productRecordId && item.facilityRecordId === product.facilityRecordId && item.precursorIndex === index);
       const state = previous?.decision === "APPROVED" ? "复核通过" : previous?.decision === "RETURNED" ? "已退回，可重提" : previous ? "等待复核" : "待说明";
-      return `<article class="verification-finding expert-question"><div class="scope-candidate__head">${statusChip(state, previous?.decision === "APPROVED" ? "" : "warn")}<strong>${safe(product.name)} · ${safe(line.cnCode)} · ${safe(line.supplier || "未填供应商")}</strong></div>
+      return `<article class="verification-finding expert-question"><div class="scope-candidate__head">${statusChip(state, previous?.decision === "APPROVED" ? "" : "warn")}<strong>${safe(product.name)} · 前体 CN ${safe(line.cnCode)} · ${line.supplier ? `供应商 ${safe(line.supplier)}` : "未填供应商"}</strong></div>
         <p>前体用欧盟默认值 ${safe(line.value)} tCO₂e/t。${previous ? `制备专家 ${safe(previous.proposedBy)}：${safe(previous.reason)}` : "请说明已向供应商索取哪些资料、为何本版使用默认值。"}</p>
         ${previous?.decision ? `<p>复核人 ${safe(previous.reviewedBy)}：${safe(previous.decision === "APPROVED" ? "通过" : "退回")}${previous.note ? ` · ${safe(previous.note)}` : ""}</p>` : ""}
         ${d.assignmentRole === "EXPERT" && (!previous || previous.decision === "RETURNED") && snapshot?.current ? `<form class="expert-review-form" data-expert-default-propose="${safe(d.projectId)}" data-snapshot="${safe(snapshot.id)}" data-sha="${safe(cbam.estimate.sha256)}" data-product="${safe(product.productRecordId)}" data-facility="${safe(product.facilityRecordId)}" data-index="${index}"><label>本版使用默认值的理由<textarea name="reason" rows="2" minlength="10" maxlength="2000" required></textarea></label><div class="action-bar"><button class="button button--secondary button--sm" type="submit">提交具名判断供复核</button></div><p class="expert-review-feedback" role="status"></p></form>` : ""}
@@ -502,7 +514,7 @@
     const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
     const response = await fetch(`/api/portal-workspace?as=ops${query}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, cache: "no-store" });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || "请求失败"), { code: body.error?.code });
+    if (!response.ok || body.ok === false) throw Object.assign(new Error(staffErrorText(body.error)), { code: body.error?.code });
     return body.data;
   }
   const opsError = (error, meanings) => meanings[error.code] || error.message;

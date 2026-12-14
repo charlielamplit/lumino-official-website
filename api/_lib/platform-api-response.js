@@ -46,8 +46,8 @@ export function sendSuccess(response, data, { requestId, revision, httpStatus = 
   sendJson(response, httpStatus, body);
 }
 
-export function sendError(response, code, { requestId, fieldErrors, retryAfterSeconds } = {}) {
-  const built = contract.buildErrorResponse(code, { requestId, fieldErrors, retryAfterSeconds });
+export function sendError(response, code, { requestId, fieldErrors, retryAfterSeconds, detail } = {}) {
+  const built = contract.buildErrorResponse(code, { requestId, fieldErrors, retryAfterSeconds, detail });
   if (retryAfterSeconds && built.body.error.retryable) {
     response.setHeader("Retry-After", String(retryAfterSeconds));
   }
@@ -55,31 +55,34 @@ export function sendError(response, code, { requestId, fieldErrors, retryAfterSe
 }
 
 export function sendDomainError(response, error, { requestId, fieldErrors } = {}) {
+  // Only refusals the domain layer marked as written for the user carry their text.
+  const detail = error?.publicDetail === true && typeof error.message === "string" ? error.message : undefined;
   const mapped = DOMAIN_TO_API_CODE[error?.code];
   if (mapped) {
     return sendError(response, mapped, {
       requestId,
       fieldErrors: fieldErrors || error.fieldErrors,
       retryAfterSeconds: error.retryAfterSeconds,
+      detail,
     });
   }
   if (error?.httpStatus === 400) {
-    return sendError(response, "VALIDATION_FAILED", { requestId, fieldErrors: fieldErrors || error.fieldErrors });
+    return sendError(response, "VALIDATION_FAILED", { requestId, fieldErrors: fieldErrors || error.fieldErrors, detail });
   }
   if (error?.httpStatus === 401) {
     return sendError(response, "AUTH_REQUIRED", { requestId });
   }
   if (error?.httpStatus === 403) {
-    return sendError(response, "CAPABILITY_FORBIDDEN", { requestId });
+    return sendError(response, "CAPABILITY_FORBIDDEN", { requestId, detail });
   }
   if (error?.httpStatus === 404) {
-    return sendError(response, "RESOURCE_NOT_FOUND", { requestId });
+    return sendError(response, "RESOURCE_NOT_FOUND", { requestId, detail });
   }
   if (error?.httpStatus === 405) {
     return sendError(response, "METHOD_NOT_ALLOWED", { requestId });
   }
   if (error?.httpStatus === 409) {
-    return sendError(response, "REVISION_CONFLICT", { requestId });
+    return sendError(response, "REVISION_CONFLICT", { requestId, detail });
   }
   if (error?.httpStatus === 503) {
     return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
