@@ -159,7 +159,8 @@
       .map((item) => customerDeadline(item.dueDate, data.today, false)[1]);
     const overdueCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "danger").length;
     const soonCount = [...dueMaterials, ...duePacks].filter((tone) => tone === "warn").length;
-    const deadlineNotice = !data.tenant?.isDemo && (overdueCount || soonCount)
+    // A sealed year collects nothing more; its old deadlines are no longer anyone's to chase.
+    const deadlineNotice = !data.tenant?.isDemo && !project?.sealedAt && (overdueCount || soonCount)
       ? `<section class="ds-card customer-portal__panel" role="status"><strong>${coordinator ? "收资与资料包期限" : "收资期限"}：${overdueCount ? `${overdueCount} 项已逾期` : ""}${overdueCount && soonCount ? " · " : ""}${soonCount ? `${soonCount} 项 7 天内到期` : ""}</strong>
         <p>${coordinator ? "材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。" : "期限由企业负责人设置。进入“我的任务”查看分配给你的材料。"}</p></section>` : "";
     const nextAction = `${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
