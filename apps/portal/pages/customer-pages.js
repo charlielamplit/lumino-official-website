@@ -696,7 +696,12 @@
     const showUpload = canAdd && target && (mode === "upload" || !chosen || (quarter && !files.some((file) => requests.find((request) => request.id === file.materialRequestId)?.period === quarter)));
     const upload = showUpload ? `<form class="ledger-upload" data-ledger-upload-form data-request-id="${safe(target.id)}">
         <strong>${files.some((file) => file.materialRequestId === target.id) ? "再传一份原件" : "上传原件"} · ${safe(target.title || target.period)}</strong><small>上传后 Agent 会读出数值，读不出的在这里对照原件填写。补录须对应已上传的原件。</small>
-        <div class="ledger-upload__row">${Object.keys(customerDataItems[group.item]?.evidence || {}).length > 1 ? `<label>资料种类<select name="kind" data-ledger-kind data-kinds="${safe(Object.keys(customerDataItems[group.item].evidence).join(","))}"></select></label>` : ""}<input type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv"><button class="button button--primary button--sm" type="submit">上传</button></div><p role="status" data-ledger-upload-status></p></form>`
+        <div class="ledger-upload__row">${(() => {
+          // The same kinds the upload form asks for, so the upload is not refused out of sight.
+          const kinds = (typeof customerFilingTypes === "function" ? customerFilingTypes(group.item) : Object.keys(customerDataItems[group.item]?.evidence || {}))
+            .filter((code) => (customerDataItems[group.item]?.evidence ? Object.hasOwn(customerDataItems[group.item].evidence, code) : true));
+          return kinds.length > 1 ? `<label>资料种类<select name="kind" data-ledger-kind data-kinds="${safe(kinds.join(","))}"></select></label>` : "";
+        })()}<input type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv"><button class="button button--primary button--sm" type="submit">上传</button></div><p role="status" data-ledger-upload-status></p></form>`
       : quarter && !target && canAdd ? `<div class="ledger-upload"><strong>${safe(quarter)} 还没有这项数据的材料计划</strong><small>先建立这个季度的材料计划，再上传原件；Agent 读出数值后在这里核对。</small>
           ${canPlan ? `<div class="ledger-upload__row"><button class="button button--primary button--sm" type="button" data-ledger-plan data-facility="${safe(group.facilityId)}" data-item="${safe(group.item)}" data-quarter="${quarterNo}">建立 ${safe(quarter)} 材料计划</button></div>` : "<small>请联系企业管理员或项目协调人建立。</small>"}<p role="status" data-ledger-upload-status></p></div>`
       : !chosen ? `<p class="muted">还没有这项数据的材料计划，请在页面下方“补建材料计划”中补建后上传。</p>` : "";
