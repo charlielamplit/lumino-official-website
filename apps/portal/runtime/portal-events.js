@@ -2000,34 +2000,7 @@
     const button = event.target.closest("#agentRuntimeLayer [data-candidate-decision]");
     if (button) { event.preventDefault(); decideCustomerCandidate(button); }
   });
-  // "修改数值" opens the correction fields in the row or card; closing them confirms as read.
-  document.addEventListener("click", (event) => {
-    const toggle = event.target.closest("[data-candidate-edit-open]");
-    if (!toggle) return;
-    const box = toggle.closest("tr, [data-candidate-card]")?.querySelector("[data-candidate-edit]");
-    if (!box) return;
-    box.hidden = !box.hidden;
-    toggle.textContent = box.hidden ? "修改数值" : "不修改";
-    if (!box.hidden) box.querySelector("[data-edit-value]")?.focus();
-  });
-  async function decideCustomerCandidate(button) {
-    // From the Agent dialog the result is a toast: the dialog redraws with the new list.
-    const inAgent = Boolean(button.closest("#agentRuntimeLayer"));
-    const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
-    const select = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-choice]") : null;
-    if (select && !select.value) { customerUsageFeedback().textContent = "请先选择对应的前体。"; select.focus(); return; }
-    const choice = select ? JSON.parse(select.value) : {};
-    const report = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-verification-report]") : null;
-    if (report?.value) {
-      choice.verification = { evidenceId: report.value, verifier: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-no]").value.trim() };
-      if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { customerUsageFeedback().textContent = "请填写核查机构和核查报告编号。"; return; }
-    }
-    const productPick = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-product]") : null;
-    if (productPick && !productPick.value) { customerUsageFeedback().textContent = "请先选择这条产量对应的产品。"; productPick.focus(); return; }
-    if (productPick) choice.productRecordId = productPick.value;
-    const volume = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-volume-reference]") : null;
-    if (volume?.value) choice.volumeReference = volume.value;
-    // ---- Files checked against their original (2026-12-15) ----
+  // ---- Files checked against their original (2026-12-15) ----
   // The original is fetched once per file with the session's token and shown beside its values.
   const usageOriginals = new Map();
   async function hydrateUsageOriginals() {
@@ -2137,7 +2110,34 @@
     toast(`已退回 ${done} 条读数，可对照原件重新填写。`);
   });
 
-  // An open correction is sent with the confirmation; what was read stays on record.
+  // "修改数值" opens the correction fields in the row or card; closing them confirms as read.
+  document.addEventListener("click", (event) => {
+    const toggle = event.target.closest("[data-candidate-edit-open]");
+    if (!toggle) return;
+    const box = toggle.closest("tr, [data-candidate-card]")?.querySelector("[data-candidate-edit]");
+    if (!box) return;
+    box.hidden = !box.hidden;
+    toggle.textContent = box.hidden ? "修改数值" : "不修改";
+    if (!box.hidden) box.querySelector("[data-edit-value]")?.focus();
+  });
+  async function decideCustomerCandidate(button) {
+    // From the Agent dialog the result is a toast: the dialog redraws with the new list.
+    const inAgent = Boolean(button.closest("#agentRuntimeLayer"));
+    const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
+    const select = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-choice]") : null;
+    if (select && !select.value) { customerUsageFeedback().textContent = "请先选择对应的前体。"; select.focus(); return; }
+    const choice = select ? JSON.parse(select.value) : {};
+    const report = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-verification-report]") : null;
+    if (report?.value) {
+      choice.verification = { evidenceId: report.value, verifier: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-no]").value.trim() };
+      if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { customerUsageFeedback().textContent = "请填写核查机构和核查报告编号。"; return; }
+    }
+    const productPick = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-product]") : null;
+    if (productPick && !productPick.value) { customerUsageFeedback().textContent = "请先选择这条产量对应的产品。"; productPick.focus(); return; }
+    if (productPick) choice.productRecordId = productPick.value;
+    const volume = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-volume-reference]") : null;
+    if (volume?.value) choice.volumeReference = volume.value;
+    // An open correction is sent with the confirmation; what was read stays on record.
     const editBox = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-edit]:not([hidden])") : null;
     if (editBox) choice.edit = { value: editBox.querySelector("[data-edit-value]").value.trim(), unit: editBox.querySelector("[data-edit-unit]").value,
       periodStart: editBox.querySelector("[data-edit-start]").value, periodEnd: editBox.querySelector("[data-edit-end]").value };
