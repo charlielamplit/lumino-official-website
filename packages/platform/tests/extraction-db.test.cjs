@@ -1892,7 +1892,11 @@ test("verification: invited verifier alone raises and closes findings for the au
   await db.approveDeliverable(who.session, { projectId, reviewId: signed.review.id, note: "年度核查通过" });
   await db.recordDispatch(who.session, { projectId, importer: "NordWerk GmbH", sentOn: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) });
   await assert.rejects(db.sealAnnualProject(other.session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
+  // A file uploaded and parsed but not yet read by the Agent: it must not be queued once sealed.
+  await upload(who, "一厂 天然气用量 单位 Nm3\n2026-03 50\n");
   const sealed = await db.sealAnnualProject(who.session, { projectId });
+  // A new reader version queues work everywhere; a sealed year is skipped, not a failed batch.
+  assert.equal(await db.enqueueExtractionJobs({ extractorVersion: `after-seal-${suffix}`, provider: "stub", model: "stub", tenantSlugs: [who.slug] }), 0);
   assert.equal(sealed.revision, 1);
   const archive = await db.portalAnnualArchive(who.session);
   assert.deepEqual(archive.seals.map((item) => item.id), [sealed.id]);

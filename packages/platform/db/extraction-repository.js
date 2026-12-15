@@ -17,6 +17,9 @@ const ELIGIBLE = `
   JOIN portal_evidence e ON e.id = d.evidence_id AND e.tenant_id = d.tenant_id
     AND e.status = 'STORED' AND e.sha256 = d.source_sha256
   JOIN tenants t ON t.id = e.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
+  -- A sealed year takes no new work: its tables refuse writes (P2370), and one such row
+  -- would fail the whole batch for every enterprise.
+  JOIN portal_annual_projects ep ON ep.id = e.project_id AND ep.tenant_id = e.tenant_id AND ep.sealed_at IS NULL
   JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
     AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
   JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id

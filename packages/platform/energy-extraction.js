@@ -2,7 +2,7 @@
 
 // The model only points at places in the source. Every number, unit and period
 // stored on a candidate is derived here from the quoted source text.
-const EXTRACTOR_VERSION = "usage-llm-4";
+const EXTRACTOR_VERSION = "usage-llm-5";
 const MAX_CHARS = 80000;
 const MAX_ITEMS = 31;
 const UNIT = /Nm\s*[³3]|标准立方米|标方/i;
@@ -154,9 +154,10 @@ function validateItems(payload, { segments, requestedPeriod, facilityName, other
     let convert;
     let unitFlags = [];
     try { ({ raw: rawUnit, convert } = spec.unit(unit, quantity)); } catch (error) {
-      // Only a volume that is not stated as standard (m³, 立方米) is kept, flagged: the
+      // Only a volume not plainly stated as standard (m³, 立方米, or an OCR-garbled Nm³ such
+      // as "Nm?") is kept, flagged: the
       // person confirming chooses the unit against the bill (2026-12-15). Anything else stays a review.
-      if (error.code !== "UNIT_UNSUPPORTED" || spec !== GAS_SPEC || !/m\s*[³3]|立方米|方/i.test(unit.quote)) throw error;
+      if (error.code !== "UNIT_UNSUPPORTED" || spec !== GAS_SPEC || !/m\s*[³3?’'`*^]|立方米|方/i.test(unit.quote)) throw error;
       rawUnit = squash(unit.quote).slice(0, 20);
       convert = (number) => number;
       unitFlags = ["UNIT_UNCONFIRMED"];

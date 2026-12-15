@@ -19,6 +19,15 @@ test("values, units and periods come from the quoted source", () => {
   assert.deepEqual(january.flags, []);
 });
 
+test("a volume not plainly stated as standard is kept for the confirmer to set the unit", () => {
+  // As printed (m³, 立方米) or as a scan reads a superscript (Nm?, Nm’): the value stays, flagged.
+  for (const unit of ["用量(m³)", "用量(立方米)", "Nm?", "Nm’"]) {
+    const rows = [["一厂 天然气用量"], ["月份", unit, "金额"], ["2026-01", "1,234.50", "4000"]];
+    const [kept] = run([{ ...cite("1,234.50", "L3"), unitQuote: unit }], rows);
+    assert.deepEqual([kept.value, kept.flags.includes("UNIT_UNCONFIRMED")], ["1234.50", true], unit);
+  }
+});
+
 test("anything the source does not prove is refused", () => {
   code("SOURCE_MISMATCH", [cite("5000", "L3")]);
   code("SOURCE_MISMATCH", [cite("234.50", "L3")]);
