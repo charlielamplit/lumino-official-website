@@ -202,12 +202,9 @@
     const group = fileQuestions().find((entry) => entry.evidenceId === evidenceId);
     ui.watch = { evidenceId, title: group?.title || "这份资料", done: false };
     ui.open = false;
-    if (typeof setCustomerPortalView === "function") setCustomerPortalView("data-calculation", true);
-    window.setTimeout(() => {
-      const card = document.querySelector(`[data-customer-view-panel="data-calculation"] [data-uf-card][data-evidence-id="${evidenceId}"]`);
-      if (card) { card.open = true; window.hydrateUsageOriginals?.(); }
-      if (typeof focusCustomerSection === "function") focusCustomerSection(`[data-uf-card][data-evidence-id="${evidenceId}"]`);
-    }, 80);
+    // The file opens in the ledger's panel: the original beside its values.
+    if (typeof window.openLedgerPanel === "function") window.openLedgerPanel({ evidenceId });
+    else if (typeof setCustomerPortalView === "function") setCustomerPortalView("data-calculation", true);
     render();
   }
   function watchStatus() {

@@ -28,13 +28,17 @@ async function submitEvidenceValues(session, { evidenceId, projectId, rows, conf
       if (!candidateId) {
         const entered = await enterManualUsage(session, { evidenceId, value: row?.value, unit: row?.unit,
           periodStart: row?.periodStart, periodEnd: row?.periodEnd, sourceNote: note,
-          productRecordId: row?.productRecordId || null, outputBasis: row?.productRecordId ? outputBasis : null, requestId });
+          productRecordId: row?.productRecordId || null, outputBasis: row?.productRecordId || row?.precursor ? outputBasis : null,
+          precursor: row?.precursor || null, documentRef: row?.documentRef || null, requestId });
         candidateId = entered.candidateId;
         revision = entered.revision;
       }
       if (!confirm) { results.push({ label, ok: true, candidateId, status: "READY_FOR_REVIEW" }); continue; }
+      // A read precursor document names its precursor (and, for an issue slip, the product) here.
+      const read = Boolean(row?.candidateId);
       const decided = await decideExtractionCandidate(session, { candidateId, expectedRevision: revision, decision: "confirm",
-        volumeReference, edit: row?.edit || null, productRecordId: row?.chooseProductId || null, requestId });
+        volumeReference, edit: row?.edit || null, productRecordId: read ? row?.chooseProductId || null : null,
+        precursor: read ? row?.precursor || null : null, requestId });
       let bound = false;
       let bindNote = null;
       if (bind && decided.fact) {

@@ -569,7 +569,7 @@
   }
 
   function setCustomerPortalView(view, focus = false) {
-    window.setTimeout(() => window.hydrateUsageOriginals?.(), 0);
+    window.setTimeout(() => { window.renderLedgerPanel?.(); window.hydrateUsageOriginals?.(); }, 0);
     const cbamViews = REAL_CBAM_VIEWS;
     // Only the administrator or coordinator creates the year; others wait on the workbench.
     if ((cbamViews.has(view) || view === "setup") && !customerPortalData?.projects?.length
@@ -2000,6 +2000,80 @@
     const button = event.target.closest("#agentRuntimeLayer [data-candidate-decision]");
     if (button) { event.preventDefault(); decideCustomerCandidate(button); }
   });
+  // ---- The data ledger's panel (2026-12-15) ----
+  // Opened from a group or a month cell; it stays open across reloads until closed.
+  const ledgerState = { key: null, month: null, evidenceId: null, mode: null };
+  function renderLedgerPanel() {
+    const panel = [...document.querySelectorAll("[data-ledger-panel]")].find((node) => node.closest("[data-customer-view-panel]") && !node.closest("[data-customer-view-panel]").hidden);
+    document.querySelectorAll("[data-ledger-panel]").forEach((node) => { if (node !== panel) node.hidden = true; });
+    const project = customerProject();
+    if (!panel || !ledgerState.key || !project || typeof customerLedgerPanel !== "function") { document.body.classList.remove("has-ledger-panel"); return; }
+    const html = customerLedgerPanel(customerPortalData, project, ledgerState.key, ledgerState);
+    if (!html) { ledgerState.key = null; panel.hidden = true; document.body.classList.remove("has-ledger-panel"); return; }
+    panel.innerHTML = html;
+    panel.hidden = false;
+    document.body.classList.add("has-ledger-panel");
+    window.hydrateUsageOriginals?.();
+  }
+  window.renderLedgerPanel = renderLedgerPanel;
+  window.openLedgerPanel = ({ key = null, month = null, evidenceId = null, mode = null } = {}) => {
+    let target = key;
+    // From the Agent or a reminder: the group of the file, then that file.
+    if (!target && evidenceId && typeof customerLedgerGroups === "function") {
+      const project = customerProject();
+      const file = (customerPortalData?.evidence || []).find((item) => item.id === evidenceId);
+      const request = (customerPortalData?.records || []).find((record) => record.id === file?.materialRequestId);
+      const groups = customerLedgerGroups(customerPortalData, project, (customerPortalData.records || []).filter((record) => record.projectId === project.id), (customerPortalData.cbam || []).find((item) => item.projectId === project.id));
+      target = (groups.find((group) => group.candidates.some((candidate) => candidate.evidenceId === evidenceId)) || groups.find((group) => group.facilityId === request?.facilityId && group.item === request?.dataItemCode))?.key || null;
+    }
+    Object.assign(ledgerState, { key: target, month, evidenceId, mode });
+    if (customerPortalView !== "data-calculation") setCustomerPortalView("data-calculation", true);
+    else renderLedgerPanel();
+  };
+  document.addEventListener("click", (event) => {
+    const opener = event.target.closest("[data-ledger-open]");
+    if (opener) { window.openLedgerPanel({ key: opener.dataset.ledgerOpen, month: opener.dataset.month ? Number(opener.dataset.month) : null, mode: opener.dataset.ledgerMode || null }); return; }
+    const tab = event.target.closest("[data-ledger-file]");
+    if (tab) { Object.assign(ledgerState, { evidenceId: tab.dataset.ledgerFile, month: null, mode: null }); renderLedgerPanel(); return; }
+    if (event.target.closest("[data-ledger-close]")) { ledgerState.key = null; renderLedgerPanel(); return; }
+    const add = event.target.closest("[data-uf-add-row]");
+    if (add) {
+      const body = add.closest("[data-uf-card]").querySelector(".uf-table tbody");
+      const blank = [...body.querySelectorAll("[data-uf-row][data-kind='precursor']")].find((row) => !row.dataset.candidateId);
+      if (blank) { const copy = blank.cloneNode(true); copy.querySelectorAll("input").forEach((input) => { input.value = ""; }); blank.after(copy); copy.querySelector("input")?.focus(); }
+    }
+  });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && ledgerState.key) { ledgerState.key = null; renderLedgerPanel(); } });
+  // A precursor document's basis decides which precursors it can name (issue slips name the product).
+  document.addEventListener("change", (event) => {
+    const basis = event.target.closest("[data-uf-precursor-basis]");
+    if (!basis) return;
+    const card = basis.closest("[data-uf-card]");
+    const options = JSON.parse(card.dataset.options || "{}")[basis.value] || [];
+    card.querySelectorAll("[data-uf-precursor]").forEach((select) => {
+      select.replaceChildren(new Option("请选择", ""), ...options.map((option) => new Option(option.label, option.value)));
+    });
+  });
+  // Uploading from the panel goes through the page's one upload form, for the planned quarter.
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-ledger-upload-form]");
+    if (!form) return;
+    event.preventDefault();
+    const target = $("#customerEvidenceForm");
+    const file = form.elements.file.files[0];
+    const status = form.querySelector("[data-ledger-upload-status]");
+    if (!target || !file) { status.textContent = "现在不能上传，请稍后再试。"; return; }
+    target.elements.materialRequestId.value = form.dataset.requestId;
+    target.elements.materialRequestId.dispatchEvent(new Event("change", { bubbles: true }));
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    target.elements.evidenceFile.files = transfer.files;
+    target.elements.evidenceFile.dispatchEvent(new Event("change", { bubbles: true }));
+    status.textContent = "正在上传，完成后 Agent 会读出数值…";
+    ledgerState.mode = null;
+    target.requestSubmit();
+  });
+
   // ---- Files checked against their original (2026-12-15) ----
   // The original is fetched once per file with the session's token and shown beside its values.
   const usageOriginals = new Map();
@@ -2067,6 +2141,22 @@
     const rows = [];
     for (const row of card.querySelectorAll("[data-uf-row]")) {
       if (row.hidden) continue;
+      if (row.dataset.kind === "precursor") {
+        // One document per row: date, number, which precursor, quantity.
+        const value = row.querySelector("[data-uf-value]").value.trim();
+        if (!value) continue;
+        const date = row.querySelector("[data-uf-date]").value;
+        const documentRef = row.querySelector("[data-uf-docref]").value.trim();
+        const choice = row.querySelector("[data-uf-precursor]").value;
+        if (!date || !choice || !documentRef) { result.textContent = `「${documentRef || "新单据"}」请填写日期、单据号并选择前体。`; return; }
+        const picked = JSON.parse(choice);
+        if (row.dataset.candidateId) {
+          const changed = value !== row.dataset.read || date !== row.dataset.readDate || unit !== "t";
+          rows.push({ label: documentRef, candidateId: row.dataset.candidateId, revision: Number(row.dataset.revision), precursor: picked.precursor, chooseProductId: picked.productRecordId,
+            edit: changed ? { value, unit, periodStart: date, periodEnd: date } : null });
+        } else rows.push({ label: documentRef, value, unit, periodStart: date, periodEnd: date, precursor: picked.precursor, productRecordId: picked.productRecordId, documentRef });
+        continue;
+      }
       const value = row.querySelector("[data-uf-value]").value.trim();
       const candidateId = row.dataset.candidateId || null;
       const chosen = row.querySelector("[data-uf-product]")?.value || null;
@@ -2093,9 +2183,11 @@
         ? `已确认 ${response.confirmed} 条${response.bound ? `，${response.bound} 条已用于本年度核算` : ""}。${notBound.length ? `${notBound[0].label}：${notBound[0].bindNote}。` : ""}${failed.length ? `${failed.length} 条未保存：${failed.slice(0, 2).map((item) => `${item.label}（${item.message}）`).join("；")}。` : ""}`
         : `已提交 ${rows.length - failed.length} 条，等待协调人确认。${failed.length ? `${failed.length} 条未保存：${failed.slice(0, 2).map((item) => `${item.label}（${item.message}）`).join("；")}。` : ""}`;
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      const again = document.querySelector(`[data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] [data-uf-result], [data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] .uf-landed`);
       toast(message);
-      if (again && again.matches("[data-uf-result]")) again.textContent = message;
+      window.setTimeout(() => {
+        const again = document.querySelector(`[data-ledger-panel]:not([hidden]) [data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] [data-uf-result]`);
+        if (again) again.textContent = message;
+      }, 60);
     } catch (error) {
       result.textContent = error.message || "保存失败，请重试。";
       button.disabled = false;
