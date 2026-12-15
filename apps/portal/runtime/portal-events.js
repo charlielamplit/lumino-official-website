@@ -1964,16 +1964,16 @@
 
   const CUSTOMER_REJECT_REASONS = ["数值与原件不符", "期间不对", "不是本厂的单据", "单位不对", "产品或口径不对"];
   function openCustomerRejectBox(button) {
-    const row = button.closest("tr");
+    const row = button.closest("tr, [data-candidate-card]");
     if (row.nextElementSibling?.matches("[data-reject-box]")) { row.nextElementSibling.querySelector("textarea").focus(); return; }
-    const box = document.createElement("tr");
+    const box = document.createElement(row.matches("tr") ? "tr" : "div");
     box.className = "reject-row";
     box.dataset.rejectBox = "";
     const attrs = ["candidateId", "candidateRevision"].map((key) => `data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${safe(button.dataset[key])}"`).join(" ");
-    box.innerHTML = `<td colspan="9"><label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：数值应为 1–3 月合计，请按原表第 5 行核对"></textarea></label>
+    box.innerHTML = `${row.matches("tr") ? `<td colspan="${row.cells.length}">` : ""}<label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：数值应为 1–3 月合计，请按原表第 5 行核对"></textarea></label>
       <div class="reject-row__chips">${CUSTOMER_REJECT_REASONS.map((text) => `<button class="chip-button" type="button" data-reject-chip>${safe(text)}</button>`).join("")}</div>
       <p class="reject-row__error" role="alert"></p>
-      <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-candidate-decision="reject" ${attrs}>确认退回</button><button class="text-button" type="button" data-reject-cancel>取消</button></div></td>`;
+      <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-candidate-decision="reject" ${attrs}>确认退回</button><button class="text-button" type="button" data-reject-cancel>取消</button></div>${row.matches("tr") ? "</td>" : ""}`;
     row.after(box);
     box.querySelector("textarea").focus();
   }
@@ -1994,17 +1994,24 @@
     const node = [...document.querySelectorAll("[data-usage-feedback]")].find((item) => item.offsetParent) || $("#customerAssetsFeedback");
     if (node) node.textContent = text;
   } });
+  // The Agent dialog sits outside #portal; its confirm and return buttons use the same path.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("#agentRuntimeLayer [data-candidate-decision]");
+    if (button) { event.preventDefault(); decideCustomerCandidate(button); }
+  });
   async function decideCustomerCandidate(button) {
+    // From the Agent dialog the result is a toast: the dialog redraws with the new list.
+    const inAgent = Boolean(button.closest("#agentRuntimeLayer"));
     const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
-    const select = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-candidate-choice]") : null;
+    const select = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-choice]") : null;
     if (select && !select.value) { customerUsageFeedback().textContent = "请先选择对应的前体。"; select.focus(); return; }
     const choice = select ? JSON.parse(select.value) : {};
-    const report = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-verification-report]") : null;
+    const report = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-verification-report]") : null;
     if (report?.value) {
-      choice.verification = { evidenceId: report.value, verifier: button.closest("tr").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr").querySelector("[data-verification-no]").value.trim() };
+      choice.verification = { evidenceId: report.value, verifier: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-no]").value.trim() };
       if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { customerUsageFeedback().textContent = "请填写核查机构和核查报告编号。"; return; }
     }
-    const volume = candidateDecision === "confirm" ? button.closest("tr").querySelector("[data-volume-reference]") : null;
+    const volume = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-volume-reference]") : null;
     if (volume?.value) choice.volumeReference = volume.value;
     const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
       : replacesFact ? `将以新版本更正已确认的数据，旧版本会保留。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`
@@ -2032,7 +2039,7 @@
         expectedRevision: Number(candidateRevision), decision: candidateDecision, replacesFactId: replacesFact || null, note, ...choice } });
     } catch (error) { message = error.code === "REVISION_CONFLICT" ? "资料或数据已变化，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
-    customerUsageFeedback().textContent = message;
+    if (inAgent) toast(message); else customerUsageFeedback().textContent = message;
   }
 
   async function retryCustomerEvidenceScan(evidenceId, button, feedback = $("#customerEvidenceFeedback")) {
