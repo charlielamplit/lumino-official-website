@@ -25,7 +25,7 @@
     "candidate.confirm": "确认用量", "candidate.reject": "退回用量", "candidate.return": "退回用量", "cbam.snapshot.create": "锁定输入快照", "cbam.estimate.create": "内部测算",
   };
   const JOB_STATUS = { QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "完成", NEEDS_MANUAL_REVIEW: "无法可靠识别，交人工", FAILED: "失败" };
-  const ui = { open: false, stageId: null, tab: "chg", chat: [] };
+  const ui = { open: false, stageId: null, tab: "chg", chat: [], answers: {}, watch: null, originals: {} };
 
   const data = () => (typeof customerPortalData === "undefined" ? null : customerPortalData);
   const project = () => (typeof customerProject === "function" ? customerProject() : null);
@@ -105,36 +105,128 @@
     return `<p class="rt-right__hint">这一阶段在系统中还没有产物。</p>`;
   }
 
-  // A value the Agent read, confirmed or returned right here in the person's own name, through
-  // the same call and the same "以你的名义" question as on the page. Values that need a
-  // precursor or a verification report chosen, or that overlap confirmed data, go to the page.
-  function candidateCard(item) {
-    const c = item.candidate;
+  // ---- Confirming by question and answer (2026-12-15) ----
+  // A file's read values become a few questions: the unit and gas temperature (once per
+  // file), which product an unmatched name is, and whether the values match the original,
+  // shown beside them. Answering is the person's named confirmation, sent through the same
+  // call as the page (confirmed and used for the year). What needs typing or a closer look
+  // is handed to the page's card for that file; the Agent waits, then carries on.
+  const FILE_ITEMS = new Set(["NATURAL_GAS_NM3", "PRODUCTION_T", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]);
+  function fileQuestions() {
     const d = data();
-    const roles = d?.user?.roles || [];
-    const sealed = Boolean(project()?.sealedAt);
-    const canConfirm = !sealed && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
-    const canReject = !sealed && (canConfirm || roles.includes("customer_contrib"));
+    const p = project();
+    if (!d || !p) return [];
     const items = typeof customerDataItems !== "undefined" ? customerDataItems : {};
-    const conflicts = c.conflictingFactIds || [];
-    const onPage = items[c.dataItemCode]?.perPrecursor || items[c.dataItemCode]?.verified || conflicts.length > 1 || c.outdated
-      || (c.dataItemCode === "PRODUCTION_T" && !c.productRecordId);
-    const notes = [c.outdated ? "原文件已有更正版" : "", c.flags?.includes("OCR_TEXT") ? "识别自扫描件，请对照原件核对" : "",
-      c.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称" : "", conflicts.length === 1 ? "该期间已有确认的数据，确认即作为更正" : "",
-      c.flags?.includes("UNIT_UNCONFIRMED") ? `原文单位「${c.rawUnit}」不是标准立方米，请在“修改数值”中选择单位` : "",
-      onPage && !c.outdated ? (c.dataItemCode === "PRODUCTION_T" ? "原文产品名对不上，请在页面选择产品" : "需要在页面选择前体或核查报告") : ""].filter(Boolean);
-    const attrs = `data-candidate-id="${esc(c.id)}" data-candidate-revision="${esc(c.revision)}"`;
-    const volume = !onPage && canConfirm && items[c.dataItemCode]?.gasVolume && typeof customerVolumeReferences !== "undefined"
-      ? `<label class="rt-chg-card__field">气体计量温度（以表具或账单为准）<select data-volume-reference><option value="">不清楚</option>${Object.entries(customerVolumeReferences).map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select></label>` : "";
-    const actions = [
-      !onPage && canConfirm ? `<button type="button" class="button button--primary button--sm" data-candidate-decision="confirm" ${attrs} ${conflicts.length ? `data-replaces-fact="${esc(conflicts[0])}"` : ""}>${conflicts.length ? "以我的名义作为更正确认" : "以我的名义确认"}</button>` : "",
-      canReject ? `<button type="button" class="button button--secondary button--sm" data-candidate-decision="reject" ${attrs}>退回</button>` : "",
-      `<button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(item.view)}" data-focus="${esc(item.focus || "")}">在页面查看 →</button>`].join("");
-    return `<div class="rt-chg-card" data-candidate-card><div class="rt-chg-card__head"><strong>${esc(item.label)}</strong><small>${esc(item.file || "")}${c.periodStart ? ` · ${esc(c.periodStart)} 至 ${esc(c.periodEnd)}` : ""}</small></div>
-      ${item.sources.length ? `<ul class="rt-chg-card__src">${item.sources.slice(0, 4).map((locator) => `<li>${esc(where(locator))}「${esc(locator.quote)}」</li>`).join("")}</ul>` : ""}
-      ${notes.length ? `<p class="rt-chg-card__note">${esc(notes.join("；"))}</p>` : ""}${volume}
-      ${!onPage && canConfirm && !c.sourceLocators?.allocation && typeof customerCandidateEdit === "function" ? customerCandidateEdit(c, { open: c.flags?.includes("UNIT_UNCONFIRMED") }) : ""}
-      <div class="rt-chg-card__actions">${actions}</div></div>`;
+    const records = (d.records || []).filter((record) => record.projectId === p.id);
+    const progress = window.LuminoCbamProgress?.cbamProgress(d, p.id);
+    const gaps = new Map((progress?.stages || []).flatMap((stage) => stage.tasks).flatMap((task) => task.gaps || []).map((gap) => [gap.requestId, gap.missing]));
+    const byFile = new Map();
+    for (const candidate of (d.usage?.candidates || []).filter((item) => item.projectId === p.id && FILE_ITEMS.has(item.dataItemCode))) {
+      byFile.set(candidate.evidenceId, [...(byFile.get(candidate.evidenceId) || []), candidate]);
+    }
+    return [...byFile.entries()].map(([evidenceId, list]) => {
+      const file = (d.evidence || []).find((item) => item.id === evidenceId) || {};
+      const request = records.find((record) => record.id === file.materialRequestId) || {};
+      const item = items[list[0].dataItemCode] || {};
+      const unitKey = (raw) => (item.units || []).find(([key]) => key === raw || key.replace("3", "³") === raw)?.[0] || null;
+      const rows = list.slice().sort((a, b) => String(a.periodStart).localeCompare(String(b.periodStart)));
+      const missing = [...new Set((gaps.get(request.id) || []).map((gap) => Number(gap.month.slice(5))))];
+      return { evidenceId, file, request, item, rows, unitKey,
+        title: request.title || file.filename || "资料", needUnit: rows.some((row) => !unitKey(row.rawUnit) || row.flags?.includes("UNIT_UNCONFIRMED")),
+        products: list[0].dataItemCode === "PRODUCTION_T" ? records.filter((record) => record.kind === "production_link" && record.facilityId === request.facilityId)
+          .map((link) => records.find((record) => record.id === link.productId)).filter(Boolean) : [],
+        scanned: rows.some((row) => row.flags?.includes("OCR_TEXT")), missing };
+    });
+  }
+  const canConfirm = () => !project()?.sealedAt && (data()?.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+  function fileQuestionCard(group) {
+    const answers = ui.answers[group.evidenceId] || {};
+    const chip = (question, value, label) => `<button type="button" class="tenant-agent-choice${answers[question] === value ? " is-on" : ""}" data-tenant-agent="answer" data-file="${esc(group.evidenceId)}" data-q="${esc(question)}" data-value="${esc(value)}">${esc(label)}</button>`;
+    const away = `<button type="button" class="tenant-agent-choice" data-tenant-agent="handoff" data-file="${esc(group.evidenceId)}">看不清，去原件核对</button>`;
+    const questions = [];
+    if (group.needUnit) questions.push(`<li><strong>单位</strong><span>原件读作「${esc(group.rows.map((row) => row.rawUnit).find(Boolean) || "")}」，应是：</span><div>${(group.item.units || []).map(([key, label]) => chip("unit", key, label)).join("")}${away}</div></li>`);
+    if (group.item.gasVolume) questions.push(`<li><strong>计量温度</strong><span>以表具或账单为准，整张单一次：</span><div>${Object.entries(typeof customerVolumeReferences !== "undefined" ? customerVolumeReferences : {}).map(([key, label]) => chip("volume", key, label)).join("")}${chip("volume", "none", "单上没写")}</div></li>`);
+    for (const row of group.rows.filter((entry) => entry.dataItemCode === "PRODUCTION_T" && !entry.productRecordId)) {
+      questions.push(`<li><strong>产品</strong><span>原件里的「${esc(row.sourceLocators?.product?.quote || "")}」是：</span><div>${group.products.map((product) => chip(`product:${row.id}`, product.id, product.name)).join("")}${away}</div></li>`);
+    }
+    const unitLabel = answers.unit ? (group.item.units || []).find(([key]) => key === answers.unit)?.[1] : null;
+    const values = group.rows.map((row) => `<tr><td>${esc(row.periodStart.slice(5, 7) === row.periodEnd.slice(5, 7) ? `${Number(row.periodStart.slice(5, 7))} 月` : `${row.periodStart.slice(5)} 至 ${row.periodEnd.slice(5)}`)}${row.productName ? ` · ${esc(row.productName)}` : ""}</td>
+      <td><strong>${esc(row.rawValue)}</strong> ${esc(unitLabel ? unitLabel.split("（")[0] : row.rawUnit || "")}</td><td><small>${row.sourceLocators?.quantity ? `${row.sourceLocators.quantity.page ? `第 ${esc(row.sourceLocators.quantity.page)} 页` : ""}第 ${esc(row.sourceLocators.quantity.line)} 行「${esc(row.sourceLocators.quantity.quote)}」` : ""}</small></td></tr>`).join("");
+    const ready = (!group.needUnit || answers.unit) && (!group.item.gasVolume || answers.volume)
+      && group.rows.every((row) => row.dataItemCode !== "PRODUCTION_T" || row.productRecordId || answers[`product:${row.id}`]);
+    const original = ui.originals[group.evidenceId];
+    const media = group.file.mediaType || "";
+    const preview = original ? (media.startsWith("image/") ? `<a href="${original}" target="_blank" rel="noopener"><img src="${original}" alt="${esc(group.file.filename)}"></a><small>点图片放大</small>` : `<a class="text-button" href="${original}" target="_blank" rel="noopener">打开原件（${esc(group.file.filename)}）</a>`)
+      : `<small>正在打开原件…</small>`;
+    return `<section class="tenant-agent-confirm" data-agent-file="${esc(group.evidenceId)}"><h3>需要你确认 · ${esc(group.title)}</h3>
+      <p class="tenant-agent-confirm__sub">Agent 从 ${esc(group.file.filename || "")} 读出 ${group.rows.length} 条${group.scanned ? "（扫描识别，请对照原件）" : ""}${group.missing.length ? `；还缺 ${group.missing.join("、")} 月，需在页面对照原件填写` : ""}。</p>
+      <div class="tenant-agent-confirm__body"><div class="tenant-agent-confirm__original" data-agent-original="${esc(group.evidenceId)}" data-media="${esc(media)}">${preview}</div>
+        <div><ol class="tenant-agent-confirm__qs">${questions.join("")}<li><strong>数值</strong><span>和原件一致吗？</span><table class="tenant-agent-confirm__values">${values}</table></li></ol>
+          <div class="tenant-agent-confirm__actions">${canConfirm() ? `<button type="button" class="button button--primary button--sm" data-tenant-agent="confirm-file" data-file="${esc(group.evidenceId)}" ${ready ? "" : "disabled"}>一致，以我的名义确认并用于 ${esc(project()?.year || "")} 年度</button>` : `<small>由企业管理员或协调人确认。</small>`}
+            <button type="button" class="button button--secondary button--sm" data-tenant-agent="handoff" data-file="${esc(group.evidenceId)}">有不对的，去页面改</button></div>
+          ${ready || !canConfirm() ? "" : `<small class="tenant-agent-confirm__hint">先回答上面的问题。</small>`}</div></div></section>`;
+  }
+  async function loadOriginals(groups) {
+    for (const group of groups) {
+      if (ui.originals[group.evidenceId] || typeof window.usageOriginalUrl !== "function") continue;
+      try { ui.originals[group.evidenceId] = await window.usageOriginalUrl(group.evidenceId, group.file.mediaType); render(); } catch { /* the link stays as text */ }
+    }
+  }
+  async function confirmFile(evidenceId) {
+    const group = fileQuestions().find((entry) => entry.evidenceId === evidenceId);
+    if (!group) return;
+    const answers = ui.answers[evidenceId] || {};
+    const rows = group.rows.map((row) => {
+      const unit = answers.unit || group.unitKey(row.rawUnit);
+      const changed = group.needUnit || unit !== group.unitKey(row.rawUnit);
+      return { label: `${row.periodStart.slice(5, 7)} 月`, candidateId: row.id, revision: row.revision, chooseProductId: answers[`product:${row.id}`] || null,
+        edit: changed ? { value: row.rawValue, unit, periodStart: row.periodStart, periodEnd: row.periodEnd } : null };
+    });
+    let lines;
+    try {
+      const result = await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey), method: "PATCH",
+        body: { operation: "submit_file_values", evidenceId, projectId: project().id, rows, confirm: true,
+          volumeReference: answers.volume && answers.volume !== "none" ? answers.volume : null } });
+      const failed = result.results.filter((item) => !item.ok);
+      lines = [`已以你的名义确认 ${result.confirmed} 条${result.bound ? `，${result.bound} 条已用于 ${project()?.year} 年度 CBAM` : ""}。`,
+        ...failed.slice(0, 2).map((item) => `${item.label}：${item.message}`),
+        ...(group.missing.length ? [`这份资料还缺 ${group.missing.join("、")} 月，需在页面对照原件填写。`] : [])];
+    } catch (error) { lines = [error.message || "确认没有完成，请稍后再试。"]; }
+    delete ui.answers[evidenceId];
+    ui.chat = [...ui.chat, { q: `确认 ${group.title}`, a: { lines, source: "以你的名义提交，记录与页面上确认相同" } }].slice(-6);
+    try { await window.reloadCustomerWorkspace?.(); } catch { /* shown on next open */ }
+    render();
+  }
+  // Hand the file to the page and wait there; when it is done, say so and offer the next one.
+  function handoff(evidenceId) {
+    const group = fileQuestions().find((entry) => entry.evidenceId === evidenceId);
+    ui.watch = { evidenceId, title: group?.title || "这份资料", done: false };
+    ui.open = false;
+    if (typeof setCustomerPortalView === "function") setCustomerPortalView("data-calculation", true);
+    window.setTimeout(() => {
+      const card = document.querySelector(`[data-customer-view-panel="data-calculation"] [data-uf-card][data-evidence-id="${evidenceId}"]`);
+      if (card) { card.open = true; window.hydrateUsageOriginals?.(); }
+      if (typeof focusCustomerSection === "function") focusCustomerSection(`[data-uf-card][data-evidence-id="${evidenceId}"]`);
+    }, 80);
+    render();
+  }
+  function watchStatus() {
+    if (!ui.watch) return null;
+    const d = data();
+    const pending = (d?.usage?.candidates || []).filter((item) => item.evidenceId === ui.watch.evidenceId).length;
+    const next = fileQuestions().find((entry) => entry.evidenceId !== ui.watch.evidenceId);
+    return { pending, next };
+  }
+  function renderWatch(layer) {
+    const status = watchStatus();
+    layer.hidden = false;
+    layer.className = "agent-runtime-layer is-watch";
+    const done = status.pending === 0;
+    layer.innerHTML = `<div class="rt-watch" role="status"><span class="rt-head__mark" aria-hidden="true">✦</span>
+      <div><strong>${done ? `${esc(ui.watch.title)} 已确认` : `等你确认：${esc(ui.watch.title)}`}</strong>
+        <small>${done ? (status.next ? `下一份：${esc(status.next.title)}，读出 ${status.next.rows.length} 条` : "读出的数据都已处理。") : `还有 ${status.pending} 条待确认。在页面上对照原件改好、确认后，Agent 会接着往下。`}</small></div>
+      <div class="rt-watch__actions">${done && status.next ? `<button type="button" class="button button--primary button--sm" data-tenant-agent="watch-next">继续下一份</button>` : `<button type="button" class="button button--secondary button--sm" data-tenant-agent="watch-back">回到 Agent</button>`}
+        <button type="button" class="text-button" data-tenant-agent="watch-stop">先到这里</button></div></div>`;
   }
 
   function table(title, cols, rows, note = "") {
@@ -153,9 +245,10 @@
     else if (ui.tab === "chg") {
       // The items behind "现在的情况", one by one; a long list is cut and handled on the page.
       const shown = items.slice(0, 8);
-      body = `<p class="rt-right__hint">“现在的情况”中待确认事项的逐条明细。Agent 不直接写入：读出的数值请对照原文核对，在这里确认或退回，记录为你本人的操作；需要选前体或核查报告的，到页面处理。</p>
+      body = `<p class="rt-right__hint">“现在的情况”中待确认事项的逐条明细。读出的数值在左侧按文件问你确认；需要改数或细看原件的，打开页面对照原件处理。</p>
         ${items.length > shown.length ? `<p class="rt-right__hint">另有 ${items.length - shown.length} 条，可在页面上批量处理。<button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(items[0].view)}">去页面 →</button></p>` : ""}
-        <div class="rt-chg">${shown.map((item) => item.candidate ? candidateCard(item) : `<span class="rt-chg-row"><span>${esc(item.label)}<small>${esc(item.file || "")}</small></span>
+        <div class="rt-chg">${shown.map((item) => item.candidate ? `<span class="rt-chg-row"><span>${esc(item.label)}<small>${esc(item.file || "")}</small></span>
+          <button type="button" class="text-button" data-tenant-agent="handoff" data-file="${esc(item.candidate.evidenceId)}">对照原件 →</button></span>` : `<span class="rt-chg-row"><span>${esc(item.label)}<small>${esc(item.file || "")}</small></span>
           <button type="button" class="text-button" data-tenant-agent="go" data-view="${esc(item.view)}">去确认 →</button></span>`).join("") || '<p class="rt-right__hint">这一阶段没有待确认的事项。</p>'}</div>`;
     } else if (ui.tab === "src") {
       body = `<div class="rt-src">${items.filter((item) => item.sources.length).map((item) => `<span class="rt-src-row"><span class="rt-src-row__icon" aria-hidden="true">▢</span>
@@ -177,6 +270,7 @@
     const d = data();
     const p = project();
     if (!layer) return;
+    if (!ui.open && ui.watch && d && p) { renderWatch(layer); return; }
     if (!ui.open || !d || !p) { layer.hidden = true; layer.innerHTML = ""; return; }
     const progress = window.LuminoCbamProgress.cbamProgress(d, p.id);
     const stage = progress.stages.find((item) => item.id === ui.stageId) || progress.stages.find((item) => item.id === progress.next?.stageId) || progress.stages[0];
@@ -189,7 +283,9 @@
         <span class="rt-pb-item__mark" aria-hidden="true">${item.state === "DONE" ? "✓" : esc(Number(item.id))}</span><strong>${esc(item.title)}</strong><small>${esc(STATE_CHIP[item.state][0])}</small></button>`).join("")}</div>`).join("");
     const tasks = stage.tasks.map((item) => `<li><span><strong>${esc(item.title)}</strong><small>${esc(item.detail)}</small></span>
       ${progress.next?.canAct !== false ? `<button type="button" class="button button--secondary button--sm" data-tenant-agent="go" data-view="${esc(item.view)}" data-focus="${esc(item.focus || "")}">去处理</button>` : ""}</li>`).join("");
-    const center = `<div class="rt-pb-card"><small>阶段 ${esc(stage.id)} · ${esc(stage.owner)}</small><strong>${esc(stage.title)}</strong><span>${esc(guide.goal)}</span>
+    const questionGroups = stage.id === "06" ? fileQuestions() : [];
+    if (questionGroups.length) void loadOriginals(questionGroups.slice(0, 2));
+    const center = `${questionGroups.slice(0, 2).map(fileQuestionCard).join("")}${questionGroups.length > 2 ? `<p class="tenant-agent-confirm__more">另有 ${questionGroups.length - 2} 份资料待确认，处理完上面的会接着问。</p>` : ""}<div class="rt-pb-card"><small>阶段 ${esc(stage.id)} · ${esc(stage.owner)}</small><strong>${esc(stage.title)}</strong><span>${esc(guide.goal)}</span>
         <div class="rt-pb-facts"><div><small>需要的输入</small>${guide.inputs.map((t) => `<span>· ${esc(t)}</span>`).join("")}</div>
           <div><small>会产出</small>${guide.outputs.map((t) => `<span>· ${esc(t)}</span>`).join("")}</div>
           <div><small>需要人确认</small>${guide.checks.map((t) => `<span>· ${esc(t)}</span>`).join("")}</div></div></div>
@@ -289,7 +385,7 @@
       + (d.usage?.candidates || []).filter((item) => item.projectId === p.id).length;
   }
 
-  function open(stageId = null) { ui.open = true; ui.stageId = stageId; ui.tab = "chg"; ui.pane = "center"; render(); }
+  function open(stageId = null) { ui.watch = null; ui.open = true; ui.stageId = stageId; ui.tab = "chg"; ui.pane = "center"; render(); }
   function close() { ui.open = false; render(); }
 
   document.addEventListener("click", (event) => {
@@ -300,6 +396,12 @@
     if (action === "close") close();
     if (action === "stage") { ui.stageId = el.dataset.stage; render(); }
     if (action === "tab") { ui.tab = el.dataset.tab; render(); }
+    if (action === "answer") { ui.answers[el.dataset.file] = { ...(ui.answers[el.dataset.file] || {}), [el.dataset.q]: el.dataset.value }; render(); }
+    if (action === "confirm-file") { el.disabled = true; void confirmFile(el.dataset.file); }
+    if (action === "handoff") handoff(el.dataset.file);
+    if (action === "watch-back") { ui.watch = null; open("06"); }
+    if (action === "watch-next") { ui.watch = null; open("06"); }
+    if (action === "watch-stop") { ui.watch = null; render(); }
     if (action === "pane") { ui.pane = el.dataset.pane; if (ui.pane === "right") ui.tab = "chg"; render(); }
     if (action === "ask") void ask(el.dataset.question);
     if (action === "act") act(el.dataset.index);
@@ -319,7 +421,7 @@
 
   window.LuminoTenantAgent = { open, close,
     // Data reloaded: the dialog and the badge on the Agent button follow.
-    refresh: () => { if (ui.open) render(); const slot = document.getElementById("agentTopbarSlot"); if (slot?.firstElementChild?.matches(".agent-topbar-btn")) slot.innerHTML = window.LuminoTenantAgent.topbar(); },
+    refresh: () => { if (ui.open || ui.watch) render(); const slot = document.getElementById("agentTopbarSlot"); if (slot?.firstElementChild?.matches(".agent-topbar-btn")) slot.innerHTML = window.LuminoTenantAgent.topbar(); },
     // In the top bar on every page, like the demo workspace.
     topbar: () => { const count = waiting(); return `<button type="button" class="agent-topbar-btn${count ? " is-live" : ""}" data-tenant-agent="open" data-stage="" title="Lumino Agent${count ? `：${count} 项等你确认` : ""}"><span class="agent-topbar-btn__icon" aria-hidden="true">✦</span>Agent${count ? `<span class="agent-topbar-btn__count">${count}</span>` : ""}</button>`; },
     button: (stageId = "") =>

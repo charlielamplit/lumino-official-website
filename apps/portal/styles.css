@@ -8065,3 +8065,31 @@ div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--
 }
 .uf-quarter-toggle { display: flex !important; align-items: center; gap: 8px; color: var(--ink) !important; font-size: 13px !important; }
 .uf-quarter-toggle input { width: 16px; min-height: 16px; accent-color: var(--green); }
+
+/* Agent: confirming a file by question and answer, with the original beside it (2026-12-15). */
+.tenant-agent-confirm { display: grid; gap: 10px; margin-bottom: 16px; padding: 16px; border: 1px solid color-mix(in oklch, var(--green) 35%, var(--line)); border-radius: 8px; background: var(--white); }
+.tenant-agent-confirm h3 { margin: 0; font-size: 15px; }
+.tenant-agent-confirm__sub { margin: 0; font-size: 13px; color: var(--muted); }
+.tenant-agent-confirm__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; }
+.tenant-agent-confirm__original { display: grid; gap: 4px; align-content: start; padding: 8px; border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.tenant-agent-confirm__original img { display: block; width: 100%; height: auto; max-height: 320px; object-fit: contain; background: var(--white); border: 1px solid var(--line); }
+.tenant-agent-confirm__original small { color: var(--muted); font-size: 12px; }
+.tenant-agent-confirm__qs { margin: 0; padding-left: 18px; display: grid; gap: 12px; font-size: 13px; }
+.tenant-agent-confirm__qs li > strong { margin-right: 6px; }
+.tenant-agent-confirm__qs li > span { color: var(--muted); }
+.tenant-agent-confirm__qs li > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.tenant-agent-choice { padding: 5px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--white); font: inherit; font-size: 13px; cursor: pointer; }
+.tenant-agent-choice:hover { border-color: var(--green); }
+.tenant-agent-choice.is-on { color: var(--white); background: var(--green); border-color: var(--green); }
+.tenant-agent-confirm__values { width: 100%; margin-top: 6px; border-collapse: collapse; }
+.tenant-agent-confirm__values td { padding: 4px 6px 4px 0; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+.tenant-agent-confirm__values small { color: var(--muted); font-size: 12px; }
+.tenant-agent-confirm__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.tenant-agent-confirm__hint, .tenant-agent-confirm__more { color: var(--muted); font-size: 12px; }
+/* While the person confirms on the page, the Agent waits in a small card and then carries on. */
+.agent-runtime-layer.is-watch { pointer-events: none; }
+.rt-watch { pointer-events: auto; position: fixed; right: 20px; bottom: 20px; z-index: 60; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; width: min(360px, calc(100% - 32px)); padding: 14px 16px; background: var(--white); border: 1px solid #C9D2CD; border-radius: 8px; box-shadow: 0 12px 32px rgba(23, 33, 28, .18); }
+.rt-watch strong { display: block; font-size: 14px; }
+.rt-watch small { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.rt-watch__actions { grid-column: 2; display: flex; align-items: center; gap: 10px; }
+@media (max-width: 720px) { .tenant-agent-confirm__body { grid-template-columns: 1fr; } .rt-watch { right: 16px; bottom: 16px; } }

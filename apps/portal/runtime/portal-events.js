@@ -2030,6 +2030,17 @@
     }
   }
   window.hydrateUsageOriginals = hydrateUsageOriginals;
+  // The Agent confirms through the same call as the page, then reloads what everyone sees.
+  window.reloadCustomerWorkspace = async () => showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+  window.usageOriginalUrl = async (id, media) => {
+    if (!usageOriginals.has(id)) {
+      const response = await fetch(`/api/portal-evidence?evidenceId=${encodeURIComponent(id)}`,
+        { headers: { Authorization: `Bearer ${LuminoAuthStore.getItem(portalCustomerTokenKey)}` }, cache: "no-store" });
+      if (!response.ok) throw new Error("原件打不开");
+      usageOriginals.set(id, URL.createObjectURL(new Blob([await response.blob()], { type: media || "application/octet-stream" })));
+    }
+    return usageOriginals.get(id);
+  };
   document.addEventListener("toggle", (event) => { if (event.target.matches?.("[data-uf-card], .uf-done")) hydrateUsageOriginals(); }, true);
   document.addEventListener("click", (event) => {
     const jump = event.target.closest("[data-uf-page]");
