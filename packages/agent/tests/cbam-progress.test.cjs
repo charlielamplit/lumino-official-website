@@ -57,7 +57,7 @@ test("data collection points at the most urgent open item first", () => {
   // Work that can be done now comes before uploads for later quarters.
   assert.deepEqual(stage(base({ evidence: [] }), "06").tasks.map((item) => item.title), ["说明 1 座设施的厂内燃料", "上传 1 项材料计划的文件"]);
   const scan = base({ evidence: [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "NEEDS_MANUAL_REVIEW" }] });
-  assert.equal(stage(scan, "06").tasks[0].title, "补录 1 项资料缺的 3 个月数据");
+  assert.equal(stage(scan, "06").tasks[0].title, "补录 1 项资料缺的月份");
 });
 
 test("a read file the Agent took no values from waits for manual entry", () => {
@@ -65,7 +65,7 @@ test("a read file the Agent took no values from waits for manual entry", () => {
   const titles = (data) => stage(data, "06").tasks.map((item) => item.title);
   const quarter = { periodStart: "2026-01-01", periodEnd: "2026-03-31" };
   // Production records are not read by the Agent: someone enters the values.
-  assert.ok(titles(base({ evidence: [file()] })).includes("补录 1 项资料缺的 3 个月数据"));
+  assert.ok(titles(base({ evidence: [file()] })).includes("补录 1 项资料缺的月份"));
   // Still being read, already proposed, already confirmed, or replaced by a newer file: nothing to enter.
   assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [], facts: [], extractions: [{ evidenceId: "e1", status: "RUNNING" }] } })).some((title) => title.startsWith("补录")));
   assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [{ id: "c", projectId: P, evidenceId: "e1", dataItemCode: "PRODUCTION_T", facilityRecordId: "f1", productRecordId: "a", ...quarter }], facts: [] } })).some((title) => title.startsWith("补录")));
@@ -80,11 +80,11 @@ test("entering counts the months still missing, and what waits for confirmation 
     periodStart: `2026-0${m}-01`, periodEnd: `2026-0${m}-28`, ...extra });
   const data = (candidates, facts = []) => base({ records: [facility, product("a"), link("a"), gas], evidence, usage: { candidates, facts } });
   const titles = (value) => stage(value, "06").tasks.map((item) => item.title);
-  assert.ok(titles(data([])).includes("补录 1 项资料缺的 3 个月数据"));
+  assert.ok(titles(data([])).includes("补录 1 项资料缺的月份"));
   // One month entered: two still missing, and the confirmation shows beside it, not after it.
   const one = titles(data([month(4)]));
-  assert.ok(one.includes("确认 1 条待确认数据") && one.includes("补录 1 项资料缺的 2 个月数据"), one.join(" | "));
-  assert.match(stage(data([month(4)]), "06").tasks.find((item) => item.title.startsWith("补录")).detail, /2026-Q2 天然气用量资料：缺 2 个月/);
+  assert.ok(one.includes("确认 1 条待确认数据") && one.includes("补录 1 项资料缺的月份"), one.join(" | "));
+  assert.match(stage(data([month(4)]), "06").tasks.find((item) => item.title.startsWith("补录")).detail, /2026-Q2 天然气用量资料：缺 5、6 月/);
   // A quarterly total covers all three months.
   assert.ok(!titles(data([], [{ ...month(4), periodEnd: "2026-06-30" }])).some((title) => title.startsWith("补录")));
   // Production is counted per product made at the facility.
@@ -92,7 +92,10 @@ test("entering counts the months still missing, and what waits for confirmation 
   const made = base({ records: [facility, product("a"), product("b"), link("a"), link("b"), production],
     evidence: [{ id: "e1", projectId: P, materialRequestId: "p2", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }],
     usage: { candidates: [], facts: [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T", productRecordId: "a", periodStart: "2026-04-01", periodEnd: "2026-06-30" }] } });
-  assert.ok(stage(made, "06").tasks.some((item) => item.title === "补录 1 项资料缺的 3 个月数据"), "product b has none of the three months");
+  assert.match(stage(made, "06").tasks.find((item) => item.title === "补录 1 项资料缺的月份").detail, /缺 4、5、6 月/, "product b has none of the three months");
+  const both = base({ records: [facility, product("a"), product("b"), link("a"), link("b"), production],
+    evidence: [{ id: "e1", projectId: P, materialRequestId: "p2", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }], usage: { candidates: [], facts: [] } });
+  assert.match(stage(both, "06").tasks.find((item) => item.title.startsWith("补录")).detail, /缺 4、5、6 月（2 项产品）/);
 });
 
 test("the next step skips ongoing uploads and puts a verifier's or expert's wait first", () => {

@@ -152,8 +152,12 @@
       ...(returned.length ? [{ ...task(`按退回意见重新录入 ${returned.length} 条数据`,
         `${returned[0].decidedBy} 退回了 ${returned[0].filename}${returned[0].enteredBySelf ? "（你录入的）" : returned[0].enteredBy ? `（${returned[0].enteredBy} 录入）` : ""}：${returned[0].note}`, "data-calculation", UPLOADERS),
         focus: "#customerUsageForm", returnedToMe: returned.some((item) => item.enteredBySelf) }] : []),
-      ...(monthly.length ? [{ ...task(`补录 ${monthly.length} 项资料缺的 ${monthly.reduce((sum, entry) => sum + entry.missing.length, 0)} 个月数据`,
-        `${monthly.slice(0, 3).map((entry) => `${entry.request.title || entry.request.period}：缺 ${entry.missing.length} 个月`).join("；")}${monthly.length > 3 ? " 等" : ""}。已上传的文件里没读出或还没录入的月份，请对照原件补录；待确认的也算已录入。`, "data-calculation", UPLOADERS),
+      ...(monthly.length ? [{ ...task(`补录 ${monthly.length} 项资料缺的月份`,
+        `${monthly.slice(0, 3).map((entry) => {
+          const months = [...new Set(entry.missing.map((gap) => Number(gap.month.slice(5))))].sort((x, y) => x - y);
+          const products = new Set(entry.missing.map((gap) => gap.productId).filter(Boolean)).size;
+          return `${entry.request.title || entry.request.period}：缺 ${months.join("、")} 月${products > 1 ? `（${products} 项产品）` : ""}`;
+        }).join("；")}${monthly.length > 3 ? " 等" : ""}。已上传的文件里没读出或还没录入的月份，请对照原件补录；待确认的也算已录入。`, "data-calculation", UPLOADERS),
         gaps: monthly.map((entry) => ({ requestId: entry.request.id, missing: entry.missing })) }] : []),
       ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在“数据与核算”页对照原件补录。", "data-calculation", UPLOADERS)] : []),
       ...(state.blockers?.includes("PERIOD_MISMATCH") ? [task("核对前体与产量的季度", "两者覆盖的季度不一致，单位排放会算错；补齐缺少的季度，或写明原因后锁定。", "data-calculation")] : []),
