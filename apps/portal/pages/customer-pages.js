@@ -541,7 +541,7 @@
       const key = keyOf(facilityId, item, productId, precursor);
       if (!groups.has(key)) {
         const product = productId && (item === "PRODUCTION_T" || item === "OUTSOURCED_GAS_NM3") ? products.get(productId) : null;
-        groups.set(key, { key, facilityId, item, productId: product ? productId : null, precursor, label: [facilities.get(facilityId) || "设施待核对", customerItemLabel(item), product ? customerProductLabel(product) : "", precursorLabel(precursor)].filter(Boolean).join(" · "),
+        groups.set(key, { key, facilityId, item, productId: product ? productId : null, precursor, label: [facilities.get(facilityId) || "设施待核对", item === "PRECURSOR_T" && precursor ? "" : customerItemLabel(item), product ? customerProductLabel(product) : "", precursorLabel(precursor)].filter(Boolean).join(" · "),
           annual: Boolean(customerDataItems[item]?.annual), byDocument: Boolean(customerDataItems[item]?.perPrecursor) && item !== "PRECURSOR_SEE", facts: [], candidates: [] });
       }
       return groups.get(key);
@@ -590,9 +590,17 @@
     const fmt = (value) => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
     const open = groups.filter((group) => !group.done);
     const pending = groups.reduce((sum, group) => sum + group.candidates.length, 0);
-    const missingLines = open.filter((group) => group.missing.length).slice(0, 3).map((group) => `${group.label} 缺 ${group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing)}`);
+    // Groups missing the same months are said once: "常州工厂 · 产量（3 个产品）缺 4–5 月".
+    const gaps = new Map();
+    for (const group of open.filter((entry) => entry.missing.length)) {
+      const span = group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing);
+      const head = group.productId ? group.label.split(" · ").slice(0, 2).join(" · ") : group.label;
+      const key = `${head}|${span}`;
+      gaps.set(key, { head, span, label: gaps.get(key)?.label || group.label, count: (gaps.get(key)?.count || 0) + 1 });
+    }
+    const missingLines = [...gaps.values()].slice(0, 3).map((gap) => (gap.count > 1 ? `${gap.head}（${gap.count} 个产品）缺 ${gap.span}` : `${gap.label} 缺 ${gap.span}`));
     const headline = !open.length ? "本年度需要的数据都已齐，可以锁定快照并测算。"
-      : `还差：${[...missingLines, ...(pending ? [`${pending} 条待你确认`] : [])].join("；")}${open.length > 3 ? " 等" : ""}。补齐后即可锁定快照并测算。`;
+      : `还差：${[...missingLines, ...(pending ? [`${pending} 条待你确认`] : [])].join("；")}${gaps.size > 3 ? " 等" : ""}。补齐后即可锁定快照并测算。`;
     const strip = (group) => group.annual || group.item === "PRECURSOR_SEE"
       ? `<button type="button" class="ledger-cell ledger-cell--year ${LEDGER_CELL[group.used.length ? "used" : group.candidates.length ? "pending" : group.facts.length ? "free" : "missing"][1]}" data-ledger-open="${safe(group.key)}" title="全年">全年</button>`
       : group.cells.map((status, index) => `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}${group.byDocument && status === "missing" ? " is-optional" : ""}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${group.byDocument && status === "missing" ? "无单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`).join("");
@@ -642,18 +650,17 @@
       <td data-label="日期"><input type="date" data-uf-date value="${safe(entry?.periodStart || "")}" min="${safe(project.year)}-01-01" max="${safe(project.year)}-12-31" ${canEnter ? "" : "disabled"}></td>
       <td data-label="单据号"><input data-uf-docref maxlength="60" value="${safe(entry?.documentRef || "")}" placeholder="原件上的单据号" ${canEnter && !entry ? "" : entry ? "readonly" : "disabled"}></td>
       <td data-label="前体">${select(entry ? choiceOf(entry) : "")}</td>
-      <td data-label="数量"><input data-uf-value inputmode="decimal" value="${safe(entry?.rawValue || "")}" placeholder="对照原件填写" ${canEnter ? "" : "disabled"}></td>
-      <td data-label="来源"><small>${entry ? (entry.origin === "MANUAL" ? `${safe(entry.enteredBy || "")} 录入，待确认` : `Agent 读出${entry.sourceLocators?.quantity ? ` · 第 ${safe(entry.sourceLocators.quantity.line)} 行「${safe(entry.sourceLocators.quantity.quote)}」` : ""}`) : "对照原件填写"}</small></td></tr>`;
+      <td data-label="数量"><input data-uf-value inputmode="decimal" value="${safe(entry?.rawValue || "")}" placeholder="对照原件填写" ${canEnter ? "" : "disabled"}>${entry ? `<small class="uf-source">${entry.origin === "MANUAL" ? `${safe(entry.enteredBy || "")} 录入，待确认` : `Agent 读出${entry.sourceLocators?.quantity ? ` · 第 ${safe(entry.sourceLocators.quantity.line)} 行「${safe(entry.sourceLocators.quantity.quote)}」` : ""}`}</small>` : ""}</td></tr>`;
     const doneRows = done.map((fact) => `<tr class="uf-row is-done"><td data-label="日期">${safe(fact.periodStart)}</td><td data-label="单据号">${safe(fact.documentRef || "")}</td><td data-label="前体">${safe(fact.precursor ? customerPrecursorLabel(fact.precursor) : "")}</td>
-      <td data-label="数量"><strong>${safe(fact.rawValue)}</strong> ${safe(fact.rawUnit || "")}</td><td data-label="来源"><small>✓ ${safe(fact.confirmedBy)} 已确认</small></td></tr>`).join("");
+      <td data-label="数量"><strong>${safe(fact.rawValue)}</strong> ${safe(fact.rawUnit || "")}<small class="uf-source">✓ ${safe(fact.confirmedBy)} 已确认</small></td></tr>`).join("");
     const who = data.user?.name || "你";
-    return `<details class="uf-card" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" data-options="${safe(JSON.stringify(optionsBy))}" open>
+    return `<details class="uf-card${/^(image\/|application\/pdf)/.test(file.mediaType || "") ? "" : " uf-card--sheet"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" data-options="${safe(JSON.stringify(optionsBy))}" open>
       <summary class="uf-card__head"><div><strong>${safe(request.title || "前体单据")}</strong><small>${safe(file.filename)}</small></div>${pending.length ? statusChip(`读出 ${pending.length} 条待确认`, "warn") : statusChip(`已确认 ${done.length} 张单据`, "")}</summary>
       <div class="uf-card__body"><div class="uf-original" data-uf-original><p class="muted">正在打开原件…</p></div>
         <div class="uf-values"><div class="uf-shared">
           <label>单据口径（整份一次）<select data-uf-basis data-uf-precursor-basis>${bases.map((key) => `<option value="${key}" ${key === basis ? "selected" : ""}>${safe(customerBasisLabels[key])}</option>`).join("")}</select></label>
           <label>单位<select data-uf-unit>${item.units.map(([key, label]) => `<option value="${safe(key)}">${safe(label)}</option>`).join("")}</select></label></div>
-          <table class="uf-table"><thead><tr><th>日期</th><th>单据号</th><th>前体</th><th>数量</th><th>来源</th></tr></thead>
+          <table class="uf-table uf-table--docs"><thead><tr><th>日期</th><th>单据号</th><th>前体</th><th>数量</th></tr></thead>
             <tbody>${pending.map(row).join("")}${canEnter ? row(null) : ""}${doneRows}</tbody></table>
           ${canEnter ? `<button class="text-button" type="button" data-uf-add-row>＋ 再加一张单据</button>
           <p class="uf-hint">一张单据一行；前体从产品已登记的前体中选择。空着的行不会提交。</p>
@@ -684,7 +691,7 @@
     const canAdd = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     const showUpload = canAdd && target && (mode === "upload" || !chosen || (quarter && !files.some((file) => requests.find((request) => request.id === file.materialRequestId)?.period === quarter)));
     const upload = showUpload ? `<form class="ledger-upload" data-ledger-upload-form data-request-id="${safe(target.id)}">
-        <strong>上传原件 · ${safe(target.title || target.period)}</strong><small>上传后 Agent 会读出数值，读不出的在这里对照原件填写。补录须对应已上传的原件。</small>
+        <strong>${files.some((file) => file.materialRequestId === target.id) ? "再传一份原件" : "上传原件"} · ${safe(target.title || target.period)}</strong><small>上传后 Agent 会读出数值，读不出的在这里对照原件填写。补录须对应已上传的原件。</small>
         <div class="ledger-upload__row"><input type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv"><button class="button button--primary button--sm" type="submit">上传</button></div><p role="status" data-ledger-upload-status></p></form>`
       : !chosen ? `<p class="muted">还没有这项数据的材料计划，请在页面下方“补建材料计划”中补建后上传。</p>` : "";
     const tabs = files.length > 1 ? `<div class="ledger-panel__tabs" role="tablist">${files.map((file) => {
@@ -876,7 +883,7 @@
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${dataTab === "data" && project ? `${realDataOverview(data, project)}` : ""}${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
       ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
@@ -1465,7 +1472,7 @@
         const reject = canEnter && counts.read ? `<button class="text-button" type="button" data-uf-reject>这份读错了，退回</button>` : "";
         const status = !open.length ? statusChip(`已完成 · ${counts.done} 条`, "") : statusChip(`${counts.read ? `读出 ${counts.read} 条待确认` : ""}${counts.read && counts.empty ? " · " : ""}${counts.empty ? `缺 ${counts.empty} 条` : ""}`, "warn");
         const doneLine = counts.done ? `<p class="uf-landed">已确认的数据进入企业数据资产${rows.some((row) => row.fact && bound.has(row.fact.id)) ? `，并用于 ${safe(project.year)} 年度 CBAM 核算` : ""}。<button class="text-button" type="button" data-customer-view="data-calculation" data-focus=".customer-usage[aria-label='CBAM 数据输入']">查看核算用的数据 →</button></p>` : "";
-        cards.push({ open: open.length > 0, html: `<details class="uf-card${open.length ? "" : " is-done"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" ${open.length || only ? "open" : ""}>
+        cards.push({ open: open.length > 0, html: `<details class="uf-card${open.length ? "" : " is-done"}${/^(image\/|application\/pdf)/.test(file.mediaType || "") ? "" : " uf-card--sheet"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" ${open.length || only ? "open" : ""}>
           <summary class="uf-card__head"><div><strong>${safe(title)}</strong><small>${safe(file.filename)}</small></div>${status}</summary>
           <div class="uf-card__body">
             <div class="uf-original" data-uf-original><p class="muted">正在打开原件…</p></div>

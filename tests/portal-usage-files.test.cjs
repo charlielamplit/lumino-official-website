@@ -58,3 +58,25 @@ test("a confirmed file says where its values went; a contributor submits instead
   const contributor = cards(base({ user: { name: "周婷", roles: ["customer_contrib"] } }), P).html;
   assert.ok(!contributor.includes('data-uf-submit="confirm"') && contributor.includes('data-uf-submit="enter"'));
 });
+
+const ledger = vm.runInNewContext(`${source}\ncustomerLedger`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
+test("the ledger shows each needed item by month and says what is still missing", () => {
+  const fact = (id, product, start, end, value) => ({ id, evidenceId: "eo", dataItemCode: "PRODUCTION_T", facilityRecordId: "f1", productRecordId: product, periodStart: start, periodEnd: end, value, unit: "t", rawValue: value, rawUnit: "t" });
+  const data = base({ usage: { facts: [fact("x1", "a", "2026-01-01", "2026-03-31", "540"), fact("x2", "b", "2026-01-01", "2026-03-31", "310"), fact("x3", "a", "2026-06-19", "2026-06-19", "9")],
+    candidates: [{ id: "c4", evidenceId: "eg", projectId: "p1", dataItemCode: "NATURAL_GAS_NM3", facilityRecordId: "f1", periodStart: "2026-04-01", periodEnd: "2026-04-30", rawValue: "20,100", rawUnit: "Nm3" }] },
+    cbam: [{ projectId: "p1", bindings: [{ factId: "x1" }, { factId: "x2" }] }] });
+  const html = ledger(data, P, data.records, data.cbam[0], true);
+  // Production per product, gas per facility; a month cell per month.
+  assert.equal((html.match(/data-ledger-group=/g) || []).length, 3);
+  assert.equal((html.match(/<button type="button" class="ledger-cell is-used"/g) || []).length, 6, "Q1 for two products");
+  assert.match(html, /ledger-cell is-pending[^>]*data-month="4"/, "April gas waits for confirmation");
+  assert.match(html, /ledger-cell is-free[^>]*data-month="6"/, "a confirmed value not used for the year");
+  // One line says what is left, products missing the same months said once.
+  assert.match(html, /还差：一厂 · 产量 · 钢管 · CN 73063077 缺 4–5 月、7–12 月；一厂 · 产量 · 螺栓 · CN 73181595 缺 4–12 月/, "a product alone is named");
+  const both = base({ usage: { facts: [fact("x1", "a", "2026-01-01", "2026-03-31", "540"), fact("x2", "b", "2026-01-01", "2026-03-31", "310")], candidates: [] },
+    cbam: [{ projectId: "p1", bindings: [{ factId: "x1" }, { factId: "x2" }] }] });
+  assert.match(ledger(both, P, both.records, both.cbam[0], true), /一厂 · 产量（2 个产品）缺 4–12 月/, "products missing the same months are said once");
+  assert.match(html, /1 条待你确认/);
+  assert.match(html, /2026-06-19 只有 1 天，请核对/);
+  assert.match(html, /data-ledger-mode="upload">上传资料/);
+});

@@ -8141,3 +8141,9 @@ div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--
 .ledger-panel .uf-card { margin: 0; }
 body.has-ledger-panel { overflow: hidden; }
 @media (max-width: 1100px) { .ledger-group { grid-template-columns: 1fr; gap: 8px; } .ledger-group__actions { justify-content: flex-start; } }
+/* A spreadsheet original is not previewed: the values take the full width, the download stays at hand. */
+.uf-card--sheet .uf-card__body { grid-template-columns: 1fr; }
+.uf-card--sheet .uf-original { min-height: 0; grid-auto-flow: column; justify-content: start; align-items: center; gap: 12px; padding: 8px 12px; }
+.uf-table .uf-source { display: block; margin-top: 4px; font-size: 11px; }
+.uf-table--docs td[data-label="前体"] { min-width: 200px; }
+.uf-table--docs input[data-uf-docref] { width: 100%; min-width: 130px; }
