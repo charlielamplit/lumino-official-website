@@ -1970,7 +1970,7 @@
     box.className = "reject-row";
     box.dataset.rejectBox = "";
     const attrs = ["candidateId", "candidateRevision"].map((key) => `data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${safe(button.dataset[key])}"`).join(" ");
-    box.innerHTML = `${row.matches("tr") ? '<td colspan="9">' : ""}<label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：数值应为 1–3 月合计，请按原表第 5 行核对"></textarea></label>
+    box.innerHTML = `${row.matches("tr") ? `<td colspan="${row.cells.length}">` : ""}<label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：数值应为 1–3 月合计，请按原表第 5 行核对"></textarea></label>
       <div class="reject-row__chips">${CUSTOMER_REJECT_REASONS.map((text) => `<button class="chip-button" type="button" data-reject-chip>${safe(text)}</button>`).join("")}</div>
       <p class="reject-row__error" role="alert"></p>
       <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-candidate-decision="reject" ${attrs}>确认退回</button><button class="text-button" type="button" data-reject-cancel>取消</button></div>${row.matches("tr") ? "</td>" : ""}`;
