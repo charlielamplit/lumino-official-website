@@ -117,10 +117,12 @@
     const canReject = !sealed && (canConfirm || roles.includes("customer_contrib"));
     const items = typeof customerDataItems !== "undefined" ? customerDataItems : {};
     const conflicts = c.conflictingFactIds || [];
-    const onPage = items[c.dataItemCode]?.perPrecursor || items[c.dataItemCode]?.verified || conflicts.length > 1 || c.outdated;
+    const onPage = items[c.dataItemCode]?.perPrecursor || items[c.dataItemCode]?.verified || conflicts.length > 1 || c.outdated
+      || (c.dataItemCode === "PRODUCTION_T" && !c.productRecordId);
     const notes = [c.outdated ? "原文件已有更正版" : "", c.flags?.includes("OCR_TEXT") ? "识别自扫描件，请对照原件核对" : "",
       c.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称" : "", conflicts.length === 1 ? "该期间已有确认的数据，确认即作为更正" : "",
-      onPage && !c.outdated ? "需要在页面选择前体或核查报告" : ""].filter(Boolean);
+      c.flags?.includes("UNIT_UNCONFIRMED") ? `原文单位「${c.rawUnit}」不是标准立方米，请在“修改数值”中选择单位` : "",
+      onPage && !c.outdated ? (c.dataItemCode === "PRODUCTION_T" ? "原文产品名对不上，请在页面选择产品" : "需要在页面选择前体或核查报告") : ""].filter(Boolean);
     const attrs = `data-candidate-id="${esc(c.id)}" data-candidate-revision="${esc(c.revision)}"`;
     const volume = !onPage && canConfirm && items[c.dataItemCode]?.gasVolume && typeof customerVolumeReferences !== "undefined"
       ? `<label class="rt-chg-card__field">气体计量温度（以表具或账单为准）<select data-volume-reference><option value="">不清楚</option>${Object.entries(customerVolumeReferences).map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select></label>` : "";
@@ -131,6 +133,7 @@
     return `<div class="rt-chg-card" data-candidate-card><div class="rt-chg-card__head"><strong>${esc(item.label)}</strong><small>${esc(item.file || "")}${c.periodStart ? ` · ${esc(c.periodStart)} 至 ${esc(c.periodEnd)}` : ""}</small></div>
       ${item.sources.length ? `<ul class="rt-chg-card__src">${item.sources.slice(0, 4).map((locator) => `<li>${esc(where(locator))}「${esc(locator.quote)}」</li>`).join("")}</ul>` : ""}
       ${notes.length ? `<p class="rt-chg-card__note">${esc(notes.join("；"))}</p>` : ""}${volume}
+      ${!onPage && canConfirm && !c.sourceLocators?.allocation && typeof customerCandidateEdit === "function" ? customerCandidateEdit(c, { open: c.flags?.includes("UNIT_UNCONFIRMED") }) : ""}
       <div class="rt-chg-card__actions">${actions}</div></div>`;
   }
 

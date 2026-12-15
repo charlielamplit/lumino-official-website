@@ -1999,6 +1999,16 @@
     const button = event.target.closest("#agentRuntimeLayer [data-candidate-decision]");
     if (button) { event.preventDefault(); decideCustomerCandidate(button); }
   });
+  // "修改数值" opens the correction fields in the row or card; closing them confirms as read.
+  document.addEventListener("click", (event) => {
+    const toggle = event.target.closest("[data-candidate-edit-open]");
+    if (!toggle) return;
+    const box = toggle.closest("tr, [data-candidate-card]")?.querySelector("[data-candidate-edit]");
+    if (!box) return;
+    box.hidden = !box.hidden;
+    toggle.textContent = box.hidden ? "修改数值" : "不修改";
+    if (!box.hidden) box.querySelector("[data-edit-value]")?.focus();
+  });
   async function decideCustomerCandidate(button) {
     // From the Agent dialog the result is a toast: the dialog redraws with the new list.
     const inAgent = Boolean(button.closest("#agentRuntimeLayer"));
@@ -2011,10 +2021,18 @@
       choice.verification = { evidenceId: report.value, verifier: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-verifier]").value.trim(), reportNo: button.closest("tr, [data-candidate-card]").querySelector("[data-verification-no]").value.trim() };
       if (choice.verification.verifier.length < 2 || !choice.verification.reportNo) { customerUsageFeedback().textContent = "请填写核查机构和核查报告编号。"; return; }
     }
+    const productPick = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-product]") : null;
+    if (productPick && !productPick.value) { customerUsageFeedback().textContent = "请先选择这条产量对应的产品。"; productPick.focus(); return; }
+    if (productPick) choice.productRecordId = productPick.value;
     const volume = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-volume-reference]") : null;
     if (volume?.value) choice.volumeReference = volume.value;
+    // An open correction is sent with the confirmation; what was read stays on record.
+    const editBox = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-edit]:not([hidden])") : null;
+    if (editBox) choice.edit = { value: editBox.querySelector("[data-edit-value]").value.trim(), unit: editBox.querySelector("[data-edit-unit]").value,
+      periodStart: editBox.querySelector("[data-edit-start]").value, periodEnd: editBox.querySelector("[data-edit-end]").value };
     const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
       : replacesFact ? `将以新版本更正已确认的数据，旧版本会保留。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`
+        : editBox ? `将按你修改后的数值（${choice.edit.value} ${choice.edit.unit}，${choice.edit.periodStart} 至 ${choice.edit.periodEnd}）以你的名义确认；原读数保留在记录中。是否已对照原件核对？`
         : `确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;
     const quoted = select?.dataset.supplier || "";
     let note = null;

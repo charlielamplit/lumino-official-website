@@ -19,6 +19,15 @@ test("values, units and periods come from the quoted source", () => {
   assert.deepEqual(january.flags, []);
 });
 
+test("a volume not plainly stated as standard is kept for the confirmer to set the unit", () => {
+  // As printed (m³, 立方米) or as a scan reads a superscript (Nm?, Nm’): the value stays, flagged.
+  for (const unit of ["用量(m³)", "用量(立方米)", "Nm?", "Nm’", "Nm;", "Nm}"]) {
+    const rows = [["一厂 天然气用量"], ["月份", unit, "金额"], ["2026-01", "1,234.50", "4000"]];
+    const [kept] = run([{ ...cite("1,234.50", "L3"), unitQuote: unit }], rows);
+    assert.deepEqual([kept.value, kept.flags.includes("UNIT_UNCONFIRMED")], ["1234.50", true], unit);
+  }
+});
+
 test("anything the source does not prove is refused", () => {
   code("SOURCE_MISMATCH", [cite("5000", "L3")]);
   code("SOURCE_MISMATCH", [cite("234.50", "L3")]);
@@ -27,6 +36,7 @@ test("anything the source does not prove is refused", () => {
   code("SOURCE_MISMATCH", [{ ...cite("900", "L4"), metricQuote: "天然气 合计" }]);
   code("METRIC_NOT_PROVEN", [{ ...cite("900", "L4"), metricQuote: "一厂" }]);
   code("UNIT_UNSUPPORTED", [{ ...cite("900", "L4"), unitQuote: "用量" }]);
+  code("UNIT_UNSUPPORTED", [{ ...cite("900", "L4"), unitQuote: "用量(kg)" }], [["一厂 天然气用量"], ["月份", "用量(kg)", "金额"], ["2026-01", "1,234.50", "4000"], ["2026-02", "900", "3000"]]);
   code("PERIOD_UNCLEAR", [{ ...cite("900", "L4"), periodQuote: "900" }]);
   code("PERIOD_ROW_MISMATCH", [{ ...cite("900", "L4"), periodRef: "L3", periodQuote: "2026-01" }]);
   code("NO_USAGE_FOUND", []);

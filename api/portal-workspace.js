@@ -566,6 +566,7 @@ export default async function handler(request, response) {
           productRecordId: request.body?.productRecordId || null,
           verification: request.body?.verification ?? null,
           volumeReference: request.body?.volumeReference ?? null,
+          edit: request.body?.edit ?? null,
           requestId,
         });
         return sendSuccess(response, result, { requestId });
