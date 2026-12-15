@@ -2021,7 +2021,7 @@
         box.innerHTML = media.startsWith("image/")
           ? `<a href="${url}" target="_blank" rel="noopener" title="在新窗口放大"><img src="${url}" alt="${safe(card.dataset.filename)}"></a><small>点图片在新窗口放大</small>`
           : media === "application/pdf"
-            ? `<iframe src="${url}#page=1&view=FitH" title="${safe(card.dataset.filename)}"></iframe><small><a href="${url}" target="_blank" rel="noopener">在新窗口打开</a></small>`
+            ? `<iframe src="${url}#page=1&view=FitH&navpanes=0" title="${safe(card.dataset.filename)}"></iframe><small><a href="${url}" target="_blank" rel="noopener">在新窗口打开</a></small>`
             : `<p class="muted">表格文件不在这里预览。</p><a class="text-button" href="${url}" download="${safe(card.dataset.filename)}">下载原件对照</a>`;
       } catch (error) {
         box.innerHTML = `<p class="muted">${safe(error.message || "原件打不开")}，请稍后刷新。</p>`;
@@ -2035,8 +2035,16 @@
     const jump = event.target.closest("[data-uf-page]");
     if (!jump) return;
     const frame = jump.closest("[data-uf-card]")?.querySelector("[data-uf-original] iframe");
-    if (frame) frame.src = `${frame.src.split("#")[0]}#page=${jump.dataset.ufPage}&view=FitH`;
+    if (frame) frame.src = `${frame.src.split("#")[0]}#page=${jump.dataset.ufPage}&view=FitH&navpanes=0`;
     jump.closest("[data-uf-card]")?.querySelector("[data-uf-original]")?.scrollIntoView({ block: "nearest" });
+  });
+  // A quarter total in the original: one row per product instead of three months.
+  document.addEventListener("change", (event) => {
+    const toggle = event.target.closest("[data-uf-quarter]");
+    if (!toggle) return;
+    const card = toggle.closest("[data-uf-card]");
+    card.querySelectorAll("[data-uf-quarter-row]").forEach((row) => { row.hidden = !toggle.checked; });
+    card.querySelectorAll("[data-uf-month-row]").forEach((row) => { row.hidden = toggle.checked; });
   });
   // One named action for the file: entered months and read months, with any corrections.
   document.addEventListener("click", async (event) => {
@@ -2047,6 +2055,7 @@
     const unit = card.querySelector("[data-uf-unit]")?.value || "";
     const rows = [];
     for (const row of card.querySelectorAll("[data-uf-row]")) {
+      if (row.hidden) continue;
       const value = row.querySelector("[data-uf-value]").value.trim();
       const candidateId = row.dataset.candidateId || null;
       const chosen = row.querySelector("[data-uf-product]")?.value || null;

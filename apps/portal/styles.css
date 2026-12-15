@@ -8063,3 +8063,5 @@ div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--
   .uf-card__body { grid-template-columns: 1fr; }
   .uf-original iframe { height: 420px; }
 }
+.uf-quarter-toggle { display: flex !important; align-items: center; gap: 8px; color: var(--ink) !important; font-size: 13px !important; }
+.uf-quarter-toggle input { width: 16px; min-height: 16px; accent-color: var(--green); }

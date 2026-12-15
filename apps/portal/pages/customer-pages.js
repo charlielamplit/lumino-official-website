@@ -1236,8 +1236,11 @@
               const spans = String(found.periodStart).slice(0, 7) !== String(found.periodEnd).slice(0, 7);
               rows.push({ kind: candidate ? "candidate" : "fact", candidate, fact, productId, start: found.periodStart, end: found.periodEnd,
                 period: spans ? `${found.periodStart.slice(5)} 至 ${found.periodEnd.slice(5)}` : month.label });
-            } else rows.push({ kind: "empty", productId, start: month.start, end: month.end, period: month.label });
+            } else rows.push({ kind: "empty", productId, start: month.start, end: month.end, period: month.label, monthly: true });
           }
+          // When the original gives the quarter as one total, one row per product replaces the three months.
+          const empties = rows.filter((row) => row.kind === "empty" && row.productId === productId);
+          if (empties.length === 3) rows.push({ kind: "empty", productId, start: months[0].start, end: months[2].end, period: `${request.period.slice(5)} 合计`, quarter: true });
         }
         const open = rows.filter((row) => row.kind !== "fact");
         const flagged = rows.some((row) => row.candidate?.flags?.includes("UNIT_UNCONFIRMED"));
@@ -1256,7 +1259,7 @@
           }
           const candidate = row.candidate;
           const source = candidate ? `${candidate.origin === "MANUAL" ? `${safe(candidate.enteredBy || "")} 录入，待确认` : "Agent 读出"}${candidate.sourceLocators?.quantity ? ` · <button class="text-button" type="button" data-uf-page="${safe(page(row))}">${safe(where(candidate.sourceLocators.quantity))}</button>` : ""}${candidate.flags?.includes("UNIT_UNCONFIRMED") ? `<br><small class="uf-warn">原文单位「${safe(candidate.rawUnit)}」，请在上方选择单位</small>` : ""}` : "<small>没有读出，请对照原件填写</small>";
-          return `<tr class="uf-row" data-uf-row data-candidate-id="${safe(candidate?.id || "")}" data-revision="${safe(candidate?.revision ?? "")}" data-start="${safe(row.start)}" data-end="${safe(row.end)}" data-product="${safe(row.productId || "")}" data-read="${safe(candidate?.rawValue || "")}" data-read-unit="${safe(unitKey(candidate?.rawUnit) || "")}" data-flagged="${candidate?.flags?.includes("UNIT_UNCONFIRMED") ? "1" : ""}" data-label="${safe(`${row.period}${row.productId ? ` · ${productName(row.productId)}` : ""}`)}">
+          return `<tr class="uf-row" data-uf-row ${row.quarter ? "data-uf-quarter-row hidden" : row.monthly && rows.some((other) => other.quarter && other.productId === row.productId) ? "data-uf-month-row" : ""} data-candidate-id="${safe(candidate?.id || "")}" data-revision="${safe(candidate?.revision ?? "")}" data-start="${safe(row.start)}" data-end="${safe(row.end)}" data-product="${safe(row.productId || "")}" data-read="${safe(candidate?.rawValue || "")}" data-read-unit="${safe(unitKey(candidate?.rawUnit) || "")}" data-flagged="${candidate?.flags?.includes("UNIT_UNCONFIRMED") ? "1" : ""}" data-label="${safe(`${row.period}${row.productId ? ` · ${productName(row.productId)}` : ""}`)}">
             <td data-label="期间">${safe(row.period)}</td>${product}
             <td data-label="数值"><input data-uf-value inputmode="decimal" value="${safe(candidate?.rawValue || "")}" placeholder="对照原件填写" ${canEnter ? "" : "disabled"} aria-label="${safe(row.period)}数值"></td>
             <td data-label="来源">${source}</td></tr>`;
@@ -1264,6 +1267,7 @@
         const shared = [
           `<label>单位<select data-uf-unit>${(item.units || []).map(([key, label]) => `<option value="${safe(key)}" ${key === defaultUnit ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>`,
           item.gasVolume ? `<label>计量温度（整张单一次，以表具或账单为准）<select data-uf-volume><option value="">不清楚</option>${Object.entries(customerVolumeReferences).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select></label>` : "",
+          rows.some((row) => row.quarter) ? `<label class="uf-quarter-toggle"><input type="checkbox" data-uf-quarter> 原件按整季合计（每${request.dataItemCode === "PRODUCTION_T" ? "个产品" : "份"}一行）</label>` : "",
           request.dataItemCode === "PRODUCTION_T" && rows.some((row) => row.kind === "empty") ? `<label>口径（手填的数值）<select data-uf-basis>${["QUALIFIED_OUTPUT", "TOTAL_OUTPUT"].map((key) => `<option value="${key}">${safe(customerBasisLabels[key])}</option>`).join("")}</select></label>` : ""].join("");
         const who = data.user?.name || "你";
         const action = !open.length ? "" : canConfirm
