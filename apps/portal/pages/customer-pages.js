@@ -686,12 +686,12 @@
     const chosen = files.find((file) => file.id === evidenceId)
       || (quarter && files.find((file) => requests.find((request) => request.id === file.materialRequestId)?.period === quarter))
       || pendingFile || files[0];
+    const roles = data.user?.roles || [];
     // A month belongs to its quarter's plan (or the year's); never to another quarter's.
     const target = quarter ? requests.find((request) => request.period === quarter) || requests.find((request) => request.period === year)
       : requests.find((request) => !files.some((file) => file.materialRequestId === request.id)) || requests[0];
     const canPlan = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const quarterNo = quarter ? Number(quarter.slice(-1)) : null;
-    const roles = data.user?.roles || [];
     const canAdd = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     const showUpload = canAdd && target && (mode === "upload" || !chosen || (quarter && !files.some((file) => requests.find((request) => request.id === file.materialRequestId)?.period === quarter)));
     const upload = showUpload ? `<form class="ledger-upload" data-ledger-upload-form data-request-id="${safe(target.id)}">
