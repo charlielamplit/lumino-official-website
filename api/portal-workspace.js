@@ -555,6 +555,15 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      // One file's values, checked against the original and confirmed at once (2026-12-15).
+      if (request.body?.operation === "submit_file_values") {
+        return sendSuccess(response, await platformDb.submitEvidenceValues(session, {
+          evidenceId: request.body?.evidenceId, projectId: request.body?.projectId, rows: request.body?.rows,
+          confirm: request.body?.confirm !== false, bind: request.body?.bind !== false,
+          volumeReference: request.body?.volumeReference ?? null, outputBasis: request.body?.outputBasis ?? null,
+          page: request.body?.page ?? null, requestId,
+        }), { requestId });
+      }
       if (request.body?.operation === "decide_candidate") {
         const result = await platformDb.decideExtractionCandidate(session, {
           candidateId: request.body?.candidateId,

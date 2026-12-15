@@ -6,6 +6,7 @@ const identity = require("./identity-repository");
 const portal = require("./portal-repository");
 const evidenceParse = require("./evidence-parse-repository");
 const extraction = require("./extraction-repository");
+const usageFile = require("./usage-file-repository");
 const scope = require("./scope-repository");
 const productScope = require("./product-scope-repository");
 const shipmentEvidenceReview = require("./shipment-evidence-review-repository");
@@ -56,6 +57,7 @@ module.exports = {
   ...portal,
   ...evidenceParse,
   ...extraction,
+  ...usageFile,
   ...scope,
   ...productScope,
   ...shipmentEvidenceReview,

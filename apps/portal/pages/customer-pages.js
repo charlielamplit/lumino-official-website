@@ -688,7 +688,7 @@
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${dataTab === "data" && project ? `${realDataOverview(data, project)}<section class="usage-work" aria-label="确认与补录">${customerUsageSection(data, project, { facts: false })}</section>` : ""}${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${dataTab === "data" && project ? `${realDataOverview(data, project)}<section class="usage-work" aria-label="确认与补录">${(() => { const files = customerUsageFileCards(data, project); return files.html + customerUsageSection(data, project, { facts: false, skip: files.evidenceIds }); })()}</section>` : ""}${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
       ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
@@ -1180,6 +1180,125 @@
       ${rows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="企业主档"><table><thead><tr><th>主档</th><th>使用年度</th><th>当前年度</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>` : ""}`;
   }
 
+  // 2026-12-15: one card per file of the quarter's usage or production. The original on the
+  // left; on the right the file's months (per product for production), what the Agent read
+  // already filled in, empty where nothing was read, and the file's shared choices (unit,
+  // gas temperature, basis) asked once. One named action confirms the file and, on this
+  // page, chooses its values for the year; afterwards the card says where they went.
+  const USAGE_FILE_ITEMS = new Set(["NATURAL_GAS_NM3", "PRODUCTION_T", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]);
+  function customerUsageFileCards(data, project) {
+    if (!project) return { html: "", evidenceIds: new Set() };
+    const roles = data.user?.roles || [];
+    const canConfirm = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canEnter = !project.sealedAt && (canConfirm || roles.includes("customer_contrib"));
+    const records = (data.records || []).filter((record) => record.projectId === project.id);
+    const evidence = data.evidence || [];
+    const replaced = new Set(evidence.map((item) => item.supersedesEvidenceId).filter(Boolean));
+    const candidates = data.usage?.candidates || [];
+    const facts = data.usage?.facts || [];
+    const bound = new Set(((data.cbam || []).find((item) => item.projectId === project.id)?.bindings || []).map((item) => item.factId));
+    const quarter = (period) => /^(\d{4})-Q([1-4])$/.exec(String(period || ""));
+    const monthEnd = (year, month) => new Date(Date.UTC(Number(year), Number(month), 0)).toISOString().slice(0, 10);
+    const productName = (id) => { const product = records.find((record) => record.id === id); return product ? customerProductLabel(product) : "产品"; };
+    const evidenceIds = new Set();
+    const cards = [];
+    for (const request of records.filter((record) => record.kind === "material_request" && USAGE_FILE_ITEMS.has(record.dataItemCode) && quarter(record.period))) {
+      const files = evidence.filter((item) => item.materialRequestId === request.id && !replaced.has(item.id) && item.scanStatus === "CLEAN");
+      if (!files.length) continue;
+      const [, year, q] = quarter(request.period);
+      const months = [0, 1, 2].map((step) => { const month = Number(q) * 3 - 2 + step; return { label: `${month} 月`, start: `${year}-${String(month).padStart(2, "0")}-01`, end: monthEnd(year, month) }; });
+      const products = request.dataItemCode === "PRODUCTION_T"
+        ? records.filter((record) => record.kind === "production_link" && record.facilityId === request.facilityId).map((link) => link.productId) : [null];
+      const item = customerDataItems[request.dataItemCode] || {};
+      for (const file of files) {
+        evidenceIds.add(file.id);
+        const own = (list) => list.filter((entry) => entry.evidenceId === file.id);
+        const pending = own(candidates);
+        const confirmed = facts.filter((fact) => fact.dataItemCode === request.dataItemCode && fact.facilityRecordId === request.facilityId);
+        const rows = [];
+        const used = new Set();
+        // A read figure whose product did not match: chosen first, then it fills its slot.
+        for (const candidate of pending.filter((entry) => request.dataItemCode === "PRODUCTION_T" && !entry.productRecordId)) {
+          used.add(candidate.id);
+          rows.push({ kind: "candidate", candidate, period: `${candidate.periodStart} 至 ${candidate.periodEnd}`, start: candidate.periodStart, end: candidate.periodEnd, productId: null, chooseProduct: true });
+        }
+        for (const productId of products) {
+          const covered = new Set();
+          for (const month of months) {
+            if (covered.has(month.start)) continue;
+            const match = (entry) => (productId === null || entry.productRecordId === productId) && String(entry.periodStart) <= month.end && String(entry.periodEnd) >= month.start;
+            const candidate = pending.find((entry) => !used.has(entry.id) && match(entry));
+            const fact = candidate ? null : confirmed.find(match);
+            const found = candidate || fact;
+            if (found) {
+              for (const other of months) if (String(found.periodStart) <= other.end && String(found.periodEnd) >= other.start) covered.add(other.start);
+              if (candidate) used.add(candidate.id);
+              const spans = String(found.periodStart).slice(0, 7) !== String(found.periodEnd).slice(0, 7);
+              rows.push({ kind: candidate ? "candidate" : "fact", candidate, fact, productId, start: found.periodStart, end: found.periodEnd,
+                period: spans ? `${found.periodStart.slice(5)} 至 ${found.periodEnd.slice(5)}` : month.label });
+            } else rows.push({ kind: "empty", productId, start: month.start, end: month.end, period: month.label });
+          }
+        }
+        const open = rows.filter((row) => row.kind !== "fact");
+        const flagged = rows.some((row) => row.candidate?.flags?.includes("UNIT_UNCONFIRMED"));
+        const unitKey = (raw) => (item.units || []).find(([key]) => key === raw || key.replace("3", "³") === raw)?.[0] || null;
+        const defaultUnit = rows.map((row) => unitKey(row.candidate?.rawUnit || row.fact?.rawUnit)).find(Boolean) || item.units?.[0]?.[0] || "";
+        const title = request.title || `${request.period} ${customerItemLabel(request.dataItemCode)}`;
+        const counts = { read: rows.filter((row) => row.kind === "candidate").length, empty: rows.filter((row) => row.kind === "empty").length, done: rows.filter((row) => row.kind === "fact").length };
+        const page = (row) => row.candidate?.sourceLocators?.quantity?.page || 1;
+        const where = (locator) => locator ? `${locator.page ? `第 ${locator.page} 页` : ""}第 ${locator.line} 行「${locator.quote}」` : "";
+        const rowHtml = (row) => {
+          const product = row.productId ? `<td data-label="产品">${safe(productName(row.productId))}</td>` : request.dataItemCode === "PRODUCTION_T" ? `<td data-label="产品"><select data-uf-product><option value="">请选择（原文「${safe(row.candidate?.sourceLocators?.product?.quote || "")}」）</option>${products.map((id) => `<option value="${safe(id)}">${safe(productName(id))}</option>`).join("")}</select></td>` : "";
+          if (row.kind === "fact") {
+            const fact = row.fact;
+            return `<tr class="uf-row is-done">${`<td data-label="期间">${safe(row.period)}</td>`}${product}<td data-label="数值"><strong>${safe(fact.rawValue)}</strong> ${safe(fact.rawUnit || "")}</td>
+              <td data-label="来源"><small>✓ ${safe(fact.confirmedBy)} 已确认${fact.sourceLocators?.edited ? "（修改后）" : ""} · ${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未选用于本年度"}</small></td></tr>`;
+          }
+          const candidate = row.candidate;
+          const source = candidate ? `${candidate.origin === "MANUAL" ? `${safe(candidate.enteredBy || "")} 录入，待确认` : "Agent 读出"}${candidate.sourceLocators?.quantity ? ` · <button class="text-button" type="button" data-uf-page="${safe(page(row))}">${safe(where(candidate.sourceLocators.quantity))}</button>` : ""}${candidate.flags?.includes("UNIT_UNCONFIRMED") ? `<br><small class="uf-warn">原文单位「${safe(candidate.rawUnit)}」，请在上方选择单位</small>` : ""}` : "<small>没有读出，请对照原件填写</small>";
+          return `<tr class="uf-row" data-uf-row data-candidate-id="${safe(candidate?.id || "")}" data-revision="${safe(candidate?.revision ?? "")}" data-start="${safe(row.start)}" data-end="${safe(row.end)}" data-product="${safe(row.productId || "")}" data-read="${safe(candidate?.rawValue || "")}" data-read-unit="${safe(unitKey(candidate?.rawUnit) || "")}" data-flagged="${candidate?.flags?.includes("UNIT_UNCONFIRMED") ? "1" : ""}" data-label="${safe(`${row.period}${row.productId ? ` · ${productName(row.productId)}` : ""}`)}">
+            <td data-label="期间">${safe(row.period)}</td>${product}
+            <td data-label="数值"><input data-uf-value inputmode="decimal" value="${safe(candidate?.rawValue || "")}" placeholder="对照原件填写" ${canEnter ? "" : "disabled"} aria-label="${safe(row.period)}数值"></td>
+            <td data-label="来源">${source}</td></tr>`;
+        };
+        const shared = [
+          `<label>单位<select data-uf-unit>${(item.units || []).map(([key, label]) => `<option value="${safe(key)}" ${key === defaultUnit ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>`,
+          item.gasVolume ? `<label>计量温度（整张单一次，以表具或账单为准）<select data-uf-volume><option value="">不清楚</option>${Object.entries(customerVolumeReferences).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select></label>` : "",
+          request.dataItemCode === "PRODUCTION_T" && rows.some((row) => row.kind === "empty") ? `<label>口径（手填的数值）<select data-uf-basis>${["QUALIFIED_OUTPUT", "TOTAL_OUTPUT"].map((key) => `<option value="${key}">${safe(customerBasisLabels[key])}</option>`).join("")}</select></label>` : ""].join("");
+        const who = data.user?.name || "你";
+        const action = !open.length ? "" : canConfirm
+          ? `<button class="button button--primary" type="button" data-uf-submit="confirm">以 ${safe(who)} 的名义确认并用于 ${safe(project.year)} 年度</button>`
+          : canEnter ? `<button class="button button--primary" type="button" data-uf-submit="enter">提交给协调人确认</button>` : "";
+        const reject = canEnter && counts.read ? `<button class="text-button" type="button" data-uf-reject>这份读错了，退回</button>` : "";
+        const status = !open.length ? statusChip(`已完成 · ${counts.done} 条`, "") : statusChip(`${counts.read ? `读出 ${counts.read} 条待确认` : ""}${counts.read && counts.empty ? " · " : ""}${counts.empty ? `缺 ${counts.empty} 条` : ""}`, "warn");
+        const doneLine = counts.done ? `<p class="uf-landed">已确认的数据进入企业数据资产${rows.some((row) => row.fact && bound.has(row.fact.id)) ? `，并用于 ${safe(project.year)} 年度 CBAM 核算` : ""}。<button class="text-button" type="button" data-customer-view="data-calculation" data-focus=".customer-usage[aria-label='CBAM 数据输入']">查看核算用的数据 →</button></p>` : "";
+        cards.push({ open: open.length > 0, html: `<details class="uf-card${open.length ? "" : " is-done"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" ${open.length ? "open" : ""}>
+          <summary class="uf-card__head"><div><strong>${safe(title)}</strong><small>${safe(file.filename)}</small></div>${status}</summary>
+          <div class="uf-card__body">
+            <div class="uf-original" data-uf-original><p class="muted">正在打开原件…</p></div>
+            <div class="uf-values">
+              ${open.length ? `<div class="uf-shared">${shared}</div>` : ""}
+              <table class="uf-table"><thead><tr><th>期间</th>${request.dataItemCode === "PRODUCTION_T" ? "<th>产品</th>" : ""}<th>数值</th><th>来源</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table>
+              ${open.length ? `<p class="uf-hint">${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>
+              <div class="uf-actions">${action}${reject}<p class="uf-result" role="status" data-uf-result></p></div>
+              <div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
+                <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-uf-reject-confirm>退回这份的 ${counts.read} 条读数</button><button class="text-button" type="button" data-uf-reject-cancel>取消</button></div></div>` : ""}
+              ${doneLine}
+            </div>
+          </div></details>` });
+      }
+    }
+    cards.sort((a, b) => Number(b.open) - Number(a.open));
+    const openCards = cards.filter((card) => card.open);
+    const doneCards = cards.filter((card) => !card.open);
+    const html = cards.length ? `<section class="uf-files" aria-label="按文件核对数值">
+      <h3>按文件核对数值${openCards.length ? ` · ${openCards.length} 份待处理` : " · 都已完成"}</h3>
+      <p class="muted">左边是上传的原件，右边是这份文件的数值。Agent 读出的已经填好，没读出的对照原件填写；确认后用于 ${safe(project.year)} 年度 CBAM 核算。</p>
+      ${openCards.map((card) => card.html).join("")}
+      ${doneCards.length ? `<details class="uf-done"><summary>已完成的文件 · ${doneCards.length} 份</summary>${doneCards.map((card) => card.html).join("")}</details>` : ""}</section>` : "";
+    return { html, evidenceIds };
+  }
+
   // A correction made while confirming: value, unit and period, filled from what was read.
   function customerCandidateEdit(item, { open = false } = {}) {
     const units = customerDataItems[item.dataItemCode]?.units || [];
@@ -1195,8 +1314,10 @@
 
   // Confirming and entering values is one piece, used where the work is: the CBAM data page
   // and the asset page. Without the confirmed list (facts: false) it shows only what is open.
-  function customerUsageSection(data, project, { facts: showFacts = true } = {}) {
-    const usage = data.usage || { candidates: [], facts: [] };
+  function customerUsageSection(data, project, { facts: showFacts = true, skip = null } = {}) {
+    const all = data.usage || { candidates: [], facts: [] };
+    // Files handled as a card above are left out here, so nothing is shown twice.
+    const usage = skip ? { ...all, candidates: (all.candidates || []).filter((item) => !skip.has(item.evidenceId)) } : all;
     const roles = data.user?.roles || [];
     const canConfirm = !project?.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canReject = !project?.sealedAt && (canConfirm || roles.includes("customer_contrib"));
@@ -1264,7 +1385,7 @@
     const pending = candidateRows ? `<div class="usage-pending" data-usage-pending><h3>待确认数据 · ${usage.candidates.length} 条</h3>${batch}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="待确认数据"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}</tbody></table></section></div>` : "";
     const confirmed = showFacts ? factGroups ? `<section class="usage-files" aria-label="已确认数据"><h3>已确认数据 · ${usage.facts.length} 条，按文件</h3>${factGroups}</section>` : ""
       : factRows ? `<p class="muted usage-files__link">已确认的 ${usage.facts.length} 条数据按文件列在<button class="text-button" type="button" data-customer-view="assets">数据资产</button>。</p>` : "";
-    return `<p class="usage-feedback" role="status" data-usage-feedback></p>${pending}${confirmed}${canReject ? customerUsageForm(data, project) : ""}`;
+    return `<p class="usage-feedback" role="status" data-usage-feedback></p>${pending}${confirmed}${canReject ? customerUsageForm(skip ? { ...data, assets: (data.assets || []).filter((asset) => !skip.has(asset.evidenceId)) } : data, project) : ""}`;
   }
 
   function customerUsageForm(data, project = null) {
