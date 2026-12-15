@@ -228,8 +228,9 @@ const OVERLAPS = `
     -- A document is the same document whatever date was read from it.
     AND (($9::text IS NOT NULL AND f.document_ref = $9) OR ($9::text IS NULL AND v.period_start <= $5::date AND v.period_end >= $4::date))`;
 
-async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, precursor = null, productRecordId = null, verification = null, volumeReference = null, requestId = null } = {}, options = {}) {
+async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, precursor = null, productRecordId = null, verification = null, volumeReference = null, edit = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (edit !== null && (decision !== "confirm" || typeof edit !== "object")) throw fail("VALIDATION_FAILED", 400, "只有确认时可以修改数值");
   const text = note === null || note === undefined ? null : String(note).trim().slice(0, 500) || null;
   if (!UUID.test(String(candidateId || "")) || !Number.isInteger(expectedRevision) || !["confirm", "reject"].includes(decision)
     || ((precursor !== null || productRecordId !== null || verification !== null || volumeReference !== null) && decision !== "confirm") || (productRecordId !== null && !UUID.test(String(productRecordId)))
@@ -302,13 +303,53 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
         const link = needsProduct ? (await client.query("SELECT master_id, version_id FROM project_master_links WHERE record_id = $1 AND tenant_id = $2", [candidate.product_record_id, session.tenantId])).rows[0] : null;
         candidate.product_master_id = link?.master_id || null;
         candidate.product_master_version_id = link?.version_id || null;
-      } else if (precursor !== null || productRecordId !== null) throw fail("VALIDATION_FAILED", 400, "该数据没有前体");
+      } else if (precursor !== null) throw fail("VALIDATION_FAILED", 400, "该数据没有前体");
+      else if (productRecordId !== null || (candidate.flags || []).includes("PRODUCT_UNRESOLVED")) {
+        // A production figure whose product name did not match: the confirmer names the product.
+        if (!(candidate.flags || []).includes("PRODUCT_UNRESOLVED") || candidate.product_record_id) throw fail("VALIDATION_FAILED", 400, "该数据的产品已确定");
+        if (!productRecordId) throw fail("VALIDATION_FAILED", 400, "请选择这条产量对应的产品");
+        const chosen = String(productRecordId).toLowerCase();
+        const made = (await client.query(
+          `SELECT 1 FROM portal_project_records k WHERE k.tenant_id = $1 AND k.project_id = $2 AND k.kind = 'production_link'
+             AND k.payload->>'facilityId' = $3::text AND k.payload->>'productId' = $4::text`,
+          [session.tenantId, candidate.project_id, candidate.facility_record_id, chosen])).rowCount;
+        if (!made) throw fail("VALIDATION_FAILED", 400, "该产品不在此设施生产");
+        const link = (await client.query("SELECT master_id, version_id FROM project_master_links WHERE record_id = $1 AND tenant_id = $2", [chosen, session.tenantId])).rows[0];
+        Object.assign(candidate, { product_record_id: chosen, product_master_id: link?.master_id || null, product_master_version_id: link?.version_id || null });
+      }
       if (item.perStep) {
         if (!await countedStep(client, session.tenantId, candidate.project_id, candidate.facility_record_id, candidate.product_record_id, candidate.step_key)) throw fail("VALIDATION_FAILED", 400, "该外协工序已不在产品的外协声明中");
         const support = candidate.source_locators?.allocation?.evidenceId;
         if (candidate.output_basis === "SHARE_ALLOCATED" && !await currentEvidence(client, session.tenantId, candidate.material_request_id, support, "ENERGY_INVOICE")) throw fail("REVISION_CONFLICT", 409, "用能原始记录已被更正或不可用");
       }
       if (!candidate.current) throw fail("REVISION_CONFLICT", 409, "原文件已被更正或不可用");
+      if ((candidate.flags || []).includes("UNIT_UNCONFIRMED") && edit === null) throw fail("VALIDATION_FAILED", 400, "原文单位不是标准立方米，请在“修改数值”中对照原件选择单位后确认");
+      // The confirmer may correct the value, unit or period against the original before
+      // confirming (2026-12-15). The candidate keeps what was read or entered; the fact
+      // records the corrected value and, beside it, what it was and who changed it.
+      let edited = null;
+      if (edit !== null) {
+        if (candidate.source_locators?.allocation) throw fail("VALIDATION_FAILED", 400, "按比例分摊的数据请退回后重新录入");
+        const day = (value) => { const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? "")); return match && isoDate(match[1], match[2], match[3]); };
+        let raw = null;
+        try { raw = parseNumber(String(edit.value ?? "")); } catch { raw = null; }
+        const unit = String(edit.unit ?? "");
+        const factor = Object.hasOwn(item.units, unit) ? item.units[unit] : null;
+        const start = day(edit.periodStart);
+        const end = day(edit.periodEnd);
+        if (!raw || !factor || !start || !end || start > end) throw fail("VALIDATION_FAILED", 400, "请填写有效的数值、单位和期间");
+        if (item.max && Number(raw) * Number(factor) > item.max) throw fail("VALIDATION_FAILED", 400, "数值超出合理范围，请核对单位");
+        const period = (await client.query("SELECT payload->>'period' AS period FROM portal_project_records WHERE id = $1 AND tenant_id = $2", [candidate.material_request_id, session.tenantId])).rows[0]?.period;
+        const range = period ? requestedRange(period, item.yearsBack || 0) : null;
+        if (range && (start < range.start || end > range.end)) throw fail("VALIDATION_FAILED", 400, "期间须在该资料的收资期间内");
+        const before = { rawValue: candidate.raw_value, rawUnit: candidate.raw_unit, value: String(candidate.value), periodStart: candidate.start_text, periodEnd: candidate.end_text };
+        const value = String(Number((Number(raw) * Number(factor)).toFixed(6)));
+        if (before.rawValue !== String(edit.value).trim() || before.rawUnit !== unit || before.periodStart !== start || before.periodEnd !== end) {
+          edited = { by: session.name || session.email, at: new Date().toISOString(), before };
+          Object.assign(candidate, { raw_value: String(edit.value).trim(), raw_unit: unit, value, start_text: start, end_text: end });
+          candidate.source_locators = { ...(candidate.source_locators || {}), edited };
+        }
+      }
       if (verification !== null) {
         const verifier = String(verification.verifier ?? "").replace(/\s+/g, " ").trim();
         const reference = normalizeDocumentRef(verification.reportNo);
@@ -352,7 +393,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, $4, 'extraction_candidate', $5, $6::jsonb)`,
       [session.tenantId, session.userId, session.email, `portal.candidate.${decision}`, candidate.id,
-        JSON.stringify({ requestId, fact, replacesFactId, evidenceId: candidate.evidence_id, ...(candidate.precursor ? { precursor: candidate.precursor, productRecordId: candidate.product_record_id } : {}), ...(verified ? { verification: verified } : {}) })],
+        JSON.stringify({ requestId, fact, replacesFactId, evidenceId: candidate.evidence_id, ...(candidate.source_locators?.edited ? { edited: candidate.source_locators.edited } : {}), ...(candidate.precursor ? { precursor: candidate.precursor, productRecordId: candidate.product_record_id } : {}), ...(verified ? { verification: verified } : {}) })],
     );
     return { candidateId: candidate.id, status, fact };
   }, options);

@@ -105,7 +105,34 @@
     // Values a person returned: entered again from the original, with the reason given.
     const returned = (data.usage?.returned || []).filter((item) => evidence.some((file) => file.id === item.evidenceId));
     const returnedFiles = new Set(returned.map((item) => item.evidenceId));
-    const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN" && !returnedFiles.has(item.id)
+    // Quarterly usage and production are counted month by month against the plan's period
+    // (2026-12-15): a file with one month entered still shows the two months it lacks, and
+    // what waits for confirmation counts as entered, so entering and confirming run side by side.
+    const MONTHLY = new Set(["NATURAL_GAS_NM3", "PRODUCTION_T", ...FUEL_ITEMS]);
+    const monthsOf = (period) => {
+      const match = quarterOf(period);
+      return match ? [0, 1, 2].map((step) => `${match[1]}-${String(match[2] * 3 - 2 + step).padStart(2, "0")}`) : null;
+    };
+    const productsAt = (facilityId) => records.filter((record) => record.kind === "production_link" && record.facilityId === facilityId).map((link) => link.productId);
+    const monthGaps = (request) => {
+      const months = monthsOf(request.period);
+      if (!months || !MONTHLY.has(request.dataItemCode)) return null;
+      const keys = request.dataItemCode === "PRODUCTION_T" ? productsAt(request.facilityId) : [null];
+      const missing = [];
+      for (const key of keys) for (const month of months) {
+        const has = [...candidates, ...facts].some((item) => item.dataItemCode === request.dataItemCode
+          && (item.facilityRecordId || item.facilityId) === request.facilityId && (key === null || item.productRecordId === key)
+          && String(item.periodStart) <= `${month}-31` && String(item.periodEnd) >= `${month}-01`);
+        if (!has) missing.push({ month, productId: key });
+      }
+      return missing;
+    };
+    const stillReading = (request) => evidence.some((item) => item.materialRequestId === request.id && ["QUEUED", "RUNNING"].includes(reading.get(item.id)));
+    const monthly = requests.filter((request) => MONTHLY.has(request.dataItemCode) && monthsOf(request.period)
+      && evidence.some((item) => item.materialRequestId === request.id && !replaced.has(item.id) && item.scanStatus === "CLEAN") && !stillReading(request))
+      .map((request) => ({ request, missing: monthGaps(request) })).filter((entry) => entry.missing.length);
+    const monthlyRequests = new Set(requests.filter((request) => MONTHLY.has(request.dataItemCode) && monthsOf(request.period)).map((request) => request.id));
+    const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !monthlyRequests.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN" && !returnedFiles.has(item.id)
       && !support.has(item.id) && item.declaredDocumentType !== "VERIFICATION_REPORT"
       && (item.parseStatus === "NEEDS_MANUAL_REVIEW" || (item.parseStatus === "SUCCEEDED" && !["QUEUED", "RUNNING"].includes(reading.get(item.id))))
       && !candidates.some((candidate) => candidate.evidenceId === item.id) && !facts.some((fact) => fact.evidenceId === item.id));
@@ -125,6 +152,9 @@
       ...(returned.length ? [{ ...task(`按退回意见重新录入 ${returned.length} 条数据`,
         `${returned[0].decidedBy} 退回了 ${returned[0].filename}${returned[0].enteredBySelf ? "（你录入的）" : returned[0].enteredBy ? `（${returned[0].enteredBy} 录入）` : ""}：${returned[0].note}`, "data-calculation", UPLOADERS),
         focus: "#customerUsageForm", returnedToMe: returned.some((item) => item.enteredBySelf) }] : []),
+      ...(monthly.length ? [{ ...task(`补录 ${monthly.length} 项资料缺的 ${monthly.reduce((sum, entry) => sum + entry.missing.length, 0)} 个月数据`,
+        `${monthly.slice(0, 3).map((entry) => `${entry.request.title || entry.request.period}：缺 ${entry.missing.length} 个月`).join("；")}${monthly.length > 3 ? " 等" : ""}。已上传的文件里没读出或还没录入的月份，请对照原件补录；待确认的也算已录入。`, "data-calculation", UPLOADERS),
+        gaps: monthly.map((entry) => ({ requestId: entry.request.id, missing: entry.missing })) }] : []),
       ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在“数据与核算”页对照原件补录。", "data-calculation", UPLOADERS)] : []),
       ...(state.blockers?.includes("PERIOD_MISMATCH") ? [task("核对前体与产量的季度", "两者覆盖的季度不一致，单位排放会算错；补齐缺少的季度，或写明原因后锁定。", "data-calculation")] : []),
       ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),

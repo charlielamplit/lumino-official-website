@@ -2,7 +2,7 @@
 
 // The model only points at places in the source. Every number, unit and period
 // stored on a candidate is derived here from the quoted source text.
-const EXTRACTOR_VERSION = "usage-llm-3";
+const EXTRACTOR_VERSION = "usage-llm-4";
 const MAX_CHARS = 80000;
 const MAX_ITEMS = 31;
 const UNIT = /Nm\s*[³3]|标准立方米|标方/i;
@@ -150,14 +150,24 @@ function validateItems(payload, { segments, requestedPeriod, facilityName, other
     const raw = String(item.quantity ?? "").trim();
     const value = parseNumber(raw);
     if (!containsNumber(quantity.segment.text, raw) || !containsNumber(quantity.quote, raw)) throw review("SOURCE_MISMATCH");
-    const { raw: rawUnit, convert } = spec.unit(unit, quantity);
+    let rawUnit;
+    let convert;
+    let unitFlags = [];
+    try { ({ raw: rawUnit, convert } = spec.unit(unit, quantity)); } catch (error) {
+      // Only a volume that is not stated as standard (m³, 立方米) is kept, flagged: the
+      // person confirming chooses the unit against the bill (2026-12-15). Anything else stays a review.
+      if (error.code !== "UNIT_UNSUPPORTED" || spec !== GAS_SPEC || !/m\s*[³3]|立方米|方/i.test(unit.quote)) throw error;
+      rawUnit = squash(unit.quote).slice(0, 20);
+      convert = (number) => number;
+      unitFlags = ["UNIT_UNCONFIRMED"];
+    }
     if (!spec.metric.test(metric.quote)) throw review("METRIC_NOT_PROVEN");
     // A row that states its own period cannot borrow another row's period.
     if (mentionsPeriod(withoutValue(quantity.segment.text, raw)) && period.segment.ref !== quantity.segment.ref) throw review("PERIOD_ROW_MISMATCH");
     const resolved = resolvePeriod(period.quote);
     if (!resolved) throw review("PERIOD_UNCLEAR");
     if (resolved.start < range.start || resolved.end > range.end) throw review("PERIOD_OUTSIDE_REQUEST");
-    return { rawValue: raw, rawUnit, value: convert(value), unit: spec.base, periodStart: resolved.start, periodEnd: resolved.end, flags,
+    return { rawValue: raw, rawUnit, value: convert(value), unit: spec.base, periodStart: resolved.start, periodEnd: resolved.end, flags: [...flags, ...unitFlags],
       sourceLocators: { quantity: quantity.stored, unit: unit.stored, period: period.stored, metric: metric.stored } };
   }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
   // Months plus their total would count the same gas twice.

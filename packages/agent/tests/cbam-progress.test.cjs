@@ -57,25 +57,48 @@ test("data collection points at the most urgent open item first", () => {
   // Work that can be done now comes before uploads for later quarters.
   assert.deepEqual(stage(base({ evidence: [] }), "06").tasks.map((item) => item.title), ["说明 1 座设施的厂内燃料", "上传 1 项材料计划的文件"]);
   const scan = base({ evidence: [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "NEEDS_MANUAL_REVIEW" }] });
-  assert.equal(stage(scan, "06").tasks[0].title, "补录 1 份文件的数值");
+  assert.equal(stage(scan, "06").tasks[0].title, "补录 1 项资料缺的 3 个月数据");
 });
 
 test("a read file the Agent took no values from waits for manual entry", () => {
   const file = (extra) => ({ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED", ...extra });
   const titles = (data) => stage(data, "06").tasks.map((item) => item.title);
+  const quarter = { periodStart: "2026-01-01", periodEnd: "2026-03-31" };
   // Production records are not read by the Agent: someone enters the values.
-  assert.ok(titles(base({ evidence: [file()] })).includes("补录 1 份文件的数值"));
+  assert.ok(titles(base({ evidence: [file()] })).includes("补录 1 项资料缺的 3 个月数据"));
   // Still being read, already proposed, already confirmed, or replaced by a newer file: nothing to enter.
-  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [], facts: [], extractions: [{ evidenceId: "e1", status: "RUNNING" }] } })).includes("补录 1 份文件的数值"));
-  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [{ id: "c", projectId: P, evidenceId: "e1" }], facts: [] } })).includes("补录 1 份文件的数值"));
-  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [], facts: [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T" }] } })).includes("补录 1 份文件的数值"));
-  assert.ok(!titles(base({ evidence: [file(), file({ id: "e2", supersedesEvidenceId: "e1", scanStatus: "QUEUED" })] })).includes("补录 1 份文件的数值"));
+  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [], facts: [], extractions: [{ evidenceId: "e1", status: "RUNNING" }] } })).some((title) => title.startsWith("补录")));
+  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [{ id: "c", projectId: P, evidenceId: "e1", dataItemCode: "PRODUCTION_T", facilityRecordId: "f1", productRecordId: "a", ...quarter }], facts: [] } })).some((title) => title.startsWith("补录")));
+  assert.ok(!titles(base({ evidence: [file()], usage: { candidates: [], facts: [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T", productRecordId: "a", ...quarter }] } })).some((title) => title.startsWith("补录")));
+  assert.ok(!titles(base({ evidence: [file(), file({ id: "e2", supersedesEvidenceId: "e1", scanStatus: "QUEUED" })] })).some((title) => title.startsWith("补录")));
+});
+
+test("entering counts the months still missing, and what waits for confirmation counts as entered", () => {
+  const gas = { ...request("g1", "NATURAL_GAS_NM3"), period: "2026-Q2", title: "一厂 · 2026-Q2 天然气用量资料" };
+  const evidence = [{ id: "e1", projectId: P, materialRequestId: "g1", scanStatus: "CLEAN", parseStatus: "NEEDS_MANUAL_REVIEW" }];
+  const month = (m, extra = {}) => ({ id: `v${m}`, projectId: P, evidenceId: "e1", dataItemCode: "NATURAL_GAS_NM3", facilityRecordId: "f1",
+    periodStart: `2026-0${m}-01`, periodEnd: `2026-0${m}-28`, ...extra });
+  const data = (candidates, facts = []) => base({ records: [facility, product("a"), link("a"), gas], evidence, usage: { candidates, facts } });
+  const titles = (value) => stage(value, "06").tasks.map((item) => item.title);
+  assert.ok(titles(data([])).includes("补录 1 项资料缺的 3 个月数据"));
+  // One month entered: two still missing, and the confirmation shows beside it, not after it.
+  const one = titles(data([month(4)]));
+  assert.ok(one.includes("确认 1 条待确认数据") && one.includes("补录 1 项资料缺的 2 个月数据"), one.join(" | "));
+  assert.match(stage(data([month(4)]), "06").tasks.find((item) => item.title.startsWith("补录")).detail, /2026-Q2 天然气用量资料：缺 2 个月/);
+  // A quarterly total covers all three months.
+  assert.ok(!titles(data([], [{ ...month(4), periodEnd: "2026-06-30" }])).some((title) => title.startsWith("补录")));
+  // Production is counted per product made at the facility.
+  const production = { ...request("p2"), period: "2026-Q2" };
+  const made = base({ records: [facility, product("a"), product("b"), link("a"), link("b"), production],
+    evidence: [{ id: "e1", projectId: P, materialRequestId: "p2", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }],
+    usage: { candidates: [], facts: [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T", productRecordId: "a", periodStart: "2026-04-01", periodEnd: "2026-06-30" }] } });
+  assert.ok(stage(made, "06").tasks.some((item) => item.title === "补录 1 项资料缺的 3 个月数据"), "product b has none of the three months");
 });
 
 test("the next step skips ongoing uploads and puts a verifier's or expert's wait first", () => {
-  const records = [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1"), request("r2")];
+  const records = [{ ...facility, noFuelYear: "2026" }, product("a"), link("a"), request("r1"), request("r2", "PRECURSOR_T")];
   const evidence = [{ id: "e1", projectId: P, materialRequestId: "r1", scanStatus: "CLEAN", parseStatus: "SUCCEEDED" }];
-  const facts = [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T" }];
+  const facts = [{ id: "x", facilityRecordId: "f1", evidenceId: "e1", dataItemCode: "PRODUCTION_T", productRecordId: "a", periodStart: "2026-01-01", periodEnd: "2026-03-31" }];
   const cbam = (extra) => [{ projectId: P, ready: true, bindings: [{ factId: "x" }], coverage: [], snapshots: [], estimate: null, ...extra }];
   // r2 still has no file: 06 stays open, but the snapshot of what is there can be locked.
   const lock = cbamProgress(base({ records, evidence, usage: { candidates: [], facts }, cbam: cbam() }), P);

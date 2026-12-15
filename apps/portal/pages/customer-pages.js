@@ -1180,6 +1180,19 @@
       ${rows ? `<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="企业主档"><table><thead><tr><th>主档</th><th>使用年度</th><th>当前年度</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>` : ""}`;
   }
 
+  // A correction made while confirming: value, unit and period, filled from what was read.
+  function customerCandidateEdit(item, { open = false } = {}) {
+    const units = customerDataItems[item.dataItemCode]?.units || [];
+    const unit = units.find(([key]) => key === item.rawUnit || key.replace("3", "³") === item.rawUnit)?.[0] || units[0]?.[0] || "";
+    return `<button class="text-button" type="button" data-candidate-edit-open>${open ? "不修改" : "修改数值"}</button>
+      <fieldset class="candidate-edit" data-candidate-edit ${open ? "" : "hidden"}><legend>对照原件修改后确认（原读数会保留在记录中）</legend>
+        <label>数值<input data-edit-value inputmode="decimal" value="${safe(item.rawValue)}"></label>
+        <label>单位<select data-edit-unit>${units.map(([key, label]) => `<option value="${safe(key)}" ${key === unit ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>
+        <label>起<input type="date" data-edit-start value="${safe(item.periodStart)}"></label>
+        <label>止<input type="date" data-edit-end value="${safe(item.periodEnd)}"></label></fieldset>`;
+  }
+  if (typeof window !== "undefined") window.customerCandidateEdit = customerCandidateEdit;
+
   // Confirming and entering values is one piece, used where the work is: the CBAM data page
   // and the asset page. Without the confirmed list (facts: false) it shows only what is open.
   function customerUsageSection(data, project, { facts: showFacts = true } = {}) {
@@ -1195,7 +1208,9 @@
     const candidateRows = usage.candidates.map((item) => {
       const conflicts = item.conflictingFactIds || [];
       const notes = [item.outdated ? "原文件已有更正版，不能确认" : "", item.flags?.includes("FACILITY_NOT_STATED") ? "文件未写明设施名称，请核对" : "", item.flags?.includes("OCR_TEXT") ? "识别自扫描件，请对照原件逐项核对" : "",
-        item.flags?.includes("PRECURSOR_MATCHED") ? "前体由系统匹配，请核对物料和供应商" : "", item.flags?.includes("PRECURSOR_UNRESOLVED") || item.flags?.includes("PRODUCT_UNRESOLVED") ? "请选择对应的前体" : "",
+        item.flags?.includes("PRECURSOR_MATCHED") ? "前体由系统匹配，请核对物料和供应商" : "", item.flags?.includes("PRECURSOR_UNRESOLVED") || (item.flags?.includes("PRODUCT_UNRESOLVED") && item.dataItemCode !== "PRODUCTION_T") ? "请选择对应的前体" : "",
+        item.flags?.includes("PRODUCT_UNRESOLVED") && item.dataItemCode === "PRODUCTION_T" ? "原文产品名与登记的产品对不上，请选择产品" : "",
+        item.flags?.includes("UNIT_UNCONFIRMED") ? `原文单位「${item.rawUnit}」不是标准立方米，请在“修改数值”中选择单位` : "",
         conflicts.length === 1 ? (item.documentRef ? "该单据已有确认的数据" : "该期间已有确认的数据") : conflicts.length > 1 ? "与多条已确认数据重叠，请退回" : ""].filter(Boolean);
       const attrs = `data-candidate-id="${safe(item.id)}" data-candidate-revision="${safe(item.revision)}"`;
       const confirm = canConfirm && !item.outdated && conflicts.length < 2
@@ -1213,17 +1228,27 @@
         choose += `<label class="customer-usage__choice">第三方核查报告<select data-verification-report><option value="">没有，仅存档</option>${reports.map((asset) => `<option value="${safe(asset.evidenceId)}">${safe(asset.filename)}</option>`).join("")}</select></label>
           <label class="customer-usage__choice" data-verification-field hidden>核查机构<input data-verification-verifier maxlength="120"></label><label class="customer-usage__choice" data-verification-field hidden>核查报告编号<input data-verification-no maxlength="60"></label>`;
       }
+      // A production figure read without a matching product: the confirmer chooses it.
+      if (item.dataItemCode === "PRODUCTION_T" && !item.productRecordId && item.flags?.includes("PRODUCT_UNRESOLVED") && canConfirm && !item.outdated) {
+        const records = data.records || [];
+        const made = records.filter((record) => record.kind === "production_link" && record.facilityId === item.facilityRecordId)
+          .map((link) => records.find((record) => record.id === link.productId)).filter(Boolean);
+        choose += `<label class="customer-usage__choice">对应产品（原文「${safe(item.sourceLocators?.product?.quote || "")}」）<select data-candidate-product><option value="">请选择</option>${made.map((product) => `<option value="${safe(product.id)}">${safe(customerProductLabel(product))}</option>`).join("")}</select></label>`;
+      }
       if (customerDataItems[item.dataItemCode]?.gasVolume && canConfirm && !item.outdated) choose += `<label class="customer-usage__choice">气体计量温度（以表具或账单为准）<select data-volume-reference><option value="">不清楚</option>${Object.entries(customerVolumeReferences).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select></label>`;
       const reject = canReject ? `<button class="text-button" type="button" data-candidate-decision="reject" ${attrs}>退回</button>` : "";
+      // The confirmer may correct the value against the original and confirm it (2026-12-15).
+      const editable = canConfirm && !item.outdated && conflicts.length < 2 && !item.sourceLocators?.allocation;
+      const edit = editable ? customerCandidateEdit(item, { open: item.flags?.includes("UNIT_UNCONFIRMED") }) : "";
       return `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 待确认 · ${origin(item)}</small>${amount(item)}</td>
         <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(customerProductLabel({ name: item.productName, variant: item.productVariant, cnCode: item.productCn }))}${item.outputBasis && !item.documentRef ? ` · ${safe(customerBasisLabels[item.outputBasis])}` : ""}</small>` : ""}${customerPrecursorLines(item)}<small>${safe(item.filename)}</small></td>
         <td data-label="原文"><small>${source(item)}</small></td>
-        <td data-label="状态">${statusChip(notes.join("；") || "待具名确认", "warn")}</td><td data-label="操作"><div class="customer-usage__actions">${choose}${confirm}${reject}</div></td></tr>`;
+        <td data-label="状态">${statusChip(notes.join("；") || "待具名确认", "warn")}</td><td data-label="操作"><div class="customer-usage__actions">${choose}${edit}${confirm}${reject}</div></td></tr>`;
     }).join("");
     const factRowOf = (item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}${customerDataItems[item.dataItemCode]?.gasVolume ? `<small>计量温度：${safe(customerVolumeReferences[item.volumeReference] || "未说明")}</small>` : ""}</td>
       <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(customerProductLabel({ name: item.productName, variant: item.productVariant, cnCode: item.productCn }))}${item.outputBasis && !item.documentRef ? ` · ${safe(customerBasisLabels[item.outputBasis])}` : ""}</small>` : ""}${customerPrecursorLines(item)}<small>${safe(item.filename)}</small></td>
       <td data-label="原文"><small>${source(item)}</small></td>
-      <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip("已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small></td></tr>`;
+      <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip(item.sourceLocators?.edited ? "修改后确认" : "已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small>${item.sourceLocators?.edited ? `<small>原为 ${safe(item.sourceLocators.edited.before.rawValue)} ${safe(item.sourceLocators.edited.before.rawUnit || "")}（${safe(item.sourceLocators.edited.before.periodStart)} 至 ${safe(item.sourceLocators.edited.before.periodEnd)}）</small>` : ""}</td></tr>`;
     // Values the Agent read with nothing to warn about may be confirmed together, by name.
     const clean = canConfirm ? usage.candidates.filter((item) => item.origin === "MODEL" && !item.outdated && !(item.conflictingFactIds || []).length && !customerDataItems[item.dataItemCode]?.verified
       && (item.flags || []).every((flag) => flag === "PRECURSOR_MATCHED")
@@ -1239,10 +1264,10 @@
     const pending = candidateRows ? `<div class="usage-pending" data-usage-pending><h3>待确认数据 · ${usage.candidates.length} 条</h3>${batch}<section class="ds-table shared-list shared-list--assets customer-usage" aria-label="待确认数据"><table><thead><tr><th>数据</th><th>设施 · 文件</th><th>原文</th><th>状态</th><th></th></tr></thead><tbody>${candidateRows}</tbody></table></section></div>` : "";
     const confirmed = showFacts ? factGroups ? `<section class="usage-files" aria-label="已确认数据"><h3>已确认数据 · ${usage.facts.length} 条，按文件</h3>${factGroups}</section>` : ""
       : factRows ? `<p class="muted usage-files__link">已确认的 ${usage.facts.length} 条数据按文件列在<button class="text-button" type="button" data-customer-view="assets">数据资产</button>。</p>` : "";
-    return `<p class="usage-feedback" role="status" data-usage-feedback></p>${pending}${confirmed}${canReject ? customerUsageForm(data) : ""}`;
+    return `<p class="usage-feedback" role="status" data-usage-feedback></p>${pending}${confirmed}${canReject ? customerUsageForm(data, project) : ""}`;
   }
 
-  function customerUsageForm(data) {
+  function customerUsageForm(data, project = null) {
     const assets = data.assets || [];
     const replaced = new Set(assets.map((asset) => asset.supersedesEvidenceId).filter(Boolean));
     const choices = assets.filter((asset) => customerDataItems[asset.dataItemCode] && asset.scanStatus === "CLEAN" && !replaced.has(asset.evidenceId));
@@ -1250,9 +1275,18 @@
     // Returned values first: the reason is shown above the form, and that file is chosen.
     const returned = (data.usage?.returned || []).filter((item) => choices.some((asset) => asset.evidenceId === item.evidenceId));
     const firstReturned = returned.find((item) => item.enteredBySelf) || returned[0];
-    choices.sort((a, b) => Number(b.evidenceId === firstReturned?.evidenceId) - Number(a.evidenceId === firstReturned?.evidenceId));
+    // Then the files whose plan still lacks months (2026-12-15), so the form does not keep
+    // landing on a file that is already done; each option says which months are missing.
+    const gaps = new Map();
+    const progress = project && typeof window !== "undefined" && window.LuminoCbamProgress?.cbamProgress(data, project.id);
+    for (const entry of (progress?.stages || []).flatMap((stage) => stage.tasks).flatMap((item) => item.gaps || [])) {
+      gaps.set(entry.requestId, [...new Set(entry.missing.map((gap) => Number(gap.month.slice(5))))].sort((a, b) => a - b));
+    }
+    const rank = (asset) => (asset.evidenceId === firstReturned?.evidenceId ? 0 : gaps.has(asset.materialRequestId) ? 1 : 2);
+    choices.sort((a, b) => rank(a) - rank(b));
+    const missingNote = (asset) => (gaps.has(asset.materialRequestId) ? ` · 缺 ${gaps.get(asset.materialRequestId).join("、")} 月` : "");
     const returnedNotes = returned.length ? `<div class="usage-returned" role="status"><strong>被退回、待重新录入 · ${returned.length}</strong><ul>${returned.map((item) => `<li>${safe(item.filename)}：${safe(item.rawValue)} ${safe(item.rawUnit || "")}（${safe(item.periodStart)} 至 ${safe(item.periodEnd)}）${item.enteredBySelf ? "，你录入的" : item.enteredBy ? `，${safe(item.enteredBy)} 录入` : ""}。${safe(item.decidedBy)} 退回：${safe(item.note)}</li>`).join("")}</ul></div>` : "";
-    const options = choices.map((asset) => `<option value="${safe(asset.evidenceId)}" data-period="${safe(asset.requestedPeriod)}" data-item="${safe(asset.dataItemCode)}" data-facility="${safe(asset.facilityRecordId)}" data-project="${safe(asset.projectId)}" data-document="${safe(asset.declaredDocumentType)}">${safe(customerItemLabel(asset.dataItemCode))} · ${safe(asset.facilityName)} · ${safe(asset.requestedPeriod)} · ${safe(asset.filename)}</option>`).join("");
+    const options = choices.map((asset) => `<option value="${safe(asset.evidenceId)}" data-period="${safe(asset.requestedPeriod)}" data-item="${safe(asset.dataItemCode)}" data-facility="${safe(asset.facilityRecordId)}" data-project="${safe(asset.projectId)}" data-document="${safe(asset.declaredDocumentType)}">${safe(customerItemLabel(asset.dataItemCode))} · ${safe(asset.facilityName)} · ${safe(asset.requestedPeriod)} · ${safe(asset.filename)}${safe(missingNote(asset))}</option>`).join("");
     return `<details class="customer-portal__panel customer-portal__next customer-usage-entry" ${returned.length ? "open" : ""}><summary>补录数据（系统未能识别时）${returned.length ? ` · ${returned.length} 条被退回` : ""}</summary>${returnedNotes}
       <p>数据以上传的原文件为准，由系统识别后交企业核对。只有系统未能识别时，才对照原文件补录；补录后仍需企业管理员或负责人确认。</p>
       <form data-usage-form>
