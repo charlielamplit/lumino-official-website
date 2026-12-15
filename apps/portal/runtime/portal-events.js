@@ -569,7 +569,7 @@
   }
 
   function setCustomerPortalView(view, focus = false) {
-    window.setTimeout(hydrateUsageOriginals, 0);
+    window.setTimeout(() => window.hydrateUsageOriginals?.(), 0);
     const cbamViews = REAL_CBAM_VIEWS;
     // Only the administrator or coordinator creates the year; others wait on the workbench.
     if ((cbamViews.has(view) || view === "setup") && !customerPortalData?.projects?.length
