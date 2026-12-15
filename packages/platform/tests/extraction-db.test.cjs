@@ -554,6 +554,33 @@ test("the confirmer may correct a value against the original, and a unit not sta
   await assert.rejects(decide(who, { ...january, revision: january.revision }, "reject", { note: "x", edit: { value: "1" } }), { code: "VALIDATION_FAILED" });
 });
 
+test("a file's months are confirmed at once and chosen for the year, read, corrected or entered", async () => {
+  const who = await tenant("file-confirm");
+  const bill = "一厂 天然气用量 单位 Nm?\n2026-01 100\n2026-02 200\n";
+  const file = await upload(who, bill);
+  const read = (quantity, ref, period) => ({ ...item(quantity, ref, period), unitQuote: "Nm?" });
+  assert.equal((await processExtractionJob(db, store, extractor(() => ({ items: [read("100", "L2", "2026-01"), read("200", "L3", "2026-02")] }), { tenants: [who.slug] }))).status, "SUCCEEDED");
+  const [january, february] = (await usage(who)).candidates.filter((c) => c.evidenceId === file.id).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  const projectId = january.projectId;
+  const edit = (candidate, value) => ({ value, unit: "Nm3", periodStart: candidate.periodStart, periodEnd: candidate.periodEnd });
+  const result = await db.submitEvidenceValues(who.session, { evidenceId: file.id, projectId, volumeReference: "C20", rows: [
+    { label: "1 月", candidateId: january.id, revision: january.revision, edit: edit(january, "100") },
+    { label: "2 月", candidateId: february.id, revision: february.revision, edit: edit(february, "205") },
+    { label: "3 月", value: "300", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31" }] });
+  assert.deepEqual([result.confirmed, result.bound, result.failed], [3, 3, 0], JSON.stringify(result.results));
+  const facts = (await usage(who)).facts.filter((fact) => fact.evidenceId === file.id).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  assert.deepEqual(facts.map((fact) => [fact.value, fact.volumeReference]), [["100", "C20"], ["205", "C20"], ["300", "C20"]]);
+  assert.equal(facts[1].sourceLocators.edited.before.rawValue, "200");
+  assert.match(facts[2].sourceLocators.manual.note, /对照原件/);
+  const inputs = (await db.portalCbam(who.session)).find((item) => item.projectId === projectId).bindings;
+  assert.ok(facts.every((fact) => inputs.some((binding) => binding.factId === fact.id)), "confirmed on the CBAM page means used for the year");
+  // A contributor's entries wait for a coordinator; nothing is confirmed in their name.
+  const contributor = await member(who, "customer_contrib");
+  const entered = await db.submitEvidenceValues(contributor.session, { evidenceId: file.id, projectId, confirm: true,
+    rows: [{ label: "3 月", value: "1", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31" }] });
+  assert.equal(entered.confirmed, 0);
+});
+
 test("a binding keeps its fact version and a correction must be adopted explicitly", async () => {
   const who = await tenant("bind");
   const fact = await confirmed(who);

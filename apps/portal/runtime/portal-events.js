@@ -569,6 +569,7 @@
   }
 
   function setCustomerPortalView(view, focus = false) {
+    window.setTimeout(() => window.hydrateUsageOriginals?.(), 0);
     const cbamViews = REAL_CBAM_VIEWS;
     // Only the administrator or coordinator creates the year; others wait on the workbench.
     if ((cbamViews.has(view) || view === "setup") && !customerPortalData?.projects?.length
@@ -1999,6 +2000,125 @@
     const button = event.target.closest("#agentRuntimeLayer [data-candidate-decision]");
     if (button) { event.preventDefault(); decideCustomerCandidate(button); }
   });
+  // ---- Files checked against their original (2026-12-15) ----
+  // The original is fetched once per file with the session's token and shown beside its values.
+  const usageOriginals = new Map();
+  async function hydrateUsageOriginals() {
+    for (const card of document.querySelectorAll("[data-uf-card][open]")) {
+      const box = card.querySelector("[data-uf-original]");
+      if (!box || box.dataset.loaded || !card.offsetParent) continue;
+      box.dataset.loaded = "1";
+      const id = card.dataset.evidenceId;
+      const media = card.dataset.media || "";
+      try {
+        if (!usageOriginals.has(id)) {
+          const response = await fetch(`/api/portal-evidence?evidenceId=${encodeURIComponent(id)}`,
+            { headers: { Authorization: `Bearer ${LuminoAuthStore.getItem(portalCustomerTokenKey)}` }, cache: "no-store" });
+          if (!response.ok) throw new Error("原件打不开");
+          usageOriginals.set(id, URL.createObjectURL(new Blob([await response.blob()], { type: media || "application/octet-stream" })));
+        }
+        const url = usageOriginals.get(id);
+        box.innerHTML = media.startsWith("image/")
+          ? `<a href="${url}" target="_blank" rel="noopener" title="在新窗口放大"><img src="${url}" alt="${safe(card.dataset.filename)}"></a><small>点图片在新窗口放大</small>`
+          : media === "application/pdf"
+            ? `<iframe src="${url}#page=1&view=FitH&navpanes=0" title="${safe(card.dataset.filename)}"></iframe><small><a href="${url}" target="_blank" rel="noopener">在新窗口打开</a></small>`
+            : `<p class="muted">表格文件不在这里预览。</p><a class="text-button" href="${url}" download="${safe(card.dataset.filename)}">下载原件对照</a>`;
+      } catch (error) {
+        box.innerHTML = `<p class="muted">${safe(error.message || "原件打不开")}，请稍后刷新。</p>`;
+        delete box.dataset.loaded;
+      }
+    }
+  }
+  window.hydrateUsageOriginals = hydrateUsageOriginals;
+  document.addEventListener("toggle", (event) => { if (event.target.matches?.("[data-uf-card], .uf-done")) hydrateUsageOriginals(); }, true);
+  document.addEventListener("click", (event) => {
+    const jump = event.target.closest("[data-uf-page]");
+    if (!jump) return;
+    const frame = jump.closest("[data-uf-card]")?.querySelector("[data-uf-original] iframe");
+    if (frame) frame.src = `${frame.src.split("#")[0]}#page=${jump.dataset.ufPage}&view=FitH&navpanes=0`;
+    jump.closest("[data-uf-card]")?.querySelector("[data-uf-original]")?.scrollIntoView({ block: "nearest" });
+  });
+  // A quarter total in the original: one row per product instead of three months.
+  document.addEventListener("change", (event) => {
+    const toggle = event.target.closest("[data-uf-quarter]");
+    if (!toggle) return;
+    const card = toggle.closest("[data-uf-card]");
+    card.querySelectorAll("[data-uf-quarter-row]").forEach((row) => { row.hidden = !toggle.checked; });
+    card.querySelectorAll("[data-uf-month-row]").forEach((row) => { row.hidden = toggle.checked; });
+  });
+  // One named action for the file: entered months and read months, with any corrections.
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-uf-submit]");
+    if (!button) return;
+    const card = button.closest("[data-uf-card]");
+    const result = card.querySelector("[data-uf-result]");
+    const unit = card.querySelector("[data-uf-unit]")?.value || "";
+    const rows = [];
+    for (const row of card.querySelectorAll("[data-uf-row]")) {
+      if (row.hidden) continue;
+      const value = row.querySelector("[data-uf-value]").value.trim();
+      const candidateId = row.dataset.candidateId || null;
+      const chosen = row.querySelector("[data-uf-product]")?.value || null;
+      if (!value) continue;
+      if (row.querySelector("[data-uf-product]") && !chosen) { result.textContent = `请为「${row.dataset.label}」选择产品。`; return; }
+      const base = { label: row.dataset.label };
+      if (candidateId) {
+        const changed = value !== row.dataset.read || unit !== row.dataset.readUnit || row.dataset.flagged;
+        rows.push({ ...base, candidateId, revision: Number(row.dataset.revision), chooseProductId: chosen,
+          edit: changed ? { value, unit, periodStart: row.dataset.start, periodEnd: row.dataset.end } : null });
+      } else rows.push({ ...base, value, unit, periodStart: row.dataset.start, periodEnd: row.dataset.end, productRecordId: row.dataset.product || null });
+    }
+    if (!rows.length) { result.textContent = "还没有可提交的数值：请对照原件填写。"; return; }
+    button.disabled = true;
+    result.textContent = "正在保存…";
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      const response = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "submit_file_values",
+        evidenceId: card.dataset.evidenceId, projectId: card.dataset.projectId, rows, confirm: button.dataset.ufSubmit === "confirm",
+        volumeReference: card.querySelector("[data-uf-volume]")?.value || null, outputBasis: card.querySelector("[data-uf-basis]")?.value || null } });
+      const failed = response.results.filter((item) => !item.ok);
+      const notBound = response.results.filter((item) => item.ok && item.factId && !item.bound);
+      const message = button.dataset.ufSubmit === "confirm"
+        ? `已确认 ${response.confirmed} 条${response.bound ? `，${response.bound} 条已用于本年度核算` : ""}。${notBound.length ? `${notBound[0].label}：${notBound[0].bindNote}。` : ""}${failed.length ? `${failed.length} 条未保存：${failed.slice(0, 2).map((item) => `${item.label}（${item.message}）`).join("；")}。` : ""}`
+        : `已提交 ${rows.length - failed.length} 条，等待协调人确认。${failed.length ? `${failed.length} 条未保存：${failed.slice(0, 2).map((item) => `${item.label}（${item.message}）`).join("；")}。` : ""}`;
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      const again = document.querySelector(`[data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] [data-uf-result], [data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] .uf-landed`);
+      toast(message);
+      if (again && again.matches("[data-uf-result]")) again.textContent = message;
+    } catch (error) {
+      result.textContent = error.message || "保存失败，请重试。";
+      button.disabled = false;
+    }
+  });
+  document.addEventListener("click", (event) => {
+    const open = event.target.closest("[data-uf-reject]");
+    const cancel = event.target.closest("[data-uf-reject-cancel]");
+    if (!open && !cancel) return;
+    const box = (open || cancel).closest("[data-uf-card]").querySelector("[data-uf-reject-box]");
+    box.hidden = Boolean(cancel);
+    if (open) box.querySelector("textarea").focus();
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-uf-reject-confirm]");
+    if (!button) return;
+    const card = button.closest("[data-uf-card]");
+    const note = card.querySelector("[data-uf-reject-box] textarea").value.trim();
+    const result = card.querySelector("[data-uf-result]");
+    if (note.length < 2) { result.textContent = "请写明退回原因，至少 2 个字。"; return; }
+    button.disabled = true;
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    let done = 0;
+    for (const row of card.querySelectorAll("[data-uf-row][data-candidate-id]:not([data-candidate-id=''])")) {
+      try {
+        await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate",
+          candidateId: row.dataset.candidateId, expectedRevision: Number(row.dataset.revision), decision: "reject", note } });
+        done += 1;
+      } catch { /* reported below */ }
+    }
+    showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    toast(`已退回 ${done} 条读数，可对照原件重新填写。`);
+  });
+
   // "修改数值" opens the correction fields in the row or card; closing them confirms as read.
   document.addEventListener("click", (event) => {
     const toggle = event.target.closest("[data-candidate-edit-open]");
