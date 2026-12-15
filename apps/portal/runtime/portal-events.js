@@ -2011,6 +2011,11 @@
     const html = customerLedgerPanel(customerPortalData, project, ledgerState.key, ledgerState);
     if (!html) { ledgerState.key = null; panel.hidden = true; document.body.classList.remove("has-ledger-panel"); return; }
     panel.innerHTML = html;
+    // The kinds a plan accepts, named as on the upload form.
+    const names = Object.fromEntries([...($("#customerEvidenceForm")?.elements.declaredDocumentType.options || [])].map((option) => [option.value, option.textContent]));
+    panel.querySelectorAll("[data-ledger-kind]").forEach((select) => {
+      select.replaceChildren(...select.dataset.kinds.split(",").map((kind) => new Option(names[kind] || kind, kind)), new Option(names.UNCLASSIFIED || "不确定 · 交给 Agent 判断", "UNCLASSIFIED"));
+    });
     panel.hidden = false;
     document.body.classList.add("has-ledger-panel");
     window.hydrateUsageOriginals?.();
@@ -2054,6 +2059,20 @@
       select.replaceChildren(new Option("请选择", ""), ...options.map((option) => new Option(option.label, option.value)));
     });
   });
+  // A month whose quarter has no plan yet: the plan is created here, then the upload is offered.
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-ledger-plan]");
+    if (!button) return;
+    const status = button.closest(".ledger-upload")?.querySelector("[data-ledger-upload-status]");
+    button.disabled = true;
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "create_material_request", projectId: customerProject()?.id,
+        facilityId: button.dataset.facility, quarter: Number(button.dataset.quarter), dataItemCode: button.dataset.item } });
+      ledgerState.mode = "upload";
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) { if (status) status.textContent = error.message || "未能建立，请稍后再试。"; button.disabled = false; }
+  });
   // Uploading from the panel goes through the page's one upload form, for the planned quarter.
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-ledger-upload-form]");
@@ -2069,9 +2088,18 @@
     transfer.items.add(file);
     target.elements.evidenceFile.files = transfer.files;
     target.elements.evidenceFile.dispatchEvent(new Event("change", { bubbles: true }));
+    if (form.elements.kind) { target.elements.declaredDocumentType.value = form.elements.kind.value; target.elements.declaredDocumentType.dispatchEvent(new Event("change", { bubbles: true })); }
     status.textContent = "正在上传，完成后 Agent 会读出数值…";
     ledgerState.mode = null;
     target.requestSubmit();
+    // The upload form reports on its own page; its words are shown here while the panel is open.
+    const source = $("#customerEvidenceFeedback");
+    let ticks = 0;
+    const mirror = window.setInterval(() => {
+      const here = document.querySelector("[data-ledger-panel]:not([hidden]) [data-ledger-upload-status]");
+      if (here && source?.textContent) here.textContent = source.textContent;
+      if ((ticks += 1) > 120 || !ledgerState.key) window.clearInterval(mirror);
+    }, 500);
   });
 
   // ---- Files checked against their original (2026-12-15) ----
