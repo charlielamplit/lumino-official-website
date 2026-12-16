@@ -1441,7 +1441,7 @@
         evidenceIds.add(file.id);
         const own = (list) => list.filter((entry) => entry.evidenceId === file.id);
         const pending = own(candidates);
-        const confirmed = facts.filter((fact) => fact.dataItemCode === request.dataItemCode && fact.facilityRecordId === request.facilityId);
+        const confirmed = own(facts).filter((fact) => fact.dataItemCode === request.dataItemCode && fact.facilityRecordId === request.facilityId);
         const rows = [];
         const used = new Set();
         // A read figure whose product did not match: chosen first, then it fills its slot.

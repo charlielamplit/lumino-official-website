@@ -581,6 +581,25 @@ test("a file's months are confirmed at once and chosen for the year, read, corre
   assert.equal(entered.confirmed, 0);
 });
 
+test("a file submission cannot confirm another file's candidate or enter into another project", async () => {
+  const who = await tenant("file-provenance");
+  const first = await upload(who, TEXT);
+  const second = await upload(who, TEXT);
+  const read = (quantity, ref, period) => ({ ...item(quantity, ref, period), unitQuote: "Nm3" });
+  assert.equal((await processExtractionJob(db, store, extractor(() => ({ items: [read("100", "L2", "2026-01")] }), { tenants: [who.slug] }))).status, "SUCCEEDED");
+  assert.equal((await processExtractionJob(db, store, extractor(() => ({ items: [read("200", "L3", "2026-02")] }), { tenants: [who.slug] }))).status, "SUCCEEDED");
+  const candidate = (await usage(who)).candidates.find((entry) => entry.evidenceId === second.id);
+  const projectId = candidate.projectId;
+  const wrongFile = await db.submitEvidenceValues(who.session, { evidenceId: first.id, projectId,
+    rows: [{ label: "2 月", candidateId: candidate.id, revision: candidate.revision }] });
+  assert.deepEqual([wrongFile.confirmed, wrongFile.failed, wrongFile.results[0].code], [0, 1, "RESOURCE_NOT_FOUND"]);
+  const otherProjectId = (await db.portalWorkspace(other.session)).projects[0].id;
+  const wrongProject = await db.submitEvidenceValues(who.session, { evidenceId: first.id, projectId: otherProjectId,
+    rows: [{ label: "3 月", value: "300", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31" }] });
+  assert.deepEqual([wrongProject.confirmed, wrongProject.failed, wrongProject.results[0].code], [0, 1, "RESOURCE_NOT_FOUND"]);
+  assert.ok((await usage(who)).candidates.some((entry) => entry.id === candidate.id), "the unrelated candidate remains for its own file");
+});
+
 test("a binding keeps its fact version and a correction must be adopted explicitly", async () => {
   const who = await tenant("bind");
   const fact = await confirmed(who);

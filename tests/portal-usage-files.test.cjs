@@ -59,6 +59,19 @@ test("a confirmed file says where its values went; a contributor submits instead
   assert.ok(!contributor.includes('data-uf-submit="confirm"') && contributor.includes('data-uf-submit="enter"'));
 });
 
+test("a file card shows only values confirmed from the original beside it", () => {
+  const data = base();
+  data.evidence.push({ id: "eg2", materialRequestId: "g2", scanStatus: "CLEAN", filename: "第二份燃气.png", mediaType: "image/png" });
+  data.usage.facts.push({ id: "x2", evidenceId: "eg2", dataItemCode: "NATURAL_GAS_NM3", facilityRecordId: "f1",
+    rawValue: "999", rawUnit: "Nm3", periodStart: "2026-04-01", periodEnd: "2026-04-30", confirmedBy: "另一位同事", sourceLocators: {} });
+  const first = cards(data, P, { only: "eg" }).html;
+  const second = cards(data, P, { only: "eg2" }).html;
+  assert.doesNotMatch(first, /999|另一位同事|已完成/);
+  assert.match(first, /4 月数值/);
+  assert.match(second, /999/);
+  assert.match(second, /另一位同事/);
+});
+
 const ledger = vm.runInNewContext(`${source}\ncustomerLedger`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
 test("the ledger shows each needed item by month and says what is still missing", () => {
   const fact = (id, product, start, end, value) => ({ id, evidenceId: "eo", dataItemCode: "PRODUCTION_T", facilityRecordId: "f1", productRecordId: product, periodStart: start, periodEnd: end, value, unit: "t", rawValue: value, rawUnit: "t" });

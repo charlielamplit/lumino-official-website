@@ -29,7 +29,7 @@ async function submitEvidenceValues(session, { evidenceId, projectId, rows, conf
         const entered = await enterManualUsage(session, { evidenceId, value: row?.value, unit: row?.unit,
           periodStart: row?.periodStart, periodEnd: row?.periodEnd, sourceNote: note,
           productRecordId: row?.productRecordId || null, outputBasis: row?.productRecordId || row?.precursor ? outputBasis : null,
-          precursor: row?.precursor || null, documentRef: row?.documentRef || null, requestId });
+          precursor: row?.precursor || null, documentRef: row?.documentRef || null, expectedProjectId: projectId, requestId });
         candidateId = entered.candidateId;
         revision = entered.revision;
       }
@@ -38,7 +38,7 @@ async function submitEvidenceValues(session, { evidenceId, projectId, rows, conf
       const read = Boolean(row?.candidateId);
       const decided = await decideExtractionCandidate(session, { candidateId, expectedRevision: revision, decision: "confirm",
         volumeReference, edit: row?.edit || null, productRecordId: read ? row?.chooseProductId || null : null,
-        precursor: read ? row?.precursor || null : null, requestId });
+        precursor: read ? row?.precursor || null : null, expectedEvidenceId: evidenceId, expectedProjectId: projectId, requestId });
       let bound = false;
       let bindNote = null;
       if (bind && decided.fact) {
