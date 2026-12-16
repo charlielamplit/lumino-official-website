@@ -7502,6 +7502,21 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .plan-table { overflow-x: auto; }
 .plan-table td small { display: block; color: var(--muted); }
 .plan-table textarea, .plan-table input, .plan-table select { width: 100%; min-width: 120px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.plan-section h5 { margin: 16px 0 8px; font-size: .95rem; }
+.plan-control-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.plan-control { min-width: 0; padding: 14px; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.plan-control__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.plan-control__head strong { line-height: 1.45; }
+.plan-control p { margin: 8px 0; color: var(--muted); font-size: .82rem; line-height: 1.6; }
+.plan-control dl { display: grid; gap: 7px; margin: 10px 0 0; }
+.plan-control dl > div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 8px; }
+.plan-control dt { color: var(--muted); }
+.plan-control dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.plan-control__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 12px 0; }
+.plan-control__fields label { display: grid; gap: 4px; min-width: 0; font-size: .78rem; }
+.plan-control__fields .plan-control__wide { grid-column: 1 / -1; }
+.plan-control__fields :is(input, select, textarea) { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+@media (max-width: 540px) { .plan-control__fields { grid-template-columns: 1fr; } .plan-control dl > div { grid-template-columns: 1fr; gap: 2px; } }
 .plan-comment, .plan-decide { display: grid; gap: 8px; margin-top: 12px; }
 .plan-comment label, .plan-decide label { display: grid; gap: 4px; font-size: .8125rem; }
 .plan-comment textarea, .plan-comment select, .plan-decide input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--white); }

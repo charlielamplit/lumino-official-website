@@ -236,6 +236,16 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
     SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [projectId, reviewer.userId]);
   const customerView = async () => (await db.portalMonitoringPlan(who.session)).find((item) => item.projectId === projectId);
+  const confirmControls = async () => {
+    const controls = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "controls").items;
+    assert.equal(controls.length, 8, "one facility has the eight control categories");
+    for (const control of controls) {
+      const saved = await db.updateMonitoringPlanControl(expert, { projectId, key: control.key, applicability: "APPLICABLE",
+        procedure: `按本厂流程核对${control.title}及异常记录`, frequency: "按实际程序及异常触发", ownerRole: "企业数据管理员",
+        record: `${control.title}台账及原始证据` });
+      assert.equal(saved.reviewed, true);
+    }
+  };
 
   // No plan before the scope is confirmed.
   await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED" });
@@ -245,9 +255,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   let plan = (await db.expertMonitoringPlan(expert, projectId)).latest;
   const items = plan.content.sections.find((section) => section.id === "data").items;
   assert.deepEqual(items.map((item) => item.dataItemCode), ["OUTSOURCED_GAS_NM3", "PRODUCTION_T", "PRECURSOR_T", "PRECURSOR_SEE", null]);
+  assert.equal(plan.content.version, 2);
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
   assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
 
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 王工", frequency: "ANNUAL" });
+  await confirmControls();
   await db.publishMonitoringPlan(expert, { projectId });
   let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.status, "IN_REVIEW");
@@ -281,6 +294,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.draftMonitoringPlan(expert, { projectId });
   const kept = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRODUCTION_T");
   assert.deepEqual([kept.owner, kept.frequency], ["生产部 · 王工", "ANNUAL"]);
+  const reusedControl = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "controls").items[0];
+  assert.ok(reusedControl.procedure && !reusedControl.reviewed, "a revision carries the text but requires fresh review");
+  await confirmControls();
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
@@ -306,7 +322,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   // A scope change makes the signed plan outdated.
   await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product", record: { ...product, name: "热镀锌钢板（卷）" } });
   assert.equal((await customerView()).signed.current, false);
-  const actions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.monitoring_plan.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
+  const allActions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.monitoring_plan.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.control.edit").length, 16);
+  const actions = allActions.filter((action) => action !== "portal.monitoring_plan.control.edit");
   assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",

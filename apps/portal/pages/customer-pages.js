@@ -943,6 +943,27 @@
   function monitoringPlanHtml(plan, { editable = false, projectId = "" } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
     const sections = plan.content.sections.map((section) => {
+      if (section.id === "controls") {
+        const facilities = [...new Map(section.items.map((item) => [item.facilityId, item.facilityName]))];
+        const cards = (facilityId) => section.items.filter((item) => item.facilityId === facilityId).map((item) => {
+          const status = item.reviewed ? item.applicability === "NOT_APPLICABLE" ? "已说明不适用" : "已确认" : "待专家确认";
+          if (!editable) return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
+            ${item.applicability === "NOT_APPLICABLE" ? `<p>不适用：${safe(item.reason)}</p>` : item.applicability === "APPLICABLE"
+              ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
+              : "<p>尚未判断适用性。</p>"}</article>`;
+          return `<article class="plan-control" data-plan-control="${safe(item.key)}" data-plan-control-reviewed="${item.reviewed ? "true" : "false"}" data-original="${safe(JSON.stringify({ applicability: item.applicability, procedure: item.procedure, frequency: item.frequency, ownerRole: item.ownerRole, record: item.record, reason: item.reason }))}"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
+            <p>${safe(item.prompt)}</p><div class="plan-control__fields">
+              <label>适用性<select name="applicability"><option value="UNDECIDED" ${item.applicability === "UNDECIDED" ? "selected" : ""}>待判断</option><option value="APPLICABLE" ${item.applicability === "APPLICABLE" ? "selected" : ""}>适用</option><option value="NOT_APPLICABLE" ${item.applicability === "NOT_APPLICABLE" ? "selected" : ""}>不适用</option></select></label>
+              <label class="plan-control__wide">实际执行程序<textarea name="procedure" rows="2" maxlength="800" placeholder="说明企业实际怎样执行，不用模板代替事实">${safe(item.procedure)}</textarea></label>
+              <label>频次或触发条件<input name="frequency" maxlength="120" value="${safe(item.frequency)}" placeholder="由企业实际程序确定"></label>
+              <label>责任岗位<input name="ownerRole" maxlength="120" value="${safe(item.ownerRole)}" placeholder="如：能源管理员；不填人名"></label>
+              <label class="plan-control__wide">形成的记录及存放位置<input name="record" maxlength="300" value="${safe(item.record)}" placeholder="如：校准证书，保存在设备台账"></label>
+              <label class="plan-control__wide">不适用原因<input name="reason" maxlength="300" value="${safe(item.reason)}" placeholder="选择不适用时说明原因"></label></div>
+            <button class="button button--secondary button--sm" type="button" data-plan-control-save="${safe(projectId)}">保存并确认本项</button></article>`;
+        }).join("");
+        return `<section class="plan-section"><h4>${safe(section.title)}</h4><p>逐设施确认控制程序、责任岗位和留痕；建议频次不等于统一法定频率。变更须进入新修订版。</p>
+          ${facilities.map(([id, name]) => `<h5>${safe(name)}</h5><div class="plan-control-list">${cards(id)}</div>`).join("")}</section>`;
+      }
       if (section.id !== "data") return `<section class="plan-section"><h4>${safe(section.title)}</h4><ul>${section.lines.map((line) => `<li>${safe(line)}</li>`).join("")}</ul></section>`;
       const rows = section.items.map((item) => editable
         ? `<tr data-plan-item="${safe(item.key)}" data-original="${safe(JSON.stringify({ method: item.method, frequency: item.frequency, owner: item.owner || "", note: item.note || "" }))}"><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、"))}</small></td>

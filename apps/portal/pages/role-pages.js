@@ -397,6 +397,34 @@
     if (form.matches(".expert-verify-close")) void expertSubmit(form, { operation: "close_verification", projectId, conclusion: field("conclusion"), reportRef: field("reportRef"), reportDate: field("reportDate") }, "记录核查结论并结束本次核查？结束后不能再录入发现。");
   });
   document.addEventListener("click", async (event) => {
+    const controlButton = event.target.closest("[data-plan-control-save]");
+    if (controlButton) {
+      const row = controlButton.closest("[data-plan-control]");
+      const value = (item, name) => item.querySelector(`[name="${name}"]`)?.value ?? "";
+      const fields = ["applicability", "procedure", "frequency", "ownerRole", "record", "reason"];
+      const changed = [...controlButton.closest(".expert-plan").querySelectorAll("[data-plan-control]")].filter((item) =>
+        item === row || fields.some((name) => value(item, name) !== (JSON.parse(item.dataset.original || "{}")[name] ?? "")));
+      controlButton.disabled = true;
+      try {
+        let reviewed = 0;
+        for (const item of changed) {
+          const values = Object.fromEntries(fields.map((name) => [name, value(item, name)]));
+          const saved = await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "update_plan_control",
+            projectId: controlButton.dataset.planControlSave, key: item.dataset.planControl, ...values }) });
+          item.dataset.original = JSON.stringify(values);
+          item.dataset.planControlReviewed = String(saved.reviewed);
+          const chip = item.querySelector(".plan-control__head .status-chip");
+          if (chip) {
+            chip.textContent = saved.reviewed ? values.applicability === "NOT_APPLICABLE" ? "已说明不适用" : "已确认" : "待专家确认";
+            chip.classList.toggle("warn", !saved.reviewed);
+          }
+          if (saved.reviewed) reviewed += 1;
+        }
+        toast(`已保存 ${changed.length} 项控制内容，其中 ${reviewed} 项已确认；其余请补齐程序、频次、岗位和记录，或说明不适用原因。`);
+      } catch (error) { toast(error.message); }
+      controlButton.disabled = false;
+      return;
+    }
     const planButton = event.target.closest("[data-plan-draft], [data-plan-publish], [data-plan-save]");
     if (planButton) {
       const box = planButton.closest(".expert-plan");
@@ -413,6 +441,8 @@
           method: value(row, "method"), frequency: value(row, "frequency"), owner: value(row, "owner"), note: value(row, "note") }) });
       };
       if (planButton.dataset.planPublish) {
+        const unreviewed = box.querySelectorAll('[data-plan-control-reviewed="false"]').length;
+        if (unreviewed) { toast(`控制体系还有 ${unreviewed} 项待逐项确认。`); return; }
         // Items without an owner are named before publishing; nobody is then asked for them.
         const ownerless = [...box.querySelectorAll("[data-plan-item]")].filter((row) => !value(row, "owner").trim()).map((row) => row.cells[1]?.innerText.split("\n")[0].trim()).filter(Boolean);
         const warning = ownerless.length ? `有 ${ownerless.length} 项没有负责人（${ownerless.slice(0, 3).join("、")}${ownerless.length > 3 ? "等" : ""}），客户签收后不知道该由谁提供。` : "";
