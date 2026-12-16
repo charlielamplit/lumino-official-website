@@ -953,13 +953,13 @@
               && !assets.some((newer) => newer.supersedesEvidenceId === asset.evidenceId));
             const index = links.length ? `<ul class="plan-control__evidence">${links.map((link) => `<li><strong>${safe(link.filename)}</strong> · ${safe(link.periodStart)} 至 ${safe(link.periodEnd)} · ${safe(link.subject)} · ${safe(link.ownerRole)}
               <small>文件版本 ${safe(link.assetVersionId)} · ${safe(link.registeredBy)} 登记 · ${link.replaced ? "原件已被替代，保留历史关联" : "当前关联"}</small></li>`).join("")}</ul>` : "<p class=\"muted\">尚未关联执行记录。</p>";
-            const form = canLink && item.applicability === "APPLICABLE" ? `<form class="plan-control__link" data-control-evidence="${safe(projectId)}" data-plan-id="${safe(plan.id)}" data-control-key="${safe(item.key)}">
+            const form = canLink && item.applicability === "APPLICABLE" ? `<details class="plan-control__add"><summary>关联执行记录</summary><form class="plan-control__link" data-control-evidence="${safe(projectId)}" data-plan-id="${safe(plan.id)}" data-control-key="${safe(item.key)}">
               <label>已上传原件<select name="assetId" required><option value="">选择文件</option>${choices.map((asset) => `<option value="${safe(asset.id)}" data-version="${safe(asset.versionId)}">${safe(asset.filename)} · ${safe(asset.requestedPeriod)} · ${safe(asset.classLabel)}</option>`).join("")}</select></label>
               <label>记录覆盖开始<input name="periodStart" type="date" required></label><label>结束<input name="periodEnd" type="date" required></label>
               <label>设备或流程<input name="subject" maxlength="200" minlength="2" placeholder="例如：天然气流量计 A" required></label>
               <label>记录责任岗位<input name="ownerRole" maxlength="120" minlength="2" value="${safe(item.ownerRole)}" required></label>
-              <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>关联执行记录</button><p role="status"></p>
-              ${choices.length ? "" : '<p class="muted">先从 CBAM 当前工作的资料入口上传原件并通过安全检查，再回来关联。</p>'}</form>` : "";
+              <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>保存关联</button><p role="status"></p>
+              ${choices.length ? "" : '<p class="muted">先从 CBAM 当前工作的资料入口上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
             return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
             ${item.applicability === "NOT_APPLICABLE" ? `<p>不适用：${safe(item.reason)}</p>` : item.applicability === "APPLICABLE"
               ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
