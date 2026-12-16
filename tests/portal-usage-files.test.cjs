@@ -80,3 +80,45 @@ test("the ledger shows each needed item by month and says what is still missing"
   assert.match(html, /2026-06-19 只有 1 天，请核对/);
   assert.match(html, /data-ledger-mode="upload">上传资料/);
 });
+
+test("closing the ledger panel hides it and restores page scrolling", () => {
+  const events = fs.readFileSync(path.join(__dirname, "../apps/portal/runtime/portal-events.js"), "utf8");
+  const block = events.slice(events.indexOf("const ledgerState ="), events.indexOf("window.renderLedgerPanel ="));
+  const panel = { hidden: false, closest: () => ({ hidden: false }) };
+  let unlocked = false;
+  const document = { querySelectorAll: () => [panel], body: { classList: { remove: () => { unlocked = true; } } } };
+  vm.runInNewContext(`${block}\nrenderLedgerPanel()`, { document, customerProject: () => P, customerPortalData: base() });
+  assert.equal(panel.hidden, true);
+  assert.equal(unlocked, true);
+});
+
+test("outsourced gas steps are separate ledger rows and missing supplier statements remain optional", () => {
+  const data = base();
+  data.records.find((record) => record.id === "la").outsourced = [
+    { step: "COATING", contractor: "甲厂", energy: "NATURAL_GAS" },
+    { step: "HEAT_TREATMENT", contractor: "乙厂", energy: "NATURAL_GAS" },
+  ];
+  data.records.find((record) => record.id === "a").precursors = [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "甲钢厂", country: "CN" }];
+  data.records.push({ id: "s1", projectId: "p1", kind: "material_request", facilityId: "f1", dataItemCode: "PRECURSOR_SEE", period: "2026", title: "供应商声明" });
+  const html = ledger(data, P, data.records, data.cbam[0], true);
+  assert.match(html, /外协工序用气 · 钢管 · CN 73063077 · 喷涂 · 甲厂/);
+  assert.match(html, /外协工序用气 · 钢管 · CN 73063077 · 热处理 · 乙厂/);
+  assert.match(html, /可补充核查声明/);
+  assert.doesNotMatch(html.slice(html.indexOf("ledger__headline"), html.indexOf("ledger__legend")), /供应商排放声明/);
+});
+
+test("annual declaration and outsourced gas can start a material plan inside the panel", () => {
+  const data = base();
+  data.records.find((record) => record.id === "a").precursors = [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "甲钢厂", country: "CN" }];
+  data.records.find((record) => record.id === "la").outsourced = [{ step: "COATING", contractor: "甲厂", energy: "NATURAL_GAS" }];
+  const groups = vm.runInNewContext(`${source}\ncustomerLedgerGroups`, { safe, statusChip: (value) => `<chip>${value}</chip>` })(data, P, data.records, data.cbam[0]);
+  const panel = vm.runInNewContext(`${source}\ncustomerLedgerPanel`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
+  for (const item of ["PRECURSOR_SEE", "OUTSOURCED_GAS_NM3"]) {
+    const html = panel(data, P, groups.find((group) => group.item === item).key);
+    assert.match(html, /建立本年度材料计划/);
+    assert.match(html, /data-ledger-close aria-label="关闭"/);
+  }
+  data.records.push({ id: "s1", projectId: "p1", kind: "material_request", facilityId: "f1", dataItemCode: "PRECURSOR_SEE", period: "2026", title: "供应商声明" });
+  const withPlan = panel(data, P, groups.find((group) => group.item === "PRECURSOR_SEE").key, { mode: "upload" });
+  assert.match(withPlan, /data-kinds="SUPPLIER_DECLARATION,VERIFICATION_REPORT"/);
+});
