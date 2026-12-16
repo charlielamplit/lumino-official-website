@@ -33,3 +33,6 @@ $$;
 CREATE TRIGGER monitoring_control_evidence_immutable
   BEFORE UPDATE OR DELETE ON monitoring_control_evidence
   FOR EACH ROW EXECUTE FUNCTION reject_monitoring_control_evidence_mutation();
+CREATE TRIGGER annual_project_write_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON monitoring_control_evidence
+  FOR EACH ROW EXECUTE FUNCTION reject_sealed_project_write();

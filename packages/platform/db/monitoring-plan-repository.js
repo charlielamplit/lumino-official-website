@@ -22,7 +22,7 @@ async function customerAccess(client, session, projectId, roles) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (!UUID.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
   const row = (await client.query(
-    `SELECT p.tenant_id, p.service_year FROM portal_annual_projects p
+    `SELECT p.tenant_id, p.service_year, p.sealed_at FROM portal_annual_projects p
      JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
      JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
      WHERE p.id = $1 AND p.tenant_id = $2`, [projectId, session.tenantId, session.userId, roles],
@@ -113,6 +113,7 @@ async function registerMonitoringControlEvidence(session, { projectId, planId, c
   }
   return withTransaction(async (client) => {
     const found = await customerAccess(client, session, projectId, EDIT_ROLES);
+    if (found.sealed_at) throw fail("CONFLICT", 409, "年度已封存，请先创建更正修订");
     const plan = (await client.query(
       "SELECT id, content, scope_sha256 FROM monitoring_plans WHERE id = $1 AND tenant_id = $2 AND project_id = $3 AND status = 'SIGNED'",
       [planId, found.tenant_id, projectId],
