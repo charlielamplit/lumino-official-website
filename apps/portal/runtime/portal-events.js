@@ -2505,6 +2505,26 @@
 
   // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-control-evidence]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const asset = form.elements.assetId.selectedOptions[0];
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "link_control_evidence", projectId: form.dataset.controlEvidence, planId: form.dataset.planId,
+        controlKey: form.dataset.controlKey, assetId: asset.value, assetVersionId: asset.dataset.version,
+        periodStart: form.elements.periodStart.value, periodEnd: form.elements.periodEnd.value,
+        subject: form.elements.subject.value.trim(), ownerRole: form.elements.ownerRole.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已登记执行证据；文件内容仍需复核");
+    } catch (error) { feedback.textContent = error.message || "关联失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-plan-comment]");
     if (!form) return;
     event.preventDefault();
