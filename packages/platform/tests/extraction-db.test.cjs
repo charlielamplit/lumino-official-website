@@ -1925,6 +1925,8 @@ test("verification: invited verifier alone raises and closes findings for the au
   const { parseXlsx } = require("../evidence-xlsx.js");
   const book = parseXlsx((await db.externalVerificationPackage(verifier.token)).bytes);
   const sheet = (name) => book.sheets.find((item) => item.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
+  assert.ok(sheet("监测控制清单")[1].includes("历史计划无结构化控制项"), "legacy signed plans stay exportable");
+  assert.equal(sheet("控制证据索引").length, 1);
   assert.equal(sheet("证据索引").length - 1, signed.bindings.length);
   assert.ok(sheet("证据索引").slice(1).every((row) => /^[0-9a-f]{64}$/.test(row[8])));
   assert.deepEqual(sheet("核查发现").slice(1).map((row) => [row[0], row[3]]), [["F-1", "已关闭"], ["F-2", "已关闭"]]);
@@ -1980,6 +1982,8 @@ test("verification: invited verifier alone raises and closes findings for the au
   const before = (name) => again.sheets.find((item) => item.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
   assert.deepEqual(before("产品汇总"), sheet("产品汇总"));
   assert.equal(before("证据索引").length - 1, signed.bindings.length);
+  assert.deepEqual(before("监测控制清单"), sheet("监测控制清单"));
+  assert.deepEqual(before("控制证据索引"), sheet("控制证据索引"));
   // A corrected revision must create and review a genuinely new baseline; the old seal remains downloadable.
   await who.state(true);
   await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product",
