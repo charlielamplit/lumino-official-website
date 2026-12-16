@@ -559,6 +559,7 @@
       } else if (request.dataItemCode !== "OUTSOURCED_GAS_NM3") ensure(request.facilityId, request.dataItemCode);
     }
     for (const link of links) {
+      ensure(link.facilityId, "PRODUCTION_T", link.productId);
       for (const precursor of products.get(link.productId)?.precursors || []) {
         ensure(link.facilityId, "PRECURSOR_T", null, precursor);
         if (precursor.sourcing === "PURCHASED") ensure(link.facilityId, "PRECURSOR_SEE", null, precursor);
@@ -611,17 +612,19 @@
       gaps.set(key, { head, span, label: gaps.get(key)?.label || group.label, count: (gaps.get(key)?.count || 0) + 1 });
     }
     const missingLines = [...gaps.values()].slice(0, 3).map((gap) => (gap.count > 1 ? `${gap.head}（${gap.count} 个产品）缺 ${gap.span}` : `${gap.label} 缺 ${gap.span}`));
-    const otherMissing = open.filter((group) => !group.missing.length && !group.candidates.length && !group.used.length)
-      .slice(0, 2).map((group) => `${group.label}待提供`);
+    const unprovided = open.filter((group) => !group.missing.length && !group.candidates.length && !group.used.length && !group.facts.length);
+    const readyToUse = open.filter((group) => !group.missing.length && !group.candidates.length && group.facts.length && !group.used.length);
+    const otherMissing = unprovided.slice(0, 2).map((group) => `${group.label} 待提供`);
+    const otherReady = readyToUse.slice(0, 2).map((group) => `${group.label} 已确认，待选用于本年度`);
     const headline = !open.length ? "本年度需要的数据都已齐，可以锁定快照并测算。"
-      : `还差：${[...missingLines, ...otherMissing, ...(pending ? [`${pending} 条待你确认`] : [])].join("；")}${gaps.size > 3 || open.length > missingLines.length + otherMissing.length + pending ? " 等" : ""}。补齐后即可锁定快照并测算。`;
+      : `还差：${[...missingLines, ...otherMissing, ...otherReady, ...(pending ? [`${pending} 条待你确认`] : [])].join("；")}${gaps.size > 3 || unprovided.length > 2 || readyToUse.length > 2 ? " 等" : ""}。补齐后即可锁定快照并测算。`;
     const strip = (group) => group.annual || group.item === "PRECURSOR_SEE"
       ? `<button type="button" class="ledger-cell ledger-cell--year ${LEDGER_CELL[group.used.length ? "used" : group.candidates.length ? "pending" : group.facts.length ? "free" : "missing"][1]}" data-ledger-open="${safe(group.key)}" title="全年">全年</button>`
       : group.cells.map((status, index) => `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}${group.byDocument && status === "missing" ? " is-optional" : ""}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${group.byDocument && status === "missing" ? "无单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`).join("");
     const rows = groups.map((group) => {
       const summary = group.used.length ? `已用 ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
       const status = group.done ? statusChip("已齐", "") : group.optional && !group.candidates.length ? statusChip(group.facts.length ? "已确认，尚未用于核算" : "可补充核查声明", "") : group.candidates.length ? statusChip(`待确认 ${group.candidates.length} 条`, "warn")
-        : group.missing.length ? statusChip(`缺 ${group.missing.length === 12 ? "全年" : `${group.missing.length} 个月`}`, "warn") : group.byDocument && !group.facts.length ? statusChip("待上传单据", "warn") : statusChip("待处理", "warn");
+        : group.missing.length ? statusChip(`缺 ${group.missing.length === 12 ? "全年" : `${group.missing.length} 个月`}`, "warn") : group.facts.length && !group.used.length ? statusChip("待选用于本年度", "warn") : group.byDocument && !group.facts.length ? statusChip("待上传单据", "warn") : statusChip("待处理", "warn");
       return `<li class="ledger-group${group.done ? " is-done" : ""}" data-ledger-group="${safe(group.key)}">
         <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · <span class="ledger-warn">${safe(group.warnings[0])}，请核对</span>` : ""}</small></div>
         <div class="ledger-strip" role="group" aria-label="${safe(group.label)} 各月">${strip(group)}</div>

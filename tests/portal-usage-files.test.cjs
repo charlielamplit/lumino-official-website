@@ -122,3 +122,18 @@ test("annual declaration and outsourced gas can start a material plan inside the
   const withPlan = panel(data, P, groups.find((group) => group.item === "PRECURSOR_SEE").key, { mode: "upload" });
   assert.match(withPlan, /data-kinds="SUPPLIER_DECLARATION,VERIFICATION_REPORT"/);
 });
+
+test("product output is listed before a material plan and confirmed precursor data is not called missing", () => {
+  const data = base();
+  data.records = data.records.filter((record) => record.kind !== "material_request");
+  const precursor = { cnCode: "72085120", sourcing: "PURCHASED", supplier: "甲钢厂", country: "CN" };
+  data.records.find((record) => record.id === "a").precursors = [precursor];
+  data.usage.facts.push({ id: "f-precursor", evidenceId: "e", dataItemCode: "PRECURSOR_T", facilityRecordId: "f1",
+    precursor, periodStart: "2026-04-01", periodEnd: "2026-04-30", value: "10", unit: "t" });
+  const html = ledger(data, P, data.records, data.cbam[0], true);
+  const groups = vm.runInNewContext(`${source}\ncustomerLedgerGroups`, { safe, statusChip: (value) => `<chip>${value}</chip>` })(data, P, data.records, data.cbam[0]);
+  assert.equal(groups.filter((group) => group.item === "PRODUCTION_T").length, 2, "both products need output even before a plan exists");
+  assert.match(html, /前体 CN 72085120 · 甲钢厂 · CN 已确认，待选用于本年度/);
+  assert.doesNotMatch(html, /前体 CN 72085120 · 甲钢厂 · CN 待提供/);
+  assert.doesNotMatch(html.slice(html.indexOf("ledger__headline"), html.indexOf("ledger__legend")), /待选用于本年度 等/);
+});
