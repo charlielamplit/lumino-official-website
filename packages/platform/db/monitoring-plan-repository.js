@@ -96,12 +96,18 @@ async function portalMonitoringPlan(session, options = {}) {
                 r.period_start::text, r.period_end::text, r.source_kind, r.candidate_id,
                 r.fact_version_id, r.evidence_id, r.description, r.registered_at,
                 p.revision AS plan_revision, u.name AS registered_by_name,
+                original.fact_id AS source_fact_id, original.revision AS original_revision,
                 coalesce(original.value::text, candidate.raw_value) AS original_value,
                 coalesce(original.unit, candidate.raw_unit) AS original_unit,
                 old_user.name AS original_confirmed_by,
                 latest.id AS latest_version_id, latest.revision AS latest_revision,
                 latest.value::text AS latest_value, latest.unit AS latest_unit,
-                new_user.name AS latest_confirmed_by, e.filename
+                new_user.name AS latest_confirmed_by, e.filename,
+                resolution.id AS resolution_id, resolution.outcome, resolution.action_taken,
+                resolution.verification_note, resolution.same_person_reason,
+                resolution.resolved_fact_version_id, resolution.verified_at,
+                verifier.name AS verified_by_name, fixed.value::text AS resolved_value, fixed.unit AS resolved_unit,
+                fixed_user.name AS resolved_confirmed_by, post_resolution.id AS post_resolution_version_id
          FROM monitoring_control_findings r
          JOIN monitoring_plans p ON p.id = r.plan_id AND p.tenant_id = r.tenant_id
          JOIN users u ON u.id = r.registered_by
@@ -112,6 +118,12 @@ async function portalMonitoringPlan(session, options = {}) {
          LEFT JOIN LATERAL (SELECT v.* FROM activity_fact_versions v
            WHERE v.fact_id = coalesce(original.fact_id, applied.fact_id) AND v.tenant_id = r.tenant_id ORDER BY v.revision DESC LIMIT 1) latest ON true
          LEFT JOIN users new_user ON new_user.id = latest.confirmed_by
+         LEFT JOIN monitoring_control_finding_resolutions resolution ON resolution.finding_id = r.id AND resolution.tenant_id = r.tenant_id
+         LEFT JOIN users verifier ON verifier.id = resolution.verified_by
+         LEFT JOIN activity_fact_versions fixed ON fixed.id = resolution.resolved_fact_version_id AND fixed.tenant_id = r.tenant_id
+         LEFT JOIN users fixed_user ON fixed_user.id = fixed.confirmed_by
+         LEFT JOIN LATERAL (SELECT v.id FROM activity_fact_versions v WHERE v.fact_id = fixed.fact_id
+           AND v.tenant_id = r.tenant_id ORDER BY v.revision DESC LIMIT 1) post_resolution ON true
          LEFT JOIN portal_evidence e ON e.id = r.evidence_id AND e.tenant_id = r.tenant_id
          WHERE r.tenant_id = $1 AND r.project_id = $2 ORDER BY r.registered_at DESC, r.id DESC`,
         [session.tenantId, project.id],
@@ -120,9 +132,17 @@ async function portalMonitoringPlan(session, options = {}) {
         periodEnd: row.period_end, sourceKind: row.source_kind, candidateId: row.candidate_id,
         factVersionId: row.fact_version_id, evidenceId: row.evidence_id, filename: row.filename,
         description: row.description, registeredBy: row.registered_by_name, registeredAt: row.registered_at,
+        sourceFactId: row.source_fact_id, originalRevision: row.original_revision,
         originalValue: row.original_value, originalUnit: row.original_unit, originalConfirmedBy: row.original_confirmed_by,
         latestVersionId: row.latest_version_id, latestRevision: row.latest_revision,
-        latestValue: row.latest_value, latestUnit: row.latest_unit, latestConfirmedBy: row.latest_confirmed_by }));
+        latestValue: row.latest_value, latestUnit: row.latest_unit, latestConfirmedBy: row.latest_confirmed_by,
+        resolution: row.resolution_id ? { id: row.resolution_id, outcome: row.outcome, actionTaken: row.action_taken,
+          verificationNote: row.verification_note, samePersonReason: row.same_person_reason,
+          resolvedFactVersionId: row.resolved_fact_version_id, resolvedValue: row.resolved_value,
+          resolvedUnit: row.resolved_unit, resolvedConfirmedBy: row.resolved_confirmed_by,
+          verifiedBy: row.verified_by_name, verifiedAt: row.verified_at,
+          current: row.outcome === "UNCHANGED" ? row.fact_version_id === row.latest_version_id
+            : row.resolved_fact_version_id === row.post_resolution_version_id } : null }));
       out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
         drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks, findings });
     }
@@ -212,6 +232,89 @@ async function registerMonitoringControlFinding(session, { projectId, planId, co
     await audit(client, found.tenant_id, session, "portal.monitoring_plan.control.finding", planId,
       { projectId, controlKey, findingId: row.id, facilityRecordId, productRecordId, dataItemCode, sourceKind, sourceId, evidenceId, requestId });
     return { id: row.id, planId, controlKey, sourceKind, evidenceId };
+  }, options);
+}
+
+async function resolveMonitoringControlFinding(session, { projectId, findingId, outcome, factVersionId = null,
+  actionTaken, verificationNote, samePersonReason = null, requestId = null } = {}, options = {}) {
+  if (![projectId, findingId].every((value) => UUID.test(String(value || "")))
+    || !["CORRECTED", "FILLED", "CONFIRMED", "UNCHANGED"].includes(outcome)
+    || (outcome !== "UNCHANGED" && !UUID.test(String(factVersionId || "")))
+    || (outcome === "UNCHANGED" && factVersionId)) throw fail("VALIDATION_FAILED", 400, "复核结论或数值版本不正确");
+  const clean = (value, max) => String(value || "").replace(/\s+/g, " ").trim().slice(0, max + 1);
+  const action = clean(actionTaken, 1000);
+  const verification = clean(verificationNote, 1000);
+  const solo = clean(samePersonReason, 500);
+  if (action.length < 8 || action.length > 1000 || verification.length < 8 || verification.length > 1000)
+    throw fail("VALIDATION_FAILED", 400, "请写明实际处理动作与核对方法（各至少 8 字）");
+  return withTransaction(async (client) => {
+    const found = await customerAccess(client, session, projectId, EDIT_ROLES);
+    const project = (await client.query("SELECT sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId])).rows[0];
+    if (project?.sealed_at) throw fail("CONFLICT", 409, "年度已封存，请先创建更正修订");
+    const finding = (await client.query(
+      `SELECT r.*, r.period_start::text AS start_text, r.period_end::text AS end_text, p.scope_sha256 FROM monitoring_control_findings r
+       JOIN monitoring_plans p ON p.id = r.plan_id AND p.tenant_id = r.tenant_id AND p.status = 'SIGNED'
+       WHERE r.id = $1 AND r.tenant_id = $2 AND r.project_id = $3 FOR UPDATE OF r`,
+      [findingId, found.tenant_id, projectId],
+    )).rows[0];
+    if (!finding) throw fail("RESOURCE_NOT_FOUND", 404, "异常记录不存在或其计划未签收");
+    if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== finding.scope_sha256)
+      throw fail("CONFLICT", 409, "年度范围已变化，请先修订监测计划再处理");
+    if ((await client.query("SELECT 1 FROM monitoring_control_finding_resolutions WHERE finding_id = $1", [findingId])).rowCount)
+      throw fail("REVISION_CONFLICT", 409, "该问题已经具名处理，记录不可改写");
+    if (finding.registered_by === session.userId && solo.length < 8)
+      throw fail("VALIDATION_FAILED", 400, "由登记人自行核对时，请说明不能由另一人复核的原因");
+    if (finding.registered_by !== session.userId && solo)
+      throw fail("VALIDATION_FAILED", 400, "只有同一人登记和核对时才需要填写原因");
+    const expected = { GAP: "FILLED", CANDIDATE: "CONFIRMED", FACT_VERSION: "CORRECTED" }[finding.source_kind];
+    if (outcome !== expected && !(finding.source_kind === "FACT_VERSION" && outcome === "UNCHANGED"))
+      throw fail("VALIDATION_FAILED", 400, "处理结论与问题来源不匹配");
+    let version = null;
+    if (outcome !== "UNCHANGED") {
+      version = (await client.query(
+        `SELECT v.id, v.revision, v.candidate_id, v.fact_id, v.period_start::text, v.period_end::text, v.confirmed_at,
+                f.facility_record_id, f.product_record_id, f.data_item_code, e.project_id
+         FROM activity_fact_versions v
+         JOIN activity_facts f ON f.id = v.fact_id AND f.tenant_id = v.tenant_id
+         JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
+         WHERE v.id = $1 AND v.tenant_id = $2 AND e.status = 'STORED'
+           AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+           AND NOT EXISTS (SELECT 1 FROM evidence_voids voided WHERE voided.evidence_id = e.id)`, [factVersionId, found.tenant_id],
+      )).rows[0];
+      if (!version || version.project_id !== projectId || version.facility_record_id !== finding.facility_record_id
+        || version.product_record_id !== finding.product_record_id || version.data_item_code !== finding.data_item_code
+        || version.period_start > finding.start_text || version.period_end < finding.end_text
+        || new Date(version.confirmed_at) < new Date(finding.registered_at))
+        throw fail("RESOURCE_NOT_FOUND", 404, "处理数值未完整覆盖该问题，或不属于该设施和产品");
+      if (outcome === "CONFIRMED" && version.candidate_id !== finding.candidate_id)
+        throw fail("VALIDATION_FAILED", 400, "请选择由原待确认读数形成的数值版本");
+      if (outcome === "CORRECTED") {
+        const original = (await client.query("SELECT fact_id, revision FROM activity_fact_versions WHERE id = $1 AND tenant_id = $2",
+          [finding.fact_version_id, found.tenant_id])).rows[0];
+        if (!original || version.fact_id !== original.fact_id || version.revision <= original.revision)
+          throw fail("VALIDATION_FAILED", 400, "请选择同一数值的更正版本");
+      }
+    } else {
+      const original = (await client.query(
+        `SELECT v.id FROM activity_fact_versions v JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
+         WHERE v.id = $1 AND v.tenant_id = $2 AND e.status = 'STORED'
+           AND NOT EXISTS (SELECT 1 FROM activity_fact_versions newer WHERE newer.fact_id = v.fact_id AND newer.revision > v.revision)
+           AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+           AND NOT EXISTS (SELECT 1 FROM evidence_voids voided WHERE voided.evidence_id = e.id)`,
+        [finding.fact_version_id, found.tenant_id],
+      )).rows[0];
+      if (!original) throw fail("CONFLICT", 409, "原数值或原件已有更正，不能按无需修改处理");
+    }
+    const row = (await client.query(
+      `INSERT INTO monitoring_control_finding_resolutions (tenant_id, project_id, finding_id, outcome,
+         resolved_fact_version_id, action_taken, verification_note, same_person_reason, verified_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [found.tenant_id, projectId, findingId, outcome, version?.id || null, action, verification,
+        finding.registered_by === session.userId ? solo : null, session.userId],
+    )).rows[0];
+    await audit(client, found.tenant_id, session, "portal.monitoring_plan.control.finding.resolve", finding.plan_id,
+      { projectId, findingId, resolutionId: row.id, outcome, factVersionId: version?.id || null, requestId });
+    return { id: row.id, findingId, outcome, factVersionId: version?.id || null };
   }, options);
 }
 
@@ -446,4 +549,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, registerMonitoringControlEvidence, registerMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

@@ -560,7 +560,7 @@ async function portalUsage(session, options = {}) {
       [session.tenantId],
     )).rows;
     const facts = (await client.query(
-      `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.facility_master_id, f.data_item_code, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
+      `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.facility_master_id, f.data_item_code, v.id AS version_id, v.candidate_id AS source_candidate_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.value::text AS value, v.unit, v.period_start::text AS period_start, v.period_end::text AS period_end,
               v.source_locators, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename,
               coalesce(pinned.payload, facility.payload)->>'name' AS facility_name, f.product_record_id, f.output_basis, f.precursor, f.document_ref, f.step_key, v.volume_reference, v.verifier, v.verification_ref, v.verification_evidence_id,
@@ -619,7 +619,8 @@ async function portalUsage(session, options = {}) {
     return {
       candidates: candidates.filter(inScope).map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated,
         conflictingFactIds: visible ? [] : row.conflicts })),
-      facts: facts.filter(inScope).map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id, volumeReference: row.volume_reference,
+      facts: facts.filter(inScope).map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id,
+        sourceCandidateId: row.source_candidate_id, volumeReference: row.volume_reference,
         verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, outdated: row.verification_outdated } : null, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
       extractions: extractions.filter(inScope).map((row) => ({ evidenceId: row.evidence_id, status: row.awaiting_values ? "QUEUED" : row.status, errorCode: row.awaiting_values ? null : row.error_code })),
       returned: returned.filter(inScope).map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,

@@ -43,13 +43,22 @@ test("finding index retains the source value and marks a later confirmed version
   assert.equal(sheet.rows[1][13], "10 t · 陈静");
   assert.equal(sheet.rows[1][14], "12 t · 王主管");
   assert.equal(sheet.rows[1][15], "已有更正版本，待复核");
-  assert.equal(sheet.rows[1][16], "登记不等于核查结论");
+  assert.equal(sheet.rows[1][16], "待企业具名处理，非核查结论");
   const pending = controlFindingSheet(plan, [{ control_key: "f|REVIEW", data_item_code: "PRODUCTION_T",
     period_start: "2026-07-01", period_end: "2026-07-31", source_kind: "CANDIDATE", fact_version_id: null,
     filename: "七月.xlsx", sha256: "c".repeat(64), description: "读数异常需核对原件与台账",
     registered_by_name: "陈静", original_value: "100", original_unit: "t", latest_version_id: null }]);
   assert.equal(pending.rows[1][13], "100 t · 待确认");
   assert.equal(pending.rows[1][15], "数值待确认或退回");
+  const resolved = controlFindingSheet(plan, [{ control_key: "f|REVIEW", data_item_code: "PRODUCTION_T",
+    period_start: "2026-06-01", period_end: "2026-06-30", source_kind: "FACT_VERSION", fact_version_id: "v1",
+    filename: "产量.xlsx", sha256: "b".repeat(64), description: "已核对原值并更正",
+    registered_by_name: "陈静", original_value: "10", original_unit: "t", original_confirmed_by: "陈静",
+    latest_version_id: "v2", latest_value: "12", latest_unit: "t", latest_confirmed_by: "王主管",
+    resolution_id: "resolution-1", resolution_current: true, outcome: "CORRECTED", action_taken: "重新核对产量台账", verification_note: "与原件逐项复核一致",
+    verified_by_name: "李主管", resolved_fact_version_id: "v2" }]);
+  assert.equal(resolved.rows[1][16], "企业已具名处理，仍待第三方核查");
+  assert.equal(resolved.rows[1][21], "v2");
 });
 
 test("older signed plans without structured controls remain exportable", () => {
