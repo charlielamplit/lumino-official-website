@@ -316,6 +316,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(signed.createdRequests, 1 + quarters + 1 + 1);
   const requests = (await records(who, "material_request")).map((item) => item.dataItemCode).filter((code) => code !== "SCOPE_DOCUMENTS");
   assert.deepEqual([...new Set(requests)].sort(), ["OUTSOURCED_GAS_NM3", "PRECURSOR_SEE", "PRECURSOR_T", "PRODUCTION_T"]);
+  assert.equal((await records(who, "material_request")).find((item) => item.dataItemCode === "PRODUCTION_T").period, "2026",
+    "the plan's annual frequency must create an annual request, not a Q1-only request");
   const view = await customerView();
   assert.deepEqual([view.signed.revision, view.signed.current, view.signed.decidedBy], [2, true, "协调人"]);
   assert.deepEqual(view.published.comments.length, 0, "comments belong to their revision");
@@ -342,8 +344,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
 
   const reviewControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "REVIEW");
   const finding = { projectId, planId: view.signed.id, controlKey: reviewControl.key,
-    facilityRecordId: who.facility.id, productRecordId: product.id, dataItemCode: "PRODUCTION_T", periodStart: "2026-02-01", periodEnd: "2026-02-28",
-    sourceKind: "GAP", description: "二月产量记录缺失，需要向生产部门索取原件并复核。" };
+    facilityRecordId: who.facility.id, productRecordId: product.id, dataItemCode: "PRODUCTION_T", periodStart: "2026-06-01", periodEnd: "2026-06-30",
+    sourceKind: "GAP", description: "六月产量记录缺失，需要向生产部门索取原件并复核。" };
   await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, controlKey }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, productRecordId: crypto.randomUUID() }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, sourceKind: "FACT_VERSION", sourceId: crypto.randomUUID() }), { code: "RESOURCE_NOT_FOUND" });
@@ -356,9 +358,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   // A missing month closes only after a sourced number is confirmed and a named
   // reviewer records what they checked. The registrar must explain solo review.
   who.requestId = (await records(who, "material_request")).find((item) => item.dataItemCode === "PRODUCTION_T").id;
-  const productionFile = await upload(who, "2026-02 合格产量 12 吨", "PRODUCTION_RECORD");
+  const productionFile = await upload(who, "2026-06 合格产量 12 吨", "PRODUCTION_RECORD");
   const manual = await db.enterManualUsage(who.session, { evidenceId: productionFile.id, value: "12", unit: "t",
-    periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "原文第 1 行产量",
+    periodStart: "2026-06-01", periodEnd: "2026-06-30", sourceNote: "原文第 1 行产量",
     productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT" });
   const confirmed = await db.decideExtractionCandidate(who.session, { candidateId: manual.candidateId,
     expectedRevision: manual.revision, decision: "confirm" });
@@ -374,22 +376,22 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
 
   const correctionControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "CORRECTION");
   const earlier = await db.registerMonitoringControlFinding(who.session, { ...finding, controlKey: correctionControl.key,
-    sourceKind: "FACT_VERSION", sourceId: confirmed.fact.versionId, description: "二月产量与台账复核不一致，需更正原值。" });
-  const correctedFile = await upload(who, "2026-02 更正后的合格产量 14 吨", "PRODUCTION_RECORD");
+    sourceKind: "FACT_VERSION", sourceId: confirmed.fact.versionId, description: "六月产量与台账复核不一致，需更正原值。" });
+  const correctedFile = await upload(who, "2026-06 更正后的合格产量 14 吨", "PRODUCTION_RECORD");
   const correctedCandidate = await db.enterManualUsage(who.session, { evidenceId: correctedFile.id, value: "14", unit: "t",
-    periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "更正台账第 1 行",
+    periodStart: "2026-06-01", periodEnd: "2026-06-30", sourceNote: "更正台账第 1 行",
     productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT" });
   const correctedFact = await db.decideExtractionCandidate(who.session, { candidateId: correctedCandidate.candidateId,
     expectedRevision: correctedCandidate.revision, decision: "confirm", replacesFactId: confirmed.fact.id });
   await db.resolveMonitoringControlFinding(who.session, { projectId, findingId: earlier.id, outcome: "CORRECTED",
-    factVersionId: correctedFact.fact.versionId, actionTaken: "使用更正后的生产台账重新确认", verificationNote: "核对原件与二月产量合计一致",
+    factVersionId: correctedFact.fact.versionId, actionTaken: "使用更正后的生产台账重新确认", verificationNote: "核对原件与六月产量合计一致",
     samePersonReason: "当前企业只有一名授权负责人复核" });
   const trail = (await customerView()).findings.find((item) => item.id === earlier.id);
   assert.deepEqual([trail.originalValue, trail.latestValue, trail.resolution.outcome, trail.resolution.resolvedValue, trail.resolution.current],
     ["12", "14", "CORRECTED", "14", true]);
-  const laterFile = await upload(who, "2026-02 后续修订合格产量 15 吨", "PRODUCTION_RECORD");
+  const laterFile = await upload(who, "2026-06 后续修订合格产量 15 吨", "PRODUCTION_RECORD");
   const laterCandidate = await db.enterManualUsage(who.session, { evidenceId: laterFile.id, value: "15", unit: "t",
-    periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "后续台账第 1 行",
+    periodStart: "2026-06-01", periodEnd: "2026-06-30", sourceNote: "后续台账第 1 行",
     productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT" });
   await db.decideExtractionCandidate(who.session, { candidateId: laterCandidate.candidateId,
     expectedRevision: laterCandidate.revision, decision: "confirm", replacesFactId: confirmed.fact.id });

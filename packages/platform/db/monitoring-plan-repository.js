@@ -538,7 +538,8 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
       for (const item of plan.content.sections.find((section) => section.id === "data").items.filter((row) => row.request && row.dataItemCode)) {
         const annual = dataItem(item.dataItemCode)?.annual || item.frequency === "ANNUAL";
         for (let quarter = 1; quarter <= (annual ? 1 : quarters); quarter += 1) {
-          const result = await materialRequestWith(client, session, { projectId, facilityId: item.facilityId, quarter, dataItemCode: item.dataItemCode, requestId });
+          const result = await materialRequestWith(client, session, { projectId, facilityId: item.facilityId, quarter,
+            dataItemCode: item.dataItemCode, annualPeriod: annual, requestId });
           if (result.created) created += 1;
         }
       }
