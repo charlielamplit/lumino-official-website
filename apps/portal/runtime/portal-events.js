@@ -2517,6 +2517,7 @@
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
         operation: "link_control_evidence", projectId: form.dataset.controlEvidence, planId: form.dataset.planId,
         controlKey: form.dataset.controlKey, assetId: asset.value, assetVersionId: asset.dataset.version,
+        recordType: form.elements.recordType.value,
         periodStart: form.elements.periodStart.value, periodEnd: form.elements.periodEnd.value,
         subject: form.elements.subject.value.trim(), ownerRole: form.elements.ownerRole.value.trim(),
       } });

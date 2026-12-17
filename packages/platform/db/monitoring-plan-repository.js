@@ -74,7 +74,7 @@ async function portalMonitoringPlan(session, options = {}) {
     for (const project of projects) {
       const state = await planState(client, session.tenantId, project.id);
       const evidenceLinks = (await client.query(
-        `SELECT link.id, link.plan_id, link.control_key, link.asset_id, link.asset_version_id,
+        `SELECT link.id, link.plan_id, link.control_key, link.asset_id, link.asset_version_id, link.record_type,
                 link.period_start::text, link.period_end::text, link.subject, link.owner_role, link.registered_at,
                 e.filename, e.sha256, e.id AS evidence_id, e.supersedes_evidence_id,
                 u.name AS registered_by_name,
@@ -87,7 +87,7 @@ async function portalMonitoringPlan(session, options = {}) {
          WHERE link.tenant_id = $1 AND link.project_id = $2 ORDER BY link.registered_at DESC, link.id DESC`,
         [session.tenantId, project.id],
       )).rows.map((row) => ({ id: row.id, planId: row.plan_id, controlKey: row.control_key,
-        assetId: row.asset_id, assetVersionId: row.asset_version_id, evidenceId: row.evidence_id,
+        assetId: row.asset_id, assetVersionId: row.asset_version_id, recordType: row.record_type, evidenceId: row.evidence_id,
         periodStart: row.period_start, periodEnd: row.period_end, subject: row.subject, ownerRole: row.owner_role,
         registeredAt: row.registered_at, registeredBy: row.registered_by_name, filename: row.filename,
         sha256: row.sha256, replaced: row.replaced }));
@@ -98,9 +98,12 @@ async function portalMonitoringPlan(session, options = {}) {
   }, options);
 }
 
-async function registerMonitoringControlEvidence(session, { projectId, planId, controlKey, assetId, assetVersionId,
+async function registerMonitoringControlEvidence(session, { projectId, planId, controlKey, assetId, assetVersionId, recordType,
   periodStart, periodEnd, subject, ownerRole, requestId = null } = {}, options = {}) {
   if (![planId, assetId, assetVersionId].every((value) => UUID.test(String(value || "")))) throw fail("VALIDATION_FAILED", 400, "计划或原件标识不正确");
+  if (!["CALIBRATION_CERTIFICATE", "INTERNAL_REVIEW", "OUTSOURCED_CONTROL", "IT_CONTROL", "CORRECTION_RECORD", "OTHER"].includes(recordType)) {
+    throw fail("VALIDATION_FAILED", 400, "请选择控制记录类别");
+  }
   const start = String(periodStart || "");
   const end = String(periodEnd || "");
   const cleanSubject = String(subject || "").replace(/\s+/g, " ").trim();
@@ -141,15 +144,15 @@ async function registerMonitoringControlEvidence(session, { projectId, planId, c
     if (!asset) throw fail("RESOURCE_NOT_FOUND", 404, "原件不属于本项目，或其安全检查、版本状态已变化");
     const row = (await client.query(
       `INSERT INTO monitoring_control_evidence (tenant_id, project_id, plan_id, control_key, asset_id,
-         asset_version_id, period_start, period_end, subject, owner_role, registered_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9,$10,$11)
+         asset_version_id, record_type, period_start, period_end, subject, owner_role, registered_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10,$11,$12)
        ON CONFLICT (plan_id, control_key, asset_version_id) DO NOTHING RETURNING id`,
-      [found.tenant_id, projectId, planId, controlKey, assetId, assetVersionId, start, end, cleanSubject, cleanRole, session.userId],
+      [found.tenant_id, projectId, planId, controlKey, assetId, assetVersionId, recordType, start, end, cleanSubject, cleanRole, session.userId],
     )).rows[0];
     if (!row) throw fail("REVISION_CONFLICT", 409, "这个文件版本已关联该控制项；若有新记录，请上传新文件版本");
     await audit(client, found.tenant_id, session, "portal.monitoring_plan.control.evidence", planId,
-      { projectId, controlKey, assetId, assetVersionId, evidenceId: asset.source_evidence_id, linkId: row.id, requestId });
-    return { id: row.id, planId, controlKey, assetId, assetVersionId };
+      { projectId, controlKey, assetId, assetVersionId, recordType, evidenceId: asset.source_evidence_id, linkId: row.id, requestId });
+    return { id: row.id, planId, controlKey, assetId, assetVersionId, recordType };
   }, options);
 }
 

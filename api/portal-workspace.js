@@ -410,7 +410,7 @@ export default async function handler(request, response) {
         const body = request.body;
         return sendSuccess(response, await platformDb.registerMonitoringControlEvidence(session, {
           projectId: body.projectId, planId: body.planId, controlKey: body.controlKey,
-          assetId: body.assetId, assetVersionId: body.assetVersionId, periodStart: body.periodStart,
+          assetId: body.assetId, assetVersionId: body.assetVersionId, recordType: body.recordType, periodStart: body.periodStart,
           periodEnd: body.periodEnd, subject: body.subject, ownerRole: body.ownerRole, requestId,
         }), { requestId, httpStatus: 201 });
       }
