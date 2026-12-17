@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { controlEvidenceSheets } = require("../packages/platform/db/verification-repository.js");
+const { controlEvidenceSheets, controlFindingSheet } = require("../packages/platform/db/verification-repository.js");
 
 test("control package lists only current files in completeness hints and retains historical links", () => {
   const plan = { revision: 2, content_sha256: "a".repeat(64), content: { sections: [{ id: "controls", items: [
@@ -27,6 +27,29 @@ test("control package lists only current files in completeness hints and retains
   ]);
   assert.equal(evidence.rows[2][8], "c".repeat(64));
   assert.equal(evidence.rows[2][14], "仪表校准证书");
+});
+
+test("finding index retains the source value and marks a later confirmed version as needing review", () => {
+  const plan = { revision: 2, content_sha256: "a".repeat(64), content: { sections: [{ id: "controls", items: [
+    { key: "f|REVIEW", facilityName: "一厂", title: "内部复核与数据验证" },
+  ] }] } };
+  const sheet = controlFindingSheet(plan, [{ control_key: "f|REVIEW", data_item_code: "PRODUCTION_T",
+    period_start: "2026-06-01", period_end: "2026-06-30", source_kind: "FACT_VERSION", fact_version_id: "v1",
+    filename: "产量.xlsx", sha256: "b".repeat(64), description: "六月产量与生产记录不一致，需复核",
+    registered_by_name: "陈静", original_value: "10", original_unit: "t", original_confirmed_by: "陈静",
+    latest_version_id: "v2", latest_value: "12", latest_unit: "t", latest_confirmed_by: "王主管" }]);
+  assert.equal(sheet.name, "异常与纠正登记");
+  assert.equal(sheet.rows[1][8], "v1");
+  assert.equal(sheet.rows[1][13], "10 t · 陈静");
+  assert.equal(sheet.rows[1][14], "12 t · 王主管");
+  assert.equal(sheet.rows[1][15], "已有更正版本，待复核");
+  assert.equal(sheet.rows[1][16], "登记不等于核查结论");
+  const pending = controlFindingSheet(plan, [{ control_key: "f|REVIEW", data_item_code: "PRODUCTION_T",
+    period_start: "2026-07-01", period_end: "2026-07-31", source_kind: "CANDIDATE", fact_version_id: null,
+    filename: "七月.xlsx", sha256: "c".repeat(64), description: "读数异常需核对原件与台账",
+    registered_by_name: "陈静", original_value: "100", original_unit: "t", latest_version_id: null }]);
+  assert.equal(pending.rows[1][13], "100 t · 待确认");
+  assert.equal(pending.rows[1][15], "数值待确认或退回");
 });
 
 test("older signed plans without structured controls remain exportable", () => {

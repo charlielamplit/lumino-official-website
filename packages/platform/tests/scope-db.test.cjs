@@ -340,6 +340,19 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     [1, view.signed.id, controlKey, "CALIBRATION_CERTIFICATE", "scope.txt", "协调人"]);
   await assert.rejects(query("UPDATE monitoring_control_evidence SET subject = '改写' WHERE id = $1", [registered.id]), /immutable/);
 
+  const reviewControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "REVIEW");
+  const finding = { projectId, planId: view.signed.id, controlKey: reviewControl.key,
+    facilityRecordId: who.facility.id, productRecordId: product.id, dataItemCode: "PRODUCTION_T", periodStart: "2026-06-01", periodEnd: "2026-06-30",
+    sourceKind: "GAP", description: "六月产量记录缺失，需要向生产部门索取原件并复核。" };
+  await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, controlKey }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, productRecordId: crypto.randomUUID() }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, sourceKind: "FACT_VERSION", sourceId: crypto.randomUUID() }), { code: "RESOURCE_NOT_FOUND" });
+  const noted = await db.registerMonitoringControlFinding(who.session, finding);
+  const foundFinding = (await customerView()).findings.find((item) => item.id === noted.id);
+  assert.deepEqual([foundFinding.planRevision, foundFinding.controlKey, foundFinding.productRecordId, foundFinding.sourceKind, foundFinding.description],
+    [view.signed.revision, reviewControl.key, product.id, "GAP", finding.description]);
+  await assert.rejects(query("UPDATE monitoring_control_findings SET description = '改写' WHERE id = $1", [noted.id]), /immutable/);
+
   // A scope change makes the signed plan outdated.
   await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product", record: { ...product, name: "热镀锌钢板（卷）" } });
   assert.equal((await customerView()).signed.current, false);
@@ -349,7 +362,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
-    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign"]);
+    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
+    "portal.monitoring_plan.control.finding"]);
 });
 
 test("a new year starts from last year's scope as a draft to confirm again", async () => {

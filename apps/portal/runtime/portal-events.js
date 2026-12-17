@@ -2526,6 +2526,27 @@
     } catch (error) { feedback.textContent = error.message || "关联失败"; button.disabled = false; }
   });
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-control-finding]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    const [sourceKind, sourceId = null] = form.elements.sourceRef.value.split(":");
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "record_control_finding", projectId: form.dataset.controlFinding, planId: form.dataset.planId,
+        controlKey: form.elements.controlKey.value, facilityRecordId: form.dataset.facilityId,
+        productRecordId: form.dataset.productId || null,
+        dataItemCode: form.dataset.itemCode, periodStart: form.elements.periodStart.value,
+        periodEnd: form.elements.periodEnd.value, sourceKind, sourceId,
+        description: form.elements.description.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("异常或缺口已具名登记；仍须核对处理结果");
+    } catch (error) { feedback.textContent = error.message || "登记失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-plan-comment]");
     if (!form) return;
     event.preventDefault();

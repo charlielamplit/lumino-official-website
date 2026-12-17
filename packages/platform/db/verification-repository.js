@@ -324,6 +324,27 @@ function controlEvidenceSheets(plan, links) {
     { name: "控制证据索引", rows: evidenceRows, widths: [12, 20, 24, 12, 12, 26, 18, 30, 66, 40, 14, 20, 24, 24, 22] }];
 }
 
+function controlFindingSheet(plan, findings) {
+  const controls = new Map((plan.content?.sections?.find((section) => section.id === "controls")?.items || []).map((item) => [item.key, item]));
+  return { name: "异常与纠正登记", widths: [12, 66, 22, 24, 18, 12, 12, 18, 40, 30, 66, 42, 20, 25, 25, 24, 24], rows: [
+    ["计划版本", "计划 SHA-256", "设施", "控制项", "数据项", "期间起", "期间止", "来源", "来源数值版本或候选 ID", "原件", "原件 SHA-256", "登记的问题及动作", "登记人", "原数值与确认人", "当前数值与确认人", "版本状态", "核验状态"],
+    ...findings.map((item) => {
+      const control = controls.get(item.control_key);
+      const original = item.fact_version_id ? `${item.original_value} ${item.original_unit} · ${item.original_confirmed_by}`
+        : item.source_kind === "CANDIDATE" ? `${item.original_value} ${item.original_unit} · 待确认` : "";
+      const latest = item.latest_version_id && item.latest_version_id !== item.fact_version_id
+        ? `${item.latest_value} ${item.latest_unit} · ${item.latest_confirmed_by}` : "";
+      return [plan.revision, plan.content_sha256 || "", control?.facilityName || "历史设施", control?.title || item.control_key,
+        `${item.data_item_code}${item.product_name ? ` · ${item.product_name}` : ""}`, item.period_start, item.period_end,
+        { GAP: "缺口", CANDIDATE: "待确认数值", FACT_VERSION: "已确认数值" }[item.source_kind] || item.source_kind,
+        item.fact_version_id || item.candidate_id || "", item.filename || "", item.sha256 || "", item.description,
+        item.registered_by_name, original, latest,
+        latest ? item.source_kind === "CANDIDATE" ? "候选已确认，处理结果待复核" : "已有更正版本，待复核" : item.source_kind === "GAP" ? "缺口补齐情况待核对"
+          : item.source_kind === "CANDIDATE" ? "数值待确认或退回" : "尚无更正版本", "登记不等于核查结论"];
+    }),
+  ] };
+}
+
 async function frozenControlEvidenceSheets(client, tenantId, projectId) {
   const plan = (await client.query(
     `SELECT id, revision, status, content, content_sha256 FROM monitoring_plans
@@ -345,7 +366,28 @@ async function frozenControlEvidenceSheets(client, tenantId, projectId) {
      WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.plan_id = $3
      ORDER BY link.control_key, link.registered_at, link.id`, [tenantId, projectId, plan.id],
   )).rows;
-  return controlEvidenceSheets(plan, links);
+  const findings = (await client.query(
+    `SELECT r.control_key, r.data_item_code, product.payload->>'name' AS product_name, r.period_start::text, r.period_end::text,
+            r.source_kind, r.candidate_id, r.fact_version_id, r.description, u.name AS registered_by_name,
+            e.filename, e.sha256, coalesce(original.value::text, candidate.raw_value) AS original_value,
+            coalesce(original.unit, candidate.raw_unit) AS original_unit,
+            old_user.name AS original_confirmed_by, latest.id AS latest_version_id,
+            latest.value::text AS latest_value, latest.unit AS latest_unit, new_user.name AS latest_confirmed_by
+     FROM monitoring_control_findings r
+     JOIN users u ON u.id = r.registered_by
+     LEFT JOIN portal_project_records product ON product.id = r.product_record_id AND product.tenant_id = r.tenant_id
+     LEFT JOIN portal_evidence e ON e.id = r.evidence_id AND e.tenant_id = r.tenant_id
+     LEFT JOIN extraction_candidates candidate ON candidate.id = r.candidate_id AND candidate.tenant_id = r.tenant_id
+     LEFT JOIN activity_fact_versions original ON original.id = r.fact_version_id AND original.tenant_id = r.tenant_id
+     LEFT JOIN users old_user ON old_user.id = original.confirmed_by
+     LEFT JOIN activity_fact_versions applied ON applied.candidate_id = r.candidate_id AND applied.tenant_id = r.tenant_id
+     LEFT JOIN LATERAL (SELECT v.* FROM activity_fact_versions v WHERE v.fact_id = coalesce(original.fact_id, applied.fact_id)
+       AND v.tenant_id = r.tenant_id ORDER BY v.revision DESC LIMIT 1) latest ON true
+     LEFT JOIN users new_user ON new_user.id = latest.confirmed_by
+     WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.plan_id = $3
+     ORDER BY r.registered_at, r.id`, [tenantId, projectId, plan.id],
+  )).rows;
+  return [...controlEvidenceSheets(plan, links), controlFindingSheet(plan, findings)];
 }
 
 // Only a signed, current estimate goes to the verifier.
@@ -495,5 +537,5 @@ const externalVerificationPackage = (token, { requestId = null } = {}, options =
   verificationPackage(null, { externalToken: token, requestId }, options);
 
 module.exports = { portalVerification, projectVerification, openVerification, addFinding, recordFindingEvent, closeVerification, verificationPackage,
-  controlEvidenceSheets, issueVerifierInvite, redeemVerifierInvite, externalVerifierView, externalAddFinding, externalCloseFinding,
+  controlEvidenceSheets, controlFindingSheet, issueVerifierInvite, redeemVerifierInvite, externalVerifierView, externalAddFinding, externalCloseFinding,
   externalCloseVerification, externalVerificationPackage };
