@@ -79,7 +79,7 @@ async function sealAnnualProject(session, { projectId, requestId = null } = {}, 
     const previous = (await client.query(
       "SELECT snapshot_id FROM annual_project_seals WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId],
     )).rows[0];
-    if (previous?.snapshot_id === snapshot.id) throw fail("REVISION_CONFLICT", 409, "更正修订须重新锁定快照并完成复核、交付与核查");
+    if (previous?.snapshot_id === snapshot.id) throw fail("REVISION_CONFLICT", 409, "更正版本须重新锁定快照并完成复核、交付与核查");
     const { content } = await scopeContent(client, project.tenant_id, projectId);
     const sourceManifest = (await client.query(
       `SELECT i.binding_id, i.fact_version_id, v.evidence_id, v.evidence_sha256

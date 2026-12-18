@@ -35,7 +35,7 @@ async function lockProject(client, session, projectId) {
   )).rows[0];
   if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在");
   if (!project.roles.some((role) => ROLES.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能确认服务使用");
-  if (project.sealed_at) throw fail("P2370", 409, "年度已封存，请先创建更正修订");
+  if (project.sealed_at) throw fail("P2370", 409, "年度已封存，请先开启更正版本");
   return project;
 }
 
@@ -322,7 +322,7 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     if (latest?.content_sha256 === built.sha256) {
       const seal = await latestAnnualSeal(client, project.id);
       if (seal && project.revision > seal.revision && seal.snapshot_id === latest.id)
-        throw fail("VALIDATION_FAILED", 400, "更正修订需要先修改数据，再锁定新的输入快照");
+        throw fail("VALIDATION_FAILED", 400, "更正版本需要先修改数据，再锁定新的输入快照");
       return { snapshotId: latest.id, revision: latest.revision, created: false };
     }
     const snapshot = (await client.query(
@@ -375,7 +375,7 @@ async function createCbamEstimate(session, { snapshotId, lookup, requestId = nul
     if (live.sha256 !== snapshot.content_sha256 || live.stale) throw fail("REVISION_CONFLICT", 409, "核算方法或数据已变化，请重新锁定输入快照");
     const seal = await latestAnnualSeal(client, project.id);
     if (seal && project.revision > seal.revision && seal.snapshot_id === snapshot.id)
-      throw fail("REVISION_CONFLICT", 409, "更正修订须修改数据并重新锁定快照");
+      throw fail("REVISION_CONFLICT", 409, "更正版本须修改数据并重新锁定快照");
     if (crypto.createHash("sha256").update(snapshot.content).digest("hex") !== snapshot.content_sha256) throw fail("DEPENDENCY_UNAVAILABLE", 503, "快照校验失败");
     const text = JSON.stringify({ snapshotSha256: snapshot.content_sha256, dataPack: lookup.dataPack, ...estimate(JSON.parse(snapshot.content), lookup) });
     const sha256 = crypto.createHash("sha256").update(text).digest("hex");

@@ -165,7 +165,7 @@
       ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
-      ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据；清单见“我的任务”。", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, uploads: true }] : []),
+      ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据；清单见“我的任务”", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, uploads: true }] : []),
       ...(noDeclaration.length ? [{ ...task(`可选：上传 ${noDeclaration.length} 项供应商排放声明`, "没有经核查的供应商声明时，按欧盟默认值（含加价）计算，结果通常偏高。", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, optional: true, uploads: true }] : []),
       ...(gaps.length ? [{ ...task(`补齐 ${gaps.length} 项数据的覆盖期间`, "已选用的数据还没有覆盖全年。", "data-calculation"), ongoing: true }] : []),
     ];
@@ -356,7 +356,7 @@
     { n: "02", title: "监测计划", stages: ["04"], when: (y) => `${y} 年 1–2 月`, who: "Lumino 专家编制 · 你签收",
       desc: "每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。签收后系统按计划建立材料清单。",
       outputs: ["监测计划", "材料清单与负责人", "默认值使用规则"], gate: "需要年度范围确认", view: "plan" },
-    { n: "03", title: "季度数据循环", stages: ["05", "06"], when: (y) => `${y} Q1–Q4`, who: "你 · 数据贡献者 · Agent", quarters: true,
+    { n: "03", title: "季度数据循环", stages: ["05", "06"], when: (y) => `${y} Q1–Q4`, who: "上传资料 · Agent 读出 · 管理员或协调人确认", quarters: true,
       desc: "每季度重复：上传资料 → Agent 读出用量并标明原文出处 → 具名确认 → 选用于本年度。缺的资料，Agent 会提醒。",
       outputs: ["每季度已确认的产量、前体与能源数据"], gate: "年度项目启动后即可收资", view: "data-calculation" },
     { n: "04", title: "计算与年度报告", stages: ["07"], when: (y) => `${Number(y) + 1} 年 1–2 月`, who: "你锁定输入 · Lumino 专家复核签字",
