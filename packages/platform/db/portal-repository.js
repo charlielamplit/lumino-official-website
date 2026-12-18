@@ -937,14 +937,14 @@ async function assignPortalMaterialRequest(session, { materialRequestId, assigne
 }
 
 // Shared with filing, inside the caller's transaction.
-async function materialRequestWith(client, session, { projectId, facilityId, quarter, dataItemCode = "NATURAL_GAS_NM3", requestId = null } = {}) {
+async function materialRequestWith(client, session, { projectId, facilityId, quarter, dataItemCode = "NATURAL_GAS_NM3", annualPeriod = false, requestId = null } = {}) {
   // Unfiled and scope documents belong to the project, not to a facility.
   if (dataItem(dataItemCode)?.projectLevel) return inboxRequestWith(client, session, { projectId, dataItemCode, requestId });
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || "")) || !/^[0-9a-f-]{36}$/i.test(String(facilityId || ""))) {
     throw portalError("VALIDATION_FAILED", 400, "请选择当前项目的生产设施");
   }
   if (!dataItem(dataItemCode)) throw portalError("VALIDATION_FAILED", 400, "资料类型不正确");
-  const { annual } = dataItem(dataItemCode);
+  const annual = Boolean(dataItem(dataItemCode).annual || annualPeriod);
   const periodQuarter = annual ? 1 : Number(quarter);
   if (!Number.isInteger(periodQuarter) || periodQuarter < 1 || periodQuarter > 4) throw portalError("VALIDATION_FAILED", 400, "请选择 Q1 至 Q4");
   {
