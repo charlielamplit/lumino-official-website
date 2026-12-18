@@ -225,7 +225,8 @@
       + (customerCanEdit() && nextYear ? `<option value="new">+ 新建 ${nextYear} 年度</option>` : "");
     $("#yearSelect").value = project.id;
     const phases = window.LuminoCbamProgress.cbamProgress(customerPortalData, project.id).phases;
-    const tone = phases.done === phases.list.length ? ["已完成", "done"] : project.status === "ARCHIVED" ? ["已封存", "locked"] : ["进行中", "active"];
+    // A sealed year reads the same for every role.
+    const tone = project.sealedAt || project.status === "ARCHIVED" ? ["已封存", "locked"] : phases.done === phases.list.length ? ["已完成", "done"] : ["进行中", "active"];
     $("#yearTone").dataset.tone = tone[1];
     $("#yearTone").querySelector("em").textContent = tone[0];
   }
@@ -273,6 +274,12 @@
       const active = (target) => target === view || (["setup", "new-year"].includes(view) && target === "annual");
       $("#roleNav").innerHTML = customerCbamNav(customerPortalData.user.roles).map(([target, icon, label]) =>
         serviceNavButton(target, icon, label, { customerView: target, active: active(target) })).join("");
+      // On a phone the sub-menu scrolls sideways: the current page is brought into view.
+      const current = $("#roleNav").querySelector('.active, [aria-current="page"]');
+      const strip = current?.closest("nav");
+      if (current && strip && window.matchMedia("(max-width: 820px)").matches) {
+        strip.scrollLeft += current.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - current.offsetWidth) / 2;
+      }
     } else $("#roleNav").replaceChildren();
     document.title = `${inCbam ? "CBAM" : view === "members" ? "成员与权限" : "企业工作台"} · Lumino`;
   }
@@ -525,7 +532,7 @@
       // Wrong password: how many tries are left before the 15-minute lock.
       const left = Number(response.headers.get("X-Login-Attempts-Left") ?? NaN);
       const message = code === "AUTH_REQUIRED" ? (path === "/api/portal-login" ? `邮箱或密码错误${Number.isFinite(left) && left <= 3 ? `。再错 ${left} 次将锁定 15 分钟` : ""}。` : "登录已过期，请重新登录。")
-        : code === "ANNUAL_SEALED" ? "本年度已封存。请到“年度项目”说明原因并开启更正修订。"
+        : code === "ANNUAL_SEALED" ? "本年度已封存。需要修改时，由企业管理员或项目协调人在“年度项目”说明原因并开启更正版本。"
         : code === "RATE_LIMITED" ? "尝试次数过多，已锁定 15 分钟。忘记密码请联系企业管理员在“成员与权限”重新生成设置密码链接。"
           : code === "DEPENDENCY_UNAVAILABLE" ? `${path === "/api/portal-login" ? "企业登录服务" : "项目服务"}暂不可用，请稍后重试或联系管理员`
             : code === "VALIDATION_FAILED" ? (fieldErrorText(payload.error?.fieldErrors) || "请检查填写内容")
@@ -581,6 +588,13 @@
       customerWorkspaceStep = "identity";
       setCustomerWorkspaceStep("identity");
       view = "setup";
+    }
+    // A CBAM page not in this person's menu (reached by search, a link or the Agent) is not
+    // shown with someone else's empty view: the person is told and taken to their own page.
+    if (cbamViews.has(view) && customerPortalData?.projects?.length) {
+      const roles = customerPortalData?.user?.roles || [];
+      const mine = customerCbamNav(roles).map(([key]) => key);
+      if (mine.length && !mine.includes(view)) { if (view !== "cbam") toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
     }
     if (!["home", "services", ...REAL_CBAM_VIEWS, "tasks", "assets", "deliverables", "setup", "members", "new-year"].includes(view)) return;
     if (view === "new-year" && !customerCanEdit()) view = "annual";
@@ -698,7 +712,7 @@
       ? priorRequestId : contributorOnly ? materialRequests[0]?.id || "" : "UNFILED";
     syncCustomerEvidenceFields(evidenceForm);
     renderCustomerEvidenceReplacementOptions();
-    $("#customerEvidenceHint").textContent = project?.sealedAt ? "本年度已封存，资料只读。需要补充时，请先在年度项目中开启更正修订。"
+    $("#customerEvidenceHint").textContent = project?.sealedAt ? (customerCanEdit() ? "本年度已封存，资料只读。需要补充时，请先在年度项目中开启更正版本。" : "本年度已封存，资料只读。需要补充时，请联系企业管理员或项目协调人开启更正版本。")
       : !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
       : contributorOnly ? "请选择分配给你的材料计划上传原件；项目协调人会具名核对读出的数值。"
@@ -1434,7 +1448,7 @@
     }
     const annualSeal = event.target.closest("[data-annual-seal]");
     if (annualSeal) {
-      if (window.confirm("确认封存当前年度版本？封存后项目只读；如需修改，须说明原因并开启更正修订。")) {
+      if (window.confirm("确认封存当前年度版本？封存后项目只读；如需修改，须说明原因并开启更正版本。")) {
         void runCustomerMasterAction({ method: "PATCH", body: { operation: "seal_annual_project", projectId: annualSeal.dataset.annualSeal } },
           "年度已封存。历史包可随时下载；更正须开启下一版。", null, "#customerAnnualFeedback");
       }
@@ -1489,7 +1503,7 @@
     if (reason.length < 10) { $("#customerAnnualFeedback").textContent = "请至少用 10 个字说明更正原因。"; return; }
     if (!window.confirm("开启更正后，本年度重新可编辑。原封存包将保留；新版本须重新锁定快照、复核、交付与核查。确认继续？")) return;
     void runCustomerMasterAction({ method: "PATCH", body: { operation: "begin_annual_correction", projectId: form.dataset.annualCorrection, reason } },
-      "已开启更正修订。请核对数据并重新完成后续复核、交付与核查。", null, "#customerAnnualFeedback");
+      "已开启更正版本。请核对数据并重新完成后续复核、交付与核查。", null, "#customerAnnualFeedback");
   });
   $("#customerTenantEditButton")?.addEventListener("click", () => {
     $("#customerTenantDisplay").hidden = true;
@@ -2011,7 +2025,7 @@
     document.querySelectorAll("[data-ledger-panel]").forEach((node) => { if (node !== panel) node.hidden = true; });
     const project = customerProject();
     if (!panel || !ledgerState.key || !project || typeof customerLedgerPanel !== "function") {
-      if (panel) panel.hidden = true;
+      if (panel) { panel.hidden = true; panel.innerHTML = ""; }
       document.body.classList.remove("has-ledger-panel");
       return;
     }
@@ -2089,6 +2103,11 @@
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) { if (status) status.textContent = error.message || "未能建立，请稍后再试。"; button.disabled = false; }
   });
+  document.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-file-pick]");
+    const name = input?.closest(".file-pick")?.querySelector("[data-file-pick-name]");
+    if (name) name.textContent = input.files[0]?.name || "未选择文件";
+  });
   // Uploading from the panel goes through the page's one upload form, for the planned quarter.
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-ledger-upload-form]");
@@ -2097,7 +2116,8 @@
     const target = $("#customerEvidenceForm");
     const file = form.elements.file.files[0];
     const status = form.querySelector("[data-ledger-upload-status]");
-    if (!target || !file) { status.textContent = "现在不能上传，请稍后再试。"; return; }
+    if (!file) { status.textContent = "请先选择原件。"; return; }
+    if (!target) { status.textContent = "现在不能上传，请稍后再试。"; return; }
     target.elements.materialRequestId.value = form.dataset.requestId;
     target.elements.materialRequestId.dispatchEvent(new Event("change", { bubbles: true }));
     const transfer = new DataTransfer();
@@ -3312,8 +3332,9 @@
       form.elements.evidenceFile.value = "";
       form.elements.supersedesEvidenceId.value = "";
       if (sent) showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      const agentOn = Boolean(customerPortalData?.capabilities?.agentExtraction);
-      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在数据资产页对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
+      // Whether the Agent reads this enterprise's files, told to everyone who uploads (#round 5).
+      const agentOn = Boolean(customerPortalData?.capabilities?.agentReads ?? customerPortalData?.capabilities?.agentExtraction);
+      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在“数据与核算”中对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
     } finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);
