@@ -600,10 +600,11 @@ async function portalUsage(session, options = {}) {
       [session.tenantId],
     )).rows;
     const factVersions = (await client.query(
-      `SELECT v.fact_id, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
+      `SELECT v.fact_id, f.facility_record_id, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.period_start::text AS period_start, v.period_end::text AS period_end, v.note,
               v.confirmed_at, actor.name AS confirmed_by, e.filename
-       FROM activity_fact_versions v JOIN users actor ON actor.id = v.confirmed_by
+       FROM activity_fact_versions v JOIN activity_facts f ON f.id = v.fact_id AND f.tenant_id = v.tenant_id
+       JOIN users actor ON actor.id = v.confirmed_by
        JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
        WHERE v.tenant_id = $1 ORDER BY v.fact_id, v.revision`, [session.tenantId],
     )).rows;

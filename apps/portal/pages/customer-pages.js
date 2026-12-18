@@ -617,16 +617,17 @@
       group.missing = group.annual || group.byDocument ? [] : cells.map((status, index) => (status === "missing" ? index + 1 : null)).filter(Boolean);
       group.done = group.annual || group.byDocument ? group.used.length > 0 && !group.candidates.length : !group.missing.length && !group.candidates.length && !cells.includes("free");
       // Odd periods are pointed out: one day of production, or a value outside the year.
-      group.warnings = [...group.facts, ...group.candidates].filter((entry) => LEDGER_MONTHLY.has(group.item) && entry.periodStart === entry.periodEnd).map((entry) => `${entry.periodStart} 只有 1 天`);
+      const warn = (entry, text) => ({ text, evidenceId: entry.evidenceId, month: Number(entry.periodStart.slice(5, 7)), confirmed: Boolean(entry.versionId) });
+      group.warnings = [...group.facts, ...group.candidates].filter((entry) => LEDGER_MONTHLY.has(group.item) && entry.periodStart === entry.periodEnd).map((entry) => warn(entry, `${entry.periodStart} 只有 1 天`));
       // A monthly figure ten times off the others is most likely a typing error.
       if (LEDGER_MONTHLY.has(group.item)) {
         const perMonth = [...group.facts, ...group.candidates].map((entry) => ({ entry, value: Number(entry.value || 0) / Math.max(1, monthsOf(entry).length) })).filter((item) => item.value > 0);
         const sorted = perMonth.map((item) => item.value).sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)];
-        if (sorted.length >= 3) { for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(`${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`); }
+        if (sorted.length >= 3) { for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(warn(item.entry, `${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`)); }
         else if (sorted.length === 2 && sorted[1] > sorted[0] * 10) {
           const high = perMonth.find((item) => item.value === sorted[1]);
-          group.warnings.push(`${high.entry.periodStart.slice(5)} 的 ${high.entry.rawValue} 是其它月份的 10 倍以上`);
+          group.warnings.push(warn(high.entry, `${high.entry.periodStart.slice(5)} 的 ${high.entry.rawValue} 是其它月份的 10 倍以上`));
         }
       }
       group.free = group.facts.filter((fact) => !bound.has(fact.id)).length;
@@ -681,7 +682,7 @@
         : group.free && !group.candidates.length && !group.missing.length ? statusChip(`${group.free} 条未用于本年度`, "warn") : group.candidates.length ? statusChip(`待确认 ${group.candidates.length} 条`, "warn")
         : group.missing.length ? statusChip(`缺 ${group.missing.length === 12 ? "全年" : `${group.missing.length} 个月`}`, "warn") : group.byDocument && !group.facts.length ? statusChip("待上传单据", "warn") : statusChip("待处理", "warn");
       return `<li class="ledger-group${group.done ? " is-done" : ""}" data-ledger-group="${safe(group.key)}">
-        <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · <span class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</span>${canEdit ? ` <button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-evidence-id="${safe(group.facts[0]?.evidenceId || "")}">更正</button>` : project.sealedAt ? " · 已封存，请先开启更正版本" : ""}` : ""}</small></div>
+        <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · ${group.warnings.map((warning) => `<span class="ledger-warn">${safe(warning.text)}，请核对</span>${canEdit ? ` <button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-evidence-id="${safe(warning.evidenceId || "")}" data-month="${safe(warning.month)}">${warning.confirmed ? "更正" : "去核对"}</button>` : ""}`).join("；")}${project.sealedAt ? " · 已封存，请先开启更正版本" : ""}` : ""}</small></div>
         <div class="ledger-strip" role="group" aria-label="${safe(group.label)} 各月">${strip(group)}</div>
         <div class="ledger-group__status">${status}</div>
         <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? (contributorOnly ? "查看提交" : "核对确认") : "手动补录"}</button>${canEdit ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="finding">记录异常</button>` : ""}` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
@@ -876,7 +877,7 @@
       </form>` : `<p class="muted">监测计划签收且本设施相关控制项确认适用后，可以在这里登记。</p>`}</details>`;
     const status = group.done ? (group.byDocument ? `已确认 ${group.used.length} 张单据` : "已齐") : [group.candidates.length ? `待确认 ${group.candidates.length} 条` : "", group.missing.length ? `缺 ${group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing)}` : ""].filter(Boolean).join(" · ");
     return `<div class="ledger-panel__backdrop" data-ledger-close></div><div class="ledger-panel__sheet" role="dialog" aria-modal="true" aria-label="${safe(group.label)}">
-      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
+      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.map((warning) => warning.text).join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
       <div class="ledger-panel__body">${tabs}${busyNote}${upload}${body}${findingPanel}</div></div>`;
   }
 

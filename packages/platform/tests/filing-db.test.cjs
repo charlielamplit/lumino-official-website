@@ -237,3 +237,42 @@ test("a confirmed fact is corrected by a new version, then voided without erasin
   assert.deepEqual(audit.map((row) => [row.action, row.payload.reason]),
     [["portal.fact.correct", correction.reason], ["portal.fact.void", "资料不属于本厂"]]);
 });
+
+test("a fact from a shared annual document keeps its chosen facility when corrected", async () => {
+  const who = await tenant("shared-fact-correction");
+  const request = (await db.withTransaction((client) => db.yearRequestWith(client, who.session, {
+    projectId: who.project.id, dataItemCode: "NATURAL_GAS_NM3",
+  }))).record;
+  const bytes = Buffer.from("2026 年 2 月一厂天然气 500 Nm3");
+  const evidence = await db.reservePortalEvidence(who.session, { materialRequestId: request.id,
+    filename: "shared-gas.txt", mediaType: "text/plain; charset=utf-8", byteLength: bytes.length,
+    sha256: sha(bytes), declaredDocumentType: "ENERGY_INVOICE" });
+  await db.setPortalEvidenceStatus(who.session, evidence.id, "STORED");
+  const scan = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempt, status: "CLEAN" });
+  const entered = await db.enterManualUsage(who.session, { evidenceId: evidence.id, facilityId: who.one.id,
+    value: "500", unit: "Nm3", periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "原件第 1 行" });
+  const first = (await db.decideExtractionCandidate(who.session, { candidateId: entered.candidateId,
+    expectedRevision: entered.revision, decision: "confirm" })).fact;
+  const changed = await db.correctConfirmedFact(who.session, { projectId: who.project.id, factId: first.id,
+    versionId: first.versionId, value: "510", unit: "Nm3", periodStart: "2026-02-01",
+    periodEnd: "2026-02-28", reason: "按一厂表具复核读数" });
+  assert.equal(changed.revision, 2);
+  assert.equal((await query("SELECT facility_record_id FROM activity_facts WHERE id = $1", [first.id]))[0].facility_record_id, who.one.id);
+  // A legacy shared file can hold several facilities. A contributor assigned to one
+  // facility must not receive the other facility's historical versions.
+  await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link",
+    record: { productId: (await db.portalWorkspace(who.session)).records.find((item) => item.kind === "product").id, facilityId: who.two.id } });
+  const other = await db.enterManualUsage(who.session, { evidenceId: evidence.id, facilityId: who.two.id,
+    value: "520", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31", sourceNote: "原件第 2 行" });
+  const otherFact = (await db.decideExtractionCandidate(who.session, { candidateId: other.candidateId,
+    expectedRevision: other.revision, decision: "confirm" })).fact;
+  const helper = await contributor(who);
+  await query(`UPDATE portal_project_records SET payload = jsonb_set(jsonb_set(payload,
+    '{assigneeUserId}', to_jsonb($2::text), true), '{facilityId}', to_jsonb($3::text), true) WHERE id = $1`,
+  [request.id, helper.userId, who.one.id]);
+  const scoped = await db.portalUsage(helper);
+  assert.deepEqual(scoped.facts.map((item) => item.id), [first.id]);
+  assert.deepEqual(scoped.factVersions.map((item) => item.factId), [first.id, first.id]);
+  assert.equal(scoped.factVersions.some((item) => item.factId === otherFact.id), false);
+});

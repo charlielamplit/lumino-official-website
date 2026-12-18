@@ -52,7 +52,8 @@ async function correctConfirmedFact(session, { projectId, factId, versionId, val
       throw fail("VALIDATION_FAILED", 400, "数值、单位和期间均未变化，请核对后再保存更正");
     const entered = await enterManualUsage(session, {
       evidenceId: previous.evidence_id, expectedProjectId: projectId, value, unit, periodStart, periodEnd,
-      sourceNote: `对照原件更正：${why}`.slice(0, 300), productRecordId: previous.product_record_id,
+      sourceNote: `对照原件更正：${why}`.slice(0, 300), facilityId: previous.facility_record_id,
+      productRecordId: previous.product_record_id,
       outputBasis: previous.output_basis, precursor: previous.precursor, documentRef: previous.document_ref,
       outsourcedStep: previous.step_key ? { step: JSON.parse(previous.step_key)[0], contractor: JSON.parse(previous.step_key)[1] } : null,
       allocation: previous.source_locators?.allocation || null, requestId,
