@@ -7,6 +7,7 @@ const { FUEL_ITEMS, dataItem } = require("../data-items.js");
 const { allocationProblems, stepKey, stepStatus } = require("../outsourced-steps.js");
 const { declaredPrecursors, precursorKey } = require("../product-variants.js");
 const { ENGINE_VERSION, estimate } = require("../cbam-estimate.js");
+const { scopeContent } = require("./scope-repository.js");
 const { withClient, withTransaction } = require("./pool");
 
 const SERVICE = "CBAM";
@@ -126,7 +127,7 @@ const days = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.p
 // Everything a calculation may depend on, in a stable order. No timestamps or
 // binding ids, so an unchanged input set always hashes the same.
 async function buildInputs(client, tenantId, project, { lock = false } = {}) {
-  const inputs = (await client.query(
+  let inputs = (await client.query(
     `SELECT b.id AS binding_id, f.id AS fact_id, v.id AS version_id, v.revision, f.facility_record_id, f.product_record_id, f.output_basis, f.precursor, f.precursor_key, f.document_ref, f.step_key, v.source_locators->'allocation' AS allocation,
             EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id::text = v.source_locators->'allocation'->>'evidenceId' AND newer.status = 'STORED') AS allocation_outdated, v.volume_reference, v.verifier, v.verification_ref, v.verification_evidence_id, v.verification_evidence_sha256,
             EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = v.verification_evidence_id AND newer.status = 'STORED') AS verification_outdated, v.facility_master_version_id, v.product_master_version_id,
@@ -149,12 +150,17 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
      WHERE r.tenant_id = $1 AND r.project_id = $2 ORDER BY r.id`,
     [tenantId, project.id],
   )).rows;
+  const actualProducts = new Set(records.filter((row) => row.kind === "product" && row.payload.cbamMethod !== "EU_DEFAULT").map((row) => row.id));
+  const actualFacilities = new Set(records.filter((row) => row.kind === "production_link" && actualProducts.has(row.payload.productId)).map((row) => row.payload.facilityId));
+  // A method change to finished-good defaults withdraws these facts from this
+  // calculation without mutating the historical binding or its audit trail.
+  inputs = inputs.filter((row) => actualFacilities.has(row.facility_record_id) && (!row.product_record_id || actualProducts.has(row.product_record_id)));
   const fuelled = new Set((await client.query(
     "SELECT DISTINCT f.facility_record_id AS id FROM activity_facts f JOIN portal_project_records r ON r.id = f.facility_record_id WHERE f.tenant_id = $1 AND r.project_id = $2 AND f.data_item_code = ANY($3::text[])",
     [tenantId, project.id, FUEL_ITEMS],
   )).rows.map((row) => row.id));
   const of = (kind) => records.filter((row) => row.kind === kind);
-  const productsAt = (facilityId, productId) => of("product").filter((product) => of("production_link").some((link) => link.payload.facilityId === facilityId && link.payload.productId === product.id))
+  const productsAt = (facilityId, productId) => of("product").filter((product) => actualProducts.has(product.id) && of("production_link").some((link) => link.payload.facilityId === facilityId && link.payload.productId === product.id))
     .filter((product) => !productId || product.id === productId).map((row) => ({ id: row.id, precursors: row.payload.precursors || [] }));
   // A precursor taken off the product list no longer belongs to this calculation.
   for (const row of inputs) if (row.precursor_key) row.linked &&= declaredPrecursors(productsAt(row.facility_record_id, row.product_record_id)).some((entry) => entry.key === row.precursor_key);
@@ -168,7 +174,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
      GROUP BY 1, 2, 3, 4`,
     [tenantId, project.id, SERVICE],
   )).rows;
-  const precursorUse = [...new Set(of("production_link").map((link) => link.payload.facilityId))].sort().flatMap((facilityId) => {
+  const precursorUse = [...actualFacilities].sort().flatMap((facilityId) => {
     const declared = declaredPrecursors(productsAt(facilityId));
     const total = (key, basis, productId = null) => precursorTotals.find((row) => row.facility_record_id === facilityId && row.precursor_key === key && row.output_basis === basis && row.product_record_id === productId);
     const line = (entry, row, basis, productRecordId) => ({ facilityRecordId: facilityId, productRecordId, precursor: entry.precursor, basis, total: row?.total || null, unit: "t", documents: row?.documents || 0 });
@@ -199,11 +205,11 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   const series = [...new Map(of("material_request").flatMap((row) => {
     const { facilityId, dataItemCode } = row.payload;
     if (dataItem(dataItemCode)?.perPrecursor || dataItem(dataItemCode)?.perStep) return []; // documents, not days
-    if (!facilityId) return []; // scope and unfiled documents belong to the project, not a facility
+    if (!facilityId || !actualFacilities.has(facilityId)) return []; // defaults have no installation activity coverage
     // A facility that declared no fuel this year has no fuel days to cover.
     if (dataItem(dataItemCode)?.purpose() === "FUEL_CONSUMPTION" && of("facility").some((row) => row.id === facilityId && String(row.payload.noFuelYear) === String(project.service_year))) return [];
     const products = !dataItem(dataItemCode)?.perProduct() ? [null]
-      : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId).map((link) => link.payload.productId))].sort();
+      : [...new Set(of("production_link").filter((link) => link.payload.facilityId === facilityId && actualProducts.has(link.payload.productId)).map((link) => link.payload.productId))].sort();
     return products.map((productRecordId) => [`${facilityId}|${dataItemCode}|${productRecordId}`, { facilityRecordId: facilityId, dataItemCode, productRecordId }]);
   })).entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
   const daysInYear = days(`${project.service_year}-01-01`, `${project.service_year}-12-31`);
@@ -211,7 +217,9 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
     schemaVersion: 10, serviceId: SERVICE, projectId: project.id, serviceYear: project.service_year,
     scope: {
       products: of("product").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, cnCode: row.payload.cnCode,
-        variant: row.payload.variant || null, origin: row.payload.origin || "OWN", precursors: row.payload.precursors || [] })),
+        variant: row.payload.variant || null, origin: row.payload.origin || "OWN", precursors: row.payload.precursors || [],
+        ...(row.payload.cbamMethod ? { cbamMethod: row.payload.cbamMethod } : {}), ...(row.payload.country ? { country: row.payload.country } : {}),
+        ...(row.payload.quantityTonnes ? { quantityTonnes: row.payload.quantityTonnes } : {}) })),
       facilities: of("facility").map((row) => ({ recordId: row.id, masterId: row.master_id, masterVersionId: row.version_id, name: row.payload.name, location: row.payload.location, noFuelYear: row.payload.noFuelYear || null, fuelRecorded: fuelled.has(row.id) })),
       productionLinks: of("production_link").map((row) => ({ recordId: row.id, productId: row.payload.productId, facilityId: row.payload.facilityId, processSummary: row.payload.processSummary || "", outsourced: row.payload.outsourced || null })),
     },
@@ -291,7 +299,12 @@ async function createCbamSnapshot(session, { projectId, requestId = null } = {},
     await buildInputs(client, session.tenantId, project, { lock: true });
     // Read again: a correction may have committed while the fact locks were awaited.
     const built = await buildInputs(client, session.tenantId, project);
-    if (!built.inputs.length) throw fail("VALIDATION_FAILED", 400, "请先选择要使用的用量");
+    if (built.content.scope.products.some((item) => item.cbamMethod)) {
+      const { sha256 } = await scopeContent(client, session.tenantId, project.id);
+      const confirmed = (await client.query("SELECT content_sha256 FROM scope_confirmations WHERE tenant_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1", [session.tenantId, project.id])).rows[0];
+      if (confirmed?.content_sha256 !== sha256) throw fail("VALIDATION_FAILED", 400, "请先具名确认当前核算方法、原产国及申报数量");
+    }
+    if (!built.inputs.length && !built.content.scope.products.some((item) => item.cbamMethod === "EU_DEFAULT")) throw fail("VALIDATION_FAILED", 400, "请先选择要使用的用量");
     if (built.unlinked) throw fail("VALIDATION_FAILED", 400, "有用量的设施已不再关联出口产品");
     if (built.blockers.includes("MIXED_OUTPUT_BASIS")) throw fail("VALIDATION_FAILED", 400, "同一产品混用了不同产量口径");
     if (built.blockers.includes("VERIFICATION_OUTDATED")) throw fail("VALIDATION_FAILED", 400, "供应商声明的核查报告已被更正，请重新确认");
@@ -358,6 +371,8 @@ async function createCbamEstimate(session, { snapshotId, lookup, requestId = nul
       "SELECT id, content, content_sha256, revision FROM service_input_snapshots WHERE service_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1", [SERVICE, project.id],
     )).rows[0];
     if (snapshot.id !== String(snapshotId).toLowerCase()) throw fail("REVISION_CONFLICT", 409, "已有更新的快照");
+    const live = await buildInputs(client, session.tenantId, project);
+    if (live.sha256 !== snapshot.content_sha256 || live.stale) throw fail("REVISION_CONFLICT", 409, "核算方法或数据已变化，请重新锁定输入快照");
     const seal = await latestAnnualSeal(client, project.id);
     if (seal && project.revision > seal.revision && seal.snapshot_id === snapshot.id)
       throw fail("REVISION_CONFLICT", 409, "更正修订须修改数据并重新锁定快照");
@@ -383,6 +398,13 @@ async function portalCbam(session, options = {}) {
     const result = [];
     for (const project of projects) {
       const built = await buildInputs(client, session.tenantId, project);
+      const explicitMethod = built.content.scope.products.some((item) => item.cbamMethod);
+      let methodConfirmed = true;
+      if (explicitMethod) {
+        const { sha256 } = await scopeContent(client, session.tenantId, project.id);
+        const confirmed = (await client.query("SELECT content_sha256 FROM scope_confirmations WHERE tenant_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1", [session.tenantId, project.id])).rows[0];
+        methodConfirmed = confirmed?.content_sha256 === sha256;
+      }
       const snapshots = (await client.query(
         `SELECT s.id, s.revision, s.content, s.content_sha256, s.created_at, u.name AS created_by
          FROM service_input_snapshots s JOIN users u ON u.id = s.created_by
@@ -391,6 +413,7 @@ async function portalCbam(session, options = {}) {
       )).rows;
       const annualSeal = await latestAnnualSeal(client, project.id);
       const correctionNeedsSnapshot = Boolean(annualSeal && project.revision > annualSeal.revision && annualSeal.snapshot_id === snapshots[0]?.id);
+      const snapshotInputCurrent = Boolean(snapshots[0] && snapshots[0].content_sha256 === built.sha256 && !built.stale && !correctionNeedsSnapshot);
       const estimates = snapshots.length && (await client.query("SELECT to_regclass('cbam_estimates') IS NOT NULL AS ready")).rows[0].ready ? (await client.query(
         `SELECT e.id, e.content, e.content_sha256, e.created_at, u.name AS created_by FROM cbam_estimates e JOIN users u ON u.id = e.created_by
          WHERE e.tenant_id = $1 AND e.snapshot_id = $2 ORDER BY e.created_at DESC, e.id DESC LIMIT 1`, [session.tenantId, snapshots[0].id],
@@ -439,20 +462,21 @@ async function portalCbam(session, options = {}) {
         expert,
         assignedReviewer,
         approvalRoles: approvers ? ["customer_approver", "customer_owner"] : ["customer_approver", "customer_owner", "customer_admin"],
-        approval: approval ? { id: approval.id, approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: !correctionNeedsSnapshot && approval.review_id === review.id,
+        approval: approval ? { id: approval.id, approvedBy: approval.approver_name, note: approval.note, createdAt: approval.created_at, current: snapshotInputCurrent && approval.review_id === review.id,
           dispatches: dispatches.map((row) => ({ importer: row.importer, sentOn: row.sent_on, note: row.note, recordedBy: row.recorder_name, createdAt: row.created_at })) } : null,
         approvalReturn: approvalReturn ? { id: approvalReturn.id, reviewId: approvalReturn.review_id, returnedBy: approvalReturn.returner_name,
-          reason: approvalReturn.reason, createdAt: approvalReturn.created_at, current: !correctionNeedsSnapshot && approvalReturn.review_id === review.id } : null,
+          reason: approvalReturn.reason, createdAt: approvalReturn.created_at, current: snapshotInputCurrent && approvalReturn.review_id === review.id } : null,
         review: review ? { id: review.id, decision: review.decision, comment: review.comment, reviewer: review.reviewer_name,
           preparer: review.preparer_name || null, independentReview: review.preparer_name ? !review.same_person_reason : null,
           samePersonReason: review.same_person_reason || null, createdAt: review.created_at,
-          current: Boolean(!correctionNeedsSnapshot && snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
+          current: Boolean(snapshotInputCurrent && snapshots[0] && estimates[0] && review.snapshot_id === snapshots[0].id && review.estimate_sha256 === estimates[0].content_sha256) } : null,
         estimatePreparation: preparation ? { id: preparation.id, preparedBy: preparation.preparer_name, preparedAt: preparation.created_at } : null,
         estimateHistory: history.map((row) => ({ sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by, snapshotRevision: row.revision })),
         estimate: estimates[0] ? { ...JSON.parse(estimates[0].content), id: estimates[0].id,
           sha256: estimates[0].content_sha256, createdAt: estimates[0].created_at, createdBy: estimates[0].created_by } : null,
         projectId: project.id,
-        ready: built.inputs.length > 0 && !built.stale && !built.unlinked && !built.blockers.length,
+        ready: (built.inputs.length > 0 || built.content.scope.products.some((item) => item.cbamMethod === "EU_DEFAULT")) && !built.stale && !built.unlinked && !built.blockers.length && methodConfirmed,
+        methodConfirmationRequired: explicitMethod && !methodConfirmed,
         blockers: built.blockers,
         periodMismatches: built.periodMismatches,
         fuelFactors: built.content.fuelFactors || {},

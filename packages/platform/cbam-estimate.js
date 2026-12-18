@@ -7,7 +7,7 @@ const { perUnit } = require("./fuel-factors.js");
 
 // Specific embedded emissions of steel and aluminium goods, from one locked snapshot.
 // A missing input is a stated reason and no number; it is never read as zero.
-const ENGINE_VERSION = "see-direct-6";
+const ENGINE_VERSION = "see-direct-7";
 const SECTORS = new Set(["Iron and Steel", "Aluminium"]);
 const FUELS = new Set(FUEL_ITEMS);
 const COUNTRY_ALIASES = new Map(Object.entries({ 中国: "China", 中华人民共和国: "China", 中国大陆: "China", prc: "China", cn: "China", 日本: "Japan", 印度: "India", 越南: "Viet Nam", 印度尼西亚: "Indonesia", 印尼: "Indonesia",
@@ -43,7 +43,7 @@ function defaultValue(precursor, year, lookup) {
   if (!country) return { issue: "ORIGIN_UNKNOWN" };
   const found = lookup.getDefaultEmission(precursor.cnCode, country, year);
   if (!found || found.usingGlobalWorst || !(found.total > 0)) return { issue: "DEFAULT_NOT_AVAILABLE" };
-  return { value: round(found.seeWithMarkup * found.direct / found.total), source: "EU_DEFAULT", country };
+  return { value: round(found.seeWithMarkup * found.direct / found.total), source: "EU_DEFAULT", country, route: found.route || null };
 }
 
 const ROUTES = /\(([A-L])\)/g;
@@ -98,6 +98,46 @@ function certificates(see, sefa, lookup) {
   return { certificates: perTonne, costs: lookup.certificatePrices.map(({ quarter, price }) => ({ quarter, price, perTonne: Number((perTonne * price).toFixed(2)) })) };
 }
 
+// When the finished good uses its EU default SEE, Regulation (EU) 2025/2620
+// Annex point 4 requires the matching Column B benchmark. The actual-value
+// process + precursor allocation cannot be reused for this scenario.
+function defaultAllocation(cnCode, route, year, lookup) {
+  const factor = lookup.cbamFactor(year);
+  if (year !== COST_YEAR || factor === null) return { sefa: null, issue: "COST_YEAR_NOT_SUPPORTED" };
+  const table = lookup.getBenchmarks(cnCode.slice(0, 8));
+  if (!table) return { sefa: null, issue: "BENCHMARK_MISSING" };
+  const routes = [...String(route || "").matchAll(ROUTES)].map((match) => match[1]);
+  const benchmark = pick(table.b, routes);
+  if (benchmark === null) return { sefa: null, issue: "DEFAULT_ROUTE_UNKNOWN" };
+  return { sefa: round(factor * lookup.cscf * benchmark), benchmark, route: route || null };
+}
+
+// A finished good using EU defaults does not need an installation's actual
+// activity data. The declarant must still provide its origin and quantity.
+function estimateDefaultGoods({ serviceYear, products }, lookup) {
+  const rows = products.map((product) => {
+    const issues = [];
+    const info = lookup.getCnCodeInfo(product.cnCode);
+    if (!info || !SECTORS.has(info.sector) || info.hasIndirectEmissions) issues.push({ code: "SECTOR_NOT_SUPPORTED" });
+    const quantity = Number(product.quantityTonnes);
+    if (!Number.isFinite(quantity) || quantity <= 0) issues.push({ code: "QUANTITY_MISSING" });
+    const value = defaultValue(product, serviceYear, lookup);
+    if (value.issue) issues.push({ code: value.issue });
+    const allocation = value.value === undefined ? { sefa: null, issue: value.issue }
+      : defaultAllocation(product.cnCode, value.route, serviceYear, lookup);
+    if (allocation.issue && allocation.issue !== value.issue) issues.push({ code: allocation.issue });
+    const see = issues.some((item) => item.code === "SECTOR_NOT_SUPPORTED") ? null : value.value ?? null;
+    const cost = certificates(see, allocation.sefa, lookup);
+    return { productRecordId: product.productRecordId, name: product.name, cnCode: product.cnCode,
+      country: value.country || null, quantityTonnes: Number.isFinite(quantity) && quantity > 0 ? quantity : null,
+      method: "EU_DEFAULT", see, allocation, ...cost,
+      totalCosts: Number.isFinite(quantity) && quantity > 0
+        ? cost.costs.map((row) => ({ quarter: row.quarter, price: row.price, total: Number((cost.certificates * row.price * quantity).toFixed(2)) })) : [],
+      issues };
+  });
+  return { engineVersion: ENGINE_VERSION, serviceYear, dataPack: lookup.dataPack, products: rows };
+}
+
 function precursorQuantity(content, precursor, product, facilityId, outputs) {
   const key = precursorKey(precursor);
   const choice = content.precursorQuantity.find((item) => item.facilityRecordId === facilityId && precursorKey(item.precursor) === key);
@@ -138,7 +178,7 @@ function estimate(content, lookup) {
     return { rows, missing, emissions: missing.length ? null : sum(rows, (item) => Number(item.value) * perUnit(factors[item.dataItemCode])),
       output: made.every((quantity) => quantity !== null) ? sum(made, (quantity) => quantity) : null };
   };
-  const results = content.scope.productionLinks.map((link) => {
+  const results = content.scope.productionLinks.filter((link) => content.scope.products.find((item) => item.recordId === link.productId)?.cbamMethod !== "EU_DEFAULT").map((link) => {
     const product = content.scope.products.find((item) => item.recordId === link.productId);
     const info = lookup.getCnCodeInfo(product.cnCode);
     const output = outputs.get(`${link.facilityId}|${link.productId}`);
@@ -196,9 +236,11 @@ function estimate(content, lookup) {
       const supplier = content.supplierEmissions.find((item) => item.facilityRecordId === link.facilityId && precursorKey(item.precursor) === key);
       const declared = supplier?.values || [];
       let value;
-      if (declared.length > 1) value = { issue: "SEVERAL_DECLARATIONS" };
+      if (product.cbamMethod === "MIXED") value = defaultValue(precursor, year, lookup);
+      else if (declared.length > 1) value = { issue: "SEVERAL_DECLARATIONS" };
       else if (declared.length && output.spans.some(([from, to]) => from < day(declared[0].periodStart) || to > day(declared[0].periodEnd))) value = { issue: "DECLARATION_PERIOD" };
-      else value = declared.length ? { value: Number(declared[0].value), source: "VERIFIED_SUPPLIER", factVersionId: declared[0].factVersionId } : defaultValue(precursor, year, lookup);
+      else if (declared.length) value = { value: Number(declared[0].value), source: "VERIFIED_SUPPLIER", factVersionId: declared[0].factVersionId };
+      else value = product.cbamMethod === "ACTUAL" ? { issue: "SUPPLIER_DECLARATION_MISSING" } : defaultValue(precursor, year, lookup);
       if (value.issue) add(value.issue, label);
       return { ...label, quantity: amount.quantity === undefined ? null : round(amount.quantity), basis: amount.basis || null, allocated: amount.allocated || false, share: amount.share ?? null,
         value: value.value ?? null, source: value.source || null, sourceCountry: value.country || null, ...(value.source === "VERIFIED_SUPPLIER" ? { declared: declared[0], allocations: supplier.allocations } : {}), factVersionId: value.factVersionId || null };
@@ -206,23 +248,35 @@ function estimate(content, lookup) {
     const direct = ownFuel + outsourcedEmissions;
     const see = issues.length ? null : round((sum(lines, (line) => line.quantity * line.value) + direct) / output.quantity);
     const allocation = see === null ? { sefa: null, issues: [] } : freeAllocation(product, lines, output.quantity, year, lookup);
-    return { allocation, ...certificates(see, allocation.sefa, lookup), facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
+    return { allocation, ...certificates(see, allocation.sefa, lookup), method: product.cbamMethod || "LEGACY_ACTUAL", country: product.country || null, quantityTonnes: product.quantityTonnes || null,
+      facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
       fullYear: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) && output.spans[0][1] === day(`${year}-12-31`),
       ownDirect: see === null ? null : round(direct / output.quantity), outsourced: (link.outsourced || []).map((row) => ({ ...row, status: stepStatus(row) })), precursors: lines, see, issues };
   });
+  for (const row of estimateDefaultGoods({ serviceYear: year, products: content.scope.products.filter((item) => item.cbamMethod === "EU_DEFAULT" && item.origin !== "RESALE")
+    .map((item) => ({ productRecordId: item.recordId, name: item.name, cnCode: item.cnCode, country: item.country, quantityTonnes: item.quantityTonnes })) }, lookup).products) {
+    results.push({ ...row, facilityRecordId: null, variant: content.scope.products.find((item) => item.recordId === row.productRecordId)?.variant || null,
+      output: row.quantityTonnes, fullYear: true, ownDirect: null, outsourced: [], precursors: [] });
+  }
   // One CN code of one facility is reported as the output-weighted average of its products.
   const groups = new Map();
-  for (const row of results.filter((item) => !item.issues.some((issue) => issue.code === "RESALE_PRODUCT"))) groups.set(`${row.facilityRecordId}|${row.cnCode}`, [...(groups.get(`${row.facilityRecordId}|${row.cnCode}`) || []), row]);
+  for (const row of results.filter((item) => !item.issues.some((issue) => issue.code === "RESALE_PRODUCT"))) {
+    const key = row.method === "EU_DEFAULT" ? `default|${row.productRecordId}` : `${row.facilityRecordId}|${row.cnCode}|${row.method}`;
+    groups.set(key, [...(groups.get(key) || []), row]);
+  }
   const byCn = [...groups.values()].map((rows) => {
-    const complete = rows.every((row) => row.see !== null);
+    const complete = rows.every((row) => row.see !== null && row.output > 0);
     const output = complete ? sum(rows, (row) => row.output) : null;
     return { facilityRecordId: rows[0].facilityRecordId, cnCode: rows[0].cnCode, products: rows.length, output: output === null ? null : round(output),
       see: complete ? round(sum(rows, (row) => row.see * row.output) / output) : null,
       sefa: complete && rows.every((row) => row.allocation.sefa !== null) ? round(sum(rows, (row) => row.allocation.sefa * row.output) / output) : null };
   }).map((row) => ({ ...row, ...certificates(row.see, row.sefa, lookup) }));
   const bought = results.some((row) => row.precursors.some((line) => line.basis && line.basis !== "ISSUED_QUANTITY"));
+  const actualRows = results.filter((row) => row.method !== "EU_DEFAULT");
   return { engineVersion: ENGINE_VERSION, serviceYear: year, unit: "tCO2e/t", costBasis: { cbamFactor: lookup.cbamFactor(year), cscf: lookup.cscf, currency: "EUR" }, products: results, byCn,
-    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", "OUTSOURCED_AS_DECLARED", ...(results.some((row) => row.certificates !== null) ? ["COST_PER_TONNE", "LISTED_PRECURSORS_ONLY"] : []), ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(results.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : []),
+    notes: ["INTERNAL_ONLY", "DIRECT_ONLY", ...(results.some((row) => row.method === "EU_DEFAULT") ? ["DEFAULT_GOODS"] : []),
+      ...(actualRows.length ? ["OUTSOURCED_AS_DECLARED"] : []), ...(results.some((row) => row.certificates !== null) ? ["COST_PER_TONNE"] : []),
+      ...(actualRows.some((row) => row.certificates !== null) ? ["LISTED_PRECURSORS_ONLY"] : []), ...(bought ? ["STOCK_CHANGE_NOT_INCLUDED"] : []), ...(actualRows.some((row) => row.see !== null && !row.fullYear) ? ["PARTIAL_YEAR"] : []),
       ...(content.inputs.some((item) => FUELS.has(item.dataItemCode)) && Object.keys(factors).length ? ["FUEL_BY_OUTPUT"] : [])], fuelFactors: factors };
 }
 
@@ -232,18 +286,24 @@ function estimate(content, lookup) {
 // every precursor value comes from a verified supplier declaration.
 function defaultComparison(result, lookup, country = "China") {
   if (!result?.products) return null;
+  const withTotal = (scenario, quantity) => ({ ...scenario, costs: scenario.costs.map((item) => ({ ...item,
+    total: Number.isFinite(Number(quantity)) && Number(quantity) > 0
+      ? Number((scenario.certificates * item.price * Number(quantity)).toFixed(2)) : null })) });
   const products = result.products.filter((row) => row.see !== null && row.see !== undefined).map((row) => {
-    const fallback = defaultValue({ cnCode: row.cnCode, country }, result.serviceYear, lookup);
-    const sefa = row.allocation?.sefa ?? null;
-    const own = certificates(row.see, sefa, lookup);
-    const all = fallback.value === undefined ? { certificates: null, costs: [] } : certificates(fallback.value, sefa, lookup);
-    const verified = row.precursors.length > 0 && row.precursors.every((line) => line.source === "VERIFIED_SUPPLIER");
-    return { facilityRecordId: row.facilityRecordId, productRecordId: row.productRecordId, name: row.name, variant: row.variant, cnCode: row.cnCode, output: row.output,
-      current: { see: row.see, precursorDefaults: row.precursors.filter((line) => line.source === "EU_DEFAULT").length, ...own },
-      defaults: fallback.value === undefined ? { see: null, issue: fallback.issue, certificates: null, costs: [] } : { see: fallback.value, ...all },
-      fullChain: verified ? { see: row.see, ...own } : null };
+    const fallback = defaultValue({ cnCode: row.cnCode, country: row.country || country }, result.serviceYear, lookup);
+    const own = certificates(row.see, row.allocation?.sefa ?? null, lookup);
+    const allocation = fallback.value === undefined ? { sefa: null, issue: fallback.issue }
+      : defaultAllocation(row.cnCode, fallback.route, result.serviceYear, lookup);
+    const all = certificates(fallback.value ?? null, allocation.sefa, lookup);
+    const verified = row.precursors.every((line) => line.source === "VERIFIED_SUPPLIER");
+    const quantity = row.quantityTonnes || row.output;
+    return { facilityRecordId: row.facilityRecordId, productRecordId: row.productRecordId, name: row.name, variant: row.variant, cnCode: row.cnCode, output: quantity, method: row.method || null, country: row.country || country,
+      current: withTotal({ see: row.see, precursorDefaults: row.precursors.filter((line) => line.source === "EU_DEFAULT").length, ...own }, quantity),
+      defaults: withTotal({ see: fallback.value ?? null, ...allocation, ...all }, quantity),
+      fullChain: row.method === "ACTUAL" || row.method === "LEGACY_ACTUAL" && verified
+        ? withTotal({ see: row.see, ...own }, quantity) : null };
   });
   return { country, products };
 }
 
-module.exports = { ENGINE_VERSION, estimate, originCountry, defaultComparison };
+module.exports = { ENGINE_VERSION, estimate, estimateDefaultGoods, originCountry, defaultAllocation, defaultComparison };

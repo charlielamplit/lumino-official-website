@@ -55,8 +55,16 @@ function draftPlan(content, { year, previous = null } = {}) {
   const suppliers = [];
   const controls = [];
 
+  for (const product of content.products.filter((item) => item.cbamMethod === "EU_DEFAULT")) {
+    routes.push(`${label(product)}：成品采用欧盟默认值；原产国 ${product.country || "待确认"}，申报数量 ${product.quantityTonnes || "待确认"} 吨。`);
+    add({ key: `${product.id}|EU_DEFAULT`, facilityId: null, facilityName: "申报资料", dataItemCode: null,
+      title: `${product.name} · 默认值来源与申报留档`,
+      method: "核对 CN 编码、原产国、申报数量及欧盟当年默认值和生产路线；保留报关与数量凭证、默认值表版本及具名确认记录。",
+      documents: ["报关单", "申报数量凭证", "欧盟默认值表"], frequency: "ANNUAL", request: false });
+  }
+
   for (const facility of content.facilities) {
-    const links = content.links.filter((link) => link.facilityId === facility.id);
+    const links = content.links.filter((link) => link.facilityId === facility.id && products.get(link.productId)?.cbamMethod !== "EU_DEFAULT");
     if (!links.length) continue;
     for (const [code, title, prompt] of CONTROL_TYPES) {
       const key = `${facility.id}|${code}`;

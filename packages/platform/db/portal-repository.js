@@ -809,7 +809,15 @@ function validatedRecord(kind, raw) {
     const precursors = normalizePrecursors(raw?.precursors, { cnCode, isKnownCn: (code) => cnCatalogByCode.has(code) });
     const origin = String(raw?.origin ?? "OWN");
     if (!["OWN", "RESALE"].includes(origin)) throw portalError("VALIDATION_FAILED", 400, "产品性质不正确");
-    return { name: value("name"), cnCode, ...(origin === "RESALE" ? { origin } : {}), ...(variant ? { variant } : {}), ...(precursors.length ? { precursors } : {}) };
+    const method = String(raw?.cbamMethod || "");
+    if (method && !["EU_DEFAULT", "MIXED", "ACTUAL"].includes(method)) throw portalError("VALIDATION_FAILED", 400, "核算方法不正确");
+    if (method && origin === "RESALE") throw portalError("VALIDATION_FAILED", 400, "外购转售品不能声明本厂生产核算方法");
+    const country = clean(raw?.country, 60);
+    const quantity = raw?.quantityTonnes === undefined || raw?.quantityTonnes === "" ? null : Number(raw.quantityTonnes);
+    if (quantity !== null && (!Number.isFinite(quantity) || quantity <= 0 || quantity > 1e12)) throw portalError("VALIDATION_FAILED", 400, "申报数量须为有效的正数（吨）");
+    if (method && (!country || quantity === null)) throw portalError("VALIDATION_FAILED", 400, "选择核算方法后须填写产品原产国和申报数量");
+    return { name: value("name"), cnCode, ...(origin === "RESALE" ? { origin } : {}), ...(variant ? { variant } : {}), ...(precursors.length ? { precursors } : {}),
+      ...(method ? { cbamMethod: method } : {}), ...(country ? { country } : {}), ...(quantity !== null ? { quantityTonnes: quantity } : {}) };
   }
   if (kind === "facility") {
     return { name: value("name"), location: value("location") };

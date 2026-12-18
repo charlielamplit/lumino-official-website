@@ -113,7 +113,8 @@ async function scopeContent(client, tenantId, projectId) {
     [tenantId, projectId],
   )).rows;
   const content = {
-    products: of("product").map(({ id, payload }) => ({ id, name: payload.name, cnCode: payload.cnCode, variant: payload.variant || "", origin: payload.origin || "OWN", precursors: payload.precursors || [] })),
+    products: of("product").map(({ id, payload }) => ({ id, name: payload.name, cnCode: payload.cnCode, variant: payload.variant || "", origin: payload.origin || "OWN", precursors: payload.precursors || [],
+      ...(payload.cbamMethod ? { cbamMethod: payload.cbamMethod } : {}), ...(payload.country ? { country: payload.country } : {}), ...(payload.quantityTonnes ? { quantityTonnes: payload.quantityTonnes } : {}) })),
     facilities: of("facility").map(({ id, payload }) => ({ id, name: payload.name, location: payload.location })),
     links: of("production_link").map(({ id, payload }) => ({ id, productId: payload.productId, facilityId: payload.facilityId, outsourced: payload.outsourced ?? null })),
     ...(statements.length ? { productStatements: statements.map((row) => ({ id: row.id, decision: row.decision,
@@ -124,7 +125,7 @@ async function scopeContent(client, tenantId, projectId) {
 
 // What still has to be answered before the scope can be confirmed.
 async function scopeBlockers(client, tenantId, projectId, content) {
-  const own = content.products.filter((product) => product.origin !== "RESALE");
+  const own = content.products.filter((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT");
   const open = Number((await client.query(
     "SELECT count(*) FROM scope_candidates WHERE tenant_id = $1 AND project_id = $2 AND status = 'READY_FOR_REVIEW'", [tenantId, projectId],
   )).rows[0].count);
@@ -133,7 +134,7 @@ async function scopeBlockers(client, tenantId, projectId, content) {
     ...(open ? [{ code: "CANDIDATES_OPEN", count: open }] : []),
     ...own.filter((product) => !content.links.some((link) => link.productId === product.id)).map((product) => ({ code: "PRODUCT_UNLINKED", productId: product.id })),
     ...own.filter((product) => !product.precursors.length).map((product) => ({ code: "PRECURSORS_MISSING", productId: product.id })),
-    ...content.links.filter((link) => !Array.isArray(link.outsourced)).map((link) => ({ code: "OUTSOURCING_UNDECLARED", linkId: link.id })),
+    ...content.links.filter((link) => !Array.isArray(link.outsourced) && own.some((product) => product.id === link.productId)).map((link) => ({ code: "OUTSOURCING_UNDECLARED", linkId: link.id })),
   ];
 }
 

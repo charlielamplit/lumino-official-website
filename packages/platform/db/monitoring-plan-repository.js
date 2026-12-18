@@ -488,7 +488,7 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
     if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== draft.scope_sha256) throw fail("CONFLICT", 409, "年度范围已有改动，请重新起草");
     if (Number(draft.content.version) >= 2) {
       const controls = draft.content.sections.find((section) => section.id === "controls")?.items || [];
-      const facilities = new Set(draft.content.sections.find((section) => section.id === "data")?.items.map((item) => item.facilityId) || []);
+      const facilities = new Set((draft.content.sections.find((section) => section.id === "data")?.items || []).map((item) => item.facilityId).filter(Boolean));
       if (controls.length !== facilities.size * 8 || controls.some((control) => !control.reviewed || !controlComplete(control))) {
         throw fail("VALIDATION_FAILED", 400, "控制体系尚未逐项确认：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
       }
