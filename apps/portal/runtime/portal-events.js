@@ -225,7 +225,8 @@
       + (customerCanEdit() && nextYear ? `<option value="new">+ 新建 ${nextYear} 年度</option>` : "");
     $("#yearSelect").value = project.id;
     const phases = window.LuminoCbamProgress.cbamProgress(customerPortalData, project.id).phases;
-    const tone = phases.done === phases.list.length ? ["已完成", "done"] : project.status === "ARCHIVED" ? ["已封存", "locked"] : ["进行中", "active"];
+    // A sealed year reads the same for every role.
+    const tone = project.sealedAt || project.status === "ARCHIVED" ? ["已封存", "locked"] : phases.done === phases.list.length ? ["已完成", "done"] : ["进行中", "active"];
     $("#yearTone").dataset.tone = tone[1];
     $("#yearTone").querySelector("em").textContent = tone[0];
   }
@@ -273,6 +274,12 @@
       const active = (target) => target === view || (["setup", "new-year"].includes(view) && target === "annual");
       $("#roleNav").innerHTML = customerCbamNav(customerPortalData.user.roles).map(([target, icon, label]) =>
         serviceNavButton(target, icon, label, { customerView: target, active: active(target) })).join("");
+      // On a phone the sub-menu scrolls sideways: the current page is brought into view.
+      const current = $("#roleNav").querySelector('.active, [aria-current="page"]');
+      const strip = current?.closest("nav");
+      if (current && strip && window.matchMedia("(max-width: 820px)").matches) {
+        strip.scrollLeft += current.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - current.offsetWidth) / 2;
+      }
     } else $("#roleNav").replaceChildren();
     document.title = `${inCbam ? "CBAM" : view === "members" ? "成员与权限" : "企业工作台"} · Lumino`;
   }
@@ -525,7 +532,7 @@
       // Wrong password: how many tries are left before the 15-minute lock.
       const left = Number(response.headers.get("X-Login-Attempts-Left") ?? NaN);
       const message = code === "AUTH_REQUIRED" ? (path === "/api/portal-login" ? `邮箱或密码错误${Number.isFinite(left) && left <= 3 ? `。再错 ${left} 次将锁定 15 分钟` : ""}。` : "登录已过期，请重新登录。")
-        : code === "ANNUAL_SEALED" ? "本年度已封存。请到“年度项目”说明原因并开启更正修订。"
+        : code === "ANNUAL_SEALED" ? "本年度已封存。需要修改时，由企业管理员或项目协调人在“年度项目”说明原因并开启更正版本。"
         : code === "RATE_LIMITED" ? "尝试次数过多，已锁定 15 分钟。忘记密码请联系企业管理员在“成员与权限”重新生成设置密码链接。"
           : code === "DEPENDENCY_UNAVAILABLE" ? `${path === "/api/portal-login" ? "企业登录服务" : "项目服务"}暂不可用，请稍后重试或联系管理员`
             : code === "VALIDATION_FAILED" ? (fieldErrorText(payload.error?.fieldErrors) || "请检查填写内容")
@@ -569,7 +576,7 @@
   }
 
   function setCustomerPortalView(view, focus = false) {
-    window.setTimeout(() => window.hydrateUsageOriginals?.(), 0);
+    window.setTimeout(() => { window.renderLedgerPanel?.(); window.hydrateUsageOriginals?.(); }, 0);
     const cbamViews = REAL_CBAM_VIEWS;
     // Only the administrator or coordinator creates the year; others wait on the workbench.
     if ((cbamViews.has(view) || view === "setup") && !customerPortalData?.projects?.length
@@ -581,6 +588,13 @@
       customerWorkspaceStep = "identity";
       setCustomerWorkspaceStep("identity");
       view = "setup";
+    }
+    // A CBAM page not in this person's menu (reached by search, a link or the Agent) is not
+    // shown with someone else's empty view: the person is told and taken to their own page.
+    if (cbamViews.has(view) && customerPortalData?.projects?.length) {
+      const roles = customerPortalData?.user?.roles || [];
+      const mine = customerCbamNav(roles).map(([key]) => key);
+      if (mine.length && !mine.includes(view)) { if (view !== "cbam") toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
     }
     if (!["home", "services", ...REAL_CBAM_VIEWS, "tasks", "assets", "deliverables", "setup", "members", "new-year"].includes(view)) return;
     if (view === "new-year" && !customerCanEdit()) view = "annual";
@@ -698,7 +712,7 @@
       ? priorRequestId : contributorOnly ? materialRequests[0]?.id || "" : "UNFILED";
     syncCustomerEvidenceFields(evidenceForm);
     renderCustomerEvidenceReplacementOptions();
-    $("#customerEvidenceHint").textContent = project?.sealedAt ? "本年度已封存，资料只读。需要补充时，请先在年度项目中开启更正修订。"
+    $("#customerEvidenceHint").textContent = project?.sealedAt ? (customerCanEdit() ? "本年度已封存，资料只读。需要补充时，请先在年度项目中开启更正版本。" : "本年度已封存，资料只读。需要补充时，请联系企业管理员或项目协调人开启更正版本。")
       : !uploadEnabled
       ? "正式文件上传尚未开通，请先保存材料计划；资料不会存入浏览器缓存。"
       : contributorOnly ? "请选择分配给你的材料计划上传原件；项目协调人会具名核对读出的数值。"
@@ -1434,7 +1448,7 @@
     }
     const annualSeal = event.target.closest("[data-annual-seal]");
     if (annualSeal) {
-      if (window.confirm("确认封存当前年度版本？封存后项目只读；如需修改，须说明原因并开启更正修订。")) {
+      if (window.confirm("确认封存当前年度版本？封存后项目只读；如需修改，须说明原因并开启更正版本。")) {
         void runCustomerMasterAction({ method: "PATCH", body: { operation: "seal_annual_project", projectId: annualSeal.dataset.annualSeal } },
           "年度已封存。历史包可随时下载；更正须开启下一版。", null, "#customerAnnualFeedback");
       }
@@ -1489,7 +1503,7 @@
     if (reason.length < 10) { $("#customerAnnualFeedback").textContent = "请至少用 10 个字说明更正原因。"; return; }
     if (!window.confirm("开启更正后，本年度重新可编辑。原封存包将保留；新版本须重新锁定快照、复核、交付与核查。确认继续？")) return;
     void runCustomerMasterAction({ method: "PATCH", body: { operation: "begin_annual_correction", projectId: form.dataset.annualCorrection, reason } },
-      "已开启更正修订。请核对数据并重新完成后续复核、交付与核查。", null, "#customerAnnualFeedback");
+      "已开启更正版本。请核对数据并重新完成后续复核、交付与核查。", null, "#customerAnnualFeedback");
   });
   $("#customerTenantEditButton")?.addEventListener("click", () => {
     $("#customerTenantDisplay").hidden = true;
@@ -2000,6 +2014,118 @@
     const button = event.target.closest("#agentRuntimeLayer [data-candidate-decision]");
     if (button) { event.preventDefault(); decideCustomerCandidate(button); }
   });
+  // ---- The data ledger's panel (2026-12-15) ----
+  // Opened from a group or a month cell; it stays open across reloads until closed.
+  const ledgerState = { key: null, month: null, evidenceId: null, mode: null };
+  function renderLedgerPanel() {
+    const panel = [...document.querySelectorAll("[data-ledger-panel]")].find((node) => node.closest("[data-customer-view-panel]") && !node.closest("[data-customer-view-panel]").hidden);
+    document.querySelectorAll("[data-ledger-panel]").forEach((node) => { if (node !== panel) node.hidden = true; });
+    const project = customerProject();
+    if (!panel || !ledgerState.key || !project || typeof customerLedgerPanel !== "function") {
+      if (panel) { panel.hidden = true; panel.innerHTML = ""; }
+      document.body.classList.remove("has-ledger-panel");
+      return;
+    }
+    const html = customerLedgerPanel(customerPortalData, project, ledgerState.key, ledgerState);
+    if (!html) { ledgerState.key = null; panel.hidden = true; document.body.classList.remove("has-ledger-panel"); return; }
+    panel.innerHTML = html;
+    // The kinds a plan accepts, named as on the upload form.
+    const names = Object.fromEntries([...($("#customerEvidenceForm")?.elements.declaredDocumentType.options || [])].map((option) => [option.value, option.textContent]));
+    panel.querySelectorAll("[data-ledger-kind]").forEach((select) => {
+      select.replaceChildren(...select.dataset.kinds.split(",").map((kind) => new Option(names[kind] || kind, kind)), new Option(names.UNCLASSIFIED || "不确定 · 交给 Agent 判断", "UNCLASSIFIED"));
+    });
+    panel.hidden = false;
+    document.body.classList.add("has-ledger-panel");
+    window.hydrateUsageOriginals?.();
+  }
+  window.renderLedgerPanel = renderLedgerPanel;
+  window.openLedgerPanel = ({ key = null, month = null, evidenceId = null, mode = null } = {}) => {
+    let target = key;
+    // From the Agent or a reminder: the group of the file, then that file.
+    if (!target && evidenceId && typeof customerLedgerGroups === "function") {
+      const project = customerProject();
+      const file = (customerPortalData?.evidence || []).find((item) => item.id === evidenceId);
+      const request = (customerPortalData?.records || []).find((record) => record.id === file?.materialRequestId);
+      const groups = customerLedgerGroups(customerPortalData, project, (customerPortalData.records || []).filter((record) => record.projectId === project.id), (customerPortalData.cbam || []).find((item) => item.projectId === project.id));
+      target = (groups.find((group) => group.candidates.some((candidate) => candidate.evidenceId === evidenceId)) || groups.find((group) => group.facilityId === request?.facilityId && group.item === request?.dataItemCode))?.key || null;
+    }
+    Object.assign(ledgerState, { key: target, month, evidenceId, mode });
+    if (customerPortalView !== "data-calculation") setCustomerPortalView("data-calculation", true);
+    else renderLedgerPanel();
+  };
+  document.addEventListener("click", (event) => {
+    const opener = event.target.closest("[data-ledger-open]");
+    if (opener) { window.openLedgerPanel({ key: opener.dataset.ledgerOpen, month: opener.dataset.month ? Number(opener.dataset.month) : null, mode: opener.dataset.ledgerMode || null }); return; }
+    const tab = event.target.closest("[data-ledger-file]");
+    if (tab) { Object.assign(ledgerState, { evidenceId: tab.dataset.ledgerFile, month: null, mode: null }); renderLedgerPanel(); return; }
+    if (event.target.closest("[data-ledger-close]")) { ledgerState.key = null; renderLedgerPanel(); return; }
+    const add = event.target.closest("[data-uf-add-row]");
+    if (add) {
+      const body = add.closest("[data-uf-card]").querySelector(".uf-table tbody");
+      const blank = [...body.querySelectorAll("[data-uf-row][data-kind='precursor']")].find((row) => !row.dataset.candidateId);
+      if (blank) { const copy = blank.cloneNode(true); copy.querySelectorAll("input").forEach((input) => { input.value = ""; }); blank.after(copy); copy.querySelector("input")?.focus(); }
+    }
+  });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && ledgerState.key) { ledgerState.key = null; renderLedgerPanel(); } });
+  // A precursor document's basis decides which precursors it can name (issue slips name the product).
+  document.addEventListener("change", (event) => {
+    const basis = event.target.closest("[data-uf-precursor-basis]");
+    if (!basis) return;
+    const card = basis.closest("[data-uf-card]");
+    const options = JSON.parse(card.dataset.options || "{}")[basis.value] || [];
+    card.querySelectorAll("[data-uf-precursor]").forEach((select) => {
+      select.replaceChildren(new Option("请选择", ""), ...options.map((option) => new Option(option.label, option.value)));
+    });
+  });
+  // A month whose quarter has no plan yet: the plan is created here, then the upload is offered.
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-ledger-plan]");
+    if (!button) return;
+    const status = button.closest(".ledger-upload")?.querySelector("[data-ledger-upload-status]");
+    button.disabled = true;
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "create_material_request", projectId: customerProject()?.id,
+        facilityId: button.dataset.facility, quarter: Number(button.dataset.quarter), dataItemCode: button.dataset.item } });
+      ledgerState.mode = "upload";
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+    } catch (error) { if (status) status.textContent = error.message || "未能建立，请稍后再试。"; button.disabled = false; }
+  });
+  document.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-file-pick]");
+    const name = input?.closest(".file-pick")?.querySelector("[data-file-pick-name]");
+    if (name) name.textContent = input.files[0]?.name || "未选择文件";
+  });
+  // Uploading from the panel goes through the page's one upload form, for the planned quarter.
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-ledger-upload-form]");
+    if (!form) return;
+    event.preventDefault();
+    const target = $("#customerEvidenceForm");
+    const file = form.elements.file.files[0];
+    const status = form.querySelector("[data-ledger-upload-status]");
+    if (!file) { status.textContent = "请先选择原件。"; return; }
+    if (!target) { status.textContent = "现在不能上传，请稍后再试。"; return; }
+    target.elements.materialRequestId.value = form.dataset.requestId;
+    target.elements.materialRequestId.dispatchEvent(new Event("change", { bubbles: true }));
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    target.elements.evidenceFile.files = transfer.files;
+    target.elements.evidenceFile.dispatchEvent(new Event("change", { bubbles: true }));
+    if (form.elements.kind) { target.elements.declaredDocumentType.value = form.elements.kind.value; target.elements.declaredDocumentType.dispatchEvent(new Event("change", { bubbles: true })); }
+    status.textContent = "正在上传，完成后 Agent 会读出数值…";
+    ledgerState.mode = null;
+    target.requestSubmit();
+    // The upload form reports on its own page; its words are shown here while the panel is open.
+    const source = $("#customerEvidenceFeedback");
+    let ticks = 0;
+    const mirror = window.setInterval(() => {
+      const here = document.querySelector("[data-ledger-panel]:not([hidden]) [data-ledger-upload-status]");
+      if (here && source?.textContent) here.textContent = source.textContent;
+      if ((ticks += 1) > 120 || !ledgerState.key) window.clearInterval(mirror);
+    }, 500);
+  });
+
   // ---- Files checked against their original (2026-12-15) ----
   // The original is fetched once per file with the session's token and shown beside its values.
   const usageOriginals = new Map();
@@ -2067,6 +2193,22 @@
     const rows = [];
     for (const row of card.querySelectorAll("[data-uf-row]")) {
       if (row.hidden) continue;
+      if (row.dataset.kind === "precursor") {
+        // One document per row: date, number, which precursor, quantity.
+        const value = row.querySelector("[data-uf-value]").value.trim();
+        if (!value) continue;
+        const date = row.querySelector("[data-uf-date]").value;
+        const documentRef = row.querySelector("[data-uf-docref]").value.trim();
+        const choice = row.querySelector("[data-uf-precursor]").value;
+        if (!date || !choice || !documentRef) { result.textContent = `「${documentRef || "新单据"}」请填写日期、单据号并选择前体。`; return; }
+        const picked = JSON.parse(choice);
+        if (row.dataset.candidateId) {
+          const changed = value !== row.dataset.read || date !== row.dataset.readDate || unit !== "t";
+          rows.push({ label: documentRef, candidateId: row.dataset.candidateId, revision: Number(row.dataset.revision), precursor: picked.precursor, chooseProductId: picked.productRecordId,
+            edit: changed ? { value, unit, periodStart: date, periodEnd: date } : null });
+        } else rows.push({ label: documentRef, value, unit, periodStart: date, periodEnd: date, precursor: picked.precursor, productRecordId: picked.productRecordId, documentRef });
+        continue;
+      }
       const value = row.querySelector("[data-uf-value]").value.trim();
       const candidateId = row.dataset.candidateId || null;
       const chosen = row.querySelector("[data-uf-product]")?.value || null;
@@ -2093,9 +2235,11 @@
         ? `已确认 ${response.confirmed} 条${response.bound ? `，${response.bound} 条已用于本年度核算` : ""}。${notBound.length ? `${notBound[0].label}：${notBound[0].bindNote}。` : ""}${failed.length ? `${failed.length} 条未保存：${failed.slice(0, 2).map((item) => `${item.label}（${item.message}）`).join("；")}。` : ""}`
         : `已提交 ${rows.length - failed.length} 条，等待协调人确认。${failed.length ? `${failed.length} 条未保存：${failed.slice(0, 2).map((item) => `${item.label}（${item.message}）`).join("；")}。` : ""}`;
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      const again = document.querySelector(`[data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] [data-uf-result], [data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] .uf-landed`);
       toast(message);
-      if (again && again.matches("[data-uf-result]")) again.textContent = message;
+      window.setTimeout(() => {
+        const again = document.querySelector(`[data-ledger-panel]:not([hidden]) [data-uf-card][data-evidence-id="${card.dataset.evidenceId}"] [data-uf-result]`);
+        if (again) again.textContent = message;
+      }, 60);
     } catch (error) {
       result.textContent = error.message || "保存失败，请重试。";
       button.disabled = false;
@@ -3096,8 +3240,9 @@
       form.elements.evidenceFile.value = "";
       form.elements.supersedesEvidenceId.value = "";
       if (sent) showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      const agentOn = Boolean(customerPortalData?.capabilities?.agentExtraction);
-      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在数据资产页对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
+      // Whether the Agent reads this enterprise's files, told to everyone who uploads (#round 5).
+      const agentOn = Boolean(customerPortalData?.capabilities?.agentReads ?? customerPortalData?.capabilities?.agentExtraction);
+      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在“数据与核算”中对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
     } finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);
