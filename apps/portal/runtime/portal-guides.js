@@ -50,7 +50,7 @@
       "data-calculation": { title: "数据与核算", roles: ["coordinator", "contributor"],
         text: "“本年度数据”每行是交付物需要的一项数据，12 个月格显示齐了没有。上传资料或手动补录都从这一行开始；点格子在右侧对照原件核对，确认后直接用于本年度。全年补齐后锁定快照并测算，交 Lumino 专家复核签字。",
         // A data contributor sees only their own materials, and their entries are confirmed by others.
-        contributor: { title: "我的材料", text: "这里是分配给你的材料，12 个月格显示齐了没有。点格子或“上传资料 / 手动补录”，对照原件上传或填写；提交后由企业管理员或项目协调人确认。" } },
+        contributor: { title: "我的材料", text: "这里是分配给你的材料，12 个月格显示齐了没有。年度进行中时，点格子或“上传资料 / 手动补录”对照原件上传或填写，提交后由企业管理员或项目协调人确认；年度封存后只能查看。" } },
       "cbam-deliverables": { title: "报告与交付", roles: ["coordinator", "approver"],
         text: "专家签字后的交付包，经审批人批准，再由协调人发给进口商并记录。某个进口商某季度的出口完成后就可以生成季度资料包；之后补充或更正，会生成新版本。" },
       annual: { title: "年度项目", roles: ["coordinator"],
