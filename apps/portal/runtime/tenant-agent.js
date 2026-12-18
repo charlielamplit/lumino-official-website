@@ -145,7 +145,7 @@
     const away = `<button type="button" class="tenant-agent-choice" data-tenant-agent="handoff" data-file="${esc(group.evidenceId)}">看不清，去原件核对</button>`;
     const questions = [];
     if (group.needUnit) questions.push(`<li><strong>单位</strong><span>原件读作「${esc(group.rows.map((row) => row.rawUnit).find(Boolean) || "")}」，应是：</span><div>${(group.item.units || []).map(([key, label]) => chip("unit", key, label)).join("")}${away}</div></li>`);
-    if (group.item.gasVolume) questions.push(`<li><strong>计量温度</strong><span>以表具或账单为准，整张单一次：</span><div>${Object.entries(typeof customerVolumeReferences !== "undefined" ? customerVolumeReferences : {}).map(([key, label]) => chip("volume", key, label)).join("")}${chip("volume", "none", "单上没写")}</div></li>`);
+    if (group.item.gasVolume) questions.push(`<li><strong>计量温度</strong><span>以表具或账单为准，整张单一次：</span><div>${Object.entries(typeof customerVolumeReferences !== "undefined" ? customerVolumeReferences : {}).map(([key, label]) => chip("volume", key, label)).join("")}${chip("volume", "none", "不清楚（单上没写）")}</div></li>`);
     for (const row of group.rows.filter((entry) => entry.dataItemCode === "PRODUCTION_T" && !entry.productRecordId)) {
       questions.push(`<li><strong>产品</strong><span>原件里的「${esc(row.sourceLocators?.product?.quote || "")}」是：</span><div>${group.products.map((product) => chip(`product:${row.id}`, product.id, product.name)).join("")}${away}</div></li>`);
     }
@@ -156,7 +156,9 @@
       && group.rows.every((row) => row.dataItemCode !== "PRODUCTION_T" || row.productRecordId || answers[`product:${row.id}`]);
     const original = ui.originals[group.evidenceId];
     const media = group.file.mediaType || "";
-    const preview = original ? (media.startsWith("image/") ? `<a href="${original}" target="_blank" rel="noopener"><img src="${original}" alt="${esc(group.file.filename)}"></a><small>点图片放大</small>` : `<a class="text-button" href="${original}" target="_blank" rel="noopener">打开原件（${esc(group.file.filename)}）</a>`)
+    const preview = original ? (media.startsWith("image/") ? `<a href="${original}" target="_blank" rel="noopener"><img src="${original}" alt="${esc(group.file.filename)}"></a><small>点图片放大</small>`
+      : media === "application/pdf" ? `<iframe src="${original}#page=1&view=FitH&navpanes=0&toolbar=0" title="${esc(group.file.filename)}"></iframe><a class="text-button" href="${original}" target="_blank" rel="noopener">在新窗口打开</a>`
+        : `<a class="text-button" href="${original}" download="${esc(group.file.filename)}">下载原件（${esc(group.file.filename)}）对照</a>`)
       : `<small>正在打开原件…</small>`;
     return `<section class="tenant-agent-confirm" data-agent-file="${esc(group.evidenceId)}"><h3>需要你确认 · ${esc(group.title)}</h3>
       <p class="tenant-agent-confirm__sub">Agent 从 ${esc(group.file.filename || "")} 读出 ${group.rows.length} 条${group.scanned ? "（扫描识别，请对照原件）" : ""}${group.missing.length ? `；还缺 ${group.missing.join("、")} 月，需在页面对照原件填写` : ""}。</p>
