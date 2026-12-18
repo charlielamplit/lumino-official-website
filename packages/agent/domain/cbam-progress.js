@@ -351,7 +351,7 @@
     { n: "02", title: "监测计划", stages: ["04"], when: (y) => `${y} 年 1–2 月`, who: "Lumino 专家编制 · 你签收",
       desc: "每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。签收后系统按计划建立材料清单。",
       outputs: ["监测计划", "材料清单与负责人", "默认值使用规则"], gate: "需要年度范围确认", view: "plan" },
-    { n: "03", title: "季度数据循环", stages: ["05", "06"], when: (y) => `${y} Q1–Q4`, who: "你 · 数据贡献者 · Agent", quarters: true,
+    { n: "03", title: "季度数据循环", stages: ["05", "06"], when: (y) => `${y} Q1–Q4`, who: "上传资料 · Agent 读出 · 管理员或协调人确认", quarters: true,
       desc: "每季度重复：上传资料 → Agent 读出用量并标明原文出处 → 具名确认 → 选用于本年度。缺的资料，Agent 会提醒。",
       outputs: ["每季度已确认的产量、前体与能源数据"], gate: "年度项目启动后即可收资", view: "data-calculation" },
     { n: "04", title: "计算与年度报告", stages: ["07"], when: (y) => `${Number(y) + 1} 年 1–2 月`, who: "你锁定输入 · Lumino 专家复核签字",

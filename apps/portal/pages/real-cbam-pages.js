@@ -219,12 +219,15 @@ function realDeliverableRows(data, project, { service = false } = {}) {
       const state = !shipments.length ? ["待登记发运", "locked"] : pack?.versionId && !pack.current
         ? ["资料包已过期", "warn"] : ready ? [packetReceipt ? "受邀链接已确认收到" : validReceiptClaims.length ? "客户代录回执 · 待进口商确认" : receiptClaims.length ? "代录原件已失效 · 需更换" : shares.length ? "已记录分享 · 待回执" : "季度数据就绪 · 待分享", ""]
           : missing.length ? ["资料待补齐", "warn"] : ["待生成季度包", "warn"];
+      // A sealed year, or a person who cannot act on it, sees the state, not a "去处理" that leads nowhere.
+      const canAct = !project.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+      if (project.sealedAt && !ready && shipments.length) state.splice(0, 2, "已封存 · 未补齐", "locked");
       const next = !shipments.length ? "企业负责人登记发运" : missing.length
         ? `企业负责人核对：${missing.join("、")}` : !ready ? "企业负责人生成或更新季度包"
           : packetReceipt ? `${packetReceipt.recipientName}（${packetReceipt.recipientEmail}）通过受邀链接确认收到` : validReceiptClaims.length ? `${validReceiptClaims[0].recordedBy} 已代录回执原件；等待进口商直接确认` : receiptClaims.length ? "回执原件已作废或被替代；企业负责人需要重新登记" : shares.length ? `${shares[0].recordedBy} 已记录分享；等待进口商回执凭据` : "企业负责人向进口商分享此版；下载不代表对方收到";
       rows.push(row(`${project.year} Q${slot.quarter} · ${slot.importer}`, `${shipments.length} 笔发运${slot.dueDate ? ` · 准备期限 ${slot.dueDate}` : ""}${pack?.versionId ? ` · 第 ${pack.revision} 版` : " · 尚无资料包版本"}`,
         next, statusChip(state[0], state[1]),
-        `<button class="text-button" type="button" data-customer-switch-project="${safe(project.id)}" data-then-view="cbam-deliverables" data-then-focus="#quarter-delivery-${safe(project.id)}">${ready ? "查看季度包" : "去处理"}</button>`));
+        `<button class="text-button" type="button" data-customer-switch-project="${safe(project.id)}" data-then-view="cbam-deliverables" data-then-focus="#quarter-delivery-${safe(project.id)}">${ready ? "查看季度包" : canAct ? "去处理" : "查看"}</button>`));
     }
   }
   return rows.join("");
@@ -254,7 +257,7 @@ function renderRealAssigned(data, project) {
   panel.innerHTML = `
     ${pageHeader(`${project.year} · 分配给我`, "分配给我的工作", statusChip(`${open.length} 项待处理`, open.length ? "warn" : ""))}
     <div class="privacy-band"><strong>你当前是数据贡献者</strong><span>只可查看和上传分配给你的设施与材料；产品范围、完整计算结果和成员权限由项目协调人管理。上传的数值要由项目协调人具名确认后才算数。</span></div>
-    ${project.sealedAt ? '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">年度已封存</small><strong>当前资料只读</strong><span>如需补充资料，请联系企业负责人开启更正修订。</span></div></section>' : first ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>请上传：${safe(first.record.title)}</strong>
+    ${project.sealedAt ? '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">年度已封存</small><strong>当前资料只读</strong><span>如需补充资料，请联系企业管理员或项目协调人开启更正版本。</span></div></section>' : first ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>请上传：${safe(first.record.title)}</strong>
       <span>直接上传原件（账单、台账、领料单等），Agent 会读出用量并标明在原文第几行；读不出的会提示你。</span></div>
       <button class="button button--primary" type="button" data-real-upload="${safe(first.record.id)}">上传资料 <span aria-hidden="true">→</span></button></section>`
     : !plans.length ? '<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">下一步</small><strong>暂无分配给你的材料</strong><span>请联系项目协调人分配设施和材料计划。分配后，这里会出现你的上传任务。</span></div></section>'
@@ -366,9 +369,9 @@ function realAnnualCards(data, project, records, progress) {
   const archivePanel = data.annualArchive?.ready ? `<section class="panel annual-archive" aria-label="年度封存与更正">
       <div class="panel-head"><div><h2>年度封存与更正</h2><small>当前第 ${safe(project.revision || 1)} 版 · ${project.sealedAt ? `已于 ${safe(realWhen(project.sealedAt))} 封存` : "可继续工作"}</small></div>
       ${statusChip(project.sealedAt ? "只读" : "进行中", project.sealedAt ? "" : "warn")}</div>
-      ${project.sealedAt ? `<p>本年度已封存。项目数据只读；需要修改时，由企业负责人或项目协调人说明原因，开启下一版更正。</p>
+      ${project.sealedAt ? `<p>本年度已封存。项目数据只读；需要修改时，由企业管理员或项目协调人说明原因，开启更正版本。</p>
         ${realIsEditor(data) ? `<form data-annual-correction="${safe(project.id)}" class="account-form"><label>更正原因<textarea name="reason" required minlength="10" maxlength="2000" rows="3" placeholder="说明发现的问题及需要更正的内容"></textarea></label>
-          <button class="button button--secondary" type="submit">开启第 ${safe(Number(project.revision || 1) + 1)} 版更正</button></form>` : ""}`
+          <button class="button button--secondary" type="submit">开启更正版本（第 ${safe(Number(project.revision || 1) + 1)} 版）</button></form>` : ""}`
         : realIsEditor(data) ? `<p>${sealReady ? "当前版本已完成交付和第三方核查，可以封存。" : `封存前还差 ${sealSteps.filter(([, done]) => !done).length} 步：`}</p>${sealReady ? "" : sealChecklist}
           <button class="button button--secondary" type="button" data-annual-seal="${safe(project.id)}" ${sealReady ? "" : "disabled"}>封存当前版本</button>` : ""}
       ${archive.length ? `<h3>历史封存版本</h3><ul class="annual-archive__history">${archiveRows}</ul>` : ""}
