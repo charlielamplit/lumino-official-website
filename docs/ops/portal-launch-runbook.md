@@ -40,7 +40,7 @@
 ## 3. 建库与迁移【需同意】
 
 ```bash
-DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–063
+DATABASE_URL=… node scripts/db/migrate.mjs --dry-run   # 列出将执行的 001–065
 DATABASE_URL=… node scripts/db/migrate.mjs             # 执行；重复执行全部跳过
 ```
 

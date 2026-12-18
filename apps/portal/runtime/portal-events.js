@@ -288,6 +288,7 @@
     let content = null;
     if (kind === "evidence") content = finder?.evidenceDetail(customerPortalData, id);
     else if (kind === "fact") content = finder?.factDetail(customerPortalData, id);
+    else if (kind === "guide") content = window.LuminoGuides?.helpPanel(customerPortalData) || null;
     else if (kind === "bell") {
       const list = finder?.notifications(customerPortalData, project) || [];
       content = { eyebrow: "通知", title: list.length ? `需要你留意的 · ${list.length}` : "没有新的通知",
@@ -374,9 +375,69 @@
   $("#notifButton")?.addEventListener("click", (event) => {
     if (customerPortalData && $("#portal").classList.contains("portal--real-customer")) openCustomerDrawer("bell", event.currentTarget);
   });
+  // #322: in-page guides. The page tip sits at the top of the page, once per person.
+  function syncCustomerGuideTip(view) {
+    const panel = document.querySelector(`[data-customer-view-panel="${view}"]`);
+    if (!panel) return;
+    panel.querySelectorAll(".guide--tip").forEach((node) => node.remove());
+    const html = window.LuminoGuides?.pageTip(view, customerPortalData) || "";
+    if (!html) return;
+    // Under the page title where there is one, otherwise at the top of the page.
+    const head = panel.querySelector(".page-head");
+    if (head) head.insertAdjacentHTML("afterend", html); else panel.insertAdjacentHTML("afterbegin", html);
+  }
+  // Closing or reopening is saved on the server; the page changes at once and a failed save
+  // only means the guide shows again next time.
+  async function saveCustomerGuide(body) {
+    try {
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "set_guide", ...body } });
+      if (customerPortalData && result?.dismissed) customerPortalData.guides = result;
+    } catch (_) { /* shown again next time */ }
+  }
+  function setCustomerGuideLocal(key, dismissed) {
+    const guides = customerPortalData?.guides;
+    if (!guides) return;
+    guides.dismissed = dismissed ? [...new Set([...guides.dismissed, key])] : guides.dismissed.filter((item) => item !== key);
+  }
+  // Shown again from the guide list: redraw from the data already loaded and go to that page.
+  function rerenderCustomerGuides(view) {
+    if (!customerPortalData) return;
+    showCustomerWorkspace(customerPortalData);
+    setCustomerPortalView(view || "home", true);
+  }
+  $("#guideButton")?.addEventListener("click", (event) => {
+    if (customerPortalData && $("#portal").classList.contains("portal--real-customer")) openCustomerDrawer("guide", event.currentTarget);
+  });
+  $("#portal")?.addEventListener("click", (event) => {
+    const close = event.target.closest("[data-guide-dismiss]");
+    if (close && customerPortalData) {
+      const key = close.dataset.guideDismiss;
+      setCustomerGuideLocal(key, true);
+      close.closest("[data-guide]")?.remove();
+      void saveCustomerGuide({ key, dismissed: true });
+      return;
+    }
+    if (event.target.closest("[data-guide-open]") && customerPortalData) openCustomerDrawer("guide", event.target.closest("[data-guide-open]"));
+  });
   // Inside the drawer: open another record, download the original, or go to a page.
   $("#drawerBody")?.addEventListener("click", (event) => {
     if (!customerDrawerKey) return;
+    const show = event.target.closest("[data-guide-show]");
+    if (show) {
+      setCustomerGuideLocal(show.dataset.guideShow, false);
+      void saveCustomerGuide({ key: show.dataset.guideShow, dismissed: false });
+      closeCustomerDrawer();
+      rerenderCustomerGuides(show.dataset.guideView);
+      return;
+    }
+    if (event.target.closest("[data-guide-reset]")) {
+      if (customerPortalData?.guides) customerPortalData.guides.dismissed = [];
+      void saveCustomerGuide({ reset: true });
+      closeCustomerDrawer();
+      rerenderCustomerGuides("home");
+      return;
+    }
     const detail = event.target.closest("[data-customer-detail]");
     if (detail) { renderCustomerDrawer(detail.dataset.customerDetail); $("#drawer").focus(); return; }
     const download = event.target.closest("[data-customer-evidence-download]");
@@ -592,6 +653,7 @@
     document.querySelectorAll("[data-customer-view-panel]").forEach((panel) => { panel.hidden = panel.dataset.customerViewPanel !== view; });
     const project = customerProject();
     syncRealCustomerShell(view, project);
+    syncCustomerGuideTip(view);
     if (focus) {
       const panel = document.querySelector(`[data-customer-view-panel="${view}"]`);
       const title = panel?.querySelector("h1");
@@ -1235,6 +1297,7 @@
     try { membersState.rows = (await portalCustomerApi("/api/portal-workspace?view=members", { token })).members; membersState.error = ""; }
     catch (error) { membersState.error = error.message; }
     renderMembers();
+    if (customerPortalView === "members") syncCustomerGuideTip("members");
   }
   function memberLinkBox(link) {
     if (!link) return "";
