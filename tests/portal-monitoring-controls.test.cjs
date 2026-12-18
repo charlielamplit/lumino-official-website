@@ -44,3 +44,21 @@ test("expert and customer see the same control plan with distinct edit permissio
   assert.match(customer, /尚未判断适用性/);
   assert.doesNotMatch(customer, /data-plan-control-save=/);
 });
+
+test("signed control shows the exact linked asset version and allows an editor to add an execution record", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const control = content.sections.find((section) => section.id === "controls").items[0];
+  editControl(content, control.key, { applicability: "APPLICABLE", procedure: "按设备台账核对并校准", frequency: "每次校准后",
+    ownerRole: "设备管理员", record: "校准证书和设备台账" });
+  const plan = { id: "plan-1", revision: 1, status: "SIGNED", content, preparedBy: "林专家" };
+  const html = render(plan, { projectId: "project-1", canLink: true,
+    assets: [{ id: "asset-1", projectId: "project-1", evidenceId: "file-1", versionId: "version-1",
+      filename: "校准证书.pdf", requestedPeriod: "2026", classLabel: "原件", scanStatus: "CLEAN" }],
+    evidenceLinks: [{ planId: "plan-1", controlKey: control.key, filename: "校准证书.pdf", assetVersionId: "version-1",
+      periodStart: "2026-01-01", periodEnd: "2026-12-31", subject: "流量计 A", ownerRole: "设备管理员", registeredBy: "张主管" }] });
+  assert.match(html, /data-control-evidence="project-1"/);
+  assert.match(html, /data-version="version-1"/);
+  assert.match(html, /流量计 A/);
+  assert.match(html, /归档，文件内容仍须由具名人员复核/);
+  assert.doesNotMatch(render(plan), /data-control-evidence=/);
+});

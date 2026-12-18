@@ -22,7 +22,7 @@ async function customerAccess(client, session, projectId, roles) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (!UUID.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
   const row = (await client.query(
-    `SELECT p.tenant_id, p.service_year FROM portal_annual_projects p
+    `SELECT p.tenant_id, p.service_year, p.sealed_at FROM portal_annual_projects p
      JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
      JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
      WHERE p.id = $1 AND p.tenant_id = $2`, [projectId, session.tenantId, session.userId, roles],
@@ -73,10 +73,82 @@ async function portalMonitoringPlan(session, options = {}) {
     const out = [];
     for (const project of projects) {
       const state = await planState(client, session.tenantId, project.id);
+      const evidenceLinks = (await client.query(
+        `SELECT link.id, link.plan_id, link.control_key, link.asset_id, link.asset_version_id,
+                link.period_start::text, link.period_end::text, link.subject, link.owner_role, link.registered_at,
+                e.filename, e.sha256, e.id AS evidence_id, e.supersedes_evidence_id,
+                u.name AS registered_by_name,
+                EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = link.tenant_id
+                  AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS replaced
+         FROM monitoring_control_evidence link
+         JOIN enterprise_assets a ON a.id = link.asset_id AND a.tenant_id = link.tenant_id
+         JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = link.tenant_id
+         JOIN users u ON u.id = link.registered_by
+         WHERE link.tenant_id = $1 AND link.project_id = $2 ORDER BY link.registered_at DESC, link.id DESC`,
+        [session.tenantId, project.id],
+      )).rows.map((row) => ({ id: row.id, planId: row.plan_id, controlKey: row.control_key,
+        assetId: row.asset_id, assetVersionId: row.asset_version_id, evidenceId: row.evidence_id,
+        periodStart: row.period_start, periodEnd: row.period_end, subject: row.subject, ownerRole: row.owner_role,
+        registeredAt: row.registered_at, registeredBy: row.registered_by_name, filename: row.filename,
+        sha256: row.sha256, replaced: row.replaced }));
       out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
-        drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW" });
+        drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks });
     }
     return out;
+  }, options);
+}
+
+async function registerMonitoringControlEvidence(session, { projectId, planId, controlKey, assetId, assetVersionId,
+  periodStart, periodEnd, subject, ownerRole, requestId = null } = {}, options = {}) {
+  if (![planId, assetId, assetVersionId].every((value) => UUID.test(String(value || "")))) throw fail("VALIDATION_FAILED", 400, "计划或原件标识不正确");
+  const start = String(periodStart || "");
+  const end = String(periodEnd || "");
+  const cleanSubject = String(subject || "").replace(/\s+/g, " ").trim();
+  const cleanRole = String(ownerRole || "").replace(/\s+/g, " ").trim();
+  const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+  if (!validDate(start) || !validDate(end) || end < start
+    || cleanSubject.length < 2 || cleanSubject.length > 200 || cleanRole.length < 2 || cleanRole.length > 120) {
+    throw fail("VALIDATION_FAILED", 400, "请填写记录覆盖期间、设备或流程及责任岗位");
+  }
+  return withTransaction(async (client) => {
+    const found = await customerAccess(client, session, projectId, EDIT_ROLES);
+    if (found.sealed_at) throw fail("CONFLICT", 409, "年度已封存，请先创建更正修订");
+    const plan = (await client.query(
+      "SELECT id, content, scope_sha256 FROM monitoring_plans WHERE id = $1 AND tenant_id = $2 AND project_id = $3 AND status = 'SIGNED'",
+      [planId, found.tenant_id, projectId],
+    )).rows[0];
+    if (!plan || (await scopeContent(client, found.tenant_id, projectId)).sha256 !== plan.scope_sha256) {
+      throw fail("CONFLICT", 409, "监测计划未签收或年度范围已变化，请刷新后再关联");
+    }
+    const control = plan.content.sections.find((section) => section.id === "controls")?.items.find((item) => item.key === controlKey);
+    if (!control || control.applicability !== "APPLICABLE" || !control.reviewed || !controlComplete(control)) {
+      throw fail("VALIDATION_FAILED", 400, "请选择已签收且适用的控制项");
+    }
+    const asset = (await client.query(
+      `SELECT a.id, a.source_evidence_id FROM enterprise_assets a
+       JOIN enterprise_asset_versions v ON v.asset_id = a.id AND v.tenant_id = a.tenant_id AND v.id = $4
+       JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = a.tenant_id AND e.status = 'STORED'
+       JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN'
+       WHERE a.id = $1 AND a.tenant_id = $2 AND a.project_id = $3
+         AND v.revision = (SELECT max(revision) FROM enterprise_asset_versions WHERE asset_id = a.id)
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = a.tenant_id
+           AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+         AND NOT EXISTS (SELECT 1 FROM evidence_voids voided WHERE voided.tenant_id = a.tenant_id AND voided.evidence_id = e.id)`,
+      [assetId, found.tenant_id, projectId, assetVersionId],
+    )).rows[0];
+    if (!asset) throw fail("RESOURCE_NOT_FOUND", 404, "原件不属于本项目，或其安全检查、版本状态已变化");
+    const row = (await client.query(
+      `INSERT INTO monitoring_control_evidence (tenant_id, project_id, plan_id, control_key, asset_id,
+         asset_version_id, period_start, period_end, subject, owner_role, registered_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9,$10,$11)
+       ON CONFLICT (plan_id, control_key, asset_version_id) DO NOTHING RETURNING id`,
+      [found.tenant_id, projectId, planId, controlKey, assetId, assetVersionId, start, end, cleanSubject, cleanRole, session.userId],
+    )).rows[0];
+    if (!row) throw fail("REVISION_CONFLICT", 409, "这个文件版本已关联该控制项；若有新记录，请上传新文件版本");
+    await audit(client, found.tenant_id, session, "portal.monitoring_plan.control.evidence", planId,
+      { projectId, controlKey, assetId, assetVersionId, evidenceId: asset.source_evidence_id, linkId: row.id, requestId });
+    return { id: row.id, planId, controlKey, assetId, assetVersionId };
   }, options);
 }
 
@@ -253,4 +325,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, registerMonitoringControlEvidence, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

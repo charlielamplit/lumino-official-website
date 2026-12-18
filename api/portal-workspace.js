@@ -406,6 +406,14 @@ export default async function handler(request, response) {
       if (request.body?.operation === "comment_plan") {
         return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
       }
+      if (request.body?.operation === "link_control_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.registerMonitoringControlEvidence(session, {
+          projectId: body.projectId, planId: body.planId, controlKey: body.controlKey,
+          assetId: body.assetId, assetVersionId: body.assetVersionId, periodStart: body.periodStart,
+          periodEnd: body.periodEnd, subject: body.subject, ownerRole: body.ownerRole, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "void_evidence") {
         return sendSuccess(response, await platformDb.voidPortalEvidence(session, { evidenceId: request.body?.evidenceId, reason: request.body?.reason, requestId }), { requestId });
       }

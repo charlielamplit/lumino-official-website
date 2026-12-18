@@ -999,17 +999,31 @@
   // 04: the monitoring plan. Shared by the customer's delivery page and the expert page.
   const planStatus = { DRAFT: ["起草中", "warn"], IN_REVIEW: ["待复核", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
   const planFrequency = { QUARTERLY: "每季度", ANNUAL: "每年" };
-  function monitoringPlanHtml(plan, { editable = false, projectId = "" } = {}) {
+  function monitoringPlanHtml(plan, { editable = false, projectId = "", evidenceLinks = [], assets = [], canLink = false } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
     const sections = plan.content.sections.map((section) => {
       if (section.id === "controls") {
         const facilities = [...new Map(section.items.map((item) => [item.facilityId, item.facilityName]))];
         const cards = (facilityId) => section.items.filter((item) => item.facilityId === facilityId).map((item) => {
           const status = item.reviewed ? item.applicability === "NOT_APPLICABLE" ? "已说明不适用" : "已确认" : "待专家确认";
-          if (!editable) return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
+          if (!editable) {
+            const links = evidenceLinks.filter((link) => link.planId === plan.id && link.controlKey === item.key);
+            const choices = assets.filter((asset) => asset.projectId === projectId && asset.scanStatus === "CLEAN"
+              && !assets.some((newer) => newer.supersedesEvidenceId === asset.evidenceId));
+            const index = links.length ? `<ul class="plan-control__evidence">${links.map((link) => `<li><strong>${safe(link.filename)}</strong> · ${safe(link.periodStart)} 至 ${safe(link.periodEnd)} · ${safe(link.subject)} · ${safe(link.ownerRole)}
+              <small>文件版本 ${safe(link.assetVersionId)} · ${safe(link.registeredBy)} 登记 · ${link.replaced ? "原件已被替代，保留历史关联" : "当前关联"}</small></li>`).join("")}</ul>` : "<p class=\"muted\">尚未关联执行记录。</p>";
+            const form = canLink && item.applicability === "APPLICABLE" ? `<details class="plan-control__add"><summary>关联执行记录</summary><form class="plan-control__link" data-control-evidence="${safe(projectId)}" data-plan-id="${safe(plan.id)}" data-control-key="${safe(item.key)}">
+              <label>已上传原件<select name="assetId" required><option value="">选择文件</option>${choices.map((asset) => `<option value="${safe(asset.id)}" data-version="${safe(asset.versionId)}">${safe(asset.filename)} · ${safe(asset.requestedPeriod)} · ${safe(asset.classLabel)}</option>`).join("")}</select></label>
+              <label>记录覆盖开始<input name="periodStart" type="date" required></label><label>结束<input name="periodEnd" type="date" required></label>
+              <label>设备或流程<input name="subject" maxlength="200" minlength="2" placeholder="例如：天然气流量计 A" required></label>
+              <label>记录责任岗位<input name="ownerRole" maxlength="120" minlength="2" value="${safe(item.ownerRole)}" required></label>
+              <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>保存关联</button><p role="status"></p>
+              ${choices.length ? "" : '<p class="muted">先从 CBAM 当前工作的资料入口上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
+            return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
             ${item.applicability === "NOT_APPLICABLE" ? `<p>不适用：${safe(item.reason)}</p>` : item.applicability === "APPLICABLE"
               ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
-              : "<p>尚未判断适用性。</p>"}</article>`;
+              : "<p>尚未判断适用性。</p>"}${item.applicability === "APPLICABLE" && plan.status === "SIGNED" ? `<div class="plan-control__records"><strong>执行证据索引</strong>${index}${form}<small>关联仅表示已归档，文件内容仍须由具名人员复核。</small></div>` : ""}</article>`;
+          }
           return `<article class="plan-control" data-plan-control="${safe(item.key)}" data-plan-control-reviewed="${item.reviewed ? "true" : "false"}" data-original="${safe(JSON.stringify({ applicability: item.applicability, procedure: item.procedure, frequency: item.frequency, ownerRole: item.ownerRole, record: item.record, reason: item.reason }))}"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
             <p>${safe(item.prompt)}</p><div class="plan-control__fields">
               <label>适用性<select name="applicability"><option value="UNDECIDED" ${item.applicability === "UNDECIDED" ? "selected" : ""}>待判断</option><option value="APPLICABLE" ${item.applicability === "APPLICABLE" ? "selected" : ""}>适用</option><option value="NOT_APPLICABLE" ${item.applicability === "NOT_APPLICABLE" ? "selected" : ""}>不适用</option></select></label>
@@ -1050,7 +1064,8 @@
     const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
     return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
         <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立材料计划。</small></div></div>
-      ${monitoringPlanHtml(plan)}
+      ${monitoringPlanHtml(plan, { projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [],
+        canLink: !project.sealedAt && plan.status === "SIGNED" && plan.current && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) })}
       ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
         <label>批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交批注</button></div></form>` : ""}
       ${canSign ? `<form class="plan-decide" data-plan-decide="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><label>说明（要求修改时必填）<input name="note" maxlength="1000"></label>
@@ -1822,9 +1837,15 @@
     // Voided uploads: kept for audit, not used.
     const voided = (data.voidedEvidence || []).filter((item) => item.projectId === project?.id);
     const voidedNote = voided.length ? `<details class="customer-portal__panel voided-evidence"><summary>已作废的文件 · ${voided.length}</summary><ul>${voided.map((item) => `<li>${safe(item.filename)} · ${safe(item.voidedBy)} 于 ${safe(new Date(item.voidedAt).toLocaleString("zh-CN", { hour12: false }))} 作废：${safe(item.reason)}</li>`).join("")}</ul></details>` : "";
+    const controlUse = new Map();
+    for (const state of data.monitoringPlan || []) for (const link of state.evidenceLinks || []) {
+      const plan = [state.signed, state.published].find((item) => item?.id === link.planId);
+      const title = plan?.content.sections.find((section) => section.id === "controls")?.items.find((item) => item.key === link.controlKey)?.title || "历史控制记录";
+      controlUse.set(link.assetId, [...(controlUse.get(link.assetId) || []), { title, ...link }]);
+    }
     const evidenceRows = evidenceAssets.map((asset) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">原始证据 · ${safe(asset.classLabel)}</small><strong>${safe(asset.filename)}</strong><small>${safe(documentLabels[asset.declaredDocumentType] || documentLabels.UNCLASSIFIED)}</small></td>
       <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资期间 ${safe(asset.requestedPeriod)}</strong><small>文件实际覆盖期仍待核验</small></td>
-      <td data-label="服务使用"><span class="mono">CBAM 收资</span></td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset, data.usage), customerEvidenceStatusTone(asset))}</td>
+      <td data-label="服务使用"><span class="mono">CBAM 收资</span>${(controlUse.get(asset.id) || []).map((use) => `<small>监测控制 · ${safe(use.title)} · ${safe(use.periodStart)} 至 ${safe(use.periodEnd)}${use.replaced ? " · 历史版本" : ""}</small>`).join("")}</td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset, data.usage), customerEvidenceStatusTone(asset))}</td>
       <td data-label="操作">${!project?.sealedAt && asset.scanStatus === "FAILED" && asset.scanErrorCode !== "OBJECT_INTEGRITY_MISMATCH" && data.capabilities?.evidenceUpload
         ? `<button class="text-button" type="button" data-customer-evidence-retry="${safe(asset.evidenceId)}">重试检查</button>`
         : `<button class="text-button" type="button" data-customer-detail="evidence:${safe(asset.evidenceId)}">详情</button> <button class="text-button" type="button" data-customer-evidence-download="${safe(asset.evidenceId)}" ${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "" : "disabled"}>${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "下载" : "暂不可下载"}</button>`}</td></tr>`).join("");
