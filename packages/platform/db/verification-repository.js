@@ -299,6 +299,52 @@ async function externalCloseVerification(token, { conclusion, reportRef, reportD
   }, options);
 }
 
+function controlEvidenceSheets(plan, links) {
+  const controls = plan.content?.sections?.find((section) => section.id === "controls")?.items || [];
+  const byKey = new Map(controls.map((control) => [control.key, control]));
+  const currentCount = (key) => links.filter((link) => link.control_key === key && link.file_state === "当前").length;
+  const controlRows = [["计划版本", "计划 SHA-256", "设施", "控制类别", "适用性", "实际程序", "频次或触发条件", "责任岗位", "形成的记录及位置", "不适用原因", "当前关联原件", "资料状态"],
+    ...(controls.length ? controls.map((control) => {
+      const count = currentCount(control.key);
+      return [plan.revision, plan.content_sha256 || "", control.facilityName, control.title,
+        { APPLICABLE: "适用", NOT_APPLICABLE: "不适用", UNDECIDED: "待判断" }[control.applicability] || "待判断",
+        control.procedure || "", control.frequency || "", control.ownerRole || "", control.record || "", control.reason || "", count,
+        control.applicability === "APPLICABLE" ? count ? "已关联原件，内容待核查" : "未关联原件，不代表未执行"
+          : control.applicability === "NOT_APPLICABLE" ? "不适用理由待核查" : "适用性待确认"];
+    }) : [[plan.revision, plan.content_sha256 || "", "", "历史计划无结构化控制项", "", "", "", "", "", "", "", "待补充"]])];
+  const evidenceRows = [["计划版本", "设施", "控制类别", "覆盖起", "覆盖止", "设备或流程", "责任岗位", "原件文件名", "原件 SHA-256", "资产版本 ID", "登记人", "登记时间", "发起核查时原件状态", "核验状态"],
+    ...links.map((link) => { const control = byKey.get(link.control_key); return [plan.revision, control?.facilityName || "历史设施",
+      control?.title || link.control_key, link.period_start, link.period_end, link.subject, link.owner_role,
+      link.filename, link.sha256, link.asset_version_id, link.registered_by_name,
+      new Date(link.registered_at).toISOString().replace("T", " ").slice(0, 16), link.file_state, "已归档，内容待核查"]; })];
+  return [{ name: "监测控制清单", rows: controlRows, widths: [12, 66, 20, 24, 12, 58, 22, 18, 36, 30, 16, 26] },
+    { name: "控制证据索引", rows: evidenceRows, widths: [12, 20, 24, 12, 12, 26, 18, 30, 66, 40, 14, 20, 24, 24] }];
+}
+
+async function frozenControlEvidenceSheets(client, tenantId, projectId) {
+  const plan = (await client.query(
+    `SELECT id, revision, status, content, content_sha256 FROM monitoring_plans
+     WHERE tenant_id = $1 AND project_id = $2 AND status IN ('PUBLISHED', 'CHANGES_REQUESTED', 'SIGNED')
+     ORDER BY revision DESC LIMIT 1`, [tenantId, projectId],
+  )).rows[0];
+  if (plan?.status !== "SIGNED") throw fail("CONFLICT", 409, "当前监测计划尚未签收");
+  const links = (await client.query(
+    `SELECT link.control_key, link.period_start::text, link.period_end::text, link.subject, link.owner_role,
+            link.asset_version_id, link.registered_at, e.filename, e.sha256, u.name AS registered_by_name,
+            CASE WHEN EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = link.tenant_id AND v.evidence_id = e.id) THEN '已作废'
+                 WHEN EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = link.tenant_id
+                   AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') THEN '已替代'
+                 ELSE '当前' END AS file_state
+     FROM monitoring_control_evidence link
+     JOIN enterprise_assets a ON a.id = link.asset_id AND a.tenant_id = link.tenant_id
+     JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = link.tenant_id
+     JOIN users u ON u.id = link.registered_by
+     WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.plan_id = $3
+     ORDER BY link.control_key, link.registered_at, link.id`, [tenantId, projectId, plan.id],
+  )).rows;
+  return controlEvidenceSheets(plan, links);
+}
+
 // Only a signed, current estimate goes to the verifier.
 async function openVerification(expert, { projectId, verifier, requestId = null } = {}, options = {}) {
   const name = clean(verifier, 2, 200, "请填写核查机构名称");
@@ -313,7 +359,8 @@ async function openVerification(expert, { projectId, verifier, requestId = null 
     if (!await planSignedForScope(client, found.tenant_id, projectId)) throw fail("VALIDATION_FAILED", 400, "企业尚未签收当前年度范围的监测计划，不能发起核查");
     if ((await client.query("SELECT 1 FROM verification_cases WHERE project_id = $1 AND status = 'OPEN'", [projectId])).rowCount) throw fail("CONFLICT", 409, "已有进行中的核查");
     // The sheets of the signed version are frozen with the case.
-    const sheets = deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content: (await scopeContent(client, found.tenant_id, projectId)).content, cbam });
+    const sheets = [...deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content: (await scopeContent(client, found.tenant_id, projectId)).content, cbam }),
+      ...await frozenControlEvidenceSheets(client, found.tenant_id, projectId)];
     const row = (await client.query(
       `INSERT INTO verification_cases (tenant_id, project_id, snapshot_id, estimate_sha256, verifier, opened_by, package_sheets, external_required) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, true) RETURNING id`,
       [found.tenant_id, projectId, cbam.snapshots[0].id, cbam.estimate.sha256, name, expert.userId, JSON.stringify(sheets)],
@@ -445,5 +492,5 @@ const externalVerificationPackage = (token, { requestId = null } = {}, options =
   verificationPackage(null, { externalToken: token, requestId }, options);
 
 module.exports = { portalVerification, projectVerification, openVerification, addFinding, recordFindingEvent, closeVerification, verificationPackage,
-  issueVerifierInvite, redeemVerifierInvite, externalVerifierView, externalAddFinding, externalCloseFinding,
+  controlEvidenceSheets, issueVerifierInvite, redeemVerifierInvite, externalVerifierView, externalAddFinding, externalCloseFinding,
   externalCloseVerification, externalVerificationPackage };
