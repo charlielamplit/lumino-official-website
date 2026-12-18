@@ -43,7 +43,9 @@ test("the setup checklist ticks itself from the enterprise's own data and goes a
 });
 
 test("page tips follow the role and can be reopened from the guide list", () => {
-  assert.match(guides.pageTip("data-calculation", base(["customer_contrib"])), /具名确认/);
+  // A data contributor's tip is about their own materials; a coordinator's about the year's ledger.
+  assert.match(guides.pageTip("data-calculation", base(["customer_contrib"])), /我的材料.*分配给你的材料/s);
+  assert.match(guides.pageTip("data-calculation", base(["customer_admin"])), /本年度数据.*确认后直接用于本年度/s);
   assert.equal(guides.pageTip("plan", base(["customer_contrib"])), "", "a contributor has no plan to sign");
   assert.match(guides.pageTip("approvals", base(["customer_approver"])), /退回并写明原因/);
   assert.equal(guides.pageTip("home", base(["customer_admin"])), "");
