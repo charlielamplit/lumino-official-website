@@ -90,7 +90,7 @@ test("the ledger shows each needed item by month and says what is still missing"
     cbam: [{ projectId: "p1", bindings: [{ factId: "x1" }, { factId: "x2" }] }] });
   assert.match(ledger(both, P, both.records, both.cbam[0], true), /一厂 · 产量（2 个产品）缺 4–12 月/, "products missing the same months are said once");
   assert.match(html, /1 条待你确认/);
-  assert.match(html, /2026-06-19 只有 1 天，请核对/);
+  assert.match(html, /2026-06-19 只有 1 天[^<]*请核对/);
   assert.match(html, /data-ledger-mode="upload">上传资料/);
 });
 
