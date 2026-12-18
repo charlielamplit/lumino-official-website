@@ -5,7 +5,7 @@ const { withClient, withTransaction } = require("./pool");
 const { scopeContent, scopeState } = require("./scope-repository");
 const { assignment, reviewerAssignment, assignedStaffProject, samePersonReason } = require("./review-repository");
 const { materialRequestWith } = require("./portal-repository");
-const { draftPlan, editItem } = require("../monitoring-plan.js");
+const { draftPlan, editItem, editControl, controlComplete } = require("../monitoring-plan.js");
 const { dataItem } = require("../data-items.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
@@ -128,6 +128,20 @@ async function updateMonitoringPlanItem(expert, { projectId, key, method, owner,
   }, options);
 }
 
+async function updateMonitoringPlanControl(expert, { projectId, key, applicability, procedure, frequency, ownerRole, record, reason, requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
+    if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    const control = editControl(draft.content, String(key || ""), { applicability, procedure, frequency, ownerRole, record, reason });
+    if (!control) throw fail("VALIDATION_FAILED", 400, "控制项或适用性不正确");
+    await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.control.edit", draft.id,
+      { projectId, key, applicability: control.applicability, reviewed: control.reviewed, requestId });
+    return { id: draft.id, key, reviewed: control.reviewed };
+  }, options);
+}
+
 async function publishMonitoringPlan(expert, { projectId, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
@@ -135,6 +149,13 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
     const draft = (await client.query("SELECT id, revision, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
     if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== draft.scope_sha256) throw fail("CONFLICT", 409, "年度范围已有改动，请重新起草");
+    if (Number(draft.content.version) >= 2) {
+      const controls = draft.content.sections.find((section) => section.id === "controls")?.items || [];
+      const facilities = new Set(draft.content.sections.find((section) => section.id === "data")?.items.map((item) => item.facilityId) || []);
+      if (controls.length !== facilities.size * 8 || controls.some((control) => !control.reviewed || !controlComplete(control))) {
+        throw fail("VALIDATION_FAILED", 400, "控制体系尚未逐项确认：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
+      }
+    }
     await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2, prepared_by = $3, prepared_at = now() WHERE id = $1",
       [draft.id, sha(draft.content), expert.userId]);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.submit_review", draft.id, { projectId, revision: draft.revision, requestId });
@@ -232,4 +253,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

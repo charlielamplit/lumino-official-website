@@ -8,11 +8,44 @@ const { stepStatus } = require("./outsourced-steps.js");
 // item (same key) are kept when the scope changes and a new revision is drafted.
 const STEPS = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", GALVANIZING: "热浸镀锌", PLATING: "电镀", OTHER: "其他" };
 const FREQUENCIES = ["QUARTERLY", "ANNUAL"];
+const CONTROL_TYPES = [
+  ["MEASUREMENT", "计量设备质量保证", "说明仪表检查、校准、溯源及无法校准时的替代措施"],
+  ["DATA_FLOW", "数据流风险评估", "说明从原始记录到报告数值的错误风险和核对方法"],
+  ["IT_SYSTEM", "信息系统质量保证", "说明相关系统的权限、变更、备份及数据完整性检查"],
+  ["DUTIES", "职责分离与人员能力", "说明数据录入、确认、复核的岗位及所需能力"],
+  ["REVIEW", "内部复核与数据验证", "说明交叉核对、异常复核和复核结果记录"],
+  ["CORRECTION", "纠正与纠正措施", "说明发现错误后如何更正、追因和验证措施有效性"],
+  ["OUTSOURCED", "外包过程控制", "说明外协数据如何取得、核对及追证；不适用时说明原因"],
+  ["RECORDS", "记录与文档版本管理", "说明原件、校准、复核、修订记录的保管与版本关系"],
+];
+
+const controlText = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+function controlComplete(control) {
+  if (control.applicability === "NOT_APPLICABLE") return control.reason.length >= 5;
+  return control.applicability === "APPLICABLE" && control.procedure.length >= 8
+    && control.frequency.length >= 2 && control.ownerRole.length >= 2 && control.record.length >= 2;
+}
+
+function editControl(plan, key, fields = {}) {
+  const control = plan.sections.find((section) => section.id === "controls")?.items.find((item) => item.key === key);
+  if (!control) return null;
+  const applicability = fields.applicability === undefined ? control.applicability : String(fields.applicability);
+  if (!["UNDECIDED", "APPLICABLE", "NOT_APPLICABLE"].includes(applicability)) return null;
+  Object.assign(control, { applicability,
+    procedure: controlText(fields.procedure ?? control.procedure, 800),
+    frequency: controlText(fields.frequency ?? control.frequency, 120),
+    ownerRole: controlText(fields.ownerRole ?? control.ownerRole, 120),
+    record: controlText(fields.record ?? control.record, 300),
+    reason: controlText(fields.reason ?? control.reason, 300) });
+  control.reviewed = controlComplete(control);
+  return control;
+}
 
 function draftPlan(content, { year, previous = null } = {}) {
   const products = new Map(content.products.map((item) => [item.id, item]));
   const label = (item) => `${item.name}${item.variant ? ` · ${item.variant}` : ""}（CN ${item.cnCode}）`;
   const kept = new Map((previous?.sections?.find((section) => section.id === "data")?.items || []).map((item) => [item.key, item]));
+  const keptControls = new Map((previous?.sections?.find((section) => section.id === "controls")?.items || []).map((item) => [item.key, item]));
   const items = [];
   const add = (item) => {
     const before = kept.get(item.key);
@@ -20,10 +53,18 @@ function draftPlan(content, { year, previous = null } = {}) {
   };
   const routes = [];
   const suppliers = [];
+  const controls = [];
 
   for (const facility of content.facilities) {
     const links = content.links.filter((link) => link.facilityId === facility.id);
     if (!links.length) continue;
+    for (const [code, title, prompt] of CONTROL_TYPES) {
+      const key = `${facility.id}|${code}`;
+      const before = keptControls.get(key);
+      controls.push({ key, facilityId: facility.id, facilityName: facility.name, code, title, prompt,
+        applicability: before?.applicability || "UNDECIDED", procedure: before?.procedure || "", frequency: before?.frequency || "",
+        ownerRole: before?.ownerRole || "", record: before?.record || "", reason: before?.reason || "", reviewed: false });
+    }
     const made = links.map((link) => products.get(link.productId)).filter(Boolean);
     routes.push(`${facility.name}（${facility.location}）生产：${made.map(label).join("；")}。`);
     for (const link of links) {
@@ -55,7 +96,7 @@ function draftPlan(content, { year, previous = null } = {}) {
   }
 
   return {
-    version: 1,
+    version: 2,
     year: String(year),
     sections: [
       { id: "scope", title: "1 · 范围与边界", lines: [
@@ -72,6 +113,7 @@ function draftPlan(content, { year, previous = null } = {}) {
         "每个数值都要有原始单据，并由企业具名人员确认后才用于计算。",
         "采购量、入库量、领用量分开记录，不相加；优先领用量。",
         "数据须覆盖全年；跨期间或缺月的须说明原因。"] },
+      { id: "controls", title: "7 · 数据质量控制体系", items: controls },
     ],
   };
 }
@@ -89,4 +131,4 @@ function editItem(plan, key, { method, owner, frequency, note }) {
   return plan;
 }
 
-module.exports = { draftPlan, editItem, FREQUENCIES };
+module.exports = { draftPlan, editItem, editControl, controlComplete, CONTROL_TYPES, FREQUENCIES };
