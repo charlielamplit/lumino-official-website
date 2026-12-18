@@ -806,10 +806,30 @@
     const end = month ? new Date(Date.UTC(Number(year), Number(month), 0)).toISOString().slice(0, 10) : `${year}-12-31`;
     const findings = (planState?.findings || []).filter((item) => item.facilityRecordId === group.facilityId && item.dataItemCode === group.item
       && (item.productRecordId || null) === (group.productId || null));
+    const findingRow = (item) => {
+      const eligible = group.facts.filter((fact) => new Date(fact.confirmedAt) >= new Date(item.registeredAt)
+        && fact.periodStart <= item.periodStart && fact.periodEnd >= item.periodEnd
+        && (item.sourceKind === "GAP" || item.sourceKind === "CANDIDATE" && fact.sourceCandidateId === item.candidateId
+          || item.sourceKind === "FACT_VERSION" && fact.id === item.sourceFactId && fact.revision > item.originalRevision));
+      const outcome = { GAP: "FILLED", CANDIDATE: "CONFIRMED", FACT_VERSION: "CORRECTED" }[item.sourceKind];
+      const resolution = item.resolution;
+      const outcomeLabel = { FILLED: "缺口已补齐", CONFIRMED: "候选已确认", CORRECTED: "数值已更正", UNCHANGED: "核对后维持原值" };
+      const state = resolution ? `<small>处理结论：${safe(outcomeLabel[resolution.outcome])} · ${safe(resolution.verifiedBy)} 具名核对${resolution.resolvedFactVersionId ? ` · 采用 ${safe(resolution.resolvedValue)} ${safe(resolution.resolvedUnit)}（${safe(resolution.resolvedConfirmedBy)} 确认）` : ""}${resolution.current === false ? " · 此后数值再次变化，请登记新问题重新评估" : ""}<br>处理：${safe(resolution.actionTaken)}<br>验证：${safe(resolution.verificationNote)}${resolution.samePersonReason ? `<br>同一人复核原因：${safe(resolution.samePersonReason)}` : ""}</small>` : "";
+      const choices = eligible.map((fact) => `<option value="${safe(fact.versionId)}">第 ${safe(fact.revision)} 版 · ${safe(fact.value)} ${safe(fact.unit)} · ${safe(fact.confirmedBy)}</option>`).join("");
+      const form = !resolution && canPlan && (choices || item.sourceKind === "FACT_VERSION") ? `<details><summary>登记处理与核对结论</summary><form data-control-finding-resolve="${safe(project.id)}" data-finding-id="${safe(item.id)}">
+        <label>处理结论<select name="outcome" required><option value="${outcome}">${safe(outcomeLabel[outcome])}</option>${item.sourceKind === "FACT_VERSION" ? '<option value="UNCHANGED">核对后维持原值</option>' : ""}</select></label>
+        <label>确认后的数值版本<select name="factVersionId"><option value="">选择版本；维持原值时可留空</option>${choices}</select></label>
+        <label>实际处理动作<textarea name="actionTaken" minlength="8" maxlength="1000" rows="2" required></textarea></label>
+        <label>复核方法与结论<textarea name="verificationNote" minlength="8" maxlength="1000" rows="2" required></textarea></label>
+        <label>登记人与核对人相同时的原因<input name="samePersonReason" maxlength="500" placeholder="由另一人核对时留空"></label>
+        <button class="button button--secondary button--sm" type="submit">具名确认处理结果</button><p role="status"></p>
+      </form></details>` : !resolution ? "<small>等待补齐或确认相应数值；处理结论尚未登记。</small>" : "";
+      return `<li><strong>计划第 ${safe(item.planRevision)} 版 · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</strong>：${safe(item.description)}<br><small>${safe(item.registeredBy)} 登记 · ${safe(item.filename || "缺口，无原件")}${item.factVersionId || item.candidateId ? ` · ${item.candidateId ? "原读数" : "原值"} ${safe(item.originalValue)} ${safe(item.originalUnit)}${item.originalConfirmedBy ? `（${safe(item.originalConfirmedBy)} 确认）` : "（待确认）"}${item.latestVersionId && item.latestVersionId !== item.factVersionId ? `；目前第 ${safe(item.latestRevision)} 版 ${safe(item.latestValue)} ${safe(item.latestUnit)}（${safe(item.latestConfirmedBy)} 确认）` : item.factVersionId ? "；尚无更正版本" : "；尚未形成确认数值"}` : "；后续数据需再核对"}</small>${state}${form}</li>`;
+    };
     const findingPanel = `<details class="ledger-finding" ${mode === "finding" ? "open" : ""}>
       <summary>本设施该数据项的异常与缺口${findings.length ? ` · ${findings.length} 条` : ""}</summary>
       <p class="muted">登记的问题会固定在已签收的监测计划版本。登记本身不表示已完成复核或纠正；补齐或更正数值后仍需具名核对。</p>
-      ${findings.length ? `<ul>${findings.map((item) => `<li><strong>计划第 ${safe(item.planRevision)} 版 · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</strong>：${safe(item.description)}<br><small>${safe(item.registeredBy)} 登记 · ${safe(item.filename || "缺口，无原件")}${item.factVersionId || item.candidateId ? ` · ${item.candidateId ? "原读数" : "原值"} ${safe(item.originalValue)} ${safe(item.originalUnit)}${item.originalConfirmedBy ? `（${safe(item.originalConfirmedBy)} 确认）` : "（待确认）"}${item.latestVersionId && item.latestVersionId !== item.factVersionId ? `；目前第 ${safe(item.latestRevision)} 版 ${safe(item.latestValue)} ${safe(item.latestUnit)}（${safe(item.latestConfirmedBy)} 确认，处理结果待复核）` : item.factVersionId ? "；尚无更正版本" : "；尚未形成确认数值"}` : "；后续数据需再核对"}</small></li>`).join("")}</ul>` : ""}
+      ${findings.length ? `<ul>${findings.map(findingRow).join("")}</ul>` : ""}
       ${canPlan && findingControls.length ? `<form data-control-finding="${safe(project.id)}" data-plan-id="${safe(signedPlan.id)}" data-facility-id="${safe(group.facilityId)}" data-product-id="${safe(group.productId || "")}" data-item-code="${safe(group.item)}">
         <label>对应监测控制<select name="controlKey" required>${findingControls.map((item) => `<option value="${safe(item.key)}">${safe(item.title)}</option>`).join("")}</select></label>
         <label>问题来源<select name="sourceRef" required>${findingSources}</select></label>

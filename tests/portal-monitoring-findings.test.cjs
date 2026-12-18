@@ -37,4 +37,15 @@ test("a missing ledger month opens a named review record against the signed faci
   assert.match(html, /缺口：尚无可确认原件或数值/);
   assert.match(html, /内部复核与数据验证/);
   assert.match(html, /登记本身不表示已完成复核或纠正/);
+  data.monitoringPlan[0].findings = [{ id: "finding-1", facilityRecordId: "facility-1", productRecordId: "product-1",
+    dataItemCode: "PRODUCTION_T", planRevision: 1, periodStart: "2026-06-01", periodEnd: "2026-06-30",
+    sourceKind: "FACT_VERSION", factVersionId: "version-1", originalValue: "10", originalUnit: "t",
+    originalConfirmedBy: "陈静", registeredBy: "陈静", registeredAt: "2026-07-01T00:00:00Z",
+    description: "产量与生产台账不一致", filename: "产量.xlsx", resolution: null }];
+  const review = ui.customerLedgerPanel(data, project, key, { mode: "finding" });
+  assert.match(review, /data-control-finding-resolve="project-1"/);
+  assert.match(review, /核对后维持原值/);
+  data.monitoringPlan[0].findings[0].resolution = { outcome: "UNCHANGED", verifiedBy: "李主管",
+    actionTaken: "核查生产台账与原件", verificationNote: "确认原始记录无误" };
+  assert.doesNotMatch(ui.customerLedgerPanel(data, project, key), /data-control-finding-resolve=/);
 });

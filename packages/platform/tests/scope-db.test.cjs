@@ -342,8 +342,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
 
   const reviewControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "REVIEW");
   const finding = { projectId, planId: view.signed.id, controlKey: reviewControl.key,
-    facilityRecordId: who.facility.id, productRecordId: product.id, dataItemCode: "PRODUCTION_T", periodStart: "2026-06-01", periodEnd: "2026-06-30",
-    sourceKind: "GAP", description: "六月产量记录缺失，需要向生产部门索取原件并复核。" };
+    facilityRecordId: who.facility.id, productRecordId: product.id, dataItemCode: "PRODUCTION_T", periodStart: "2026-02-01", periodEnd: "2026-02-28",
+    sourceKind: "GAP", description: "二月产量记录缺失，需要向生产部门索取原件并复核。" };
   await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, controlKey }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, productRecordId: crypto.randomUUID() }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...finding, sourceKind: "FACT_VERSION", sourceId: crypto.randomUUID() }), { code: "RESOURCE_NOT_FOUND" });
@@ -352,6 +352,49 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.deepEqual([foundFinding.planRevision, foundFinding.controlKey, foundFinding.productRecordId, foundFinding.sourceKind, foundFinding.description],
     [view.signed.revision, reviewControl.key, product.id, "GAP", finding.description]);
   await assert.rejects(query("UPDATE monitoring_control_findings SET description = '改写' WHERE id = $1", [noted.id]), /immutable/);
+
+  // A missing month closes only after a sourced number is confirmed and a named
+  // reviewer records what they checked. The registrar must explain solo review.
+  who.requestId = (await records(who, "material_request")).find((item) => item.dataItemCode === "PRODUCTION_T").id;
+  const productionFile = await upload(who, "2026-02 合格产量 12 吨", "PRODUCTION_RECORD");
+  const manual = await db.enterManualUsage(who.session, { evidenceId: productionFile.id, value: "12", unit: "t",
+    periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "原文第 1 行产量",
+    productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT" });
+  const confirmed = await db.decideExtractionCandidate(who.session, { candidateId: manual.candidateId,
+    expectedRevision: manual.revision, decision: "confirm" });
+  const resolution = { projectId, findingId: noted.id, outcome: "FILLED", factVersionId: confirmed.fact.versionId,
+    actionTaken: "取得六月生产台账并补录产量", verificationNote: "逐项核对原件日期和合格产量" };
+  await assert.rejects(db.resolveMonitoringControlFinding(who.session, resolution), { code: "VALIDATION_FAILED" });
+  const closed = await db.resolveMonitoringControlFinding(who.session, { ...resolution, samePersonReason: "当前企业只有一名授权负责人复核" });
+  assert.equal(closed.factVersionId, confirmed.fact.versionId);
+  const resolved = (await customerView()).findings.find((item) => item.id === noted.id).resolution;
+  assert.deepEqual([resolved.outcome, resolved.resolvedValue, resolved.verifiedBy], ["FILLED", "12", "协调人"]);
+  await assert.rejects(db.resolveMonitoringControlFinding(who.session, { ...resolution, samePersonReason: "当前企业只有一名授权负责人复核" }), { code: "REVISION_CONFLICT" });
+  await assert.rejects(query("UPDATE monitoring_control_finding_resolutions SET outcome = 'UNCHANGED' WHERE id = $1", [closed.id]), /immutable/);
+
+  const correctionControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "CORRECTION");
+  const earlier = await db.registerMonitoringControlFinding(who.session, { ...finding, controlKey: correctionControl.key,
+    sourceKind: "FACT_VERSION", sourceId: confirmed.fact.versionId, description: "二月产量与台账复核不一致，需更正原值。" });
+  const correctedFile = await upload(who, "2026-02 更正后的合格产量 14 吨", "PRODUCTION_RECORD");
+  const correctedCandidate = await db.enterManualUsage(who.session, { evidenceId: correctedFile.id, value: "14", unit: "t",
+    periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "更正台账第 1 行",
+    productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT" });
+  const correctedFact = await db.decideExtractionCandidate(who.session, { candidateId: correctedCandidate.candidateId,
+    expectedRevision: correctedCandidate.revision, decision: "confirm", replacesFactId: confirmed.fact.id });
+  await db.resolveMonitoringControlFinding(who.session, { projectId, findingId: earlier.id, outcome: "CORRECTED",
+    factVersionId: correctedFact.fact.versionId, actionTaken: "使用更正后的生产台账重新确认", verificationNote: "核对原件与二月产量合计一致",
+    samePersonReason: "当前企业只有一名授权负责人复核" });
+  const trail = (await customerView()).findings.find((item) => item.id === earlier.id);
+  assert.deepEqual([trail.originalValue, trail.latestValue, trail.resolution.outcome, trail.resolution.resolvedValue, trail.resolution.current],
+    ["12", "14", "CORRECTED", "14", true]);
+  const laterFile = await upload(who, "2026-02 后续修订合格产量 15 吨", "PRODUCTION_RECORD");
+  const laterCandidate = await db.enterManualUsage(who.session, { evidenceId: laterFile.id, value: "15", unit: "t",
+    periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "后续台账第 1 行",
+    productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT" });
+  await db.decideExtractionCandidate(who.session, { candidateId: laterCandidate.candidateId,
+    expectedRevision: laterCandidate.revision, decision: "confirm", replacesFactId: confirmed.fact.id });
+  assert.equal((await customerView()).findings.find((item) => item.id === earlier.id).resolution.current, false,
+    "a later correction makes the recorded resolution require reassessment");
 
   // A scope change makes the signed plan outdated.
   await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product", record: { ...product, name: "热镀锌钢板（卷）" } });
@@ -363,7 +406,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
-    "portal.monitoring_plan.control.finding"]);
+    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
+    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve"]);
 });
 
 test("a new year starts from last year's scope as a draft to confirm again", async () => {
