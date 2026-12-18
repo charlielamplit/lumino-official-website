@@ -13,10 +13,10 @@ test("control package lists only current files in completeness hints and retains
   const links = [
     { control_key: "f|MEASUREMENT", period_start: "2026-01-01", period_end: "2026-12-31", subject: "流量计 A",
       owner_role: "设备管理员", asset_version_id: "v1", registered_at: "2026-05-01T00:00:00Z", filename: "旧证书.pdf",
-      sha256: "b".repeat(64), registered_by_name: "张主管", file_state: "已替代" },
+      sha256: "b".repeat(64), registered_by_name: "张主管", file_state: "已替代", record_type: "CALIBRATION_CERTIFICATE" },
     { control_key: "f|MEASUREMENT", period_start: "2026-06-01", period_end: "2026-12-31", subject: "流量计 A",
       owner_role: "设备管理员", asset_version_id: "v2", registered_at: "2026-06-01T00:00:00Z", filename: "新证书.pdf",
-      sha256: "c".repeat(64), registered_by_name: "张主管", file_state: "当前" },
+      sha256: "c".repeat(64), registered_by_name: "张主管", file_state: "当前", record_type: "CALIBRATION_CERTIFICATE" },
   ];
   const [controls, evidence] = controlEvidenceSheets(plan, links);
   assert.equal(controls.rows[1][10], 1);
@@ -26,6 +26,7 @@ test("control package lists only current files in completeness hints and retains
     ["旧证书.pdf", "已替代", "已归档，内容待核查"], ["新证书.pdf", "当前", "已归档，内容待核查"],
   ]);
   assert.equal(evidence.rows[2][8], "c".repeat(64));
+  assert.equal(evidence.rows[2][14], "仪表校准证书");
 });
 
 test("older signed plans without structured controls remain exportable", () => {

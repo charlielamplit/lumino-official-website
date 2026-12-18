@@ -326,7 +326,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const file = await upload(who, "设备 A 2026 年校准证书", "OTHER");
   const asset = (await db.portalWorkspace(who.session)).assets.find((item) => item.evidenceId === file.id);
   const entry = { projectId, planId: view.signed.id, controlKey, assetId: asset.id, assetVersionId: asset.versionId,
+    recordType: "CALIBRATION_CERTIFICATE",
     periodStart: "2026-01-01", periodEnd: "2026-12-31", subject: "天然气流量计 A", ownerRole: "设备管理员" };
+  await assert.rejects(db.registerMonitoringControlEvidence(who.session, { ...entry, recordType: "OTHER_VALUE" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.registerMonitoringControlEvidence(who.session, { ...entry, periodEnd: "2026-02-30" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.registerMonitoringControlEvidence({ ...who.session, userId: account.user.id, email }, entry), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.registerMonitoringControlEvidence(who.session, { ...entry, planId: firstPublishedId }), { code: "CONFLICT" });
@@ -334,8 +336,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(registered.assetVersionId, asset.versionId);
   await assert.rejects(db.registerMonitoringControlEvidence(who.session, entry), { code: "REVISION_CONFLICT" });
   const linked = (await customerView()).evidenceLinks;
-  assert.deepEqual([linked.length, linked[0].planId, linked[0].controlKey, linked[0].filename, linked[0].registeredBy],
-    [1, view.signed.id, controlKey, "scope.txt", "协调人"]);
+  assert.deepEqual([linked.length, linked[0].planId, linked[0].controlKey, linked[0].recordType, linked[0].filename, linked[0].registeredBy],
+    [1, view.signed.id, controlKey, "CALIBRATION_CERTIFICATE", "scope.txt", "协调人"]);
   await assert.rejects(query("UPDATE monitoring_control_evidence SET subject = '改写' WHERE id = $1", [registered.id]), /immutable/);
 
   // A scope change makes the signed plan outdated.

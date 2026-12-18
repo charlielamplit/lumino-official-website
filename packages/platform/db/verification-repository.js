@@ -24,6 +24,8 @@ const DOCUMENTS = { ENERGY_INVOICE: "能源账单", METER_RECORD: "仪表读数"
   PURCHASE_INVOICE: "采购发票", GOODS_RECEIPT: "入库单", MATERIAL_ISSUE: "领料单", SUPPLIER_DECLARATION: "供应商排放声明", VERIFICATION_REPORT: "核查报告",
   CONTRACTOR_BATCH_RECORD: "外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "外协厂年度数据确认函", UNCLASSIFIED: "未声明" };
 const SEVERITY_LABELS = { NON_CONFORMITY: "不符合项", MISSTATEMENT: "错报", RECOMMENDATION: "改进建议" };
+const CONTROL_RECORD_LABELS = { CALIBRATION_CERTIFICATE: "仪表校准证书", INTERNAL_REVIEW: "内部核对表", OUTSOURCED_CONTROL: "外协方控制记录",
+  IT_CONTROL: "信息系统控制记录", CORRECTION_RECORD: "异常与纠正记录", OTHER: "其他控制记录" };
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
@@ -312,13 +314,14 @@ function controlEvidenceSheets(plan, links) {
         control.applicability === "APPLICABLE" ? count ? "已关联原件，内容待核查" : "未关联原件，不代表未执行"
           : control.applicability === "NOT_APPLICABLE" ? "不适用理由待核查" : "适用性待确认"];
     }) : [[plan.revision, plan.content_sha256 || "", "", "历史计划无结构化控制项", "", "", "", "", "", "", "", "待补充"]])];
-  const evidenceRows = [["计划版本", "设施", "控制类别", "覆盖起", "覆盖止", "设备或流程", "责任岗位", "原件文件名", "原件 SHA-256", "资产版本 ID", "登记人", "登记时间", "发起核查时原件状态", "核验状态"],
+  const evidenceRows = [["计划版本", "设施", "控制类别", "覆盖起", "覆盖止", "设备或流程", "责任岗位", "原件文件名", "原件 SHA-256", "资产版本 ID", "登记人", "登记时间", "发起核查时原件状态", "核验状态", "记录类别"],
     ...links.map((link) => { const control = byKey.get(link.control_key); return [plan.revision, control?.facilityName || "历史设施",
       control?.title || link.control_key, link.period_start, link.period_end, link.subject, link.owner_role,
       link.filename, link.sha256, link.asset_version_id, link.registered_by_name,
-      new Date(link.registered_at).toISOString().replace("T", " ").slice(0, 16), link.file_state, "已归档，内容待核查"]; })];
+      new Date(link.registered_at).toISOString().replace("T", " ").slice(0, 16), link.file_state, "已归档，内容待核查",
+      CONTROL_RECORD_LABELS[link.record_type] || CONTROL_RECORD_LABELS.OTHER]; })];
   return [{ name: "监测控制清单", rows: controlRows, widths: [12, 66, 20, 24, 12, 58, 22, 18, 36, 30, 16, 26] },
-    { name: "控制证据索引", rows: evidenceRows, widths: [12, 20, 24, 12, 12, 26, 18, 30, 66, 40, 14, 20, 24, 24] }];
+    { name: "控制证据索引", rows: evidenceRows, widths: [12, 20, 24, 12, 12, 26, 18, 30, 66, 40, 14, 20, 24, 24, 22] }];
 }
 
 async function frozenControlEvidenceSheets(client, tenantId, projectId) {
@@ -329,7 +332,7 @@ async function frozenControlEvidenceSheets(client, tenantId, projectId) {
   )).rows[0];
   if (plan?.status !== "SIGNED") throw fail("CONFLICT", 409, "当前监测计划尚未签收");
   const links = (await client.query(
-    `SELECT link.control_key, link.period_start::text, link.period_end::text, link.subject, link.owner_role,
+    `SELECT link.control_key, link.record_type, link.period_start::text, link.period_end::text, link.subject, link.owner_role,
             link.asset_version_id, link.registered_at, e.filename, e.sha256, u.name AS registered_by_name,
             CASE WHEN EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = link.tenant_id AND v.evidence_id = e.id) THEN '已作废'
                  WHEN EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = link.tenant_id

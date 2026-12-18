@@ -54,10 +54,12 @@ test("signed control shows the exact linked asset version and allows an editor t
   const html = render(plan, { projectId: "project-1", canLink: true,
     assets: [{ id: "asset-1", projectId: "project-1", evidenceId: "file-1", versionId: "version-1",
       filename: "校准证书.pdf", requestedPeriod: "2026", classLabel: "原件", scanStatus: "CLEAN" }],
-    evidenceLinks: [{ planId: "plan-1", controlKey: control.key, filename: "校准证书.pdf", assetVersionId: "version-1",
+    evidenceLinks: [{ planId: "plan-1", controlKey: control.key, filename: "校准证书.pdf", assetVersionId: "version-1", recordType: "CALIBRATION_CERTIFICATE",
       periodStart: "2026-01-01", periodEnd: "2026-12-31", subject: "流量计 A", ownerRole: "设备管理员", registeredBy: "张主管" }] });
   assert.match(html, /data-control-evidence="project-1"/);
   assert.match(html, /data-version="version-1"/);
+  assert.match(html, /name="recordType"/);
+  assert.match(html, /仪表校准证书/);
   assert.match(html, /流量计 A/);
   assert.match(html, /归档，文件内容仍须由具名人员复核/);
   assert.doesNotMatch(render(plan), /data-control-evidence=/);

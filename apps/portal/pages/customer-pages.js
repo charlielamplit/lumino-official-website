@@ -999,6 +999,8 @@
   // 04: the monitoring plan. Shared by the customer's delivery page and the expert page.
   const planStatus = { DRAFT: ["起草中", "warn"], IN_REVIEW: ["待复核", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
   const planFrequency = { QUARTERLY: "每季度", ANNUAL: "每年" };
+  const controlRecordTypes = { CALIBRATION_CERTIFICATE: "仪表校准证书", INTERNAL_REVIEW: "内部核对表", OUTSOURCED_CONTROL: "外协方控制记录",
+    IT_CONTROL: "信息系统控制记录", CORRECTION_RECORD: "异常与纠正记录", OTHER: "其他控制记录" };
   function monitoringPlanHtml(plan, { editable = false, projectId = "", evidenceLinks = [], assets = [], canLink = false } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
     const sections = plan.content.sections.map((section) => {
@@ -1010,10 +1012,11 @@
             const links = evidenceLinks.filter((link) => link.planId === plan.id && link.controlKey === item.key);
             const choices = assets.filter((asset) => asset.projectId === projectId && asset.scanStatus === "CLEAN"
               && !assets.some((newer) => newer.supersedesEvidenceId === asset.evidenceId));
-            const index = links.length ? `<ul class="plan-control__evidence">${links.map((link) => `<li><strong>${safe(link.filename)}</strong> · ${safe(link.periodStart)} 至 ${safe(link.periodEnd)} · ${safe(link.subject)} · ${safe(link.ownerRole)}
+            const index = links.length ? `<ul class="plan-control__evidence">${links.map((link) => `<li><strong>${safe(link.filename)}</strong> · ${safe(controlRecordTypes[link.recordType] || controlRecordTypes.OTHER)} · ${safe(link.periodStart)} 至 ${safe(link.periodEnd)} · ${safe(link.subject)} · ${safe(link.ownerRole)}
               <small>文件版本 ${safe(link.assetVersionId)} · ${safe(link.registeredBy)} 登记 · ${link.replaced ? "原件已被替代，保留历史关联" : "当前关联"}</small></li>`).join("")}</ul>` : "<p class=\"muted\">尚未关联执行记录。</p>";
             const form = canLink && item.applicability === "APPLICABLE" ? `<details class="plan-control__add"><summary>关联执行记录</summary><form class="plan-control__link" data-control-evidence="${safe(projectId)}" data-plan-id="${safe(plan.id)}" data-control-key="${safe(item.key)}">
               <label>已上传原件<select name="assetId" required><option value="">选择文件</option>${choices.map((asset) => `<option value="${safe(asset.id)}" data-version="${safe(asset.versionId)}">${safe(asset.filename)} · ${safe(asset.requestedPeriod)} · ${safe(asset.classLabel)}</option>`).join("")}</select></label>
+              <label>记录类别<select name="recordType" required><option value="">请选择类别</option>${Object.entries(controlRecordTypes).map(([code, label]) => `<option value="${code}">${label}</option>`).join("")}</select></label>
               <label>记录覆盖开始<input name="periodStart" type="date" required></label><label>结束<input name="periodEnd" type="date" required></label>
               <label>设备或流程<input name="subject" maxlength="200" minlength="2" placeholder="例如：天然气流量计 A" required></label>
               <label>记录责任岗位<input name="ownerRole" maxlength="120" minlength="2" value="${safe(item.ownerRole)}" required></label>
@@ -1845,7 +1848,7 @@
     }
     const evidenceRows = evidenceAssets.map((asset) => `<tr class="shared-row"><td data-label="资产"><small class="shared-type">原始证据 · ${safe(asset.classLabel)}</small><strong>${safe(asset.filename)}</strong><small>${safe(documentLabels[asset.declaredDocumentType] || documentLabels.UNCLASSIFIED)}</small></td>
       <td data-label="期间 · 责任"><strong>${safe(asset.facilityName)} · 收资期间 ${safe(asset.requestedPeriod)}</strong><small>文件实际覆盖期仍待核验</small></td>
-      <td data-label="服务使用"><span class="mono">CBAM 收资</span>${(controlUse.get(asset.id) || []).map((use) => `<small>监测控制 · ${safe(use.title)} · ${safe(use.periodStart)} 至 ${safe(use.periodEnd)}${use.replaced ? " · 历史版本" : ""}</small>`).join("")}</td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset, data.usage), customerEvidenceStatusTone(asset))}</td>
+      <td data-label="服务使用"><span class="mono">CBAM 收资</span>${(controlUse.get(asset.id) || []).map((use) => `<small>${safe(controlRecordTypes[use.recordType] || controlRecordTypes.OTHER)} · ${safe(use.title)} · ${safe(use.periodStart)} 至 ${safe(use.periodEnd)}${use.replaced ? " · 历史版本" : ""}</small>`).join("")}</td><td data-label="状态">${statusChip(customerEvidenceStatusLabel(asset, data.usage), customerEvidenceStatusTone(asset))}</td>
       <td data-label="操作">${!project?.sealedAt && asset.scanStatus === "FAILED" && asset.scanErrorCode !== "OBJECT_INTEGRITY_MISMATCH" && data.capabilities?.evidenceUpload
         ? `<button class="text-button" type="button" data-customer-evidence-retry="${safe(asset.evidenceId)}">重试检查</button>`
         : `<button class="text-button" type="button" data-customer-detail="evidence:${safe(asset.evidenceId)}">详情</button> <button class="text-button" type="button" data-customer-evidence-download="${safe(asset.evidenceId)}" ${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "" : "disabled"}>${data.capabilities?.evidenceUpload && asset.scanStatus === "CLEAN" ? "下载" : "暂不可下载"}</button>`}</td></tr>`).join("");
