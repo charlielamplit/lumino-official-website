@@ -8174,3 +8174,89 @@ body.has-ledger-panel { overflow: hidden; }
 .uf-table .uf-source { display: block; margin-top: 4px; font-size: 11px; }
 .uf-table--docs td[data-label="前体"] { min-width: 200px; }
 .uf-table--docs input[data-uf-docref] { width: 100%; min-width: 130px; }
+.uf-table .uf-product { display: block; font-weight: 600; white-space: nowrap; }
+.uf-table td small { display: block; }
+.uf-table tr.uf-divider td { padding: 10px 8px 6px; font-size: 12px; color: var(--muted); background: var(--surface-subtle); }
+.uf-table td[data-label="来源"] .text-button { margin-top: 4px; }
+/* Acceptance round 1 (2026-12-18) */
+.ledger-cell.is-none { background: var(--surface-subtle); border-color: transparent; color: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ledger-busy { margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: #fff7e6; color: #6b4500; font-size: 13px; }
+.tenant-agent-confirm__original iframe { width: 100%; height: 300px; border: 1px solid var(--line); background: var(--white); }
+/* While the drawer is open the waiting card steps aside; it is back when the drawer closes. */
+body.has-ledger-panel .rt-watch { display: none; }
+input[type="file"] { min-height: 0; padding: 6px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); background: var(--white); font-size: var(--type-body-sm); }
+input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--ink); font: inherit; cursor: pointer; }
+.ledger-upload__row { justify-content: flex-start; }
+.ledger-upload__row label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+/* Phones (acceptance round 1): rows sized to their content, tables read as stacked records. */
+@media (max-width: 820px) {
+  .portal--real-customer .portal-layout, .portal--real-customer .portal-layout--rail-only { align-content: start; }
+  .portal--real-customer .sidebar nav button[aria-current="page"], .portal--real-customer .sidebar nav button.active { scroll-margin-inline: 40px; }
+  .ledger-panel__sheet { width: 100vw; }
+  .ledger-panel__body { padding: 12px; }
+}
+@media (max-width: 640px) {
+  .uf-table thead { display: none; }
+  .uf-table, .uf-table tbody { display: block; width: 100%; }
+  .uf-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .uf-table td { display: block; padding: 0; border: 0; }
+  .uf-table td[data-label="期间"], .uf-table td[data-label="日期"] { grid-column: 1; }
+  .uf-table td[data-label="产品"], .uf-table td[data-label="单据号"] { grid-column: 2; }
+  .uf-table td[data-label="数值"], .uf-table td[data-label="数量"], .uf-table td[data-label="来源"], .uf-table td[data-label="前体"] { grid-column: 1 / -1; }
+  .uf-table input[data-uf-value] { max-width: none; }
+  .uf-table tr.uf-divider { display: block; }
+  .uf-table .uf-product { white-space: normal; }
+  .workbench-queue li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .workbench-queue__code { grid-column: 1 / -1; }
+  .workbench-queue__body small, .workbench-queue__body strong { white-space: normal; overflow: visible; text-overflow: clip; }
+}
+/* Acceptance round 1, details */
+.approval-history { padding: 0 20px 6px; }
+.approval-history li:first-child { border-top: 0; }
+/* What the receiving side still needs is read in full, not cut off. */
+.shared-list--deliverables td small, .shared-list--deliverables td span { white-space: normal; overflow: visible; text-overflow: clip; }
+/* The due-date cell: the state after the field, on one line with it. */
+td[data-label="收资期限"] { white-space: nowrap; }
+td[data-label="收资期限"] > .status-chip { margin-right: 8px; vertical-align: middle; }
+td[data-label="收资期限"] .deadline-form { display: inline-flex; margin: 0; vertical-align: middle; }
+@media (max-width: 820px) {
+  td[data-label="收资期限"] { white-space: normal; }
+  /* The Agent on a phone: suggested questions fold into one scrolling line. */
+  .tenant-agent-chips { flex-wrap: nowrap; overflow-x: auto; }
+  .tenant-agent-note { display: none; }
+}
+/* Acceptance round 2: phones */
+@media (max-width: 640px) {
+  .portal--real-customer .workbench-queue li { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "code go" "body body"; gap: 6px 12px; }
+  .portal--real-customer .workbench-queue__code { grid-area: code; }
+  .portal--real-customer .workbench-queue__body { grid-area: body; }
+  .portal--real-customer .workbench-queue__go { grid-area: go; justify-self: end; }
+  /* Deliverables: one card-like block per row instead of a sideways-scrolling table. */
+  .portal--real-customer .shared-list--deliverables table, .portal--real-customer .shared-list--deliverables tbody { display: block; width: 100%; min-width: 0; }
+  .portal--real-customer .shared-list--deliverables thead { display: none; }
+  .portal--real-customer .shared-list--deliverables tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .portal--real-customer .shared-list--deliverables td { display: block; padding: 0 !important; border: 0; min-width: 0; }
+  .portal--real-customer .shared-list--deliverables td:first-child { grid-column: 1 / -1; }
+  .portal--real-customer .shared-list--deliverables td[data-label="交付物"] { grid-column: 1; }
+  .portal--real-customer .shared-list--deliverables td[data-label="状态"] { grid-column: 2; grid-row: 2; align-self: start; }
+  .portal--real-customer .shared-list--deliverables td[data-label="接收方 · 更新"], .portal--real-customer .shared-list--deliverables td:last-child { grid-column: 1 / -1; }
+  .portal--real-customer .shared-list--deliverables td strong { white-space: normal; overflow: visible; text-overflow: clip; }
+}
+/* A file picker in our own words: the choice, and the chosen file's name. */
+.file-pick { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+.file-pick input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.file-pick__name { color: var(--muted); font-size: 13px; }
+.ledger-panel__head span.is-done { color: var(--green); }
+.ledger-panel__head em { display: block; font-style: normal; font-size: 12px; }
+/* Acceptance round 3 */
+.ledger-upload__row { align-items: center; }
+.ledger-upload__row label:not(.file-pick) { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 820px) {
+  /* The CBAM sub-menu shows several items at once, so it reads as a strip to scroll. */
+  .portal--real-customer .sidebar nav button { width: auto; min-width: 0; flex: none; white-space: nowrap; }
+}
+@media (max-width: 640px) {
+  .uf-table tr { grid-template-columns: 6.5em minmax(0, 1fr); }
+}
+/* Acceptance round 4: the picker keeps the file name beside its button. */
+.ledger-upload__row .file-pick { display: inline-flex; align-items: center; gap: 10px; }
