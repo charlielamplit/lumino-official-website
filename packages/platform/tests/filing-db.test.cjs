@@ -202,6 +202,8 @@ test("a confirmed fact is corrected by a new version, then voided without erasin
   const first = (await db.decideExtractionCandidate(who.session, { candidateId: entered.candidateId,
     expectedRevision: entered.revision, decision: "confirm" })).fact;
   const binding = await db.bindCbamUsage(who.session, { projectId: who.project.id, factId: first.id, factVersionId: first.versionId });
+  await db.createCbamSnapshot(who.session, { projectId: who.project.id });
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, true);
   const correction = { projectId: who.project.id, factId: first.id, versionId: first.versionId, value: "1200", unit: "Nm3",
     periodStart: "2026-06-01", periodEnd: "2026-06-30", reason: "核对原件后改为完整六月计量期" };
   await assert.rejects(db.correctConfirmedFact(helper, correction), { code: "CAPABILITY_FORBIDDEN" });
@@ -214,6 +216,9 @@ test("a confirmed fact is corrected by a new version, then voided without erasin
   assert.equal(versions[1].note, correction.reason);
   assert.equal((await query("SELECT fact_version_id FROM service_asset_bindings WHERE fact_id = $1 AND status = 'ACTIVE'", [first.id]))[0].fact_version_id, changed.versionId);
   assert.equal((await query("SELECT status FROM service_asset_bindings WHERE id = $1", [binding.bindingId]))[0].status, "WITHDRAWN");
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, false);
+  await db.createCbamSnapshot(who.session, { projectId: who.project.id });
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, true);
   assert.deepEqual((await db.portalUsage(who.session)).factVersions.filter((item) => item.factId === first.id)
     .map((item) => [item.revision, item.rawValue, item.periodStart, item.confirmedBy]),
     [[1, "1207", "2026-06-19", "协调人"], [2, "1200", "2026-06-01", "协调人"]]);
@@ -230,6 +235,7 @@ test("a confirmed fact is corrected by a new version, then voided without erasin
   assert.equal(usage.facts.some((item) => item.id === first.id), false);
   assert.deepEqual(usage.voidedFacts.map((item) => [item.factId, item.reason, item.voidedBy]), [[first.id, "资料不属于本厂", "协调人"]]);
   assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).bindings.length, 0);
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, false);
   await assert.rejects(db.bindCbamUsage(who.session, { projectId: who.project.id, factId: first.id,
     factVersionId: changed.versionId }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(query("DELETE FROM activity_fact_voids WHERE fact_id = $1", [first.id]), /immutable/);
