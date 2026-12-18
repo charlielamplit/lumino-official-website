@@ -2007,7 +2007,11 @@
     const panel = [...document.querySelectorAll("[data-ledger-panel]")].find((node) => node.closest("[data-customer-view-panel]") && !node.closest("[data-customer-view-panel]").hidden);
     document.querySelectorAll("[data-ledger-panel]").forEach((node) => { if (node !== panel) node.hidden = true; });
     const project = customerProject();
-    if (!panel || !ledgerState.key || !project || typeof customerLedgerPanel !== "function") { document.body.classList.remove("has-ledger-panel"); return; }
+    if (!panel || !ledgerState.key || !project || typeof customerLedgerPanel !== "function") {
+      if (panel) { panel.hidden = true; panel.innerHTML = ""; }
+      document.body.classList.remove("has-ledger-panel");
+      return;
+    }
     const html = customerLedgerPanel(customerPortalData, project, ledgerState.key, ledgerState);
     if (!html) { ledgerState.key = null; panel.hidden = true; document.body.classList.remove("has-ledger-panel"); return; }
     panel.innerHTML = html;

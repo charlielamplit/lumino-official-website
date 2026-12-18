@@ -8147,3 +8147,7 @@ body.has-ledger-panel { overflow: hidden; }
 .uf-table .uf-source { display: block; margin-top: 4px; font-size: 11px; }
 .uf-table--docs td[data-label="前体"] { min-width: 200px; }
 .uf-table--docs input[data-uf-docref] { width: 100%; min-width: 130px; }
+.uf-table .uf-product { display: block; font-weight: 600; white-space: nowrap; }
+.uf-table td small { display: block; }
+.uf-table tr.uf-divider td { padding: 10px 8px 6px; font-size: 12px; color: var(--muted); background: var(--surface-subtle); }
+.uf-table td[data-label="来源"] .text-button { margin-top: 4px; }

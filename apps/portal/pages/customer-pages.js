@@ -713,7 +713,7 @@
     let body = "";
     if (chosen) {
       const request = requests.find((entry) => entry.id === chosen.materialRequestId) || {};
-      body = LEDGER_MONTHLY.has(group.item) && /^\d{4}-Q[1-4]$/.test(String(request.period)) ? customerUsageFileCards(data, project, { only: chosen.id }).html
+      body = LEDGER_MONTHLY.has(group.item) && /^\d{4}-Q[1-4]$/.test(String(request.period)) ? customerUsageFileCards(data, project, { only: chosen.id, focusProduct: group.productId }).html
         : group.item === "PRECURSOR_T" ? customerPrecursorCard(data, project, chosen, request)
           : `<div class="ledger-panel__legacy">${customerUsageSection(data, project, { facts: false, only: chosen.id })}</div>`;
     }
@@ -1392,7 +1392,7 @@
   // gas temperature, basis) asked once. One named action confirms the file and, on this
   // page, chooses its values for the year; afterwards the card says where they went.
   const USAGE_FILE_ITEMS = new Set(["NATURAL_GAS_NM3", "PRODUCTION_T", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"]);
-  function customerUsageFileCards(data, project, { only = null } = {}) {
+  function customerUsageFileCards(data, project, { only = null, focusProduct = null } = {}) {
     if (!project) return { html: "", evidenceIds: new Set() };
     const roles = data.user?.roles || [];
     const canConfirm = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
@@ -1406,6 +1406,7 @@
     const quarter = (period) => /^(\d{4})-Q([1-4])$/.exec(String(period || ""));
     const monthEnd = (year, month) => new Date(Date.UTC(Number(year), Number(month), 0)).toISOString().slice(0, 10);
     const productName = (id) => { const product = records.find((record) => record.id === id); return product ? customerProductLabel(product) : "产品"; };
+    const productCell = (id) => { const product = records.find((record) => record.id === id); return product ? `<strong class="uf-product">${safe(product.name)}${product.variant ? ` · ${safe(product.variant)}` : ""}</strong><small>CN ${safe(product.cnCode || "")}</small>` : "产品"; };
     const evidenceIds = new Set();
     const cards = [];
     for (const request of records.filter((record) => record.kind === "material_request" && USAGE_FILE_ITEMS.has(record.dataItemCode) && quarter(record.period))) {
@@ -1458,11 +1459,13 @@
         const page = (row) => row.candidate?.sourceLocators?.quantity?.page || 1;
         const where = (locator) => locator ? `${locator.page ? `第 ${locator.page} 页` : ""}第 ${locator.line} 行「${locator.quote}」` : "";
         const rowHtml = (row) => {
-          const product = row.productId ? `<td data-label="产品">${safe(productName(row.productId))}</td>` : request.dataItemCode === "PRODUCTION_T" ? `<td data-label="产品"><select data-uf-product><option value="">请选择（原文「${safe(row.candidate?.sourceLocators?.product?.quote || "")}」）</option>${products.map((id) => `<option value="${safe(id)}">${safe(productName(id))}</option>`).join("")}</select></td>` : "";
+          const product = row.productId ? `<td data-label="产品">${productCell(row.productId)}</td>` : request.dataItemCode === "PRODUCTION_T" ? `<td data-label="产品"><select data-uf-product><option value="">请选择（原文「${safe(row.candidate?.sourceLocators?.product?.quote || "")}」）</option>${products.map((id) => `<option value="${safe(id)}">${safe(productName(id))}</option>`).join("")}</select></td>` : "";
           if (row.kind === "fact") {
             const fact = row.fact;
-            return `<tr class="uf-row is-done">${`<td data-label="期间">${safe(row.period)}</td>`}${product}<td data-label="数值"><strong>${safe(fact.rawValue)}</strong> ${safe(fact.rawUnit || "")}</td>
-              <td data-label="来源"><small>✓ ${safe(fact.confirmedBy)} 已确认${fact.sourceLocators?.edited ? "（修改后）" : ""} · ${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未选用于本年度"}</small></td></tr>`;
+            const oneDay = fact.periodStart === fact.periodEnd;
+            const use = !bound.has(fact.id) && canConfirm ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId || "")}">用于 ${safe(project.year)} 年度</button>` : "";
+            return `<tr class="uf-row is-done${row.focus ? " is-focus" : ""}">${`<td data-label="期间">${safe(row.period)}${oneDay ? `<small class="uf-warn">只有 ${safe(fact.periodStart.slice(5))} 一天</small>` : ""}</td>`}${product}<td data-label="数值"><strong>${safe(fact.rawValue)}</strong> ${safe(fact.rawUnit || "")}</td>
+              <td data-label="来源"><small>✓ ${safe(fact.confirmedBy)} 已确认${fact.sourceLocators?.edited ? "（修改后）" : ""}</small><small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>${use}</td></tr>`;
           }
           const candidate = row.candidate;
           const source = candidate ? `${candidate.origin === "MANUAL" ? `${safe(candidate.enteredBy || "")} 录入，待确认` : "Agent 读出"}${candidate.sourceLocators?.quantity ? ` · <button class="text-button" type="button" data-uf-page="${safe(page(row))}">${safe(where(candidate.sourceLocators.quantity))}</button>` : ""}${candidate.flags?.includes("UNIT_UNCONFIRMED") ? `<br><small class="uf-warn">原文单位「${safe(candidate.rawUnit)}」，请在上方选择单位</small>` : ""}` : "<small>没有读出，请对照原件填写</small>";
@@ -1489,7 +1492,13 @@
             <div class="uf-original" data-uf-original><p class="muted">正在打开原件…</p></div>
             <div class="uf-values">
               ${open.length ? `<div class="uf-shared">${shared}</div>` : ""}
-              <table class="uf-table"><thead><tr><th>期间</th>${request.dataItemCode === "PRODUCTION_T" ? "<th>产品</th>" : ""}<th>数值</th><th>来源</th></tr></thead><tbody>${rows.map(rowHtml).join("")}</tbody></table>
+              <table class="uf-table"><thead><tr><th>期间</th>${request.dataItemCode === "PRODUCTION_T" ? "<th>产品</th>" : ""}<th>数值</th><th>来源</th></tr></thead><tbody>${(() => {
+                // Opened from one product's row: that product first, the same original's other products after.
+                if (!focusProduct || request.dataItemCode !== "PRODUCTION_T") return rows.map(rowHtml).join("");
+                const mine = rows.filter((row) => row.productId === focusProduct || !row.productId);
+                const others = rows.filter((row) => row.productId && row.productId !== focusProduct);
+                return mine.map(rowHtml).join("") + (others.length ? `<tr class="uf-divider"><td colspan="4">同一份原件上的其它产品（可以一并填写）</td></tr>${others.map(rowHtml).join("")}` : "");
+              })()}</tbody></table>
               ${open.length ? `<p class="uf-hint">${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>
               <div class="uf-actions">${action}${reject}<p class="uf-result" role="status" data-uf-result></p></div>
               <div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
