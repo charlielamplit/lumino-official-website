@@ -2557,7 +2557,8 @@
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
         operation: "record_control_finding", projectId: form.dataset.controlFinding, planId: form.dataset.planId,
         controlKey: form.elements.controlKey.value, facilityRecordId: form.dataset.facilityId,
-        productRecordId: form.dataset.productId || null,
+        productRecordId: form.elements.sourceRef.selectedOptions[0]?.dataset.productId || form.dataset.productId || null,
+        precursorKey: form.dataset.precursorKey || null, stepKey: form.dataset.stepKey || null,
         dataItemCode: form.dataset.itemCode, periodStart: form.elements.periodStart.value,
         periodEnd: form.elements.periodEnd.value, sourceKind, sourceId,
         description: form.elements.description.value.trim(),

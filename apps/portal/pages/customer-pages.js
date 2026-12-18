@@ -633,6 +633,9 @@
   function customerLedger(data, project, records, state, canEdit) {
     const groups = customerLedgerGroups(data, project, records, state);
     if (!groups.length) return "";
+    const legacyFindings = ((data.monitoringPlan || []).find((item) => item.projectId === project.id)?.findings || [])
+      .filter((item) => ["PRECURSOR_T", "PRECURSOR_SEE", "OUTSOURCED_GAS_NM3"].includes(item.dataItemCode)
+        && !item.precursorKey && !item.stepKey);
     const contributorOnly = !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const canAdd = !project.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
     const fmt = (value) => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
@@ -681,6 +684,7 @@
     return `<section class="ledger" data-ledger aria-label="本年度数据总账">
       <div class="ledger__head"><div><h2>本年度数据</h2><p class="ledger__headline">${safe(headline)}</p></div>
         <div class="ledger__legend">${contributorOnly ? `<span class="ledger-cell is-used"></span>已确认<span class="ledger-cell is-pending"></span>待协调人确认` : `<span class="ledger-cell is-used"></span>已用于本年度<span class="ledger-cell is-pending"></span>待你确认<span class="ledger-cell is-free"></span>已确认未用`}<span class="ledger-cell is-missing"></span>缺<span class="ledger-cell is-none"></span>无单据（前体按单据计）</div></div>
+      ${legacyFindings.length ? `<p class="ledger__note">有 ${legacyFindings.length} 条历史异常未记录具体前体或外协工序，无法安全归到某一行；请对照原件在对应行重新登记，旧记录仍保留供核查。</p>` : ""}
       <ul class="ledger__groups">${rows}</ul>
       <p class="ledger__note">${project.sealedAt ? "点任一格可查看原件和已确认的数据。" : contributorOnly ? "这里是分配给你的材料。点任一格或“上传资料 / 手动补录”，对照原件上传或填写；提交后由企业管理员或项目协调人确认。" : `点任一格或“上传资料 / 手动补录”，在右侧对照原件处理；确认后直接用于 ${safe(project.year)} 年度 CBAM 核算。补录须对应已上传的原件。`}</p></section>
       <aside class="ledger-panel" data-ledger-panel hidden aria-label="对照原件处理"></aside>`;
@@ -799,15 +803,20 @@
     }
     const findingSources = [
       `<option value="GAP">缺口：尚无可确认原件或数值</option>`,
-      ...group.candidates.map((item) => `<option value="CANDIDATE:${safe(item.id)}">待核对 · ${safe(item.filename)} · ${safe(item.rawValue)} ${safe(item.rawUnit)}</option>`),
-      ...group.facts.map((item) => `<option value="FACT_VERSION:${safe(item.versionId)}">已确认第 ${safe(item.revision)} 版 · ${safe(item.filename)} · ${safe(item.rawValue)} ${safe(item.rawUnit)}</option>`),
+      ...group.candidates.map((item) => `<option value="CANDIDATE:${safe(item.id)}" data-product-id="${safe(item.productRecordId || "")}">待核对 · ${safe(item.filename)} · ${safe(item.rawValue)} ${safe(item.rawUnit)}</option>`),
+      ...group.facts.map((item) => `<option value="FACT_VERSION:${safe(item.versionId)}" data-product-id="${safe(item.productRecordId || "")}">已确认第 ${safe(item.revision)} 版 · ${safe(item.filename)} · ${safe(item.rawValue)} ${safe(item.rawUnit)}</option>`),
     ].join("");
     const start = month ? `${year}-${String(month).padStart(2, "0")}-01` : `${year}-01-01`;
     const end = month ? new Date(Date.UTC(Number(year), Number(month), 0)).toISOString().slice(0, 10) : `${year}-12-31`;
+    const precursorKey = group.precursor ? JSON.stringify([group.precursor.cnCode, group.precursor.sourcing,
+      (group.precursor.supplier || "").toLowerCase(), (group.precursor.country || "").toLowerCase(), (group.precursor.producer || "").toLowerCase()]) : null;
+    const stepKey = group.step ? JSON.stringify([group.step.step, group.step.contractor.toLowerCase()]) : null;
     const findings = (planState?.findings || []).filter((item) => item.facilityRecordId === group.facilityId && item.dataItemCode === group.item
-      && (item.productRecordId || null) === (group.productId || null));
+      && (group.item === "PRECURSOR_T" || (item.productRecordId || null) === (group.productId || null))
+      && (item.precursorKey || null) === precursorKey && (item.stepKey || null) === stepKey);
     const findingRow = (item) => {
-      const eligible = group.facts.filter((fact) => new Date(fact.confirmedAt) >= new Date(item.registeredAt)
+      const eligible = group.facts.filter((fact) => (fact.productRecordId || null) === (item.productRecordId || null)
+        && new Date(fact.confirmedAt) >= new Date(item.registeredAt)
         && fact.periodStart <= item.periodStart && fact.periodEnd >= item.periodEnd
         && (item.sourceKind === "GAP" || item.sourceKind === "CANDIDATE" && fact.sourceCandidateId === item.candidateId
           || item.sourceKind === "FACT_VERSION" && fact.id === item.sourceFactId && fact.revision > item.originalRevision));
@@ -824,13 +833,14 @@
         <label>登记人与核对人相同时的原因<input name="samePersonReason" maxlength="500" placeholder="由另一人核对时留空"></label>
         <button class="button button--secondary button--sm" type="submit">具名确认处理结果</button><p role="status"></p>
       </form></details>` : !resolution ? "<small>等待补齐或确认相应数值；处理结论尚未登记。</small>" : "";
-      return `<li><strong>计划第 ${safe(item.planRevision)} 版 · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</strong>：${safe(item.description)}<br><small>${safe(item.registeredBy)} 登记 · ${safe(item.filename || "缺口，无原件")}${item.factVersionId || item.candidateId ? ` · ${item.candidateId ? "原读数" : "原值"} ${safe(item.originalValue)} ${safe(item.originalUnit)}${item.originalConfirmedBy ? `（${safe(item.originalConfirmedBy)} 确认）` : "（待确认）"}${item.latestVersionId && item.latestVersionId !== item.factVersionId ? `；目前第 ${safe(item.latestRevision)} 版 ${safe(item.latestValue)} ${safe(item.latestUnit)}（${safe(item.latestConfirmedBy)} 确认）` : item.factVersionId ? "；尚无更正版本" : "；尚未形成确认数值"}` : "；后续数据需再核对"}</small>${state}${form}</li>`;
+      const productName = item.productRecordId && records.find((record) => record.id === item.productRecordId)?.name;
+      return `<li><strong>计划第 ${safe(item.planRevision)} 版 · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</strong>：${safe(item.description)}<br><small>${safe(item.registeredBy)} 登记${item.productRecordId ? ` · 产品 ${safe(productName || item.productRecordId)}` : ""} · ${safe(item.filename || "缺口，无原件")}${item.factVersionId || item.candidateId ? ` · ${item.candidateId ? "原读数" : "原值"} ${safe(item.originalValue)} ${safe(item.originalUnit)}${item.originalConfirmedBy ? `（${safe(item.originalConfirmedBy)} 确认）` : "（待确认）"}${item.latestVersionId && item.latestVersionId !== item.factVersionId ? `；目前第 ${safe(item.latestRevision)} 版 ${safe(item.latestValue)} ${safe(item.latestUnit)}（${safe(item.latestConfirmedBy)} 确认）` : item.factVersionId ? "；尚无更正版本" : "；尚未形成确认数值"}` : "；后续数据需再核对"}</small>${state}${form}</li>`;
     };
     const findingPanel = `<details class="ledger-finding" ${mode === "finding" ? "open" : ""}>
       <summary>本设施该数据项的异常与缺口${findings.length ? ` · ${findings.length} 条` : ""}</summary>
       <p class="muted">登记的问题会固定在已签收的监测计划版本。登记本身不表示已完成复核或纠正；补齐或更正数值后仍需具名核对。</p>
       ${findings.length ? `<ul>${findings.map(findingRow).join("")}</ul>` : ""}
-      ${canPlan && findingControls.length ? `<form data-control-finding="${safe(project.id)}" data-plan-id="${safe(signedPlan.id)}" data-facility-id="${safe(group.facilityId)}" data-product-id="${safe(group.productId || "")}" data-item-code="${safe(group.item)}">
+      ${canPlan && findingControls.length ? `<form data-control-finding="${safe(project.id)}" data-plan-id="${safe(signedPlan.id)}" data-facility-id="${safe(group.facilityId)}" data-product-id="${safe(group.productId || "")}" data-item-code="${safe(group.item)}" data-precursor-key="${safe(precursorKey || "")}" data-step-key="${safe(stepKey || "")}">
         <label>对应监测控制<select name="controlKey" required>${findingControls.map((item) => `<option value="${safe(item.key)}">${safe(item.title)}</option>`).join("")}</select></label>
         <label>问题来源<select name="sourceRef" required>${findingSources}</select></label>
         <label>覆盖开始<input name="periodStart" type="date" value="${start}" required></label>

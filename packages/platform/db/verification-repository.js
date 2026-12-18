@@ -326,8 +326,18 @@ function controlEvidenceSheets(plan, links) {
 
 function controlFindingSheet(plan, findings) {
   const controls = new Map((plan.content?.sections?.find((section) => section.id === "controls")?.items || []).map((item) => [item.key, item]));
-  return { name: "异常与纠正登记", widths: [12, 66, 22, 24, 18, 12, 12, 18, 40, 30, 66, 42, 20, 25, 25, 24, 24, 20, 42, 42, 20, 40, 42], rows: [
-    ["计划版本", "计划 SHA-256", "设施", "控制项", "数据项", "期间起", "期间止", "来源", "来源数值版本或候选 ID", "原件", "原件 SHA-256", "登记的问题及动作", "登记人", "原数值与确认人", "当前数值与确认人", "版本状态", "核验状态", "企业处理结论", "实际处理动作", "复核方法与结论", "具名核对人", "处理数值版本 ID", "同一人复核原因"],
+  const contextLabel = (item) => {
+    try {
+      if (item.precursor_key) {
+        const [cn, sourcing, supplier, country, producer] = JSON.parse(item.precursor_key);
+        return `前体 CN ${cn} · ${sourcing === "OWN" ? "自产" : [supplier, producer, country].filter(Boolean).join(" · ")}`;
+      }
+      if (item.step_key) return `外协 ${JSON.parse(item.step_key).join(" · ")}`;
+    } catch { return "历史记录：上下文待核对"; }
+    return "";
+  };
+  return { name: "异常与纠正登记", widths: [12, 66, 22, 24, 18, 36, 12, 12, 18, 40, 30, 66, 42, 20, 25, 25, 24, 24, 20, 42, 42, 20, 40, 42], rows: [
+    ["计划版本", "计划 SHA-256", "设施", "控制项", "数据项", "前体或外协工序", "期间起", "期间止", "来源", "来源数值版本或候选 ID", "原件", "原件 SHA-256", "登记的问题及动作", "登记人", "原数值与确认人", "当前数值与确认人", "版本状态", "核验状态", "企业处理结论", "实际处理动作", "复核方法与结论", "具名核对人", "处理数值版本 ID", "同一人复核原因"],
     ...findings.map((item) => {
       const control = controls.get(item.control_key);
       const original = item.fact_version_id ? `${item.original_value} ${item.original_unit} · ${item.original_confirmed_by}`
@@ -335,7 +345,7 @@ function controlFindingSheet(plan, findings) {
       const latest = item.latest_version_id && item.latest_version_id !== item.fact_version_id
         ? `${item.latest_value} ${item.latest_unit} · ${item.latest_confirmed_by}` : "";
       return [plan.revision, plan.content_sha256 || "", control?.facilityName || "历史设施", control?.title || item.control_key,
-        `${item.data_item_code}${item.product_name ? ` · ${item.product_name}` : ""}`, item.period_start, item.period_end,
+        `${item.data_item_code}${item.product_name ? ` · ${item.product_name}` : ""}`, contextLabel(item), item.period_start, item.period_end,
         { GAP: "缺口", CANDIDATE: "待确认数值", FACT_VERSION: "已确认数值" }[item.source_kind] || item.source_kind,
         item.fact_version_id || item.candidate_id || "", item.filename || "", item.sha256 || "", item.description,
         item.registered_by_name, original, latest,
@@ -372,7 +382,10 @@ async function frozenControlEvidenceSheets(client, tenantId, projectId) {
      ORDER BY link.control_key, link.registered_at, link.id`, [tenantId, projectId, plan.id],
   )).rows;
   const findings = (await client.query(
-    `SELECT r.control_key, r.data_item_code, product.payload->>'name' AS product_name, r.period_start::text, r.period_end::text,
+    `SELECT r.control_key, r.data_item_code,
+            coalesce(r.precursor_key, candidate.precursor_key, original_fact.precursor_key) AS precursor_key,
+            coalesce(r.step_key, candidate.step_key, original_fact.step_key) AS step_key,
+            product.payload->>'name' AS product_name, r.period_start::text, r.period_end::text,
             r.source_kind, r.candidate_id, r.fact_version_id, r.description, u.name AS registered_by_name,
             e.filename, e.sha256, coalesce(original.value::text, candidate.raw_value) AS original_value,
             coalesce(original.unit, candidate.raw_unit) AS original_unit,
@@ -389,6 +402,7 @@ async function frozenControlEvidenceSheets(client, tenantId, projectId) {
      LEFT JOIN portal_evidence e ON e.id = r.evidence_id AND e.tenant_id = r.tenant_id
      LEFT JOIN extraction_candidates candidate ON candidate.id = r.candidate_id AND candidate.tenant_id = r.tenant_id
      LEFT JOIN activity_fact_versions original ON original.id = r.fact_version_id AND original.tenant_id = r.tenant_id
+     LEFT JOIN activity_facts original_fact ON original_fact.id = original.fact_id AND original_fact.tenant_id = r.tenant_id
      LEFT JOIN users old_user ON old_user.id = original.confirmed_by
      LEFT JOIN activity_fact_versions applied ON applied.candidate_id = r.candidate_id AND applied.tenant_id = r.tenant_id
      LEFT JOIN LATERAL (SELECT v.* FROM activity_fact_versions v WHERE v.fact_id = coalesce(original.fact_id, applied.fact_id)
