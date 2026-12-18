@@ -219,7 +219,9 @@ test("the scope is confirmed by name, only when complete, and again after any ch
 test("monitoring plan: drafted from the confirmed scope, published, signed by the customer, and signing creates material plans", async () => {
   const who = await tenant("plan");
   const product = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product",
-    record: { name: "热镀锌钢板", cnCode: "72104900", precursors: [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "贸易商甲", country: "中国" }] } });
+    record: { name: "热镀锌钢板", cnCode: "72104900", precursors: [
+      { cnCode: "72085120", sourcing: "PURCHASED", supplier: "贸易商甲", country: "中国" },
+      { cnCode: "72085120", sourcing: "PURCHASED", supplier: "贸易商乙", country: "中国" }] } });
   const link = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link", record: { productId: product.id, facilityId: who.facility.id } });
   await db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link", record: { productId: product.id, facilityId: who.facility.id,
     outsourced: [{ step: "GALVANIZING", contractor: "丁镀锌厂", energy: "NATURAL_GAS" }] } });
@@ -354,6 +356,41 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.deepEqual([foundFinding.planRevision, foundFinding.controlKey, foundFinding.productRecordId, foundFinding.sourceKind, foundFinding.description],
     [view.signed.revision, reviewControl.key, product.id, "GAP", finding.description]);
   await assert.rejects(query("UPDATE monitoring_control_findings SET description = '改写' WHERE id = $1", [noted.id]), /immutable/);
+  const precursorKey = JSON.stringify(["72085120", "PURCHASED", "贸易商甲", "中国", ""]);
+  const stepKey = JSON.stringify(["GALVANIZING", "丁镀锌厂"]);
+  const scopedFinding = { ...finding, productRecordId: null, dataItemCode: "PRECURSOR_T", precursorKey,
+    description: "六月前体领用单缺失，需核对对应供应商。" };
+  await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...scopedFinding, precursorKey: null }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...scopedFinding,
+    precursorKey: JSON.stringify(["72085120", "PURCHASED", "其他供应商", "中国", ""]) }), { code: "RESOURCE_NOT_FOUND" });
+  const precursorFinding = await db.registerMonitoringControlFinding(who.session, scopedFinding);
+  const stepFinding = await db.registerMonitoringControlFinding(who.session, { ...finding,
+    dataItemCode: "OUTSOURCED_GAS_NM3", stepKey, description: "六月外协用气单缺失，需向镀锌厂核对。" });
+  const contexts = (await customerView()).findings.filter((item) => [precursorFinding.id, stepFinding.id].includes(item.id));
+  assert.deepEqual(contexts.map((item) => [item.dataItemCode, item.precursorKey, item.stepKey]).sort(),
+    [["OUTSOURCED_GAS_NM3", null, stepKey], ["PRECURSOR_T", precursorKey, null]]);
+  // Both suppliers are in scope. A source belonging to one must not be filed
+  // under the other supplier's ledger row or used to close its finding.
+  const otherPrecursorKey = JSON.stringify(["72085120", "PURCHASED", "贸易商乙", "中国", ""]);
+  who.requestId = (await records(who, "material_request")).find((item) => item.dataItemCode === "PRECURSOR_T" && item.period === "2026-Q2").id;
+  const precursorFile = await upload(who, "2026-06 前体入库单 10 吨 贸易商甲", "GOODS_RECEIPT");
+  const precursorCandidate = await db.enterManualUsage(who.session, { evidenceId: precursorFile.id, value: "10", unit: "t",
+    periodStart: "2026-06-01", periodEnd: "2026-06-30", sourceNote: "原件第 1 行入库量",
+    outputBasis: "RECEIVED_QUANTITY", precursor: { cnCode: "72085120", sourcing: "PURCHASED", supplier: "贸易商甲", country: "中国" },
+    documentRef: "RK-2026-06-01" });
+  const candidateFinding = { ...scopedFinding, sourceKind: "CANDIDATE", sourceId: precursorCandidate.candidateId };
+  await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...candidateFinding, precursorKey: otherPrecursorKey }),
+    { code: "RESOURCE_NOT_FOUND" });
+  await db.registerMonitoringControlFinding(who.session, candidateFinding);
+  const issuedFile = await upload(who, "2026-06 前体领用单 8 吨 产品热镀锌钢板", "MATERIAL_ISSUE");
+  const issuedCandidate = await db.enterManualUsage(who.session, { evidenceId: issuedFile.id, value: "8", unit: "t",
+    periodStart: "2026-06-01", periodEnd: "2026-06-30", sourceNote: "原件第 1 行领用量", productRecordId: product.id,
+    outputBasis: "ISSUED_QUANTITY", precursor: { cnCode: "72085120", sourcing: "PURCHASED", supplier: "贸易商甲", country: "中国" },
+    documentRef: "LL-2026-06-01" });
+  const issuedFinding = { ...candidateFinding, sourceId: issuedCandidate.candidateId, productRecordId: product.id };
+  await assert.rejects(db.registerMonitoringControlFinding(who.session, { ...issuedFinding, productRecordId: null }),
+    { code: "RESOURCE_NOT_FOUND" });
+  await db.registerMonitoringControlFinding(who.session, issuedFinding);
 
   // A missing month closes only after a sourced number is confirmed and a named
   // reviewer records what they checked. The registrar must explain solo review.
@@ -408,7 +445,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
-    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
+    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
+    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
+    "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve"]);
 });
 

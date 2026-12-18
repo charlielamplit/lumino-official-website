@@ -419,6 +419,7 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.registerMonitoringControlFinding(session, {
           projectId: body.projectId, planId: body.planId, controlKey: body.controlKey,
           facilityRecordId: body.facilityRecordId, productRecordId: body.productRecordId, dataItemCode: body.dataItemCode,
+          precursorKey: body.precursorKey, stepKey: body.stepKey,
           periodStart: body.periodStart, periodEnd: body.periodEnd, sourceKind: body.sourceKind,
           sourceId: body.sourceId, description: body.description, requestId,
         }), { requestId, httpStatus: 201 });

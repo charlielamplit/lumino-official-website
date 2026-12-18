@@ -7,6 +7,8 @@ const { assignment, reviewerAssignment, assignedStaffProject, samePersonReason }
 const { materialRequestWith } = require("./portal-repository");
 const { draftPlan, editItem, editControl, controlComplete } = require("../monitoring-plan.js");
 const { dataItem } = require("../data-items.js");
+const { precursorKey } = require("../product-variants.js");
+const { stepKey } = require("../outsourced-steps.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
 const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
@@ -93,6 +95,8 @@ async function portalMonitoringPlan(session, options = {}) {
         sha256: row.sha256, replaced: row.replaced }));
       const findings = (await client.query(
         `SELECT r.id, r.plan_id, r.control_key, r.facility_record_id, r.product_record_id, r.data_item_code,
+                coalesce(r.precursor_key, candidate.precursor_key, original_fact.precursor_key) AS precursor_key,
+                coalesce(r.step_key, candidate.step_key, original_fact.step_key) AS step_key,
                 r.period_start::text, r.period_end::text, r.source_kind, r.candidate_id,
                 r.fact_version_id, r.evidence_id, r.description, r.registered_at,
                 p.revision AS plan_revision, u.name AS registered_by_name,
@@ -113,6 +117,7 @@ async function portalMonitoringPlan(session, options = {}) {
          JOIN users u ON u.id = r.registered_by
          LEFT JOIN extraction_candidates candidate ON candidate.id = r.candidate_id AND candidate.tenant_id = r.tenant_id
          LEFT JOIN activity_fact_versions original ON original.id = r.fact_version_id AND original.tenant_id = r.tenant_id
+         LEFT JOIN activity_facts original_fact ON original_fact.id = original.fact_id AND original_fact.tenant_id = r.tenant_id
          LEFT JOIN users old_user ON old_user.id = original.confirmed_by
          LEFT JOIN activity_fact_versions applied ON applied.candidate_id = r.candidate_id AND applied.tenant_id = r.tenant_id
          LEFT JOIN LATERAL (SELECT v.* FROM activity_fact_versions v
@@ -128,7 +133,8 @@ async function portalMonitoringPlan(session, options = {}) {
          WHERE r.tenant_id = $1 AND r.project_id = $2 ORDER BY r.registered_at DESC, r.id DESC`,
         [session.tenantId, project.id],
       )).rows.map((row) => ({ id: row.id, planId: row.plan_id, planRevision: row.plan_revision, controlKey: row.control_key,
-        facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, periodStart: row.period_start,
+        facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code,
+        precursorKey: row.precursor_key, stepKey: row.step_key, periodStart: row.period_start,
         periodEnd: row.period_end, sourceKind: row.source_kind, candidateId: row.candidate_id,
         factVersionId: row.fact_version_id, evidenceId: row.evidence_id, filename: row.filename,
         description: row.description, registeredBy: row.registered_by_name, registeredAt: row.registered_at,
@@ -151,7 +157,8 @@ async function portalMonitoringPlan(session, options = {}) {
 }
 
 async function registerMonitoringControlFinding(session, { projectId, planId, controlKey, facilityRecordId, productRecordId = null,
-  dataItemCode, periodStart, periodEnd, sourceKind, sourceId = null, description, requestId = null } = {}, options = {}) {
+  dataItemCode, precursorKey: requestedPrecursorKey = null, stepKey: requestedStepKey = null,
+  periodStart, periodEnd, sourceKind, sourceId = null, description, requestId = null } = {}, options = {}) {
   if (![projectId, planId, facilityRecordId].every((value) => UUID.test(String(value || "")))
     || (productRecordId !== null && !UUID.test(String(productRecordId)))
     || !["GAP", "CANDIDATE", "FACT_VERSION"].includes(sourceKind)
@@ -164,6 +171,12 @@ async function registerMonitoringControlFinding(session, { projectId, planId, co
   const note = String(description || "").replace(/\s+/g, " ").trim();
   if (!validDate(start) || !validDate(end) || end < start || note.length < 8 || note.length > 1000 || !dataItem(dataItemCode))
     throw fail("VALIDATION_FAILED", 400, "请填写异常或缺口的期间、数据项和具体问题（至少 8 字）");
+  const precursorContext = ["PRECURSOR_T", "PRECURSOR_SEE"].includes(dataItemCode);
+  const stepContext = dataItemCode === "OUTSOURCED_GAS_NM3";
+  if (precursorContext !== Boolean(requestedPrecursorKey) || stepContext !== Boolean(requestedStepKey)
+    || (requestedPrecursorKey && (typeof requestedPrecursorKey !== "string" || requestedPrecursorKey.length > 500))
+    || (requestedStepKey && (typeof requestedStepKey !== "string" || requestedStepKey.length > 300)))
+    throw fail("VALIDATION_FAILED", 400, "请选择该数据行对应的前体或外协工序");
   return withTransaction(async (client) => {
     const found = await customerAccess(client, session, projectId, EDIT_ROLES);
     const project = (await client.query("SELECT sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId])).rows[0];
@@ -191,6 +204,22 @@ async function registerMonitoringControlFinding(session, { projectId, planId, co
          AND link.payload->>'facilityId' = $3::text AND link.payload->>'productId' = $4::text`,
       [found.tenant_id, projectId, facilityRecordId, productRecordId],
     )).rowCount) throw fail("RESOURCE_NOT_FOUND", 404, "产品不属于该设施的生产范围");
+    if (precursorContext || stepContext) {
+      const links = (await client.query(
+        `SELECT link.payload AS link, product.payload AS product FROM portal_project_records link
+         JOIN portal_project_records product ON product.id = (link.payload->>'productId')::uuid
+           AND product.tenant_id = link.tenant_id AND product.project_id = link.project_id AND product.kind = 'product'
+         WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.kind = 'production_link'
+           AND link.payload->>'facilityId' = $3::text`,
+        [found.tenant_id, projectId, facilityRecordId],
+      )).rows;
+      const allowed = precursorContext
+        ? links.some(({ link, product }) => (!productRecordId || link.productId === productRecordId)
+          && (product.precursors || []).some((row) => precursorKey(row) === requestedPrecursorKey))
+        : links.some(({ link }) => link.productId === productRecordId
+          && (link.outsourced || []).some((row) => stepKey(row) === requestedStepKey));
+      if (!allowed) throw fail("RESOURCE_NOT_FOUND", 404, "前体或外协工序不属于该设施的生产范围");
+    }
     let candidateId = null;
     let factVersionId = null;
     let evidenceId = null;
@@ -200,8 +229,10 @@ async function registerMonitoringControlFinding(session, { projectId, planId, co
          JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
          WHERE c.id = $1 AND c.tenant_id = $2 AND c.project_id = $3 AND c.facility_record_id = $4
            AND c.data_item_code = $5 AND c.product_record_id IS NOT DISTINCT FROM $8::uuid
+           AND c.precursor_key IS NOT DISTINCT FROM $9::text AND c.step_key IS NOT DISTINCT FROM $10::text
            AND c.period_start <= $7::date AND c.period_end >= $6::date`,
-        [sourceId, found.tenant_id, projectId, facilityRecordId, dataItemCode, start, end, productRecordId],
+        [sourceId, found.tenant_id, projectId, facilityRecordId, dataItemCode, start, end, productRecordId,
+          requestedPrecursorKey, requestedStepKey],
       )).rows[0];
       if (!source) throw fail("RESOURCE_NOT_FOUND", 404, "待核对数值不属于该设施、数据项或期间");
       candidateId = source.id;
@@ -214,8 +245,10 @@ async function registerMonitoringControlFinding(session, { projectId, planId, co
          JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
          WHERE v.id = $1 AND v.tenant_id = $2 AND e.project_id = $3 AND f.facility_record_id = $4
            AND f.data_item_code = $5 AND f.product_record_id IS NOT DISTINCT FROM $8::uuid
+           AND f.precursor_key IS NOT DISTINCT FROM $9::text AND f.step_key IS NOT DISTINCT FROM $10::text
            AND v.period_start <= $7::date AND v.period_end >= $6::date`,
-        [sourceId, found.tenant_id, projectId, facilityRecordId, dataItemCode, start, end, productRecordId],
+        [sourceId, found.tenant_id, projectId, facilityRecordId, dataItemCode, start, end, productRecordId,
+          requestedPrecursorKey, requestedStepKey],
       )).rows[0];
       if (!source) throw fail("RESOURCE_NOT_FOUND", 404, "已确认数值不属于该设施、数据项或期间");
       factVersionId = source.id;
@@ -223,14 +256,15 @@ async function registerMonitoringControlFinding(session, { projectId, planId, co
     }
     const row = (await client.query(
       `INSERT INTO monitoring_control_findings (tenant_id, project_id, plan_id, control_key, facility_record_id,
-         product_record_id, data_item_code, period_start, period_end, source_kind, candidate_id, fact_version_id, evidence_id,
+         product_record_id, data_item_code, precursor_key, step_key, period_start, period_end, source_kind, candidate_id, fact_version_id, evidence_id,
          description, registered_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10,$11,$12,$13,$14,$15) RETURNING id`,
-      [found.tenant_id, projectId, planId, controlKey, facilityRecordId, productRecordId, dataItemCode, start, end,
-        sourceKind, candidateId, factVersionId, evidenceId, note, session.userId],
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11::date,$12,$13,$14,$15,$16,$17) RETURNING id`,
+      [found.tenant_id, projectId, planId, controlKey, facilityRecordId, productRecordId, dataItemCode,
+        requestedPrecursorKey, requestedStepKey, start, end, sourceKind, candidateId, factVersionId, evidenceId, note, session.userId],
     )).rows[0];
     await audit(client, found.tenant_id, session, "portal.monitoring_plan.control.finding", planId,
-      { projectId, controlKey, findingId: row.id, facilityRecordId, productRecordId, dataItemCode, sourceKind, sourceId, evidenceId, requestId });
+      { projectId, controlKey, findingId: row.id, facilityRecordId, productRecordId, dataItemCode,
+        precursorKey: requestedPrecursorKey, stepKey: requestedStepKey, sourceKind, sourceId, evidenceId, requestId });
     return { id: row.id, planId, controlKey, sourceKind, evidenceId };
   }, options);
 }
@@ -252,8 +286,14 @@ async function resolveMonitoringControlFinding(session, { projectId, findingId, 
     const project = (await client.query("SELECT sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId])).rows[0];
     if (project?.sealed_at) throw fail("CONFLICT", 409, "年度已封存，请先创建更正修订");
     const finding = (await client.query(
-      `SELECT r.*, r.period_start::text AS start_text, r.period_end::text AS end_text, p.scope_sha256 FROM monitoring_control_findings r
+      `SELECT r.*, r.period_start::text AS start_text, r.period_end::text AS end_text, p.scope_sha256,
+              coalesce(r.precursor_key, candidate.precursor_key, original_fact.precursor_key) AS source_precursor_key,
+              coalesce(r.step_key, candidate.step_key, original_fact.step_key) AS source_step_key
+       FROM monitoring_control_findings r
        JOIN monitoring_plans p ON p.id = r.plan_id AND p.tenant_id = r.tenant_id AND p.status = 'SIGNED'
+       LEFT JOIN extraction_candidates candidate ON candidate.id = r.candidate_id AND candidate.tenant_id = r.tenant_id
+       LEFT JOIN activity_fact_versions original ON original.id = r.fact_version_id AND original.tenant_id = r.tenant_id
+       LEFT JOIN activity_facts original_fact ON original_fact.id = original.fact_id AND original_fact.tenant_id = r.tenant_id
        WHERE r.id = $1 AND r.tenant_id = $2 AND r.project_id = $3 FOR UPDATE OF r`,
       [findingId, found.tenant_id, projectId],
     )).rows[0];
@@ -273,7 +313,7 @@ async function resolveMonitoringControlFinding(session, { projectId, findingId, 
     if (outcome !== "UNCHANGED") {
       version = (await client.query(
         `SELECT v.id, v.revision, v.candidate_id, v.fact_id, v.period_start::text, v.period_end::text, v.confirmed_at,
-                f.facility_record_id, f.product_record_id, f.data_item_code, e.project_id
+                f.facility_record_id, f.product_record_id, f.data_item_code, f.precursor_key, f.step_key, e.project_id
          FROM activity_fact_versions v
          JOIN activity_facts f ON f.id = v.fact_id AND f.tenant_id = v.tenant_id
          JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
@@ -283,6 +323,7 @@ async function resolveMonitoringControlFinding(session, { projectId, findingId, 
       )).rows[0];
       if (!version || version.project_id !== projectId || version.facility_record_id !== finding.facility_record_id
         || version.product_record_id !== finding.product_record_id || version.data_item_code !== finding.data_item_code
+        || version.precursor_key !== finding.source_precursor_key || version.step_key !== finding.source_step_key
         || version.period_start > finding.start_text || version.period_end < finding.end_text
         || new Date(version.confirmed_at) < new Date(finding.registered_at))
         throw fail("RESOURCE_NOT_FOUND", 404, "处理数值未完整覆盖该问题，或不属于该设施和产品");
