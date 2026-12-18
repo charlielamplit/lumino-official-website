@@ -225,7 +225,8 @@ const OVERLAPS = `
   SELECT f.id, v.id AS version_id, v.revision FROM activity_facts f
   JOIN LATERAL (SELECT id, revision, period_start, period_end FROM activity_fact_versions
                 WHERE fact_id = f.id ORDER BY revision DESC LIMIT 1) v ON true
-  WHERE f.tenant_id = $1 AND f.facility_record_id = $2 AND f.data_item_code = $3 AND f.product_record_id IS NOT DISTINCT FROM $6::uuid
+  WHERE f.tenant_id = $1 AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)
+    AND f.facility_record_id = $2 AND f.data_item_code = $3 AND f.product_record_id IS NOT DISTINCT FROM $6::uuid
     AND f.output_basis IS NOT DISTINCT FROM $7::text
     AND f.precursor_key IS NOT DISTINCT FROM $8::text AND f.step_key IS NOT DISTINCT FROM $10::text
     -- A document is the same document whatever date was read from it.
@@ -373,8 +374,18 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
         [`activity-fact|${session.tenantId}|${candidate.facility_record_id}|${candidate.data_item_code}|${candidate.product_record_id || ""}|${candidate.output_basis || ""}|${candidate.precursor_key || ""}|${candidate.step_key || ""}`]);
       const overlaps = (await client.query(OVERLAPS, [session.tenantId, candidate.facility_record_id, candidate.data_item_code,
         candidate.start_text, candidate.end_text, candidate.product_record_id, candidate.output_basis, candidate.precursor_key, candidate.document_ref, candidate.step_key])).rows;
-      const replaced = replacesFactId ? overlaps.find((row) => row.id === String(replacesFactId).toLowerCase()) : null;
-      if (overlaps.length !== (replaced ? 1 : 0) || (replacesFactId && !replaced)) throw fail("REVISION_CONFLICT", 409, "该期间已有确认的用量");
+      const replaced = replacesFactId ? (await client.query(
+        `SELECT f.id, v.id AS version_id, v.revision FROM activity_facts f
+         JOIN LATERAL (SELECT id, revision FROM activity_fact_versions WHERE fact_id = f.id ORDER BY revision DESC LIMIT 1) v ON true
+         WHERE f.id = $1 AND f.tenant_id = $2 AND f.facility_record_id = $3 AND f.data_item_code = $4
+           AND f.product_record_id IS NOT DISTINCT FROM $5::uuid AND f.output_basis IS NOT DISTINCT FROM $6::text
+           AND f.precursor_key IS NOT DISTINCT FROM $7::text AND f.document_ref IS NOT DISTINCT FROM $8::text
+           AND f.step_key IS NOT DISTINCT FROM $9::text
+           AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)`,
+        [replacesFactId, session.tenantId, candidate.facility_record_id, candidate.data_item_code,
+          candidate.product_record_id, candidate.output_basis, candidate.precursor_key, candidate.document_ref, candidate.step_key],
+      )).rows[0] : null;
+      if (overlaps.some((row) => row.id !== replaced?.id) || (replacesFactId && !replaced)) throw fail("REVISION_CONFLICT", 409, "该期间已有确认的用量");
       const factId = replaced?.id || (await client.query(
         "INSERT INTO activity_facts (tenant_id, facility_record_id, data_item_code, facility_master_id, product_record_id, product_master_id, output_basis, precursor, precursor_key, document_ref, step_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11) RETURNING id",
         [session.tenantId, candidate.facility_record_id, candidate.data_item_code, candidate.master_id, candidate.product_record_id, candidate.product_master_id, candidate.output_basis,
@@ -550,6 +561,7 @@ async function portalUsage(session, options = {}) {
               ARRAY(SELECT f.id FROM activity_facts f JOIN LATERAL (SELECT period_start, period_end FROM activity_fact_versions
                       WHERE fact_id = f.id ORDER BY revision DESC LIMIT 1) v ON true
                     WHERE f.tenant_id = c.tenant_id AND f.facility_record_id = c.facility_record_id AND f.data_item_code = c.data_item_code AND f.product_record_id IS NOT DISTINCT FROM c.product_record_id AND f.output_basis IS NOT DISTINCT FROM c.output_basis AND f.precursor_key IS NOT DISTINCT FROM c.precursor_key AND f.step_key IS NOT DISTINCT FROM c.step_key
+                      AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)
                       AND ((c.document_ref IS NOT NULL AND f.document_ref = c.document_ref) OR (c.document_ref IS NULL AND v.period_start <= c.period_end AND v.period_end >= c.period_start)))::text[] AS conflicts
        FROM extraction_candidates c
        JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
@@ -562,7 +574,7 @@ async function portalUsage(session, options = {}) {
     const facts = (await client.query(
       `SELECT DISTINCT ON (f.id) f.id, f.facility_record_id, f.facility_master_id, f.data_item_code, v.id AS version_id, v.candidate_id AS source_candidate_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.value::text AS value, v.unit, v.period_start::text AS period_start, v.period_end::text AS period_end,
-              v.source_locators, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename,
+              v.source_locators, v.note AS correction_reason, v.confirmed_at, u.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename,
               coalesce(pinned.payload, facility.payload)->>'name' AS facility_name, f.product_record_id, f.output_basis, f.precursor, f.document_ref, f.step_key, v.volume_reference, v.verifier, v.verification_ref, v.verification_evidence_id,
               EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = v.verification_evidence_id AND newer.status = 'STORED') AS verification_outdated, coalesce(made.payload, product.payload)->>'variant' AS product_variant,
               coalesce(made.payload, product.payload)->>'name' AS product_name, coalesce(made.payload, product.payload)->>'cnCode' AS product_cn
@@ -573,8 +585,27 @@ async function portalUsage(session, options = {}) {
        LEFT JOIN portal_project_records product ON product.id = f.product_record_id AND product.tenant_id = f.tenant_id
        LEFT JOIN enterprise_master_versions made ON made.id = v.product_master_version_id AND made.tenant_id = v.tenant_id
        LEFT JOIN enterprise_master_versions pinned ON pinned.id = v.facility_master_version_id AND pinned.tenant_id = v.tenant_id
-       WHERE f.tenant_id = $1 ORDER BY f.id, v.revision DESC`,
+       WHERE f.tenant_id = $1 AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)
+       ORDER BY f.id, v.revision DESC`,
       [session.tenantId],
+    )).rows;
+    const voidedFacts = (await client.query(
+      `SELECT gone.fact_id, gone.project_id, gone.version_id, gone.reason, gone.voided_at,
+              actor.name AS voided_by, v.raw_value, v.raw_unit, v.period_start::text AS period_start,
+              v.period_end::text AS period_end, f.data_item_code, e.filename
+       FROM activity_fact_voids gone JOIN activity_facts f ON f.id = gone.fact_id AND f.tenant_id = gone.tenant_id
+       JOIN activity_fact_versions v ON v.id = gone.version_id AND v.tenant_id = gone.tenant_id
+       JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = gone.tenant_id
+       JOIN users actor ON actor.id = gone.voided_by WHERE gone.tenant_id = $1 ORDER BY gone.voided_at DESC`,
+      [session.tenantId],
+    )).rows;
+    const factVersions = (await client.query(
+      `SELECT v.fact_id, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
+              v.period_start::text AS period_start, v.period_end::text AS period_end, v.note,
+              v.confirmed_at, actor.name AS confirmed_by, e.filename
+       FROM activity_fact_versions v JOIN users actor ON actor.id = v.confirmed_by
+       JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
+       WHERE v.tenant_id = $1 ORDER BY v.fact_id, v.revision`, [session.tenantId],
     )).rows;
     // Values a person returned, with why, until something newer comes from the same file:
     // whoever entered it, or anyone else who uploads, enters it again.
@@ -620,8 +651,15 @@ async function portalUsage(session, options = {}) {
       candidates: candidates.filter(inScope).map((row) => ({ ...common(row), projectId: row.project_id, flags: row.flags, outdated: row.outdated,
         conflictingFactIds: visible ? [] : row.conflicts })),
       facts: facts.filter(inScope).map((row) => ({ ...common(row), facilityMasterId: row.facility_master_id, versionId: row.version_id,
-        sourceCandidateId: row.source_candidate_id, volumeReference: row.volume_reference,
+        sourceCandidateId: row.source_candidate_id, volumeReference: row.volume_reference, correctionReason: row.correction_reason,
         verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, outdated: row.verification_outdated } : null, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
+      voidedFacts: visible ? [] : voidedFacts.map((row) => ({ factId: row.fact_id, projectId: row.project_id, versionId: row.version_id,
+        reason: row.reason, voidedAt: row.voided_at, voidedBy: row.voided_by, rawValue: row.raw_value,
+        rawUnit: row.raw_unit, periodStart: row.period_start, periodEnd: row.period_end, dataItemCode: row.data_item_code, filename: row.filename })),
+      factVersions: factVersions.filter(inScope).map((row) => ({ factId: row.fact_id, versionId: row.version_id,
+        revision: row.revision, evidenceId: row.evidence_id, rawValue: row.raw_value, rawUnit: row.raw_unit,
+        periodStart: row.period_start, periodEnd: row.period_end, note: row.note, confirmedAt: row.confirmed_at,
+        confirmedBy: row.confirmed_by, filename: row.filename })),
       extractions: extractions.filter(inScope).map((row) => ({ evidenceId: row.evidence_id, status: row.awaiting_values ? "QUEUED" : row.status, errorCode: row.awaiting_values ? null : row.error_code })),
       returned: returned.filter(inScope).map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
         periodStart: row.period_start, periodEnd: row.period_end, note: row.decision_note, decidedBy: row.decided_by, decidedAt: row.decided_at,

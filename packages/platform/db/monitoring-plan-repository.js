@@ -111,7 +111,8 @@ async function portalMonitoringPlan(session, options = {}) {
                 resolution.verification_note, resolution.same_person_reason,
                 resolution.resolved_fact_version_id, resolution.verified_at,
                 verifier.name AS verified_by_name, fixed.value::text AS resolved_value, fixed.unit AS resolved_unit,
-                fixed_user.name AS resolved_confirmed_by, post_resolution.id AS post_resolution_version_id
+                fixed_user.name AS resolved_confirmed_by, post_resolution.id AS post_resolution_version_id,
+                resolved_void.fact_id AS resolved_void_fact_id, original_void.fact_id AS original_void_fact_id
          FROM monitoring_control_findings r
          JOIN monitoring_plans p ON p.id = r.plan_id AND p.tenant_id = r.tenant_id
          JOIN users u ON u.id = r.registered_by
@@ -127,6 +128,8 @@ async function portalMonitoringPlan(session, options = {}) {
          LEFT JOIN users verifier ON verifier.id = resolution.verified_by
          LEFT JOIN activity_fact_versions fixed ON fixed.id = resolution.resolved_fact_version_id AND fixed.tenant_id = r.tenant_id
          LEFT JOIN users fixed_user ON fixed_user.id = fixed.confirmed_by
+         LEFT JOIN activity_fact_voids resolved_void ON resolved_void.fact_id = fixed.fact_id
+         LEFT JOIN activity_fact_voids original_void ON original_void.fact_id = original.fact_id
          LEFT JOIN LATERAL (SELECT v.id FROM activity_fact_versions v WHERE v.fact_id = fixed.fact_id
            AND v.tenant_id = r.tenant_id ORDER BY v.revision DESC LIMIT 1) post_resolution ON true
          LEFT JOIN portal_evidence e ON e.id = r.evidence_id AND e.tenant_id = r.tenant_id
@@ -147,8 +150,9 @@ async function portalMonitoringPlan(session, options = {}) {
           resolvedFactVersionId: row.resolved_fact_version_id, resolvedValue: row.resolved_value,
           resolvedUnit: row.resolved_unit, resolvedConfirmedBy: row.resolved_confirmed_by,
           verifiedBy: row.verified_by_name, verifiedAt: row.verified_at,
-          current: row.outcome === "UNCHANGED" ? row.fact_version_id === row.latest_version_id
-            : row.resolved_fact_version_id === row.post_resolution_version_id } : null }));
+          current: row.outcome === "VOIDED" ? Boolean(row.original_void_fact_id)
+            : row.outcome === "UNCHANGED" ? row.fact_version_id === row.latest_version_id && !row.original_void_fact_id
+              : row.resolved_fact_version_id === row.post_resolution_version_id && !row.resolved_void_fact_id } : null }));
       out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
         drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks, findings });
     }
@@ -272,9 +276,9 @@ async function registerMonitoringControlFinding(session, { projectId, planId, co
 async function resolveMonitoringControlFinding(session, { projectId, findingId, outcome, factVersionId = null,
   actionTaken, verificationNote, samePersonReason = null, requestId = null } = {}, options = {}) {
   if (![projectId, findingId].every((value) => UUID.test(String(value || "")))
-    || !["CORRECTED", "FILLED", "CONFIRMED", "UNCHANGED"].includes(outcome)
-    || (outcome !== "UNCHANGED" && !UUID.test(String(factVersionId || "")))
-    || (outcome === "UNCHANGED" && factVersionId)) throw fail("VALIDATION_FAILED", 400, "复核结论或数值版本不正确");
+    || !["CORRECTED", "FILLED", "CONFIRMED", "UNCHANGED", "VOIDED"].includes(outcome)
+    || (!["UNCHANGED", "VOIDED"].includes(outcome) && !UUID.test(String(factVersionId || "")))
+    || (["UNCHANGED", "VOIDED"].includes(outcome) && factVersionId)) throw fail("VALIDATION_FAILED", 400, "复核结论或数值版本不正确");
   const clean = (value, max) => String(value || "").replace(/\s+/g, " ").trim().slice(0, max + 1);
   const action = clean(actionTaken, 1000);
   const verification = clean(verificationNote, 1000);
@@ -307,10 +311,17 @@ async function resolveMonitoringControlFinding(session, { projectId, findingId, 
     if (finding.registered_by !== session.userId && solo)
       throw fail("VALIDATION_FAILED", 400, "只有同一人登记和核对时才需要填写原因");
     const expected = { GAP: "FILLED", CANDIDATE: "CONFIRMED", FACT_VERSION: "CORRECTED" }[finding.source_kind];
-    if (outcome !== expected && !(finding.source_kind === "FACT_VERSION" && outcome === "UNCHANGED"))
+    if (outcome !== expected && !(finding.source_kind === "FACT_VERSION" && ["UNCHANGED", "VOIDED"].includes(outcome)))
       throw fail("VALIDATION_FAILED", 400, "处理结论与问题来源不匹配");
     let version = null;
-    if (outcome !== "UNCHANGED") {
+    if (outcome === "VOIDED") {
+      const voided = (await client.query(
+        `SELECT gone.fact_id FROM activity_fact_voids gone JOIN activity_fact_versions original ON original.fact_id = gone.fact_id
+         WHERE original.id = $1 AND gone.tenant_id = $2 AND gone.project_id = $3 AND gone.voided_at >= $4`,
+        [finding.fact_version_id, found.tenant_id, projectId, finding.registered_at],
+      )).rows[0];
+      if (!voided) throw fail("RESOURCE_NOT_FOUND", 404, "原数值尚未作废，不能登记作废结论");
+    } else if (outcome !== "UNCHANGED") {
       version = (await client.query(
         `SELECT v.id, v.revision, v.candidate_id, v.fact_id, v.period_start::text, v.period_end::text, v.confirmed_at,
                 f.facility_record_id, f.product_record_id, f.data_item_code, f.precursor_key, f.step_key, e.project_id

@@ -430,10 +430,25 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const laterCandidate = await db.enterManualUsage(who.session, { evidenceId: laterFile.id, value: "15", unit: "t",
     periodStart: "2026-06-01", periodEnd: "2026-06-30", sourceNote: "后续台账第 1 行",
     productRecordId: product.id, outputBasis: "QUALIFIED_OUTPUT" });
-  await db.decideExtractionCandidate(who.session, { candidateId: laterCandidate.candidateId,
-    expectedRevision: laterCandidate.revision, decision: "confirm", replacesFactId: confirmed.fact.id });
+  const laterFact = (await db.decideExtractionCandidate(who.session, { candidateId: laterCandidate.candidateId,
+    expectedRevision: laterCandidate.revision, decision: "confirm", replacesFactId: confirmed.fact.id })).fact;
   assert.equal((await customerView()).findings.find((item) => item.id === earlier.id).resolution.current, false,
     "a later correction makes the recorded resolution require reassessment");
+  const voidFinding = await db.registerMonitoringControlFinding(who.session, { ...finding, controlKey: correctionControl.key,
+    sourceKind: "FACT_VERSION", sourceId: laterFact.versionId,
+    description: "后续复核发现这份产量资料不属于本厂，应作废原确认值。" });
+  await assert.rejects(db.resolveMonitoringControlFinding(who.session, { projectId, findingId: voidFinding.id, outcome: "VOIDED",
+    actionTaken: "作废错误的产量确认数据", verificationNote: "核对原件所属设施与本厂不符",
+    samePersonReason: "当前企业只有一名授权负责人复核" }), { code: "RESOURCE_NOT_FOUND" });
+  await db.voidConfirmedFact(who.session, { projectId, factId: laterFact.id, versionId: laterFact.versionId,
+    reason: "原件不是本厂产量资料" });
+  const voidResolution = await db.resolveMonitoringControlFinding(who.session, { projectId, findingId: voidFinding.id, outcome: "VOIDED",
+    actionTaken: "作废错误的产量确认数据", verificationNote: "核对原件所属设施与本厂不符",
+    samePersonReason: "当前企业只有一名授权负责人复核" });
+  assert.equal(voidResolution.outcome, "VOIDED");
+  assert.equal((await customerView()).findings.find((item) => item.id === voidFinding.id).resolution.current, true);
+  assert.equal((await customerView()).findings.find((item) => item.id === earlier.id).resolution.current, false,
+    "an old correction resolution cannot remain current after the fact is voided");
 
   // A scope change makes the signed plan outdated.
   await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product", record: { ...product, name: "热镀锌钢板（卷）" } });
@@ -448,6 +463,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding.resolve",
+    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve"]);
 });
 

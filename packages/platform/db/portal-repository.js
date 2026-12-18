@@ -1181,7 +1181,7 @@ async function updateRecordWith(client, session, { recordId, kind, record, reque
     }
     if (kind === "facility") {
       const current = (await client.query(
-        `SELECT r.payload, p.service_year, EXISTS (SELECT 1 FROM activity_facts f WHERE f.tenant_id = r.tenant_id AND f.facility_record_id = r.id AND f.data_item_code = ANY($3::text[])) AS fuel
+        `SELECT r.payload, p.service_year, EXISTS (SELECT 1 FROM activity_facts f WHERE f.tenant_id = r.tenant_id AND f.facility_record_id = r.id AND f.data_item_code = ANY($3::text[]) AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)) AS fuel
          FROM portal_project_records r JOIN portal_annual_projects p ON p.id = r.project_id WHERE r.id = $1 AND r.tenant_id = $2 AND r.kind = 'facility' FOR UPDATE OF r`,
         [recordId, session.tenantId, FUEL_ITEMS],
       )).rows[0];
