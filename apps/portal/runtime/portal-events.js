@@ -3240,8 +3240,9 @@
       form.elements.evidenceFile.value = "";
       form.elements.supersedesEvidenceId.value = "";
       if (sent) showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      const agentOn = Boolean(customerPortalData?.capabilities?.agentExtraction);
-      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在数据资产页对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
+      // Whether the Agent reads this enterprise's files, told to everyone who uploads (#round 5).
+      const agentOn = Boolean(customerPortalData?.capabilities?.agentReads ?? customerPortalData?.capabilities?.agentExtraction);
+      $("#customerEvidenceFeedback").textContent = `${sent ? `已上传 ${sent} 份，等待安全检查；${agentOn ? `检查通过后由 Agent ${unfiled ? "判断归属并" : ""}读取数值。` : `本企业尚未开通 Agent 读取，检查通过后${unfiled ? "先归类，再" : "请"}在“数据与核算”中对照原件补录数值。`}` : "没有上传任何文件。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
     } finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);

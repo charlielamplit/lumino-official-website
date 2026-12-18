@@ -537,7 +537,7 @@
       ${result ? `<p><small>数据包：${safe(result.dataPack)} · 测算人 ${safe(result.createdBy)} · ${safe(String(result.createdAt).slice(0, 10))} · 校验码 ${safe(result.sha256.slice(0, 16))}…</small></p>` : ""}</section>`;
   }
 
-  const customerUnitText = (unit) => ({ Nm3: "Nm³", "万Nm3": "万 Nm³" }[unit] || unit || "");
+  const customerUnitText = (unit) => ({ Nm3: "Nm³", "万Nm3": "万 Nm³", t: "吨", kg: "千克", "万t": "万吨" }[unit] || unit || "");
   // ---- The data ledger (2026-12-15) ----
   // One place for the year's data: each group is one thing the deliverable needs (facility ×
   // item × product or precursor), with twelve month cells — in use, waiting for you, missing.
@@ -636,9 +636,11 @@
     }
     const missingLines = [...gaps.values()].slice(0, 3).map((gap) => (gap.count > 1 ? `${gap.head}（${gap.count} 个产品）缺 ${gap.span}` : `${gap.label} 缺 ${gap.span}`));
     const stages = typeof window !== "undefined" ? window.LuminoCbamProgress?.cbamProgress(data, project.id)?.stages || [] : [];
-    const before = [["03", "确认年度范围"], ["04", "签收监测计划"]].filter(([id]) => (stages.find((stage) => stage.id === id)?.state || "DONE") !== "DONE").map(([, label]) => label);
-    const todo = [...before, ...missingLines, ...(pending ? [`${pending} 条待你确认`] : []), ...(free ? [`${free} 条已确认但未用于本年度`] : [])];
+    const before = contributorOnly ? [] : [["03", "确认年度范围"], ["04", "签收监测计划"]].filter(([id]) => (stages.find((stage) => stage.id === id)?.state || "DONE") !== "DONE").map(([, label]) => label);
+    const todo = contributorOnly ? [...missingLines, ...(pending ? [`${pending} 条等协调人确认`] : [])]
+      : [...before, ...missingLines, ...(pending ? [`${pending} 条待你确认`] : []), ...(free ? [`${free} 条已确认但未用于本年度`] : [])];
     const headline = project.sealedAt ? "本年度已封存，数据只读；需要修改时，由企业管理员或项目协调人开启更正版本。"
+      : contributorOnly ? (todo.length ? `还差：${todo.join("；")}。缺的月份请上传原件或对照原件填写。` : "分配给你的材料都已齐。")
       : !todo.length ? "本年度需要的数据都已齐，可以锁定快照并测算。"
       : `还差：${todo.join("；")}${gaps.size > 3 ? " 等" : ""}。全年补齐后测算才完整；已用于本年度的数据也可以先锁定快照出季度包。`;
     const strip = (group) => group.annual || group.item === "PRECURSOR_SEE"
@@ -656,7 +658,7 @@
         <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · <span class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</span>` : ""}</small></div>
         <div class="ledger-strip" role="group" aria-label="${safe(group.label)} 各月">${strip(group)}</div>
         <div class="ledger-group__status">${status}</div>
-        <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? "核对确认" : "手动补录"}</button>` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
+        <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? (contributorOnly ? "查看提交" : "核对确认") : "手动补录"}</button>` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
     }).join("");
     return `<section class="ledger" data-ledger aria-label="本年度数据总账">
       <div class="ledger__head"><div><h2>本年度数据</h2><p class="ledger__headline">${safe(headline)}</p></div>
@@ -1514,7 +1516,8 @@
         const unitKey = (raw) => (item.units || []).find(([key]) => key === raw || key.replace("3", "³") === raw)?.[0] || null;
         const defaultUnit = rows.map((row) => unitKey(row.candidate?.rawUnit || row.fact?.rawUnit)).find(Boolean) || item.units?.[0]?.[0] || "";
         const title = request.title || `${request.period} ${customerItemLabel(request.dataItemCode)}`;
-        const counts = { read: rows.filter((row) => row.kind === "candidate").length, empty: rows.filter((row) => row.kind === "empty").length, done: rows.filter((row) => row.kind === "fact").length };
+        const counts = { read: rows.filter((row) => row.kind === "candidate" && row.candidate.origin !== "MANUAL").length, entered: rows.filter((row) => row.kind === "candidate" && row.candidate.origin === "MANUAL").length,
+          empty: rows.filter((row) => row.kind === "empty" && !row.quarter).length, done: rows.filter((row) => row.kind === "fact").length };
         const page = (row) => row.candidate?.sourceLocators?.quantity?.page || 1;
         const where = (locator) => locator ? `${locator.page ? `第 ${locator.page} 页` : ""}第 ${locator.line} 行「${locator.quote}」` : "";
         const rowHtml = (row) => {
@@ -1524,14 +1527,14 @@
             const oneDay = fact.periodStart === fact.periodEnd;
             const use = !bound.has(fact.id) && canConfirm ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId || "")}">用于 ${safe(project.year)} 年度</button>` : "";
             return `<tr class="uf-row is-done${row.focus ? " is-focus" : ""}">${`<td data-label="期间">${safe(row.period)}${oneDay ? `<small class="uf-warn">只有 ${safe(fact.periodStart.slice(5))} 一天</small>` : ""}</td>`}${product}<td data-label="数值"><strong>${safe(fact.rawValue)}</strong> ${safe(customerUnitText(fact.rawUnit))}</td>
-              <td data-label="来源"><small>✓ ${safe(fact.confirmedBy)} 已确认${fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}</td></tr>`;
+              <td data-label="来源"><small>${fact.origin === "MANUAL" && fact.enteredBy ? `${safe(fact.enteredBy)} 录入 · ` : ""}✓ ${safe(fact.confirmedBy)} 已确认${fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}</td></tr>`;
           }
           const candidate = row.candidate;
           const source = candidate ? `${candidate.origin === "MANUAL" ? `${safe(candidate.enteredBy || "")} 录入，待确认` : "Agent 读出"}${candidate.sourceLocators?.quantity ? ` · <button class="text-button" type="button" data-uf-page="${safe(page(row))}">${safe(where(candidate.sourceLocators.quantity))}</button>` : ""}${candidate.flags?.includes("UNIT_UNCONFIRMED") ? `<br><small class="uf-warn">原文单位「${safe(candidate.rawUnit)}」，请在上方选择单位</small>` : ""}` : "<small>没有读出，请对照原件填写</small>";
           const monthOfQuarter = row.monthly && rows.some((other) => other.quarter && other.productId === row.productId);
           return `<tr class="uf-row" data-uf-row ${row.quarter ? `data-uf-quarter-row ${quarterly ? "" : "hidden"}` : monthOfQuarter ? `data-uf-month-row ${quarterly ? "hidden" : ""}` : ""} data-candidate-id="${safe(candidate?.id || "")}" data-revision="${safe(candidate?.revision ?? "")}" data-start="${safe(row.start)}" data-end="${safe(row.end)}" data-product="${safe(row.productId || "")}" data-read="${safe(candidate?.rawValue || "")}" data-read-unit="${safe(unitKey(candidate?.rawUnit) || "")}" data-flagged="${candidate?.flags?.includes("UNIT_UNCONFIRMED") ? "1" : ""}" data-label="${safe(`${row.period}${row.productId ? ` · ${productName(row.productId)}` : ""}`)}">
             <td data-label="期间">${safe(row.period)}</td>${product}
-            <td data-label="数值"><input data-uf-value inputmode="decimal" value="${safe(candidate?.rawValue || "")}" placeholder="对照原件填写" ${canEnter ? "" : "disabled"} aria-label="${safe(row.period)}数值"></td>
+            <td data-label="数值"><input data-uf-value inputmode="decimal" value="${safe(candidate?.rawValue || "")}" placeholder="对照原件填写" ${canEnter && (canConfirm || !candidate) ? "" : "disabled"} aria-label="${safe(row.period)}数值"></td>
             <td data-label="来源">${source}</td></tr>`;
         };
         const shared = [
@@ -1542,9 +1545,9 @@
         const who = data.user?.name || "你";
         const action = !open.length ? "" : canConfirm
           ? `<button class="button button--primary" type="button" data-uf-submit="confirm">以 ${safe(who)} 的名义确认并用于 ${safe(project.year)} 年度</button>`
-          : canEnter ? `<button class="button button--primary" type="button" data-uf-submit="enter">提交给协调人确认</button>` : "";
-        const reject = canEnter && counts.read ? `<button class="text-button" type="button" data-uf-reject>这份读错了，退回</button>` : "";
-        const status = !open.length ? statusChip(`已完成 · ${counts.done} 条`, "") : statusChip(`${counts.read ? `读出 ${counts.read} 条待确认` : ""}${counts.read && counts.empty ? " · " : ""}${counts.empty ? `缺 ${counts.empty} 条` : ""}`, "warn");
+          : canEnter && counts.empty ? `<button class="button button--primary" type="button" data-uf-submit="enter">提交给协调人确认</button>` : canEnter ? `<small class="uf-hint">已提交，等企业管理员或项目协调人确认。</small>` : "";
+        const reject = canConfirm && counts.read ? `<button class="text-button" type="button" data-uf-reject>这份读错了，退回</button>` : "";
+        const status = !open.length ? statusChip(`已完成 · ${counts.done} 条`, "") : statusChip([counts.read ? `读出 ${counts.read} 条待确认` : "", counts.entered ? `录入 ${counts.entered} 条待确认` : "", counts.empty ? `缺 ${counts.empty} 个月` : ""].filter(Boolean).join(" · "), "warn");
         const doneLine = counts.done && seesSelection ? `<p class="uf-landed">已确认的数据进入企业数据资产${rows.some((row) => row.fact && bound.has(row.fact.id)) ? `，并用于 ${safe(project.year)} 年度 CBAM 核算` : ""}。<button class="text-button" type="button" data-customer-view="data-calculation" data-focus=".customer-usage[aria-label='CBAM 数据输入']">查看核算用的数据 →</button></p>` : "";
         cards.push({ open: open.length > 0, html: `<details class="uf-card${open.length ? "" : " is-done"}${/^(image\/|application\/pdf)/.test(file.mediaType || "") ? "" : " uf-card--sheet"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" ${open.length || only ? "open" : ""}>
           <summary class="uf-card__head"><div><strong>${safe(title)}</strong><small>${safe(file.filename)}</small></div>${status}</summary>
@@ -1559,7 +1562,7 @@
                 const others = rows.filter((row) => row.productId && row.productId !== focusProduct);
                 return mine.map(rowHtml).join("") + (others.length ? `<tr class="uf-divider"><td colspan="4">同一份原件上的其它产品（可以一并填写）</td></tr>${others.map(rowHtml).join("")}` : "");
               })()}</tbody></table>
-              ${open.length ? `<p class="uf-hint">${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>
+              ${open.length ? `<p class="uf-hint">${counts.entered && !counts.read && canConfirm ? "<strong>这些数值是人工录入的，Agent 没有从这份原件读出数值；确认前请对照左边原件逐项核对，确认原件确实是这项资料。</strong>" : ""}${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>
               <div class="uf-actions">${action}${reject}<p class="uf-result" role="status" data-uf-result></p></div>
               <div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
                 <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-uf-reject-confirm>退回这份的 ${counts.read} 条读数</button><button class="text-button" type="button" data-uf-reject-cancel>取消</button></div></div>` : ""}
