@@ -676,7 +676,7 @@
         <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · <span class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</span>` : ""}</small></div>
         <div class="ledger-strip" role="group" aria-label="${safe(group.label)} 各月">${strip(group)}</div>
         <div class="ledger-group__status">${status}</div>
-        <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? (contributorOnly ? "查看提交" : "核对确认") : "手动补录"}</button>` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
+        <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? (contributorOnly ? "查看提交" : "核对确认") : "手动补录"}</button>${canEdit ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="finding">记录异常</button>` : ""}` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
     }).join("");
     return `<section class="ledger" data-ledger aria-label="本年度数据总账">
       <div class="ledger__head"><div><h2>本年度数据</h2><p class="ledger__headline">${safe(headline)}</p></div>
@@ -758,6 +758,11 @@
     const chosen = files.find((file) => file.id === evidenceId)
       || (quarter ? files.find((file) => periodOf(file) === quarter) : pendingFile || files[files.length - 1]);
     const roles = data.user?.roles || [];
+    const planState = (data.monitoringPlan || []).find((item) => item.projectId === project.id);
+    const signedPlan = planState?.signed?.current ? planState.signed : null;
+    const findingControls = (signedPlan?.content?.sections.find((section) => section.id === "controls")?.items || [])
+      .filter((item) => item.facilityId === group.facilityId && ["REVIEW", "CORRECTION"].includes(item.code)
+        && item.applicability === "APPLICABLE" && item.reviewed);
     // A month belongs to its quarter's plan (or the year's); never to another quarter's.
     const target = quarter ? requests.find((request) => request.period === quarter) || requests.find((request) => request.period === year)
       : (chosen && requests.find((request) => request.id === chosen.materialRequestId)) || requests.find((request) => !files.some((file) => file.materialRequestId === request.id)) || requests[0];
@@ -792,10 +797,31 @@
               <div class="uf-card__body"><div class="uf-original" data-uf-original><p class="muted">正在打开原件…</p></div>
                 <div class="uf-values">${customerUsageSection(data, project, { facts: false, only: chosen.id })}</div></div></div>`;
     }
+    const findingSources = [
+      `<option value="GAP">缺口：尚无可确认原件或数值</option>`,
+      ...group.candidates.map((item) => `<option value="CANDIDATE:${safe(item.id)}">待核对 · ${safe(item.filename)} · ${safe(item.rawValue)} ${safe(item.rawUnit)}</option>`),
+      ...group.facts.map((item) => `<option value="FACT_VERSION:${safe(item.versionId)}">已确认第 ${safe(item.revision)} 版 · ${safe(item.filename)} · ${safe(item.rawValue)} ${safe(item.rawUnit)}</option>`),
+    ].join("");
+    const start = month ? `${year}-${String(month).padStart(2, "0")}-01` : `${year}-01-01`;
+    const end = month ? new Date(Date.UTC(Number(year), Number(month), 0)).toISOString().slice(0, 10) : `${year}-12-31`;
+    const findings = (planState?.findings || []).filter((item) => item.facilityRecordId === group.facilityId && item.dataItemCode === group.item
+      && (item.productRecordId || null) === (group.productId || null));
+    const findingPanel = `<details class="ledger-finding" ${mode === "finding" ? "open" : ""}>
+      <summary>本设施该数据项的异常与缺口${findings.length ? ` · ${findings.length} 条` : ""}</summary>
+      <p class="muted">登记的问题会固定在已签收的监测计划版本。登记本身不表示已完成复核或纠正；补齐或更正数值后仍需具名核对。</p>
+      ${findings.length ? `<ul>${findings.map((item) => `<li><strong>计划第 ${safe(item.planRevision)} 版 · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)}</strong>：${safe(item.description)}<br><small>${safe(item.registeredBy)} 登记 · ${safe(item.filename || "缺口，无原件")}${item.factVersionId || item.candidateId ? ` · ${item.candidateId ? "原读数" : "原值"} ${safe(item.originalValue)} ${safe(item.originalUnit)}${item.originalConfirmedBy ? `（${safe(item.originalConfirmedBy)} 确认）` : "（待确认）"}${item.latestVersionId && item.latestVersionId !== item.factVersionId ? `；目前第 ${safe(item.latestRevision)} 版 ${safe(item.latestValue)} ${safe(item.latestUnit)}（${safe(item.latestConfirmedBy)} 确认，处理结果待复核）` : item.factVersionId ? "；尚无更正版本" : "；尚未形成确认数值"}` : "；后续数据需再核对"}</small></li>`).join("")}</ul>` : ""}
+      ${canPlan && findingControls.length ? `<form data-control-finding="${safe(project.id)}" data-plan-id="${safe(signedPlan.id)}" data-facility-id="${safe(group.facilityId)}" data-product-id="${safe(group.productId || "")}" data-item-code="${safe(group.item)}">
+        <label>对应监测控制<select name="controlKey" required>${findingControls.map((item) => `<option value="${safe(item.key)}">${safe(item.title)}</option>`).join("")}</select></label>
+        <label>问题来源<select name="sourceRef" required>${findingSources}</select></label>
+        <label>覆盖开始<input name="periodStart" type="date" value="${start}" required></label>
+        <label>覆盖结束<input name="periodEnd" type="date" value="${end}" required></label>
+        <label>发现的问题及拟采取的动作<textarea name="description" minlength="8" maxlength="1000" rows="3" required placeholder="例如：6 月燃气账单缺失，需向设备管理员索取原件并复核计量期间"></textarea></label>
+        <button class="button button--secondary button--sm" type="submit">具名登记，交由项目核对</button><p role="status"></p>
+      </form>` : `<p class="muted">监测计划签收且本设施相关控制项确认适用后，可以在这里登记。</p>`}</details>`;
     const status = group.done ? (group.byDocument ? `已确认 ${group.used.length} 张单据` : "已齐") : [group.candidates.length ? `待确认 ${group.candidates.length} 条` : "", group.missing.length ? `缺 ${group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing)}` : ""].filter(Boolean).join(" · ");
     return `<div class="ledger-panel__backdrop" data-ledger-close></div><div class="ledger-panel__sheet" role="dialog" aria-modal="true" aria-label="${safe(group.label)}">
       <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
-      <div class="ledger-panel__body">${tabs}${busyNote}${upload}${body}</div></div>`;
+      <div class="ledger-panel__body">${tabs}${busyNote}${upload}${body}${findingPanel}</div></div>`;
   }
 
   function customerCbamInputs(data, project, records, view = "data") {

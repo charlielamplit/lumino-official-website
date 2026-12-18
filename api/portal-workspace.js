@@ -414,6 +414,15 @@ export default async function handler(request, response) {
           periodEnd: body.periodEnd, subject: body.subject, ownerRole: body.ownerRole, requestId,
         }), { requestId, httpStatus: 201 });
       }
+      if (request.body?.operation === "record_control_finding") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.registerMonitoringControlFinding(session, {
+          projectId: body.projectId, planId: body.planId, controlKey: body.controlKey,
+          facilityRecordId: body.facilityRecordId, productRecordId: body.productRecordId, dataItemCode: body.dataItemCode,
+          periodStart: body.periodStart, periodEnd: body.periodEnd, sourceKind: body.sourceKind,
+          sourceId: body.sourceId, description: body.description, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "void_evidence") {
         return sendSuccess(response, await platformDb.voidPortalEvidence(session, { evidenceId: request.body?.evidenceId, reason: request.body?.reason, requestId }), { requestId });
       }

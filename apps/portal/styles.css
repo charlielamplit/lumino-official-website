@@ -8165,6 +8165,17 @@ div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--
 .ledger-upload { display: grid; gap: 6px; padding: 14px 16px; background: var(--white); border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); }
 .ledger-upload small { color: var(--muted); font-size: 12px; }
 .ledger-upload__row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ledger-finding { padding: 14px 16px; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ledger-finding > summary { cursor: pointer; font-weight: 600; }
+.ledger-finding > p { margin: 10px 0; }
+.ledger-finding ul { margin: 12px 0; padding-left: 20px; }
+.ledger-finding li { margin: 0 0 10px; overflow-wrap: anywhere; }
+.ledger-finding li small { display: block; color: var(--muted); }
+.ledger-finding form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.ledger-finding form label { display: grid; gap: 5px; min-width: 0; }
+.ledger-finding form label:has(textarea), .ledger-finding form [role="status"] { grid-column: 1 / -1; }
+.ledger-finding form :is(select, input, textarea) { width: 100%; min-width: 0; }
+@media (max-width: 760px) { .ledger-finding form { grid-template-columns: 1fr; } }
 .ledger-panel .uf-card { margin: 0; }
 .ledger-panel__legacy .uf-card__body { display: grid; grid-template-columns: minmax(250px, .9fr) minmax(0, 1.1fr); gap: 16px; }
 .ledger-panel__legacy .uf-values { min-width: 0; }

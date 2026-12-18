@@ -91,10 +91,127 @@ async function portalMonitoringPlan(session, options = {}) {
         periodStart: row.period_start, periodEnd: row.period_end, subject: row.subject, ownerRole: row.owner_role,
         registeredAt: row.registered_at, registeredBy: row.registered_by_name, filename: row.filename,
         sha256: row.sha256, replaced: row.replaced }));
+      const findings = (await client.query(
+        `SELECT r.id, r.plan_id, r.control_key, r.facility_record_id, r.product_record_id, r.data_item_code,
+                r.period_start::text, r.period_end::text, r.source_kind, r.candidate_id,
+                r.fact_version_id, r.evidence_id, r.description, r.registered_at,
+                p.revision AS plan_revision, u.name AS registered_by_name,
+                coalesce(original.value::text, candidate.raw_value) AS original_value,
+                coalesce(original.unit, candidate.raw_unit) AS original_unit,
+                old_user.name AS original_confirmed_by,
+                latest.id AS latest_version_id, latest.revision AS latest_revision,
+                latest.value::text AS latest_value, latest.unit AS latest_unit,
+                new_user.name AS latest_confirmed_by, e.filename
+         FROM monitoring_control_findings r
+         JOIN monitoring_plans p ON p.id = r.plan_id AND p.tenant_id = r.tenant_id
+         JOIN users u ON u.id = r.registered_by
+         LEFT JOIN extraction_candidates candidate ON candidate.id = r.candidate_id AND candidate.tenant_id = r.tenant_id
+         LEFT JOIN activity_fact_versions original ON original.id = r.fact_version_id AND original.tenant_id = r.tenant_id
+         LEFT JOIN users old_user ON old_user.id = original.confirmed_by
+         LEFT JOIN activity_fact_versions applied ON applied.candidate_id = r.candidate_id AND applied.tenant_id = r.tenant_id
+         LEFT JOIN LATERAL (SELECT v.* FROM activity_fact_versions v
+           WHERE v.fact_id = coalesce(original.fact_id, applied.fact_id) AND v.tenant_id = r.tenant_id ORDER BY v.revision DESC LIMIT 1) latest ON true
+         LEFT JOIN users new_user ON new_user.id = latest.confirmed_by
+         LEFT JOIN portal_evidence e ON e.id = r.evidence_id AND e.tenant_id = r.tenant_id
+         WHERE r.tenant_id = $1 AND r.project_id = $2 ORDER BY r.registered_at DESC, r.id DESC`,
+        [session.tenantId, project.id],
+      )).rows.map((row) => ({ id: row.id, planId: row.plan_id, planRevision: row.plan_revision, controlKey: row.control_key,
+        facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, periodStart: row.period_start,
+        periodEnd: row.period_end, sourceKind: row.source_kind, candidateId: row.candidate_id,
+        factVersionId: row.fact_version_id, evidenceId: row.evidence_id, filename: row.filename,
+        description: row.description, registeredBy: row.registered_by_name, registeredAt: row.registered_at,
+        originalValue: row.original_value, originalUnit: row.original_unit, originalConfirmedBy: row.original_confirmed_by,
+        latestVersionId: row.latest_version_id, latestRevision: row.latest_revision,
+        latestValue: row.latest_value, latestUnit: row.latest_unit, latestConfirmedBy: row.latest_confirmed_by }));
       out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
-        drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks });
+        drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks, findings });
     }
     return out;
+  }, options);
+}
+
+async function registerMonitoringControlFinding(session, { projectId, planId, controlKey, facilityRecordId, productRecordId = null,
+  dataItemCode, periodStart, periodEnd, sourceKind, sourceId = null, description, requestId = null } = {}, options = {}) {
+  if (![projectId, planId, facilityRecordId].every((value) => UUID.test(String(value || "")))
+    || (productRecordId !== null && !UUID.test(String(productRecordId)))
+    || !["GAP", "CANDIDATE", "FACT_VERSION"].includes(sourceKind)
+    || (sourceKind !== "GAP" && !UUID.test(String(sourceId || "")))
+    || (sourceKind === "GAP" && sourceId)) throw fail("VALIDATION_FAILED", 400, "复核来源不正确");
+  const start = String(periodStart || "");
+  const end = String(periodEnd || "");
+  const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+  const note = String(description || "").replace(/\s+/g, " ").trim();
+  if (!validDate(start) || !validDate(end) || end < start || note.length < 8 || note.length > 1000 || !dataItem(dataItemCode))
+    throw fail("VALIDATION_FAILED", 400, "请填写异常或缺口的期间、数据项和具体问题（至少 8 字）");
+  return withTransaction(async (client) => {
+    const found = await customerAccess(client, session, projectId, EDIT_ROLES);
+    const project = (await client.query("SELECT sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId])).rows[0];
+    if (project?.sealed_at) throw fail("CONFLICT", 409, "年度已封存，请先创建更正修订");
+    if (start.slice(0, 4) !== String(found.service_year) || end.slice(0, 4) !== String(found.service_year))
+      throw fail("VALIDATION_FAILED", 400, "期间须属于本年度");
+    const plan = (await client.query(
+      "SELECT content, scope_sha256 FROM monitoring_plans WHERE id = $1 AND tenant_id = $2 AND project_id = $3 AND status = 'SIGNED'",
+      [planId, found.tenant_id, projectId],
+    )).rows[0];
+    if (!plan || (await scopeContent(client, found.tenant_id, projectId)).sha256 !== plan.scope_sha256)
+      throw fail("CONFLICT", 409, "监测计划未签收或年度范围已变化，请刷新后再登记");
+    const control = plan.content.sections.find((section) => section.id === "controls")?.items.find((item) => item.key === controlKey);
+    if (!control || control.facilityId !== facilityRecordId || !["REVIEW", "CORRECTION"].includes(control.code)
+      || control.applicability !== "APPLICABLE" || !control.reviewed || !controlComplete(control))
+      throw fail("VALIDATION_FAILED", 400, "请选择本设施已签收且适用的内部复核或纠正控制项");
+    const facility = (await client.query(
+      "SELECT 1 FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND project_id = $3 AND kind = 'facility'",
+      [facilityRecordId, found.tenant_id, projectId],
+    )).rowCount;
+    if (!facility) throw fail("RESOURCE_NOT_FOUND", 404, "设施不属于本项目");
+    if (productRecordId && !(await client.query(
+      `SELECT 1 FROM portal_project_records link
+       WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.kind = 'production_link'
+         AND link.payload->>'facilityId' = $3::text AND link.payload->>'productId' = $4::text`,
+      [found.tenant_id, projectId, facilityRecordId, productRecordId],
+    )).rowCount) throw fail("RESOURCE_NOT_FOUND", 404, "产品不属于该设施的生产范围");
+    let candidateId = null;
+    let factVersionId = null;
+    let evidenceId = null;
+    if (sourceKind === "CANDIDATE") {
+      const source = (await client.query(
+        `SELECT c.id, c.evidence_id FROM extraction_candidates c
+         JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
+         WHERE c.id = $1 AND c.tenant_id = $2 AND c.project_id = $3 AND c.facility_record_id = $4
+           AND c.data_item_code = $5 AND c.product_record_id IS NOT DISTINCT FROM $8::uuid
+           AND c.period_start <= $7::date AND c.period_end >= $6::date`,
+        [sourceId, found.tenant_id, projectId, facilityRecordId, dataItemCode, start, end, productRecordId],
+      )).rows[0];
+      if (!source) throw fail("RESOURCE_NOT_FOUND", 404, "待核对数值不属于该设施、数据项或期间");
+      candidateId = source.id;
+      evidenceId = source.evidence_id;
+    }
+    if (sourceKind === "FACT_VERSION") {
+      const source = (await client.query(
+        `SELECT v.id, v.evidence_id FROM activity_fact_versions v
+         JOIN activity_facts f ON f.id = v.fact_id AND f.tenant_id = v.tenant_id
+         JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
+         WHERE v.id = $1 AND v.tenant_id = $2 AND e.project_id = $3 AND f.facility_record_id = $4
+           AND f.data_item_code = $5 AND f.product_record_id IS NOT DISTINCT FROM $8::uuid
+           AND v.period_start <= $7::date AND v.period_end >= $6::date`,
+        [sourceId, found.tenant_id, projectId, facilityRecordId, dataItemCode, start, end, productRecordId],
+      )).rows[0];
+      if (!source) throw fail("RESOURCE_NOT_FOUND", 404, "已确认数值不属于该设施、数据项或期间");
+      factVersionId = source.id;
+      evidenceId = source.evidence_id;
+    }
+    const row = (await client.query(
+      `INSERT INTO monitoring_control_findings (tenant_id, project_id, plan_id, control_key, facility_record_id,
+         product_record_id, data_item_code, period_start, period_end, source_kind, candidate_id, fact_version_id, evidence_id,
+         description, registered_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10,$11,$12,$13,$14,$15) RETURNING id`,
+      [found.tenant_id, projectId, planId, controlKey, facilityRecordId, productRecordId, dataItemCode, start, end,
+        sourceKind, candidateId, factVersionId, evidenceId, note, session.userId],
+    )).rows[0];
+    await audit(client, found.tenant_id, session, "portal.monitoring_plan.control.finding", planId,
+      { projectId, controlKey, findingId: row.id, facilityRecordId, productRecordId, dataItemCode, sourceKind, sourceId, evidenceId, requestId });
+    return { id: row.id, planId, controlKey, sourceKind, evidenceId };
   }, options);
 }
 
@@ -329,4 +446,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, registerMonitoringControlEvidence, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, registerMonitoringControlEvidence, registerMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
