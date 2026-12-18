@@ -19,15 +19,24 @@ const realIsEditor = (data) => realRoles(data).some((role) => ["customer_admin",
 // Each quarter's material plans and where they stand, from the plans the monitoring plan created.
 function realQuarters(data, project) {
   const plans = customerPlanFiles(data, project);
+  // What the year's ledger still lacks in each quarter, even where no plan asks for it yet.
+  const records = (data.records || []).filter((record) => record.projectId === project.id);
+  const state = (data.cbam || []).find((item) => item.projectId === project.id);
+  const groups = typeof customerLedgerGroups === "function" ? customerLedgerGroups(data, project, records, state) : [];
   return [1, 2, 3, 4].map((n) => {
     const own = plans.filter((plan) => plan.record.period === `${project.year}-Q${n}`);
     const statuses = own.map((plan) => customerPlanStatus(data, plan));
+    const lacking = groups.filter((group) => group.missing.some((month) => Math.ceil(month / 3) === n));
+    const unplanned = lacking.filter((group) => !own.some((plan) => plan.record.facilityId === group.facilityId && plan.record.dataItemCode === group.item));
     const ok = statuses.filter(([, tone]) => tone === "ok").length;
+    const total = own.length + (unplanned.length ? 1 : 0);
     const started = own.filter((plan) => plan.files).length;
-    const label = !own.length ? "待建立" : ok === own.length ? "已确认" : started ? "采集中" : "未开始";
-    const tone = !own.length ? "muted" : ok === own.length ? "ok" : started ? "warn" : "muted";
-    return { q: `Q${n}`, total: own.length, ok, started, label, tone, pct: own.length ? Math.round((ok / own.length) * 100) : 0,
-      missing: own.filter((plan, index) => statuses[index][1] !== "ok").map((plan) => plan.record.title.replace(/^[^·]*·\s*/, "")) };
+    const complete = own.length && ok === own.length && !unplanned.length;
+    const label = !own.length && !unplanned.length ? "待建立" : complete ? "已确认" : started ? "采集中" : "未开始";
+    const tone = !own.length && !unplanned.length ? "muted" : complete ? "ok" : started ? "warn" : "muted";
+    return { q: `Q${n}`, total, ok, started, label, tone, pct: total ? Math.round((ok / total) * 100) : 0,
+      missing: [...own.filter((plan, index) => statuses[index][1] !== "ok").map((plan) => plan.record.title.replace(/^[^·]*·\s*/, "")),
+        ...[...new Set(unplanned.map((group) => customerItemLabel(group.item)))].map((label) => `${label}（尚无材料计划）`)] };
   });
 }
 const realCurrentQuarter = (quarters) => quarters.find((item) => item.total && item.ok < item.total) || [...quarters].reverse().find((item) => item.total) || quarters[0];

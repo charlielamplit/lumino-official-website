@@ -594,7 +594,7 @@
     if (cbamViews.has(view) && customerPortalData?.projects?.length) {
       const roles = customerPortalData?.user?.roles || [];
       const mine = customerCbamNav(roles).map(([key]) => key);
-      if (mine.length && !mine.includes(view)) { toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
+      if (mine.length && !mine.includes(view)) { if (view !== "cbam") toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
     }
     if (!["home", "services", ...REAL_CBAM_VIEWS, "tasks", "assets", "deliverables", "setup", "members", "new-year"].includes(view)) return;
     if (view === "new-year" && !customerCanEdit()) view = "annual";
@@ -2091,6 +2091,11 @@
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) { if (status) status.textContent = error.message || "未能建立，请稍后再试。"; button.disabled = false; }
   });
+  document.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-file-pick]");
+    const name = input?.closest(".file-pick")?.querySelector("[data-file-pick-name]");
+    if (name) name.textContent = input.files[0]?.name || "未选择文件";
+  });
   // Uploading from the panel goes through the page's one upload form, for the planned quarter.
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-ledger-upload-form]");
@@ -2099,7 +2104,8 @@
     const target = $("#customerEvidenceForm");
     const file = form.elements.file.files[0];
     const status = form.querySelector("[data-ledger-upload-status]");
-    if (!target || !file) { status.textContent = "现在不能上传，请稍后再试。"; return; }
+    if (!file) { status.textContent = "请先选择原件。"; return; }
+    if (!target) { status.textContent = "现在不能上传，请稍后再试。"; return; }
     target.elements.materialRequestId.value = form.dataset.requestId;
     target.elements.materialRequestId.dispatchEvent(new Event("change", { bubbles: true }));
     const transfer = new DataTransfer();

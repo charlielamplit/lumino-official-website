@@ -8198,3 +8198,26 @@ td[data-label="收资期限"] .deadline-form { display: inline-flex; margin: 0; 
   .tenant-agent-chips { flex-wrap: nowrap; overflow-x: auto; }
   .tenant-agent-note { display: none; }
 }
+/* Acceptance round 2: phones */
+@media (max-width: 640px) {
+  .portal--real-customer .workbench-queue li { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "code go" "body body"; gap: 6px 12px; }
+  .portal--real-customer .workbench-queue__code { grid-area: code; }
+  .portal--real-customer .workbench-queue__body { grid-area: body; }
+  .portal--real-customer .workbench-queue__go { grid-area: go; justify-self: end; }
+  /* Deliverables: one card-like block per row instead of a sideways-scrolling table. */
+  .portal--real-customer .shared-list--deliverables table, .portal--real-customer .shared-list--deliverables tbody { display: block; width: 100%; min-width: 0; }
+  .portal--real-customer .shared-list--deliverables thead { display: none; }
+  .portal--real-customer .shared-list--deliverables tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .portal--real-customer .shared-list--deliverables td { display: block; padding: 0 !important; border: 0; min-width: 0; }
+  .portal--real-customer .shared-list--deliverables td:first-child { grid-column: 1 / -1; }
+  .portal--real-customer .shared-list--deliverables td[data-label="交付物"] { grid-column: 1; }
+  .portal--real-customer .shared-list--deliverables td[data-label="状态"] { grid-column: 2; grid-row: 2; align-self: start; }
+  .portal--real-customer .shared-list--deliverables td[data-label="接收方 · 更新"], .portal--real-customer .shared-list--deliverables td:last-child { grid-column: 1 / -1; }
+  .portal--real-customer .shared-list--deliverables td strong { white-space: normal; overflow: visible; text-overflow: clip; }
+}
+/* A file picker in our own words: the choice, and the chosen file's name. */
+.file-pick { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+.file-pick input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.file-pick__name { color: var(--muted); font-size: 13px; }
+.ledger-panel__head span.is-done { color: var(--green); }
+.ledger-panel__head em { display: block; font-style: normal; font-size: 12px; }

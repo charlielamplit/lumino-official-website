@@ -574,6 +574,8 @@
         }
       } else if (request.dataItemCode !== "OUTSOURCED_GAS_NM3") ensure(request.facilityId, request.dataItemCode);
     }
+    // Production is needed for every product made at a facility, whether or not a plan asks for it yet.
+    for (const link of links) ensure(link.facilityId, "PRODUCTION_T", link.productId);
     for (const fact of facts) ensure(fact.facilityRecordId, fact.dataItemCode, fact.productRecordId, fact.precursor).facts.push(fact);
     for (const candidate of candidates) ensure(candidate.facilityRecordId, candidate.dataItemCode, candidate.productRecordId, candidate.precursor).candidates.push(candidate);
     const monthsOf = (entry) => {
@@ -601,7 +603,11 @@
         const perMonth = [...group.facts, ...group.candidates].map((entry) => ({ entry, value: Number(entry.value || 0) / Math.max(1, monthsOf(entry).length) })).filter((item) => item.value > 0);
         const sorted = perMonth.map((item) => item.value).sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)];
-        if (sorted.length >= 3) for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(`${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`);
+        if (sorted.length >= 3) { for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(`${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`); }
+        else if (sorted.length === 2 && sorted[1] > sorted[0] * 10) {
+          const high = perMonth.find((item) => item.value === sorted[1]);
+          group.warnings.push(`${high.entry.periodStart.slice(5)} 的 ${high.entry.rawValue} 是其它月份的 10 倍以上`);
+        }
       }
       group.free = group.facts.filter((fact) => !bound.has(fact.id)).length;
     }
@@ -626,7 +632,9 @@
       gaps.set(key, { head, span, label: gaps.get(key)?.label || group.label, count: (gaps.get(key)?.count || 0) + 1 });
     }
     const missingLines = [...gaps.values()].slice(0, 3).map((gap) => (gap.count > 1 ? `${gap.head}（${gap.count} 个产品）缺 ${gap.span}` : `${gap.label} 缺 ${gap.span}`));
-    const todo = [...missingLines, ...(pending ? [`${pending} 条待你确认`] : []), ...(free ? [`${free} 条已确认但未用于本年度`] : [])];
+    const stages = typeof window !== "undefined" ? window.LuminoCbamProgress?.cbamProgress(data, project.id)?.stages || [] : [];
+    const before = [["03", "确认年度范围"], ["04", "签收监测计划"]].filter(([id]) => (stages.find((stage) => stage.id === id)?.state || "DONE") !== "DONE").map(([, label]) => label);
+    const todo = [...before, ...missingLines, ...(pending ? [`${pending} 条待你确认`] : []), ...(free ? [`${free} 条已确认但未用于本年度`] : [])];
     const headline = project.sealedAt ? "本年度已封存，数据只读；需要修改时，由企业管理员或项目协调人开启更正版本。"
       : !todo.length ? "本年度需要的数据都已齐，可以锁定快照并测算。"
       : `还差：${todo.join("；")}${gaps.size > 3 ? " 等" : ""}。全年补齐后测算才完整；已用于本年度的数据也可以先锁定快照出季度包。`;
@@ -728,7 +736,7 @@
     const roles = data.user?.roles || [];
     // A month belongs to its quarter's plan (or the year's); never to another quarter's.
     const target = quarter ? requests.find((request) => request.period === quarter) || requests.find((request) => request.period === year)
-      : requests.find((request) => !files.some((file) => file.materialRequestId === request.id)) || requests[0];
+      : (chosen && requests.find((request) => request.id === chosen.materialRequestId)) || requests.find((request) => !files.some((file) => file.materialRequestId === request.id)) || requests[0];
     const canPlan = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const quarterNo = quarter ? Number(quarter.slice(-1)) : null;
     const canAdd = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner", "customer_contrib"].includes(role));
@@ -741,7 +749,7 @@
           const kinds = (typeof customerFilingTypes === "function" ? customerFilingTypes(group.item) : Object.keys(customerDataItems[group.item]?.evidence || {}))
             .filter((code) => (customerDataItems[group.item]?.evidence ? Object.hasOwn(customerDataItems[group.item].evidence, code) : true));
           return kinds.length > 1 ? `<label>资料种类<select name="kind" data-ledger-kind data-kinds="${safe(kinds.join(","))}"></select></label>` : "";
-        })()}<input type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv"><button class="button button--primary button--sm" type="submit">上传</button></div><p role="status" data-ledger-upload-status></p></form>`
+        })()}<label class="file-pick"><input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv" data-file-pick><span class="button button--secondary button--sm">选择原件</span><span class="file-pick__name" data-file-pick-name>未选择文件</span></label><button class="button button--primary button--sm" type="submit">上传</button></div><p role="status" data-ledger-upload-status></p></form>`
       : quarter && !target && canAdd ? `<div class="ledger-upload"><strong>${safe(quarter)} 还没有这项数据的材料计划</strong><small>先建立这个季度的材料计划，再上传原件；Agent 读出数值后在这里核对。</small>
           ${canPlan ? `<div class="ledger-upload__row"><button class="button button--primary button--sm" type="button" data-ledger-plan data-facility="${safe(group.facilityId)}" data-item="${safe(group.item)}" data-quarter="${quarterNo}">建立 ${safe(quarter)} 材料计划</button></div>` : "<small>请联系企业管理员或项目协调人建立。</small>"}<p role="status" data-ledger-upload-status></p></div>`
       : !chosen ? `<p class="muted">${project.sealedAt ? "本年度已封存，只能查看已有的数据。" : "还没有这项数据的材料计划，请在页面下方“补建材料计划”中补建后上传。"}</p>` : "";
@@ -757,9 +765,9 @@
         : group.item === "PRECURSOR_T" ? customerPrecursorCard(data, project, chosen, request)
           : `<div class="ledger-panel__legacy">${customerUsageSection(data, project, { facts: false, only: chosen.id })}</div>`;
     }
-    const status = group.done ? "已齐" : [group.candidates.length ? `待确认 ${group.candidates.length} 条` : "", group.missing.length ? `缺 ${group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing)}` : ""].filter(Boolean).join(" · ");
+    const status = group.done ? (group.byDocument ? `已确认 ${group.used.length} 张单据` : "已齐") : [group.candidates.length ? `待确认 ${group.candidates.length} 条` : "", group.missing.length ? `缺 ${group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing)}` : ""].filter(Boolean).join(" · ");
     return `<div class="ledger-panel__backdrop" data-ledger-close></div><div class="ledger-panel__sheet" role="dialog" aria-label="${safe(group.label)}">
-      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span>${safe(status)}</span></div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
+      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
       <div class="ledger-panel__body">${tabs}${busyNote}${upload}${body}</div></div>`;
   }
 
@@ -930,12 +938,16 @@
     const calcLabel = !cbam?.snapshots?.[0] ? ["尚未核算", "warn"] : !cbam.snapshots[0].current ? ["输入已变化，待重新锁定", "warn"] : !cbam.estimate ? ["快照已锁定，待测算", "warn"]
       : cbam.review?.current && cbam.review.decision === "APPROVED" ? ["测算已经专家签字", ""] : cbam.review?.current ? ["专家已退回", "warn"] : ["已测算，待专家复核", "warn"];
     const dataTitle = { data: "尚无已确认的季度数据", results: "尚无正式计算结果", cost: "尚无成本情景" }[dataTab];
-    const inputs = customerCbamInputs(data, project, records, dataTab);
+    // A data contributor sees "我的材料": the ledger of what was assigned to them, without
+    // the calculation, which belongs to the coordinators.
+    const contributorOnly = !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    const inputs = contributorOnly ? (project ? customerLedger(data, project, records, cbam || null, false) : "") : customerCbamInputs(data, project, records, dataTab);
+    const canPlan = !project?.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, "数据与核算", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
-      ${cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
+      ${pageHeader(`${org} / CBAM`, contributorOnly ? "我的材料" : "数据与核算", contributorOnly ? statusChip(project?.sealedAt ? `${year} · 已封存` : `${year} · 分配给我的材料`, project?.sealedAt ? "" : "warn") : `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
+      ${contributorOnly ? "" : cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
       <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
-      ${dataTab === "data" ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
+      ${dataTab === "data" && canPlan ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
     const signed = (data.cbam || []).find((item) => item.projectId === project?.id);
