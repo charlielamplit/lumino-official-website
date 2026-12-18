@@ -8231,3 +8231,5 @@ td[data-label="收资期限"] .deadline-form { display: inline-flex; margin: 0; 
 @media (max-width: 640px) {
   .uf-table tr { grid-template-columns: 6.5em minmax(0, 1fr); }
 }
+/* Acceptance round 4: the picker keeps the file name beside its button. */
+.ledger-upload__row .file-pick { display: inline-flex; align-items: center; gap: 10px; }
