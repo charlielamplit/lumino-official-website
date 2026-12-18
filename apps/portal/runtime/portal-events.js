@@ -1766,7 +1766,7 @@
     basis.required = basisVisible;
     basis.replaceChildren(new Option("请选择口径", ""), ...bases.map((value) => new Option(customerBasisLabels[value], value)));
     const unsupported = Boolean(config.evidence) && !bases.length;
-    const hint = $("#customerUsageEvidenceHint");
+    const hint = form.querySelector("[data-usage-evidence-hint]");
     hint.hidden = !unsupported;
     hint.textContent = unsupported ? `${config.evidenceHint || "产量须以排产或生产记录、海关出口单据为依据"}。请上传并选择对应的资料种类。` : "";
     form.querySelector('[type="submit"]').disabled = unsupported;
@@ -1932,6 +1932,7 @@
     const form = event.target.closest("[data-usage-form]");
     if (!form) return;
     event.preventDefault();
+    const inLedger = Boolean(form.closest("[data-ledger-panel]"));
     const button = form.querySelector('[type="submit"]');
     const feedback = form.parentElement.querySelector("[data-usage-form-feedback]");
     const { precursorChoice, stepChoice, totalBase, ownBase, baseUnit, supportEvidence, monthly, ...values } = Object.fromEntries(new FormData(form));
@@ -1974,7 +1975,8 @@
       }
     }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { form.reset(); button.disabled = false; }
-    customerUsageFeedback().textContent = `已提交 ${done} 条，等待具名确认。`;
+    if (inLedger) toast(`已提交 ${done} 条，等待具名确认。`);
+    else customerUsageFeedback().textContent = `已提交 ${done} 条，等待具名确认。`;
   });
 
   const CUSTOMER_REJECT_REASONS = ["数值与原件不符", "期间不对", "不是本厂的单据", "单位不对", "产品或口径不对"];
@@ -2017,6 +2019,7 @@
   // ---- The data ledger's panel (2026-12-15) ----
   // Opened from a group or a month cell; it stays open across reloads until closed.
   const ledgerState = { key: null, month: null, evidenceId: null, mode: null };
+  let ledgerReturnFocus = null;
   function renderLedgerPanel() {
     const panel = [...document.querySelectorAll("[data-ledger-panel]")].find((node) => node.closest("[data-customer-view-panel]") && !node.closest("[data-customer-view-panel]").hidden);
     document.querySelectorAll("[data-ledger-panel]").forEach((node) => { if (node !== panel) node.hidden = true; });
@@ -2034,12 +2037,14 @@
     panel.querySelectorAll("[data-ledger-kind]").forEach((select) => {
       select.replaceChildren(...select.dataset.kinds.split(",").map((kind) => new Option(names[kind] || kind, kind)), new Option(names.UNCLASSIFIED || "不确定 · 交给 Agent 判断", "UNCLASSIFIED"));
     });
+    panel.querySelectorAll("[data-usage-form]").forEach(syncCustomerUsageForm);
     panel.hidden = false;
     document.body.classList.add("has-ledger-panel");
     window.hydrateUsageOriginals?.();
   }
   window.renderLedgerPanel = renderLedgerPanel;
   window.openLedgerPanel = ({ key = null, month = null, evidenceId = null, mode = null } = {}) => {
+    if (!ledgerState.key) ledgerReturnFocus = document.activeElement;
     let target = key;
     // From the Agent or a reminder: the group of the file, then that file.
     if (!target && evidenceId && typeof customerLedgerGroups === "function") {
@@ -2052,13 +2057,20 @@
     Object.assign(ledgerState, { key: target, month, evidenceId, mode });
     if (customerPortalView !== "data-calculation") setCustomerPortalView("data-calculation", true);
     else renderLedgerPanel();
+    window.setTimeout(() => document.querySelector("[data-ledger-panel]:not([hidden]) [data-ledger-close]")?.focus(), 0);
+  };
+  const closeLedgerPanel = () => {
+    ledgerState.key = null;
+    renderLedgerPanel();
+    if (ledgerReturnFocus?.isConnected) ledgerReturnFocus.focus();
+    ledgerReturnFocus = null;
   };
   document.addEventListener("click", (event) => {
     const opener = event.target.closest("[data-ledger-open]");
     if (opener) { window.openLedgerPanel({ key: opener.dataset.ledgerOpen, month: opener.dataset.month ? Number(opener.dataset.month) : null, mode: opener.dataset.ledgerMode || null }); return; }
     const tab = event.target.closest("[data-ledger-file]");
     if (tab) { Object.assign(ledgerState, { evidenceId: tab.dataset.ledgerFile, month: null, mode: null }); renderLedgerPanel(); return; }
-    if (event.target.closest("[data-ledger-close]")) { ledgerState.key = null; renderLedgerPanel(); return; }
+    if (event.target.closest("[data-ledger-close]")) { closeLedgerPanel(); return; }
     const add = event.target.closest("[data-uf-add-row]");
     if (add) {
       const body = add.closest("[data-uf-card]").querySelector(".uf-table tbody");
@@ -2066,7 +2078,7 @@
       if (blank) { const copy = blank.cloneNode(true); copy.querySelectorAll("input").forEach((input) => { input.value = ""; }); blank.after(copy); copy.querySelector("input")?.focus(); }
     }
   });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && ledgerState.key) { ledgerState.key = null; renderLedgerPanel(); } });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && ledgerState.key) { event.preventDefault(); closeLedgerPanel(); } });
   // A precursor document's basis decides which precursors it can name (issue slips name the product).
   document.addEventListener("change", (event) => {
     const basis = event.target.closest("[data-uf-precursor-basis]");
@@ -2129,6 +2141,27 @@
   // ---- Files checked against their original (2026-12-15) ----
   // The original is fetched once per file with the session's token and shown beside its values.
   const usageOriginals = new Map();
+  async function showWorkbookPreview(box, id, sheet = 0, offset = 0) {
+    const card = box.closest("[data-uf-card]");
+    const download = `<a class="text-button" href="${usageOriginals.get(id)}" download="${safe(card.dataset.filename)}">下载完整原件对照</a>`;
+    box.innerHTML = `<p class="muted">正在读取工作表…</p>${download}`;
+    try {
+      const response = await fetch(`/api/portal-evidence?evidenceId=${encodeURIComponent(id)}&view=workbook&sheet=${sheet}&offset=${offset}`,
+        { headers: { Authorization: `Bearer ${LuminoAuthStore.getItem(portalCustomerTokenKey)}` }, cache: "no-store" });
+      if (!response.ok) throw new Error("表格预览暂时不可用");
+      const view = (await response.json()).data;
+      if (!box.isConnected) return;
+      if (!view.available) { box.innerHTML = `<p class="muted">${safe(view.reason)}</p>${download}`; return; }
+      const tabs = view.sheets.map((item, index) => `<button type="button" class="${index === view.sheetIndex ? "is-on" : ""}" data-uf-sheet="${index}" data-uf-offset="0">${safe(item.name || `工作表 ${index + 1}`)} · ${item.rows} 行</button>`).join("");
+      const rows = view.rows.map((row) => `<li><strong>第 ${safe(row.row)} 行</strong><span>${row.cells.map((cell) => `<span><b>${safe(cell.col)}</b> ${safe(cell.text)}</span>`).join("")}</span></li>`).join("");
+      box.innerHTML = `<div class="uf-sheet-tabs">${tabs}</div><ol class="uf-sheet-rows">${rows || "<li>本页没有内容</li>"}</ol>
+        <div class="uf-sheet-nav"><button type="button" data-uf-sheet="${view.sheetIndex}" data-uf-offset="${Math.max(0, view.offset - 80)}" ${view.offset ? "" : "disabled"}>上一页</button>
+        <span>${view.totalRows ? `${view.offset + 1}–${Math.min(view.offset + 80, view.totalRows)} / ${view.totalRows} 行` : "0 行"}</span>
+        <button type="button" data-uf-sheet="${view.sheetIndex}" data-uf-offset="${view.offset + 80}" ${view.offset + 80 < view.totalRows ? "" : "disabled"}>下一页</button></div>
+        ${view.truncatedColumns ? '<small>每行最多预览前 24 个非空单元格；完整内容请下载原件。</small>' : ""}
+        ${view.skipped.length ? `<small>${view.skipped.length} 个工作表未能解析；请下载原件核对。</small>` : ""}${download}`;
+    } catch (error) { if (box.isConnected) box.innerHTML = `<p class="muted">${safe(error.message || "表格预览暂时不可用")}</p>${download}`; }
+  }
   async function hydrateUsageOriginals() {
     for (const card of document.querySelectorAll("[data-uf-card][open]")) {
       const box = card.querySelector("[data-uf-original]");
@@ -2144,11 +2177,12 @@
           usageOriginals.set(id, URL.createObjectURL(new Blob([await response.blob()], { type: media || "application/octet-stream" })));
         }
         const url = usageOriginals.get(id);
-        box.innerHTML = media.startsWith("image/")
+        if (/\.xlsx$/i.test(card.dataset.filename || "")) await showWorkbookPreview(box, id);
+        else box.innerHTML = media.startsWith("image/")
           ? `<a href="${url}" target="_blank" rel="noopener" title="在新窗口放大"><img src="${url}" alt="${safe(card.dataset.filename)}"></a><small>点图片在新窗口放大</small>`
           : media === "application/pdf"
             ? `<iframe src="${url}#page=1&view=FitH&navpanes=0" title="${safe(card.dataset.filename)}"></iframe><small><a href="${url}" target="_blank" rel="noopener">在新窗口打开</a></small>`
-            : `<p class="muted">表格文件不在这里预览。</p><a class="text-button" href="${url}" download="${safe(card.dataset.filename)}">下载原件对照</a>`;
+            : `<p class="muted">该文件暂不支持页面预览。</p><a class="text-button" href="${url}" download="${safe(card.dataset.filename)}">下载原件对照</a>`;
       } catch (error) {
         box.innerHTML = `<p class="muted">${safe(error.message || "原件打不开")}，请稍后刷新。</p>`;
         delete box.dataset.loaded;
@@ -2168,6 +2202,12 @@
     return usageOriginals.get(id);
   };
   document.addEventListener("toggle", (event) => { if (event.target.matches?.("[data-uf-card], .uf-done")) hydrateUsageOriginals(); }, true);
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-uf-sheet]");
+    if (!button) return;
+    const card = button.closest("[data-uf-card]");
+    showWorkbookPreview(card.querySelector("[data-uf-original]"), card.dataset.evidenceId, Number(button.dataset.ufSheet), Number(button.dataset.ufOffset));
+  });
   document.addEventListener("click", (event) => {
     const jump = event.target.closest("[data-uf-page]");
     if (!jump) return;
@@ -2287,6 +2327,7 @@
   async function decideCustomerCandidate(button) {
     // From the Agent dialog the result is a toast: the dialog redraws with the new list.
     const inAgent = Boolean(button.closest("#agentRuntimeLayer"));
+    const inLedger = Boolean(button.closest("[data-ledger-panel]"));
     const { candidateId, candidateRevision, candidateDecision, replacesFact } = button.dataset;
     const select = candidateDecision === "confirm" ? button.closest("tr, [data-candidate-card]").querySelector("[data-candidate-choice]") : null;
     if (select && !select.value) { customerUsageFeedback().textContent = "请先选择对应的前体。"; select.focus(); return; }
@@ -2308,7 +2349,7 @@
     const question = candidateDecision === "reject" ? "退回这条数据？它不会成为正式数据。"
       : replacesFact ? `将以新版本更正已确认的数据，旧版本会保留。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`
         : editBox ? `将按你修改后的数值（${choice.edit.value} ${choice.edit.unit}，${choice.edit.periodStart} 至 ${choice.edit.periodEnd}）以你的名义确认；原读数保留在记录中。是否已对照原件核对？`
-        : `确认后将以你的名义记录为正式数据。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;
+        : `确认后将以你的名义记录为正式数据${inLedger ? "，符合条件时同时用于本年度 CBAM" : ""}。是否已核对数值、单位、设施、期间${select ? "、物料和供应商" : ""}？`;
     const quoted = select?.dataset.supplier || "";
     let note = null;
     if (quoted && ![choice.precursor?.supplier, choice.precursor?.producer].some((name) => name && quoted.toLowerCase().includes(name.toLowerCase()))) {
@@ -2328,11 +2369,20 @@
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     let message = candidateDecision === "reject" ? "已退回。" : "已确认。";
     try {
-      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId,
+      const decided = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_candidate", candidateId,
         expectedRevision: Number(candidateRevision), decision: candidateDecision, replacesFactId: replacesFact || null, note, ...choice } });
+      if (candidateDecision === "confirm" && decided.fact && inLedger) {
+        const project = customerProject();
+        const binding = (customerPortalData.cbam || []).find((item) => item.projectId === project?.id)?.bindings.find((item) => item.factId === decided.fact.id);
+        try {
+          await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "bind_cbam_usage",
+            projectId: project.id, factId: decided.fact.id, factVersionId: decided.fact.versionId, replacesBindingId: binding?.id || null } });
+          message = "已确认并用于本年度 CBAM。";
+        } catch (error) { message = `已确认并存入数据资产；尚未用于本年度：${error.message || "请核对使用条件"}。`; }
+      }
     } catch (error) { message = error.code === "REVISION_CONFLICT" ? "资料或数据已变化，请核对最新内容后再操作。" : error.message || "操作失败，请稍后再试。"; }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
-    if (inAgent) toast(message); else customerUsageFeedback().textContent = message;
+    if (inAgent || inLedger) toast(message); else customerUsageFeedback().textContent = message;
   }
 
   async function retryCustomerEvidenceScan(evidenceId, button, feedback = $("#customerEvidenceFeedback")) {
@@ -2648,7 +2698,7 @@
     const button = event.target.closest("[data-usage-preview]");
     if (!button) return;
     const form = button.closest("[data-usage-form]");
-    const box = $("#customerUsagePreview");
+    const box = form.querySelector("[data-usage-preview-box]");
     const evidence = (customerPortalData?.evidence || []).find((item) => item.id === form.elements.evidenceId.value);
     if (!evidence) return;
     if (!box.hidden && box.dataset.evidence === evidence.id) { box.hidden = true; return; }

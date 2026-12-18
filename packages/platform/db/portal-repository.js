@@ -649,6 +649,26 @@ async function getPortalEvidence(session, evidenceId, requestId = null, options 
   }, options);
 }
 
+// Reuse the original's tenant, membership and assignee check before disclosing
+// its parsed cells. The derivative is kept in private storage, never in workspace JSON.
+async function getPortalEvidencePreview(session, evidenceId, requestId = null, options = {}) {
+  const original = await getPortalEvidence(session, evidenceId, requestId, options);
+  const derivative = await withClient(async (client) => (await client.query(
+    `SELECT d.object_key, d.sha256, d.byte_length
+     FROM evidence_derivatives d
+     JOIN portal_evidence e ON e.id = d.evidence_id AND e.tenant_id = d.tenant_id AND e.status = 'STORED'
+     JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id
+     JOIN tenant_memberships m ON m.tenant_id = e.tenant_id AND m.user_id = $4
+     WHERE d.tenant_id = $1 AND d.evidence_id = $2 AND d.source_sha256 = $3
+       AND m.is_active AND m.archived_at IS NULL AND m.roles && $5::text[]
+       AND (m.roles && ARRAY['customer_admin','customer_owner','customer_approver']::text[]
+         OR r.payload->>'assigneeUserId' = $4::text)
+     ORDER BY d.created_at DESC, d.id DESC LIMIT 1`,
+    [session.tenantId, original.id, original.sha256, session.userId, CUSTOMER_ROLES],
+  )).rows[0] || null, options);
+  return { original, derivative };
+}
+
 async function claimEvidenceScanJob(options = {}) {
   return withTransaction(async (client) => {
     const job = (await client.query(
@@ -1368,4 +1388,4 @@ async function reservePrecursorSuggestion(session, { recordId, allowedTenants, r
   }, options);
 }
 
-module.exports = { yearRequestWith, YEAR_SPAN_ITEMS, carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, isScopedContributor, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, assignPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };
+module.exports = { yearRequestWith, YEAR_SPAN_ITEMS, carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, isScopedContributor, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, assignPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, getPortalEvidencePreview, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };

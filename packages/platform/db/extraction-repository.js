@@ -231,11 +231,13 @@ const OVERLAPS = `
     -- A document is the same document whatever date was read from it.
     AND (($9::text IS NOT NULL AND f.document_ref = $9) OR ($9::text IS NULL AND v.period_start <= $5::date AND v.period_end >= $4::date))`;
 
-async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, precursor = null, productRecordId = null, verification = null, volumeReference = null, edit = null, requestId = null } = {}, options = {}) {
+async function decideExtractionCandidate(session, { candidateId, expectedRevision, decision, note = null, replacesFactId = null, precursor = null, productRecordId = null, verification = null, volumeReference = null, edit = null, expectedEvidenceId = null, expectedProjectId = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (edit !== null && (decision !== "confirm" || typeof edit !== "object")) throw fail("VALIDATION_FAILED", 400, "只有确认时可以修改数值");
   const text = note === null || note === undefined ? null : String(note).trim().slice(0, 500) || null;
-  if (!UUID.test(String(candidateId || "")) || !Number.isInteger(expectedRevision) || !["confirm", "reject"].includes(decision)
+  if (!UUID.test(String(candidateId || "")) || (expectedEvidenceId !== null && !UUID.test(String(expectedEvidenceId)))
+    || (expectedProjectId !== null && !UUID.test(String(expectedProjectId)))
+    || !Number.isInteger(expectedRevision) || !["confirm", "reject"].includes(decision)
     || ((precursor !== null || productRecordId !== null || verification !== null || volumeReference !== null) && decision !== "confirm") || (productRecordId !== null && !UUID.test(String(productRecordId)))
     || (replacesFactId !== null && (decision !== "confirm" || !UUID.test(String(replacesFactId))))
     // A rejected value says why, for whoever enters it again.
@@ -266,6 +268,10 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
       [candidateId, session.tenantId],
     )).rows[0];
     if (!candidate) throw fail("RESOURCE_NOT_FOUND", 404, "候选不存在");
+    if ((expectedEvidenceId && candidate.evidence_id !== String(expectedEvidenceId).toLowerCase())
+      || (expectedProjectId && candidate.project_id !== String(expectedProjectId).toLowerCase())) {
+      throw fail("RESOURCE_NOT_FOUND", 404, "候选不属于这份资料或年度项目");
+    }
     const allowed = decision === "confirm" ? CONFIRM_ROLES : REJECT_ROLES;
     if (!member.roles.some((role) => allowed.includes(role))) throw fail("CAPABILITY_FORBIDDEN", 403, "当前角色不能执行该操作");
     if (member.roles.includes("customer_contrib") && !member.roles.some((role) => CONFIRM_ROLES.includes(role))) {
@@ -402,7 +408,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
   }, options);
 }
 
-async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, precursor = null, documentRef = null, outsourcedStep = null, allocation = null, facilityId = null, documentType = null, requestId = null } = {}, options = {}) {
+async function enterManualUsage(session, { evidenceId, value, unit, periodStart, periodEnd, sourceNote, productRecordId = null, outputBasis = null, precursor = null, documentRef = null, outsourcedStep = null, allocation = null, facilityId = null, documentType = null, expectedProjectId = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   const note = String(sourceNote ?? "").replace(/\s+/g, " ").trim();
   const day = (text) => {
@@ -413,7 +419,8 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
   const end = day(periodEnd);
   let raw = null;
   try { raw = parseNumber(String(value ?? "")); } catch { raw = null; }
-  if (!UUID.test(String(evidenceId || "")) || !raw || (productRecordId !== null && !UUID.test(String(productRecordId))) || !start || !end || start > end || note.length < 2 || note.length > 300) {
+  if (!UUID.test(String(evidenceId || "")) || (expectedProjectId !== null && !UUID.test(String(expectedProjectId)))
+    || !raw || (productRecordId !== null && !UUID.test(String(productRecordId))) || !start || !end || start > end || note.length < 2 || note.length > 300) {
     throw fail("VALIDATION_FAILED", 400, "请填写有效的用量、单位、期间和原文位置");
   }
   return withTransaction(async (client) => {
@@ -435,6 +442,7 @@ async function enterManualUsage(session, { evidenceId, value, unit, periodStart,
       [evidenceId, session.tenantId, session.userId, USAGE_ITEMS],
     )).rows[0];
     if (!evidence) throw fail("RESOURCE_NOT_FOUND", 404, "资料不存在、未通过安全检查或已被更正");
+    if (expectedProjectId && evidence.project_id !== String(expectedProjectId).toLowerCase()) throw fail("RESOURCE_NOT_FOUND", 404, "资料不属于这个年度项目");
     if (evidence.roles.includes("customer_contrib") && !evidence.roles.some((role) => CONFIRM_ROLES.includes(role))) {
       const assigned = (await client.query(
         `SELECT 1 FROM portal_project_records r WHERE r.id = $1 AND r.tenant_id = $2
