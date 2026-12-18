@@ -232,8 +232,63 @@ test("each estimated good is shown next to the EU default value for the good its
   const own = lookup.getDefaultEmission("73089098", "China", 2026);
   assert.equal(row.current.see, result.products[0].see);
   assert.equal(row.defaults.see, Number((own.seeWithMarkup * own.direct / own.total).toFixed(6)));
+  assert.deepEqual([row.defaults.benchmark, row.defaults.route, row.defaults.sefa], [1.491, "(C)", 1.453725]);
+  assert.equal(row.defaults.certificates, Number((row.defaults.see - 1.453725).toFixed(6)),
+    "finished-good default cost uses the matching Column B benchmark, not actual precursor allocation");
+  assert.notEqual(row.defaults.sefa, result.products[0].allocation.sefa);
+  assert.equal(row.defaults.costs[0].perTonne, Number((row.defaults.certificates * row.defaults.costs[0].price).toFixed(2)));
+  assert.equal(row.defaults.costs[0].total, Number((row.defaults.certificates * row.defaults.costs[0].price * row.output).toFixed(2)));
   assert.equal(row.current.precursorDefaults, 1, "the precursor itself still uses its default value");
   assert.equal(row.fullChain, null, "no verified supplier declaration, so no full-chain measured figure");
+  const unknown = defaultComparison(result, { ...lookup, getDefaultEmission: (...args) => ({ ...lookup.getDefaultEmission(...args), route: null }) });
+  assert.deepEqual([unknown.products[0].defaults.issue, unknown.products[0].defaults.certificates, unknown.products[0].defaults.costs],
+    ["DEFAULT_ROUTE_UNKNOWN", null, []], "an ambiguous default route must not produce a cost");
+  const noBenchmark = defaultComparison(result, { ...lookup, getBenchmarks: () => null });
+  assert.equal(noBenchmark.products[0].defaults.issue, "BENCHMARK_MISSING");
   // Nothing is estimated for a product without a result.
   assert.equal(defaultComparison({ ...result, products: [{ ...result.products[0], see: null }] }, lookup).products.length, 0);
+});
+
+test("a standalone finished-good default estimate uses origin, quantity and matching default benchmark", () => {
+  const { estimateDefaultGoods } = require("../cbam-estimate.js");
+  const goods = [{ productRecordId: "p1", name: "钢结构件", cnCode: "73089098", country: "中国", quantityTonnes: "100" }];
+  const [row] = estimateDefaultGoods({ serviceYear: 2026, products: goods }, lookup).products;
+  assert.deepEqual([row.method, row.country, row.see, row.allocation.benchmark, row.allocation.sefa, row.issues],
+    ["EU_DEFAULT", "China", 6.6385, 1.491, 1.453725, []]);
+  assert.equal(row.certificates, 5.184775);
+  assert.equal(row.totalCosts[0].total, Number((row.certificates * row.costs[0].price * 100).toFixed(2)));
+  const missingOrigin = estimateDefaultGoods({ serviceYear: 2026, products: [{ ...goods[0], country: "" }] }, lookup).products[0];
+  assert.deepEqual([missingOrigin.see, missingOrigin.certificates, missingOrigin.issues.map((issue) => issue.code)],
+    [null, null, ["ORIGIN_UNKNOWN"]]);
+  const missingQuantity = estimateDefaultGoods({ serviceYear: 2026, products: [{ ...goods[0], quantityTonnes: null }] }, lookup).products[0];
+  assert.deepEqual([missingQuantity.quantityTonnes, missingQuantity.totalCosts, missingQuantity.issues.map((issue) => issue.code)],
+    [null, [], ["QUANTITY_MISSING"]]);
+  const ambiguous = estimateDefaultGoods({ serviceYear: 2026, products: goods },
+    { ...lookup, getDefaultEmission: (...args) => ({ ...lookup.getDefaultEmission(...args), route: null }) }).products[0];
+  assert.deepEqual([ambiguous.allocation.issue, ambiguous.certificates, ambiguous.totalCosts], ["DEFAULT_ROUTE_UNKNOWN", null, []]);
+});
+
+test("one snapshot can carry default, mixed and actual products without blending their methods", () => {
+  const defaults = product("default", "73089098", [], { cbamMethod: "EU_DEFAULT", country: "中国", quantityTonnes: 80 });
+  const mixed = product("mixed", "73083000", [ZINC], { cbamMethod: "MIXED", country: "中国", quantityTonnes: 60 });
+  const actual = product("actual", "73083000", [INOX], { cbamMethod: "ACTUAL", country: "中国", quantityTonnes: 40 });
+  const input = content({ products: [defaults, mixed, actual], inputs: [output("mixed", "100"), output("actual", "100"),
+    doc(ZINC, "ISSUED_QUANTITY", "110", "mixed"), doc(INOX, "ISSUED_QUANTITY", "120", "actual")] });
+  input.scope.productionLinks = input.scope.productionLinks.filter((link) => link.productId !== "default");
+  const rows = estimate(input, lookup).products;
+  assert.deepEqual(rows.map((row) => row.method), ["MIXED", "ACTUAL", "EU_DEFAULT"]);
+  assert.deepEqual([rows[0].precursors[0].source, rows[1].see, codes(rows[1]), rows[2].output, rows[2].facilityRecordId],
+    ["EU_DEFAULT", null, ["SUPPLIER_DECLARATION_MISSING"], 80, null]);
+  assert.equal(rows[2].totalCosts[0].total, Number((rows[2].certificates * rows[2].costs[0].price * 80).toFixed(2)));
+  assert.equal(estimate(input, lookup).byCn.length, 3, "same CN products with different methods retain separate values");
+  const statement = { precursor: INOX, values: [{ value: "2", periodStart: "2026-01-01", periodEnd: "2026-12-31", factVersionId: "verified" }], allocations: [{ value: "0.5", periodStart: "2026-01-01", periodEnd: "2026-12-31" }] };
+  const verified = content({ products: [mixed, actual], inputs: input.inputs, declared: [statement] });
+  verified.scope.productionLinks = verified.scope.productionLinks.filter((link) => link.productId !== "default");
+  const [mixedRow, actualRow] = estimate(verified, lookup).products;
+  assert.equal(mixedRow.precursors[0].source, "EU_DEFAULT", "mixed stays on defaults even when a supplier statement exists");
+  assert.equal(actualRow.precursors[0].source, "VERIFIED_SUPPLIER");
+  const { defaultComparison } = require("../cbam-estimate.js");
+  const [mixedScenario, actualScenario] = defaultComparison(estimate(verified, lookup), lookup).products;
+  assert.equal(mixedScenario.fullChain, null, "a mixed result cannot masquerade as actual supplier data");
+  assert.equal(actualScenario.fullChain?.see, actualRow.see, "the all-actual card uses the verified actual result");
 });

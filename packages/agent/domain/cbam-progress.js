@@ -41,9 +41,9 @@
     const review = candidates.length ? [task(`处理 ${candidates.length} 条 Agent 候选`, "Agent 从上传的资料中读出了产品、前体或外协工序，采用后才写入年度范围。", "products")] : [];
     if (!products.length) return review.length ? review : [task("上传报关单或产品清单", "Agent 会读出出口欧盟的产品和 CN 编码候选；也可以直接登记。", "products")];
     // Resold goods are not made here and have no facility.
-    const unlinked = products.filter((product) => product.origin !== "RESALE" && !links.some((link) => link.productId === product.id));
-    const noPrecursors = products.filter((product) => product.origin !== "RESALE" && !(product.precursors || []).length);
-    const undeclared = links.filter((link) => !Array.isArray(link.outsourced));
+    const unlinked = products.filter((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT" && !links.some((link) => link.productId === product.id));
+    const noPrecursors = products.filter((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT" && !(product.precursors || []).length);
+    const undeclared = links.filter((link) => products.some((product) => product.id === link.productId && product.cbamMethod !== "EU_DEFAULT") && !Array.isArray(link.outsourced));
     return [
       ...review,
       ...(unlinked.length ? [task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "products")] : []),
@@ -68,6 +68,7 @@
   }
 
   function dataTasks(data, project, records) {
+    if (records.some((record) => record.kind === "product" && record.origin !== "RESALE") && records.filter((record) => record.kind === "product" && record.origin !== "RESALE").every((record) => record.cbamMethod === "EU_DEFAULT")) return [];
     // Scope documents belong to 03; unfiled ones wait to be filed, not read.
     const requests = records.filter((record) => record.kind === "material_request" && !["SCOPE_DOCUMENTS", "UNFILED_DOCUMENTS"].includes(record.dataItemCode));
     const inbox = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "UNFILED_DOCUMENTS").map((record) => record.id));
@@ -172,7 +173,7 @@
 
   function calculationTasks(data, project) {
     const state = (data.cbam || []).find((item) => item.projectId === project.id);
-    if (!state?.bindings?.length) return { tasks: [], summary: "等待季度数据" };
+    if (!state?.ready && !state?.bindings?.length && !state?.snapshots?.length) return { tasks: [], summary: "等待季度数据" };
     const snapshot = state.snapshots?.[0];
     if (!snapshot?.current) {
       return state.ready
@@ -292,7 +293,9 @@
     const roles = data?.user?.roles || [];
     const contributorOnly = roles.includes("customer_contrib") && !roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const canEdit = (data?.user?.roles || []).some((role) => EDITORS.includes(role));
-    const facilities = (data?.masters || []).some((item) => item.kind === "facility") || records.some((record) => record.kind === "facility");
+    const defaultsOnly = records.some((record) => record.kind === "product" && record.origin !== "RESALE")
+      && records.filter((record) => record.kind === "product" && record.origin !== "RESALE").every((record) => record.cbamMethod === "EU_DEFAULT");
+    const facilities = defaultsOnly || (data?.masters || []).some((item) => item.kind === "facility") || records.some((record) => record.kind === "facility");
     const offline = (summary) => ({ state: "OFFLINE", summary, tasks: [] });
     // Only optional work left: the stage is done, and the option stays listed.
     const open = (tasks, summary) => (tasks.every((item) => item.optional)
@@ -306,11 +309,13 @@
       "03": project ? scopeStage(data, project, records) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "04": project ? planStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "05": contributorsStage(data),
-      "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "06": project ? defaultsOnly ? { state: "DONE", summary: "全默认值路径无须设施实际用量；留存报关与数量凭证", tasks: [] }
+        : open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       // Delivery to the importer and its receipt are not recorded in the system yet.
       "08": project ? deliveryStage(data, project) : offline("专家签字后可下载交付包；发给进口商暂在系统外进行"),
-      "09": project ? verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "09": project ? defaultsOnly ? { state: "OFFLINE", summary: "成品采用欧盟默认值；不生成企业实测排放核查结论，申报凭证须留档", tasks: [] }
+        : verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
     };
     if (contributorOnly) {
       for (const id of ["03", "04", "07", "08", "09"]) byStage[id] = { state: "WAITING", summary: "由项目协调人管理", tasks: [] };

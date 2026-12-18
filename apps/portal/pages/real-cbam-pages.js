@@ -437,6 +437,8 @@ document.addEventListener("click", (event) => {
 // with the EU default values. detail is the estimate's own breakdown, kept below.
 const realNumber = (value, digits = 2) => (value === null || value === undefined ? "—" : Number(value).toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits }));
 function realRunCard(data, project, state) {
+  const declared = (data.records || []).filter((item) => item.projectId === project.id && item.kind === "product" && item.origin !== "RESALE");
+  const defaultsOnly = declared.length > 0 && declared.every((item) => item.cbamMethod === "EU_DEFAULT");
   const snapshot = state.snapshots?.[0];
   const estimate = state.estimate;
   const review = state.review?.current ? state.review : null;
@@ -448,7 +450,8 @@ function realRunCard(data, project, state) {
   const title = !snapshot ? "全年数据确认并选用后，锁定输入快照再测算" : !snapshot.current ? "数据在锁定后有变化，需要重新锁定和测算"
     : !estimate ? "快照已锁定，可以测算" : state.approvalReturn?.current ? `审批人退回：${state.approvalReturn.reason}` : review?.decision === "APPROVED" ? "测算已经 Lumino 专家复核签字" : review?.decision === "RETURNED" ? `专家退回：${review.comment}`
       : state.estimatePreparation ? `制备专家 ${state.estimatePreparation.preparedBy} 已提交，等待复核人处理` : "测算已完成，等待制备专家核对并提交复核";
-  const desc = estimate ? `快照第 ${snapshot.revision} 版 · ${estimate.createdBy} 于 ${realWhen(estimate.createdAt)} 测算${review ? ` · ${review.reviewer} ${review.decision === "APPROVED" ? "签字" : "退回"} ${realWhen(review.createdAt)}` : ""}` : "测算只用已确认并选用于本年度的数据。";
+  const desc = estimate ? `快照第 ${snapshot.revision} 版 · ${estimate.createdBy} 于 ${realWhen(estimate.createdAt)} 测算${review ? ` · ${review.reviewer} ${review.decision === "APPROVED" ? "签字" : "退回"} ${realWhen(review.createdAt)}` : ""}`
+    : defaultsOnly ? "按具名确认的 CN、原产国、数量和欧盟默认值测算，无需设施实测用量。" : "测算只用已确认并选用于本年度的数据。";
   const blockers = calc.state === "OPEN" ? calc.tasks.map((item) => `<li><button type="button" class="cbam-run__blocker" ${item.canAct ? `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"` : "disabled"}>
       <span class="cbam-run__dot is-danger" aria-hidden="true">!</span><span class="cbam-run__blocker-copy"><strong>${safe(item.title)}</strong><small>${safe(item.canAct ? item.detail : `由${item.who}处理`)}</small></span>
       <span class="cbam-run__diff"></span><span class="cbam-work__go">${item.canAct ? "去处理 →" : ""}</span></button></li>`).join("") : "";
@@ -460,9 +463,10 @@ function realRunCard(data, project, state) {
 
 function realResultsView(data, project, state, detail) {
   const facilities = new Map((data.records || []).filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
-  const source = (row) => { const kinds = [...new Set(row.precursors.map((line) => line.source))]; return kinds.length ? kinds.map((kind) => ({ EU_DEFAULT: "前体用欧盟默认值", VERIFIED_SUPPLIER: "前体用供应商核查声明" }[kind] || "前体来源待定")).join("、") : "无外购前体"; };
+  const source = (row) => { if (row.method === "EU_DEFAULT") return `成品欧盟默认值 · ${row.country || "原产国待确认"}`;
+    const kinds = [...new Set(row.precursors.map((line) => line.source))]; return kinds.length ? kinds.map((kind) => ({ EU_DEFAULT: "前体用欧盟默认值", VERIFIED_SUPPLIER: "前体用供应商核查声明" }[kind] || "前体来源待定")).join("、") : "无外购前体"; };
   const rows = (state.estimate?.products || []).map((row) => `<tr><td><strong>${safe(row.name)}</strong><small>CN ${safe(row.cnCode)} · ${safe(facilities.get(row.facilityRecordId) || "")}</small></td>
-      <td>${row.output === null ? "—" : `${realNumber(row.output, 0)} t`}</td><td>${row.see === null ? statusChip("未计算", "warn") : `<strong>${realNumber(row.see, 3)}</strong>`}</td>
+      <td>${row.output === null ? "—" : `${realNumber(row.output, 0)} t${row.method === "EU_DEFAULT" ? "（申报数量）" : ""}`}</td><td>${row.see === null ? statusChip("未计算", "warn") : `<strong>${realNumber(row.see, 3)}</strong>`}</td>
       <td><small>${row.see === null ? safe(row.issues.map((issue) => customerEstimateIssues[issue.code] || issue.code).join("；")) : safe(source(row))}</small></td>
       <td>${row.certificates === null || row.certificates === undefined ? "—" : realNumber(row.certificates, 3)}</td></tr>`).join("");
   const history = (state.estimateHistory || []).map((item, index) => `<li><div class="cbam-history__row"><b>v${safe(item.snapshotRevision)}</b>
@@ -484,33 +488,36 @@ function realCostView(data, project, state) {
   if (!state.estimate || !scenarios.length) return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${systemStatePanel({ title: "尚无成本情景", reason: "测算完成后，这里把每个产品的结果与欧盟默认值放在一起比较，算出每吨和全年的证书成本差多少。", primary: { label: "查看计算结果", attrs: 'data-customer-tab="data-calculation:results"' } })}</div>`;
   const latest = (costs) => costs?.[costs.length - 1] || null;
   const cards = scenarios.map((row) => {
+    const defaultApplied = row.method === "EU_DEFAULT";
+    const actualApplied = row.method === "ACTUAL" || row.method === "LEGACY_ACTUAL" && Boolean(row.fullChain);
     const cols = [
-      { name: "纯默认值", tag: "参考口径", tone: "locked", data: row.defaults, note: row.defaults.see === null ? "默认值表没有这一编码" : "欧盟默认值（含加价）" },
-      { name: row.current.precursorDefaults ? "前体默认 + 自身实测" : "自身实测", tag: "当前适用", tone: "", data: row.current, applied: true, note: row.current.precursorDefaults ? `${row.current.precursorDefaults} 项前体用默认值` : "" },
-      { name: "全链路实测", tag: row.fullChain ? "已具备" : "需供应商数据", tone: row.fullChain ? "" : "warn", data: row.fullChain, note: row.fullChain ? "前体都有核查声明" : "前体需要供应商经核查的排放声明" },
+      { name: "纯默认值", tag: defaultApplied ? "当前采用" : "参考口径", tone: defaultApplied ? "" : "locked", applied: defaultApplied, data: row.defaults,
+        note: row.defaults.issue ? customerEstimateIssues[row.defaults.issue] || "默认值或免费配额待核对，暂不给成本" : "欧盟默认值（含加价）及同路线免费配额" },
+      { name: "前体默认 + 成品实测", tag: defaultApplied ? "需要企业实测" : actualApplied ? "需切换方法重算" : "当前采用", tone: defaultApplied || actualApplied ? "warn" : "", data: defaultApplied || actualApplied ? null : row.current, applied: !defaultApplied && !actualApplied, note: defaultApplied ? "尚无成品实际值" : actualApplied ? "现有测算采用供应商实际值，不能冒充前体默认情景" : row.current.precursorDefaults ? `${row.current.precursorDefaults} 项前体用默认值` : "无前体默认值" },
+      { name: "全链路实测", tag: actualApplied ? "当前采用" : row.fullChain ? "已具备" : "需供应商数据", tone: row.fullChain ? "" : "warn", data: row.fullChain, applied: actualApplied, note: row.fullChain ? "前体均有经核查声明" : "前体需要供应商经核查声明" },
     ];
     const base = latest(row.defaults.costs);
     const cell = (col, value, note = "", noteTone = "") => `<div class="cbam-scenario__cell ${col.applied ? "is-applied" : ""}" role="cell"><strong>${value}</strong>${note ? `<small class="${noteTone}">${safe(note)}</small>` : ""}</div>`;
-    const yearCost = (data) => { const cost = latest(data?.costs); return cost && row.output ? cost.perTonne * row.output : null; };
+    const yearCost = (data) => { const cost = latest(data?.costs); return cost && row.output ? cost.total ?? Number((data.certificates * cost.price * row.output).toFixed(2)) : null; };
     const baseYear = yearCost(row.defaults);
     const lines = [
       ["单位产品隐含排放", "tCO₂e / t", (col) => cell(col, col.data?.see === null || col.data?.see === undefined ? "—" : realNumber(col.data.see, 3), col.note, col.tone === "warn" ? "is-warn" : "")],
       ["每吨需证书", "张 / t（扣除免费配额）", (col) => cell(col, col.data?.certificates === null || col.data?.certificates === undefined ? "—" : realNumber(col.data.certificates, 3))],
       ["每吨证书成本", base ? `€ / t · ${base.quarter} 价格 €${realNumber(base.price)}` : "€ / t", (col) => cell(col, latest(col.data?.costs) ? `€${realNumber(latest(col.data.costs).perTonne)}` : "—")],
-      [`全年证书成本`, row.output ? `× ${realNumber(row.output, 0)} t 产量` : "产量未知", (col, index) => {
+      ["按申报数量估算证书成本", row.output ? `× ${realNumber(row.output, 0)} t ${row.method && row.method !== "LEGACY_ACTUAL" ? "申报数量" : "产量"}` : "数量未知", (col, index) => {
         const value = yearCost(col.data);
         const delta = value !== null && baseYear !== null && index > 0 ? value - baseYear : null;
         return cell(col, value === null ? "—" : `€${realNumber(value / 10000, 1)} 万`, index === 0 ? "基准" : delta === null ? "" : `较默认 ${delta <= 0 ? "−" : "+"}€${realNumber(Math.abs(delta) / 10000, 1)} 万`, delta !== null && delta <= 0 ? "is-ok" : "is-warn");
       }],
     ];
-    return `<section class="cbam-scenario ds-card" aria-label="三情景对比"><header class="ds-card__head"><h2>三情景同口径对比 · ${safe(row.name)} · CN ${safe(row.cnCode)}</h2><span>${row.output ? `全年产量 ${realNumber(row.output, 0)} t` : ""}</span></header>
+    return `<section class="cbam-scenario ds-card" aria-label="三情景对比"><header class="ds-card__head"><h2>三情景同口径对比 · ${safe(row.name)} · CN ${safe(row.cnCode)}</h2><span>${safe(row.country || "原产国待确认")} · ${row.output ? `${row.method && row.method !== "LEGACY_ACTUAL" ? "申报数量" : "产量"} ${realNumber(row.output, 0)} t` : "数量待确认"}</span></header>
       <div class="cbam-scenario__grid" role="table"><div class="cbam-scenario__corner" role="columnheader">口径</div>
         ${cols.map((col) => `<div class="cbam-scenario__colhead ${col.applied ? "is-applied" : ""}" role="columnheader"><strong>${safe(col.name)}</strong>${statusChip(col.tag, col.tone)}</div>`).join("")}
         ${lines.map(([label, unit, render]) => `<div class="cbam-scenario__label" role="rowheader"><span>${safe(label)}</span><small>${safe(unit)}</small></div>${cols.map((col, index) => render(col, index)).join("")}`).join("")}
       </div></section>`;
   }).join("");
   return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${cards}
-    <p class="cbam-scenario__note">证书成本按最近一个已公布季度的证书价格估算，已扣除免费配额，未扣除原产国已付碳价；“纯默认值”按中国的欧盟默认值（含当年加价）。对比用于看清数据质量的价值、决定先向哪家供应商要数据；申报用哪种数值以法规和核查要求为准，不能按成本挑选。内部测算，不构成报价或合规结论；正式结果以 Lumino 专家签字的交付包为准。</p></div>`;
+    <p class="cbam-scenario__note">证书成本按最近一个已公布季度的证书价格估算，已扣除免费配额，未扣除原产国已付碳价。默认值按各产品登记的原产国和欧盟当年数据；历史未登记原产国的测算仍按中国参考，需核对。申报用哪种数值以法规和核查要求为准，不能按成本挑选。内部测算，不构成报价或合规结论；正式结果以 Lumino 专家签字的交付包为准。</p></div>`;
 }
 
 // 材料与数据: progress by kind of data, where confirmed values go, and this page's next step.

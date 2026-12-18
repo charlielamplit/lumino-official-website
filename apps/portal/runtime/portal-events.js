@@ -941,16 +941,21 @@
     $("#customerProjectSummary").hidden = !project;
     const projectRecords = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
     const counts = Object.fromEntries(["product", "facility", "material_request", "production_link"].map((kind) => [kind, projectRecords.filter((record) => record.kind === kind).length]));
+    const madeProducts = projectRecords.filter((record) => record.kind === "product" && record.origin !== "RESALE");
+    const defaultsOnly = madeProducts.length > 0 && madeProducts.every((record) => record.cbamMethod === "EU_DEFAULT");
     for (const [step, label] of Object.entries({
       identity: project ? "已确认" : "待确认",
       product: counts.product ? `已保存 ${counts.product}` : "待设置",
-      facility: counts.facility ? `已保存 ${counts.facility}` : "待设置",
-      review: counts.product && counts.facility ? "可进入" : "待核对",
+      facility: counts.facility ? `已保存 ${counts.facility}` : defaultsOnly ? "默认值无需登记" : "待设置",
+      review: counts.product && (counts.facility || defaultsOnly) ? "可进入" : "待核对",
     })) $(`[data-customer-step-status="${step}"]`).textContent = label;
-    if (!customerWorkspaceStep || (!project && customerWorkspaceStep !== "identity")) customerWorkspaceStep = !project ? "identity" : !counts.product ? "product" : !counts.facility ? "facility" : "review";
+    if (!customerWorkspaceStep || (!project && customerWorkspaceStep !== "identity")) customerWorkspaceStep = !project ? "identity" : !counts.product ? "product" : !counts.facility && !defaultsOnly ? "facility" : "review";
     renderCustomerPortalPages(data, project, counts);
     if (project) {
-      $("#customerProjectDetail").textContent = `${data.tenant.name} · CBAM ${project.year} 年度项目 · ${counts.product && counts.facility ? "基础范围已建立" : "范围待完善"}`;
+      $("#customerProjectDetail").textContent = `${data.tenant.name} · CBAM ${project.year} 年度项目 · ${counts.product && (counts.facility || defaultsOnly) ? "基础范围已建立" : "范围待完善"}`;
+      $("#customerProductNext").dataset.customerStepTarget = defaultsOnly ? "review" : "facility";
+      $("#customerProductNext").textContent = defaultsOnly ? "默认值无需设施，核对范围 →" : "继续登记生产设施 →";
+      $("#customerFacilityGuide").textContent = defaultsOnly ? "全部产品采用成品欧盟默认值，无需登记生产设施。可直接核对范围并进入项目。" : "填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。";
       $("#customerProjectSummary").dataset.projectId = project.id;
       const canEdit = !project.sealedAt && project.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
       document.querySelectorAll("[data-customer-record]").forEach((form) => { form.hidden = !canEdit; });
@@ -1015,11 +1020,11 @@
       $("#customerOverviewFacilities").textContent = String(counts.facility);
       // Agent product candidates count: the wizard may end, and they are adopted on the products page.
       const productsReady = counts.product || waitingProducts;
-      $("#customerOverviewHint").textContent = !productsReady || !counts.facility
-        ? "请先保存至少一个产品 CN 码和一座生产设施，或上传报关单让 Agent 读出产品，才能完成引导。"
-        : counts.product ? "产品与生产设施已保存。核对后进入项目，查看范围与材料准备状态。"
+      $("#customerOverviewHint").textContent = !productsReady || (!counts.facility && !defaultsOnly)
+        ? "请先保存产品 CN 码；成品实测还需一座生产设施，全默认值请逐产品补充原产国和申报数量。"
+        : counts.product ? defaultsOnly ? "产品已选择全默认值，核对原产国与申报数量后进入项目；无需生产设施。" : "产品与生产设施已保存。核对后进入项目，查看范围与材料准备状态。"
           : `Agent 已读出 ${waitingProducts} 项产品候选。完成引导后，在“产品与设施”页逐条采用。`;
-      $("#customerCompleteSetup").disabled = !productsReady || !counts.facility;
+      $("#customerCompleteSetup").disabled = !productsReady || (!counts.facility && !defaultsOnly);
     }
     document.querySelectorAll("[data-usage-form]").forEach((usageForm) => syncCustomerUsageForm(usageForm));
     const precursorForm = $("#customerPrecursorForm");
@@ -1830,10 +1835,13 @@
   }
 
   function syncCustomerProductOrigin(form) {
-    const resale = form.elements.origin.value === "RESALE";
-    for (const part of [form.querySelector("[data-precursor-rows]"), form.querySelector("[data-precursor-add]")]) part.hidden = resale;
-    form.querySelector("[data-precursor-rows]").toggleAttribute("inert", resale);
-    form.querySelectorAll("[data-precursor-rows] :is(input, select)").forEach((field) => { field.disabled = resale; });
+    const skip = form.elements.origin.value === "RESALE" || form.elements.cbamMethod.value === "EU_DEFAULT";
+    for (const part of [form.querySelector("[data-precursor-rows]"), form.querySelector("[data-precursor-add]")]) part.hidden = skip;
+    form.querySelector("[data-precursor-rows]").toggleAttribute("inert", skip);
+    form.querySelectorAll("[data-precursor-rows] :is(input, select)").forEach((field) => { field.disabled = skip; });
+    form.elements.country.required = Boolean(form.elements.cbamMethod.value);
+    form.elements.quantityTonnes.required = Boolean(form.elements.cbamMethod.value);
+    form.elements.cbamMethod.disabled = form.elements.origin.value === "RESALE";
   }
 
   function syncCustomerPrecursorForm(form) {
@@ -1843,6 +1851,10 @@
     form.elements.variant.value = isNew ? "" : record?.variant || "";
     form.elements.variant.required = isNew;
     form.elements.origin.value = isNew ? "OWN" : record?.origin || "OWN";
+    form.elements.cbamMethod.disabled = false;
+    form.elements.cbamMethod.value = isNew ? "" : record?.cbamMethod || "";
+    form.elements.country.value = isNew ? "" : record?.country || "";
+    form.elements.quantityTonnes.value = isNew ? "" : record?.quantityTonnes || "";
     const rows = isNew ? [{}] : record?.precursors || [];
     form.querySelector("[data-precursor-suggestions]")?.replaceChildren();
     form.querySelector("[data-precursor-rows]").innerHTML = rows.map(customerPrecursorRow).join("");
@@ -1852,7 +1864,7 @@
     const form = event.target.closest("#customerPrecursorForm");
     if (!form) return;
     if (event.target.name === "target") syncCustomerPrecursorForm(form);
-    if (event.target.name === "origin") syncCustomerProductOrigin(form);
+    if (["origin", "cbamMethod"].includes(event.target.name)) syncCustomerProductOrigin(form);
     if (event.target.name === "sourcing") {
       const row = event.target.closest("[data-precursor-row]");
       const own = event.target.value === "OWN";
@@ -1889,7 +1901,9 @@
     const base = (customerPortalData?.records || []).find((item) => item.id === target.replace("new:", ""));
     const precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
       ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
-    const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value, precursors: form.elements.origin.value === "RESALE" ? [] : precursors };
+    const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value,
+      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.country.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
+      precursors: form.elements.origin.value === "RESALE" || form.elements.cbamMethod.value === "EU_DEFAULT" ? [] : precursors };
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);

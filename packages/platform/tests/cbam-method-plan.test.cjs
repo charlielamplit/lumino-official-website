@@ -1,0 +1,21 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { draftPlan } = require("../monitoring-plan.js");
+
+test("default-only plan records declarant sources without installation controls", () => {
+  const plan = draftPlan({ products: [{ id: "p", name: "钢结构件", cnCode: "73089098", cbamMethod: "EU_DEFAULT", country: "China", quantityTonnes: 100, precursors: [] }],
+    facilities: [], links: [] }, { year: 2026 });
+  assert.deepEqual(plan.sections.find((section) => section.id === "controls").items, []);
+  assert.match(plan.sections.find((section) => section.id === "routes").lines[0], /欧盟默认值/);
+  assert.deepEqual(plan.sections.find((section) => section.id === "data").items[0].documents, ["报关单", "申报数量凭证", "欧盟默认值表"]);
+});
+
+test("a mixed portfolio keeps actual installation controls only for measured products", () => {
+  const plan = draftPlan({ products: [
+    { id: "default", name: "默认产品", cnCode: "73089098", cbamMethod: "EU_DEFAULT", country: "China", quantityTonnes: 100, precursors: [] },
+    { id: "mixed", name: "实测产品", cnCode: "73083000", cbamMethod: "MIXED", precursors: [] }],
+  facilities: [{ id: "f", name: "一厂", location: "上海", noFuelYear: "2026" }],
+  links: [{ id: "ld", productId: "default", facilityId: "f", outsourced: [] }, { id: "lm", productId: "mixed", facilityId: "f", outsourced: [] }] }, { year: 2026 });
+  assert.equal(plan.sections.find((section) => section.id === "controls").items.length, 8);
+  assert.ok(plan.sections.find((section) => section.id === "data").items.some((item) => item.key === "default|EU_DEFAULT"));
+});

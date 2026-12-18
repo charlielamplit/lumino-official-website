@@ -116,7 +116,8 @@ async function attentionFor(client, staff, row) {
     if (plan.status === "CHANGES_REQUESTED" || (plan.scope_sha256 !== scope.sha256 && plan.status !== "DRAFT")) return "PLAN_REVISE";
     if (plan.status === "DRAFT") return "PLAN";
   }
-  if (cbam?.review?.current && cbam.review.decision === "APPROVED") return cbam.snapshots?.[0]?.current ? "DONE" : "STALE";
+  if (cbam?.review?.decision === "APPROVED" && !cbam.snapshots?.[0]?.current) return "STALE";
+  if (cbam?.review?.current && cbam.review.decision === "APPROVED") return "DONE";
   return "WAITING";
 }
 
@@ -305,6 +306,8 @@ async function reviewEstimate(staff, { projectId, snapshotId, estimateSha256, de
     if (decision === "APPROVED" && JSON.parse(latest.content).products.some((item) => item.see === null && !item.issues.some((issue) => NOT_CALCULABLE.has(issue.code)))) {
       throw fail("VALIDATION_FAILED", 400, "仍有产品没有算出数值，不能签字；请确定排放因子或退回给客户");
     }
+    if (decision === "APPROVED" && JSON.parse(latest.content).products.some((item) => item.method && item.method !== "LEGACY_ACTUAL" && item.certificates === null))
+      throw fail("VALIDATION_FAILED", 400, "核算方法已声明，但免费配额或成本仍未算出；请核对默认值路线与供应商核查数据");
     if (decision === "APPROVED" && !await planSignedForScope(client, found.tenant_id, projectId))
       throw fail("VALIDATION_FAILED", 400, "企业尚未签收当前年度范围的监测计划，不能签字；可以退回，或等监测计划签收后再签");
     const reviewed = (await client.query(

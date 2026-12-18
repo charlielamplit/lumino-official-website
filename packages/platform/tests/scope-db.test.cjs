@@ -451,6 +451,53 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve"]);
 });
 
+test("default-only project locks a named method without a facility, then invalidates its old snapshot on change", async () => {
+  const email = `default-${suffix}@example.com`;
+  const account = await db.provisionPortalAccount({ email, password, name: "企业负责人", tenantSlug: `default-${suffix}`, tenantName: "默认值企业" });
+  const session = await db.resolvePortalSession((await db.authenticatePortal({ email: account.user.email, password })).token);
+  const project = await db.createPortalAnnualProject(session, { serviceYear: 2026, confirmedTenantName: "默认值企业" });
+  const original = { name: "钢结构件", cnCode: "73089098", cbamMethod: "EU_DEFAULT", country: "中国", quantityTonnes: 100 };
+  const product = await db.createPortalProjectRecord(session, { projectId: project.id, kind: "product", record: original });
+  const scope = (await db.portalScope(session)).find((item) => item.projectId === project.id);
+  assert.deepEqual(scope.blockers, [], "default values do not require installation actual data");
+  await assert.rejects(db.createCbamSnapshot(session, { projectId: project.id }), { code: "VALIDATION_FAILED" }, "method needs a named scope confirmation");
+  await db.confirmScope(session, { projectId: project.id, expectedSha256: scope.sha256 });
+  const first = await db.createCbamSnapshot(session, { projectId: project.id });
+  const lookup = await (await import("../../../api/_lib/cbam-lookup.js")).getCalculatorLookup();
+  await db.createCbamEstimate(session, { snapshotId: first.snapshotId, lookup });
+  const state = (await db.portalCbam(session)).find((item) => item.projectId === project.id);
+  assert.equal(state.snapshots[0].inputs.length, 0);
+  assert.deepEqual([state.estimate.products[0].method, state.estimate.products[0].see, state.estimate.products[0].quantityTonnes], ["EU_DEFAULT", 6.6385, 100]);
+  assert.equal(state.estimate.products[0].totalCosts[0].total,
+    Number((state.estimate.products[0].certificates * state.estimate.products[0].costs[0].price * 100).toFixed(2)));
+  const staffPassword = `Default-${suffix}-2026!`;
+  const previousStaff = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `default-${suffix}@lumino.tech:${staffPassword}:expert:制备专家,default-review-${suffix}@lumino.tech:${staffPassword}:reviewer:复核专家`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = previousStaff;
+  const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `default-${suffix}@lumino.tech`, password: staffPassword })).token);
+  const reviewer = await db.resolveExpertSession((await db.authenticateStaff({ email: `default-review-${suffix}@lumino.tech`, password: staffPassword })).token);
+  await db.assignExpert({ staffEmail: `default-${suffix}@lumino.tech`, tenantSlug: `default-${suffix}`, year: 2026, assignedBy: "测试" });
+  await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+    SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [project.id, reviewer.userId]);
+  await db.draftMonitoringPlan(expert, { projectId: project.id });
+  const planDraft = (await db.expertMonitoringPlan(expert, project.id)).latest;
+  assert.deepEqual(planDraft.content.sections.find((section) => section.id === "controls").items, [], "default-only plan has no installation control form");
+  await db.publishMonitoringPlan(expert, { projectId: project.id });
+  const planPending = (await db.expertMonitoringPlan(reviewer, project.id)).latest;
+  await db.reviewMonitoringPlan(reviewer, { projectId: project.id, planId: planPending.id, expectedSha256: planPending.contentSha256, decision: "APPROVED" });
+  const planPublished = (await db.portalMonitoringPlan(session)).find((item) => item.projectId === project.id).published;
+  const signedPlan = await db.decideMonitoringPlan(session, { projectId: project.id, decision: "sign", expectedSha256: planPublished.contentSha256 });
+  assert.equal(signedPlan.createdRequests, 0, "no facility actual-data plan is created");
+  await db.updatePortalProjectRecord(session, { recordId: product.id, kind: "product", record: { ...original, quantityTonnes: 120 } });
+  assert.equal((await db.portalCbam(session)).find((item) => item.projectId === project.id).snapshots[0].current, false);
+  await assert.rejects(db.createCbamEstimate(session, { snapshotId: first.snapshotId, lookup }), { code: "REVISION_CONFLICT" });
+  await assert.rejects(db.createCbamSnapshot(session, { projectId: project.id }), { code: "VALIDATION_FAILED" });
+  await db.confirmScope(session, { projectId: project.id, expectedSha256: (await db.portalScope(session)).find((item) => item.projectId === project.id).sha256 });
+  const second = await db.createCbamSnapshot(session, { projectId: project.id });
+  assert.notEqual(second.snapshotId, first.snapshotId);
+});
+
 test("a new year starts from last year's scope as a draft to confirm again", async () => {
   const account = await db.provisionPortalAccount({ email: `carry-${suffix}@example.com`, password, name: "协调人", tenantSlug: `carry-${suffix}`, tenantName: "沿用企业" });
   const session = await db.resolvePortalSession((await db.authenticatePortal({ email: account.user.email, password })).token);

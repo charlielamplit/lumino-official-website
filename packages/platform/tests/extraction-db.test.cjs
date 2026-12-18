@@ -1538,7 +1538,7 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   assert.ok(cells("说明").some((row) => row[0] === "企业批准" && row[1] === "尚未经企业批准，仅供审阅，请勿发给进口商"));
   const summary = cells("产品汇总");
   const product = latest.estimate.products[0];
-  assert.equal(Number(summary[1][6]), product.see);
+  assert.equal(Number(book.sheets.find((sheet) => sheet.name === "产品汇总").rows[1].cells.find((cell) => cell.col === "J")?.text), product.see);
   assert.equal(summary[1][2], "72085120");
   assert.equal(cells("计算底稿-输入").length - 1, latest.bindings.length);
   await assert.rejects(db.cbamDeliverable((await member(who, "customer_contrib")).session, { projectId }), { code: "RESOURCE_NOT_FOUND" });

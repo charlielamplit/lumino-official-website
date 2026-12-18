@@ -461,14 +461,18 @@
   }
 
   function customerPrecursorForm(data, project, products) {
-    const canEdit = !project?.sealedAt && project?.status === "SETUP_DRAFT" && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canEdit = !project?.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project?.status) && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
     if (!canEdit || !products.length) return "";
     return `<section class="customer-portal__panel customer-portal__next" aria-labelledby="customerPrecursorTitle"><div><h2 id="customerPrecursorTitle">前体与同 CN 产品</h2>
-      <p>同一 CN 码的产品，只要前体不同就要单独列出，产量和后续核算分别进行。前体的 CN 码、来源、供应商、原产国或实际生产厂任一不同，即为不同前体。</p></div>
+      <p>逐产品确认本年度的核算方法。全默认值只需产品原产国与申报数量即可先测算；采用成品实际值时，须核对设施、产量、能源和前体数据。同一 CN 码的不同产品仍分别确认。</p></div>
       <form id="customerPrecursorForm">
         <label class="customer-portal__wide-field">操作<select name="target">${products.map((item) => `<option value="${safe(item.id)}">编辑：${safe(customerProductLabel(item))}</option>`).join("")}${products.map((item) => `<option value="new:${safe(item.id)}">新增同 CN 产品：${safe(item.name)} · CN ${safe(item.cnCode)}</option>`).join("")}</select></label>
         <label class="customer-portal__wide-field">区分名称<input name="variant" maxlength="60" placeholder="例如：外购甲厂方坯"></label>
         <label class="customer-portal__wide-field">产品性质<select name="origin"><option value="OWN">本厂生产</option><option value="RESALE">外购转售（不计入本厂排放）</option></select></label>
+        <label class="customer-portal__wide-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品采用欧盟默认值</option><option value="MIXED">混合：成品实测，前体默认值</option><option value="ACTUAL">全实际值：成品与前体均有核查数据</option></select></label>
+        <label>产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
+        <label>申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
+        <p class="customer-portal__wide-field">全默认值的数量为企业具名声明的申报数量，成本仅为内部估算；正式交付还要核对报关和数量凭证。方法或数量变化会使旧快照与签字失效。</p>
         ${data.capabilities?.precursorSuggest ? `<details class="customer-portal__wide-field"><summary>不清楚前体？先推算</summary>
           <label>工艺说明（可选）<textarea name="productionRoute" rows="2" maxlength="400" placeholder="例如：外购方坯，加热后热轧"></textarea></label>
           <p>系统会把 CN 码、商品目录描述和上面的说明发送给模型服务。请勿填写企业、供应商名称或联系方式。结果是典型工艺的推算，须由企业核对；单耗仅供参考，不会自动填入。</p>
@@ -480,13 +484,14 @@
 
   const customerEstimateIssues = { RESALE_PRODUCT: "外购转售品", SECTOR_NOT_SUPPORTED: "目前只支持钢铁和铝", OUTPUT_MISSING: "缺少产量", OUTPUT_NOT_QUALIFIED: "产量不是合格品产量", FUEL_STATUS_UNKNOWN: "未说明厂内是否有燃料燃烧",
     FUEL_CONTRADICTION: "已声明无燃料，但有燃料数据", FUEL_FACTOR_NOT_APPROVED: "有燃料数据，但排放因子尚未由 Lumino 专家确定", PRECURSORS_NOT_LISTED: "未列出前体", OWN_PRECURSOR_NOT_SUPPORTED: "自产前体暂不支持",
+    QUANTITY_MISSING: "缺少申报数量", SUPPLIER_DECLARATION_MISSING: "全实际值要求该前体有本年度经核查的供应商声明",
     PRECURSOR_QUANTITY_MISSING: "缺少前体数量", PRECURSOR_ISSUE_MISSING: "该产品缺少领用量", ALLOCATION_NOT_POSSIBLE: "前体用于多个产品，缺少产量或单耗，无法分摊", PRECURSOR_OUTSIDE_OUTPUT_PERIOD: "前体单据日期不在产量期间内",
-    SEVERAL_DECLARATIONS: "有多份供应商声明", DECLARATION_PERIOD: "供应商声明没有覆盖产量期间", ORIGIN_UNKNOWN: "前体原产国未填写或无法识别", DEFAULT_NOT_AVAILABLE: "默认值表没有该原产国与编码", OUTSOURCED_STATUS_UNKNOWN: "未说明是否有外协工序",
+    SEVERAL_DECLARATIONS: "有多份供应商声明", DECLARATION_PERIOD: "供应商声明没有覆盖产量期间", ORIGIN_UNKNOWN: "前体或产品原产国未填写或无法识别", DEFAULT_NOT_AVAILABLE: "默认值表没有该原产国与编码", OUTSOURCED_STATUS_UNKNOWN: "未说明是否有外协工序",
     OUTSOURCED_REVIEW: "其他外协工序是否计入须由专业人员判断", OUTSOURCED_FUEL_NOT_SUPPORTED: "外协工序使用天然气以外的燃料，暂不支持", OUTSOURCED_ENERGY_UNKNOWN: "外协工序用能方式不清楚", OUTSOURCED_GAP: "外协工序缺少用气数据，登记为缺口（不按零处理）",
     OUTSOURCED_MIXED_BASIS: "同一外协工序混用了批次计量与比例分摊", OUTSOURCED_FACTOR_NOT_APPROVED: "已有外协用气数据，但排放因子尚未由 Lumino 专家确定",
     OUTSOURCED_TOTALS_DIFFER: "同一外协账单的期间、总量或分摊依据不一致", OUTSOURCED_OVER_ALLOCATED: "各产品分摊量合计超过外协厂总量", OUTSOURCED_OUTSIDE_OUTPUT_PERIOD: "外协用气期间不在产量期间内", OUTSOURCED_PERIOD_GAP: "外协用气没有覆盖全部产量期间",
-    COST_YEAR_NOT_SUPPORTED: "目前只提供 2026 年的免费配额与证书成本", BENCHMARK_MISSING: "法规基准表没有该编码", PRODUCTION_ROUTE_NEEDED: "该编码的基准取决于本厂工艺路线，暂不支持", SUPPLIER_ALLOCATION_MISSING: "供应商声明没有经核查的免费配额数值", SUPPLIER_ALLOCATION_MISMATCH: "供应商的排放与免费配额不是同一声明、核查报告或期间", PRECURSOR_ROUTE_UNKNOWN: "无法确定前体的默认工艺路线", FUEL_ALLOCATION_OUTPUT_MISSING: "同一设施有产品缺少产量，燃料排放无法按产量分摊", FUEL_NOT_SELECTED: "有燃料数据但没有选用于本年度", };
-  const customerEstimateNotes = { FUEL_BY_OUTPUT: "设施的燃料排放按产量分摊到该设施的各产品；排放因子由 Lumino 专家确定并注明出处。", INTERNAL_ONLY: "内部测算，不是经核查的排放结果，不能用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_NOT_INCLUDED: "不含外协工序（如喷涂）的排放，可能偏低。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准：热浸镀锌计入，电镀不计入，用电工序只计间接排放故不计入。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算，未扣除库存变化。", PARTIAL_YEAR: "产量未覆盖全年。",
+    COST_YEAR_NOT_SUPPORTED: "目前只提供 2026 年的免费配额与证书成本", BENCHMARK_MISSING: "法规基准表没有该编码", PRODUCTION_ROUTE_NEEDED: "该编码的基准取决于本厂工艺路线，暂不支持", DEFAULT_ROUTE_UNKNOWN: "无法确定成品默认值对应的工艺路线与免费配额", SUPPLIER_ALLOCATION_MISSING: "供应商声明没有经核查的免费配额数值", SUPPLIER_ALLOCATION_MISMATCH: "供应商的排放与免费配额不是同一声明、核查报告或期间", PRECURSOR_ROUTE_UNKNOWN: "无法确定前体的默认工艺路线", FUEL_ALLOCATION_OUTPUT_MISSING: "同一设施有产品缺少产量，燃料排放无法按产量分摊", FUEL_NOT_SELECTED: "有燃料数据但没有选用于本年度", };
+  const customerEstimateNotes = { FUEL_BY_OUTPUT: "设施的燃料排放按产量分摊到该设施的各产品；排放因子由 Lumino 专家确定并注明出处。", INTERNAL_ONLY: "内部测算，不是经核查的排放结果，不能用于申报。", DIRECT_ONLY: "只计直接排放。", DEFAULT_GOODS: "成品采用欧盟默认值，须留存报关、原产地与数量凭证；不会生成企业实测排放报告。", OUTSOURCED_NOT_INCLUDED: "不含外协工序（如喷涂）的排放，可能偏低。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准：热浸镀锌计入，电镀不计入，用电工序只计间接排放故不计入。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算，未扣除库存变化。", PARTIAL_YEAR: "产量未覆盖全年。",
     COST_PER_TONNE: "证书成本按每吨产品、各季度已公布价格分别列出，适用哪一季取决于进口时间；未扣除原产国已付碳价，未考虑进口商 50 吨豁免。", LISTED_PRECURSORS_ONLY: "免费配额只含已列出的前体，厂内中间产品未单独计入，可能偏低。" };
 
   function customerStepRow(item = {}) {
@@ -521,9 +526,9 @@
     const source = { VERIFIED_SUPPLIER: "已核查声明", EU_DEFAULT: "欧盟默认值（含加价）" };
     const cost = (item) => item.certificates === null || item.certificates === undefined ? "" : `<br><small>免费配额 ${number(item.sefa ?? item.allocation.sefa)}，每吨产品需 ${number(item.certificates)} 张证书；${item.costs.map((row) => `${safe(row.quarter)} 约 ${safe(row.perTonne.toFixed(2))} 欧元（${safe(row.price)} 欧元／张）`).join("，")}</small>`;
     const issueText = (list) => list.map((issue) => `${safe(customerEstimateIssues[issue.code] || issue.code)}${issue.detail ? `（${safe(issue.detail.step ? customerStepLabel(issue.detail) : customerPrecursorLabel(issue.detail))}）` : ""}`).join("；");
-    const products = (result?.products || []).map((item) => `<li><strong>${safe(customerProductLabel(item))}</strong> · ${safe(facilities.get(item.facilityRecordId) || "设施待核对")}：${item.see === null ? `未计算` : `${number(item.see)} 吨 CO₂e／吨`}
+    const products = (result?.products || []).map((item) => `<li><strong>${safe(customerProductLabel(item))}</strong> · ${item.method === "EU_DEFAULT" ? `成品欧盟默认值 · ${safe(item.country || "原产国待确认")} · ${safe(item.quantityTonnes || "—")} 吨申报数量` : safe(facilities.get(item.facilityRecordId) || "设施待核对")}：${item.see === null ? `未计算` : `${number(item.see)} 吨 CO₂e／吨`}
       ${item.issues.length ? `<br><small>${issueText(item.issues)}</small>` : ""}
-      ${item.see === null ? "" : item.precursors.map((line) => `<br><small>${safe(customerPrecursorLabel(line))}：${number(line.quantity)} 吨（${safe(customerBasisLabels[line.basis])}${line.allocated ? `，按产量×单耗分摊 ${number(line.share * 100)}%` : ""}）× ${number(line.value)}（${safe(source[line.source])}）</small>`).join("")}${cost(item)}${item.allocation?.issues.length ? `<br><small>未计算免费配额与成本：${issueText(item.allocation.issues)}</small>` : ""}</li>`).join("");
+      ${item.see === null ? "" : item.precursors.map((line) => `<br><small>${safe(customerPrecursorLabel(line))}：${number(line.quantity)} 吨（${safe(customerBasisLabels[line.basis])}${line.allocated ? `，按产量×单耗分摊 ${number(line.share * 100)}%` : ""}）× ${number(line.value)}（${safe(source[line.source])}）</small>`).join("")}${cost(item)}${item.allocation?.issues?.length ? `<br><small>未计算免费配额与成本：${issueText(item.allocation.issues)}</small>` : item.allocation?.issue ? `<br><small>未计算免费配额与成本：${safe(customerEstimateIssues[item.allocation.issue] || item.allocation.issue)}</small>` : ""}</li>`).join("");
     const byCn = (result?.byCn || []).filter((item) => item.products > 1).map((item) => `<li>${safe(facilities.get(item.facilityRecordId) || "设施待核对")} · CN ${safe(item.cnCode)}：${item.see === null ? "有产品未计算，不给出加权值" : `按产量加权 ${number(item.see)} 吨 CO₂e／吨（${safe(item.products)} 个产品）${cost(item)}`}</li>`).join("");
     const notes = (result?.notes || ["INTERNAL_ONLY"]).map((code) => customerEstimateNotes[code]).join("");
     // The Lumino expert's review of this snapshot and estimate; an older one does not count.
@@ -929,7 +934,9 @@
       ${canEdit ? `<form class="period-mismatch__form" data-period-accept="${safe(project.id)}"><label>仍要锁定的原因<textarea name="reason" rows="2" maxlength="500" required placeholder="例如：Q2 领料单尚未归档，先出 Q1–Q2 季度包，年底补齐"></textarea></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">写明原因，允许锁定</button></div><p role="status"></p></form>` : ""}</div>`
       : state.periodException ? `<p class="period-mismatch__accepted">前体与产量的季度不一致，已由 ${safe(state.periodException.acceptedBy)} 说明原因：${safe(state.periodException.reason)}</p>` : "";
-    const hint = !state.bindings.length ? "先选择要用于本年度 CBAM 的数据。" : state.blockers?.includes("PERIOD_MISMATCH") ? "前体与产量覆盖的季度不一致，见下方。" : state.blockers?.includes("MIXED_OUTPUT_BASIS") ? "同一产品混用了不同产量口径，请只保留一种。" : state.blockers?.includes("VERIFICATION_OUTDATED") ? "供应商声明的核查报告已更正，请重新确认后再锁定。" : state.blockers?.includes("OVERLAPPING_SUPPLIER_VALUES") ? "同一前体有多个期间重叠的供应商数值，请只保留一个。" : state.blockers?.includes("ALLOCATION_OUTDATED") ? "外协分摊依据的用能记录已被更正，请重新录入。" : state.blockers?.includes("OUTSOURCED_TOTALS_DIFFER") ? "同一外协账单的期间、总量或分摊依据不一致，请核对。" : state.blockers?.includes("OUTSOURCED_OVER_ALLOCATED") ? "各产品分摊量合计超过外协厂总量，请核对。" : state.blockers?.length ? "同 CN 码的产品须分别列出前体后才能锁定。" : !state.ready ? "有数据已更正，或设施与产品的关系已变化，处理后才能锁定。"
+    const defaultsOnly = records.some((item) => item.kind === "product" && item.cbamMethod === "EU_DEFAULT")
+      && records.filter((item) => item.kind === "product" && item.origin !== "RESALE").every((item) => item.cbamMethod === "EU_DEFAULT");
+    const hint = state.methodConfirmationRequired ? "核算方法、原产国或申报数量已变化；请先到“产品与 CN 编码”重新具名确认年度范围。" : defaultsOnly && !state.bindings.length ? "全默认值按具名确认的产品、原产国与申报数量锁定快照；无需设施实测用量。" : !state.bindings.length ? "先选择要用于本年度 CBAM 的数据。" : state.blockers?.includes("PERIOD_MISMATCH") ? "前体与产量覆盖的季度不一致，见下方。" : state.blockers?.includes("MIXED_OUTPUT_BASIS") ? "同一产品混用了不同产量口径，请只保留一种。" : state.blockers?.includes("VERIFICATION_OUTDATED") ? "供应商声明的核查报告已更正，请重新确认后再锁定。" : state.blockers?.includes("OVERLAPPING_SUPPLIER_VALUES") ? "同一前体有多个期间重叠的供应商数值，请只保留一个。" : state.blockers?.includes("ALLOCATION_OUTDATED") ? "外协分摊依据的用能记录已被更正，请重新录入。" : state.blockers?.includes("OUTSOURCED_TOTALS_DIFFER") ? "同一外协账单的期间、总量或分摊依据不一致，请核对。" : state.blockers?.includes("OUTSOURCED_OVER_ALLOCATED") ? "各产品分摊量合计超过外协厂总量，请核对。" : state.blockers?.length ? "同 CN 码的产品须分别列出前体后才能锁定。" : !state.ready ? "有数据已更正，或设施与产品的关系已变化，处理后才能锁定。"
       : state.snapshots[0]?.current ? "当前输入与最新快照一致。" : "输入已变化，可锁定新的快照。";
     const snapshots = state.snapshots.map((item) => `<li><strong>快照 ${safe(item.revision)}</strong> · ${safe(item.inputs.length)} 条数据 · ${safe(item.createdBy)} · ${safe(String(item.createdAt).slice(0, 10))} · ${item.current ? "与当前输入一致" : "旧输入，内容保持不变"}<br><small>校验码 ${safe(item.sha256.slice(0, 16))}…</small></li>`).join("");
     const current = state.snapshots[0];
@@ -950,7 +957,7 @@
     // Every value with its version and actions (remove, switch to a correction), folded under the ledger.
     const table = `${ledger}${detail ? `<details class="ledger-details"><summary>全部数据明细 · ${safe(facts.length)} 条（移除、改用更正版本、查看出处）</summary>${detail}</details>` : ""}`;
     // Fuel is declared per facility, before or without any confirmed data.
-    if (!ledger && !detail && !snapshots) return fuelRows ? `<p class="workbench-quiet">尚无已确认的季度数据。上传的资料由 Agent 读出数值，经具名确认后列在这里。</p>
+    if (!ledger && !detail && !snapshots && !defaultsOnly) return fuelRows ? `<p class="workbench-quiet">尚无已确认的季度数据。上传的资料由 Agent 读出数值，经具名确认后列在这里。</p>
       <section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerFuelTitle"><h2 id="customerFuelTitle">厂内燃料</h2>
       <p>有燃料燃烧（锅炉、烘干、发电机、火焰切割等）就上传账单或台账；没有的，由企业管理员具名声明。</p><ul>${fuelRows}</ul></section>` : "";
     return `${table}<section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerCbamSnapshotTitle"><div class="customer-master__head"><h2 id="customerCbamSnapshotTitle">输入快照</h2>${lock}</div>
@@ -998,7 +1005,7 @@
 
     const productRows = products.map((record) => { const last12 = (data.export12m || []).find((item) => item.productId === record.id && item.projectId === project.id);
       const reason = (data.productScope || []).find((item) => item.projectId === project.id && item.productId === record.id && item.decision === "INCLUDED");
-      return `<div class="prod-row"><div class="prod-row__name"><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small><small>${reason ? `纳入理由：${safe(reason.reason)}` : "纳入理由待说明"}</small><small>近12个月已登记出口欧盟量：${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</small></div>
+      return `<div class="prod-row"><div class="prod-row__name"><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small><small>${safe({ EU_DEFAULT: "全默认值", MIXED: "混合：成品实测＋前体默认", ACTUAL: "全实际值" }[record.cbamMethod] || "现有实际数据路径")}${record.country ? ` · ${safe(record.country)}` : ""}${record.quantityTonnes ? ` · ${safe(record.quantityTonnes)} 吨申报数量` : ""}</small><small>${reason ? `纳入理由：${safe(reason.reason)}` : "纳入理由待说明"}</small><small>近12个月已登记出口欧盟量：${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</small></div>
       <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${(record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip(scopeLabel[0], scopeLabel[1])}</div></div>`;
     }).join("");
     const facilityRows = facilities.map((record) => `<div class="prod-fac"><div class="prod-fac__top"><strong>${safe(record.name)}</strong>${statusChip("已登记")}</div><small class="prod-fac__code">${safe(record.location)}</small><span class="prod-fac__proc">关联 ${links.filter((link) => link.facilityId === record.id).length} 项产品</span></div>`).join("");
@@ -1015,7 +1022,8 @@
       ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ["changes", "导入与变更记录"]], productTab, "产品与设施内部页面", "products")}
       <section class="prod-page" aria-label="产品与设施"><p class="prod-intro">本页只显示当前企业已保存的产品、设施和生产关系。</p>${productContent}${scopeAction}</section>`;
 
-    const dataReason = !links.length ? "先在“产品与设施”页建立产品与实际生产设施的关系，再准备季度活动数据。"
+    const dataReason = products.length && products.every((item) => item.cbamMethod === "EU_DEFAULT") ? "这些产品采用欧盟默认值。核对原产国和申报数量后，在下方锁定快照并测算；报关和数量凭证仍须留档。"
+      : !links.length ? "先在“产品与设施”页建立产品与实际生产设施的关系，再准备季度活动数据。"
       : `已建立 ${links.length} 条生产关系。上传的资料由 Agent 读出数值，经具名确认后列在这里。`;
     // Where the calculation stands, for the page header.
     const calcLabel = !cbam?.snapshots?.[0] ? ["尚未核算", "warn"] : !cbam.snapshots[0].current ? ["输入已变化，待重新锁定", "warn"] : !cbam.estimate ? ["快照已锁定，待测算", "warn"]
