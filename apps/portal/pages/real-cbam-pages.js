@@ -507,7 +507,7 @@ function realCostView(data, project, state) {
       ["按申报数量估算证书成本", row.output ? `× ${realNumber(row.output, 0)} t ${row.method && row.method !== "LEGACY_ACTUAL" ? "申报数量" : "产量"}` : "数量未知", (col, index) => {
         const value = yearCost(col.data);
         const delta = value !== null && baseYear !== null && index > 0 ? value - baseYear : null;
-        return cell(col, value === null ? "—" : `€${realNumber(value / 10000, 1)} 万`, index === 0 ? "基准" : delta === null ? "" : `较默认 ${delta <= 0 ? "−" : "+"}€${realNumber(Math.abs(delta) / 10000, 1)} 万`, delta !== null && delta <= 0 ? "is-ok" : "is-warn");
+        return cell(col, value === null ? "—" : `€${realNumber(value)}`, index === 0 ? "基准" : delta === null ? "" : `较默认 ${delta <= 0 ? "−" : "+"}€${realNumber(Math.abs(delta))}`, delta !== null && delta <= 0 ? "is-ok" : "is-warn");
       }],
     ];
     return `<section class="cbam-scenario ds-card" aria-label="三情景对比"><header class="ds-card__head"><h2>三情景同口径对比 · ${safe(row.name)} · CN ${safe(row.cnCode)}</h2><span>${safe(row.country || "原产国待确认")} · ${row.output ? `${row.method && row.method !== "LEGACY_ACTUAL" ? "申报数量" : "产量"} ${realNumber(row.output, 0)} t` : "数量待确认"}</span></header>
