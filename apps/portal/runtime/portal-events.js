@@ -1844,7 +1844,7 @@
     for (const part of [form.querySelector("[data-precursor-rows]"), form.querySelector("[data-precursor-add]")]) part.hidden = skip;
     form.querySelector("[data-precursor-rows]").toggleAttribute("inert", skip);
     form.querySelectorAll("[data-precursor-rows] :is(input, select)").forEach((field) => { field.disabled = skip; });
-    form.elements.country.required = Boolean(form.elements.cbamMethod.value);
+    form.elements.productCountry.required = Boolean(form.elements.cbamMethod.value);
     form.elements.quantityTonnes.required = Boolean(form.elements.cbamMethod.value);
     form.elements.cbamMethod.disabled = form.elements.origin.value === "RESALE";
   }
@@ -1858,7 +1858,7 @@
     form.elements.origin.value = isNew ? "OWN" : record?.origin || "OWN";
     form.elements.cbamMethod.disabled = false;
     form.elements.cbamMethod.value = isNew ? "" : record?.cbamMethod || "";
-    form.elements.country.value = isNew ? "" : record?.country || "";
+    form.elements.productCountry.value = isNew ? "" : record?.country || "";
     form.elements.quantityTonnes.value = isNew ? "" : record?.quantityTonnes || "";
     const rows = isNew ? [{}] : record?.precursors || [];
     form.querySelector("[data-precursor-suggestions]")?.replaceChildren();
@@ -1907,7 +1907,7 @@
     const precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
       ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
     const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value,
-      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.country.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
+      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.productCountry.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
       precursors: form.elements.origin.value === "RESALE" || form.elements.cbamMethod.value === "EU_DEFAULT" ? [] : precursors };
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;

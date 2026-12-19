@@ -470,7 +470,7 @@
         <label class="customer-portal__wide-field">区分名称<input name="variant" maxlength="60" placeholder="例如：外购甲厂方坯"></label>
         <label class="customer-portal__wide-field">产品性质<select name="origin"><option value="OWN">本厂生产</option><option value="RESALE">外购转售（不计入本厂排放）</option></select></label>
         <label class="customer-portal__wide-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品采用欧盟默认值</option><option value="MIXED">混合：成品实测，前体默认值</option><option value="ACTUAL">全实际值：成品与前体均有核查数据</option></select></label>
-        <label>产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
+        <label>产品原产国<input name="productCountry" maxlength="60" placeholder="例如：China"></label>
         <label>申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
         <p class="customer-portal__wide-field">全默认值的数量为企业具名声明的申报数量，成本仅为内部估算；正式交付还要核对报关和数量凭证。方法或数量变化会使旧快照与签字失效。</p>
         ${data.capabilities?.precursorSuggest ? `<details class="customer-portal__wide-field"><summary>不清楚前体？先推算</summary>
