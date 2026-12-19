@@ -8068,6 +8068,7 @@ div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--
 .uf-shared { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-subtle); }
 .uf-shared label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .uf-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.uf-table tr[hidden] { display: none !important; }
 .uf-table th { padding: 6px 8px; text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .uf-table td { padding: 8px; vertical-align: middle; border-bottom: 1px solid var(--line); }
 .uf-table td[data-label="期间"] { white-space: nowrap; font-weight: 600; }
@@ -8078,6 +8079,21 @@ div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--
 .uf-row.is-done td { color: var(--muted); }
 .uf-row.is-done strong { color: var(--ink); }
 .uf-hint { margin: 0; font-size: 12px; color: var(--muted); }
+.uf-manual-warning { margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: #fff7e6; color: #6b4500; font-size: 13px; font-weight: 600; }
+.uf-correction { margin-top: 8px; font-size: 13px; color: var(--ink); }
+.uf-correction summary { color: var(--green); cursor: pointer; }
+.uf-correction form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.uf-correction form > p, .uf-correction__reason, .uf-correction__actions { grid-column: 1 / -1; }
+.uf-correction form > p { margin: 0; }
+.uf-correction label { display: grid; gap: 4px; }
+.uf-correction input, .uf-correction select, .uf-correction textarea { width: 100%; min-width: 0; }
+.uf-correction__actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.uf-version-history { margin-top: 6px; font-size: 12px; }
+.uf-version-history summary { cursor: pointer; color: var(--green); }
+.uf-version-history ol { margin: 6px 0 0; padding-left: 18px; line-height: 1.55; }
+.ledger-voided { margin-top: 12px; padding: 12px; background: var(--surface-subtle); border-radius: var(--radius-sm); font-size: 13px; }
+.ledger-voided ul { padding-left: 20px; }
+@media (max-width: 640px) { .uf-correction form { grid-template-columns: 1fr; } .uf-correction form > p, .uf-correction__reason, .uf-correction__actions { grid-column: 1; } }
 .uf-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .uf-result { flex-basis: 100%; margin: 0; font-size: 13px; }
 .uf-result:empty { display: none; }

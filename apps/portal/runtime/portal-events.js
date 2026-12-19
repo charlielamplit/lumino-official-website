@@ -680,7 +680,8 @@
     if (linkedFacilityIds.has(previousFacility)) planForm.elements.facilityId.value = previousFacility;
     planForm.elements.quarter.value = previousQuarter;
     // Facility, then period, then item: the order people look for them in.
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode])
+    const defaultDocuments = customerPlanFiles(customerPortalData, project).some((item) => item.record.dataItemCode === "SCOPE_DOCUMENTS");
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && (customerDataItems[record.dataItemCode] || defaultDocuments && record.dataItemCode === "SCOPE_DOCUMENTS"))
       .sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-CN", { numeric: true }));
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
@@ -1627,6 +1628,9 @@
         targetId: form.dataset.target, dueDate: form.elements.dueDate.value || null,
       } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      const updated = [...document.querySelectorAll("[data-customer-deadline]")].find((item) => item.dataset.customerDeadline === form.dataset.customerDeadline && item.dataset.kind === form.dataset.kind && item.dataset.target === form.dataset.target);
+      const status = updated?.querySelector('[role="status"]');
+      if (status) { status.textContent = "已保存。"; window.setTimeout(() => { if (status.textContent === "已保存。") status.textContent = ""; }, 4000); }
     } catch (error) {
       feedback.textContent = error.message || "保存期限失败，请重试。";
       button.disabled = false;
@@ -1680,7 +1684,9 @@
         assigneeUserId: form.elements.assigneeUserId.value || null,
       } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      toast("材料负责人已更新。");
+      const updated = [...document.querySelectorAll("[data-material-assignment]")].find((item) => item.dataset.materialAssignment === form.dataset.materialAssignment);
+      const status = updated?.querySelector('[role="status"]');
+      if (status) { status.textContent = "已保存。"; window.setTimeout(() => { if (status.textContent === "已保存。") status.textContent = ""; }, 4000); }
     } catch (error) {
       feedback.textContent = error.message || "分配失败，请重试。";
       button.disabled = false;
@@ -1839,7 +1845,7 @@
     for (const part of [form.querySelector("[data-precursor-rows]"), form.querySelector("[data-precursor-add]")]) part.hidden = skip;
     form.querySelector("[data-precursor-rows]").toggleAttribute("inert", skip);
     form.querySelectorAll("[data-precursor-rows] :is(input, select)").forEach((field) => { field.disabled = skip; });
-    form.elements.country.required = Boolean(form.elements.cbamMethod.value);
+    form.elements.productCountry.required = Boolean(form.elements.cbamMethod.value);
     form.elements.quantityTonnes.required = Boolean(form.elements.cbamMethod.value);
     form.elements.cbamMethod.disabled = form.elements.origin.value === "RESALE";
   }
@@ -1853,7 +1859,7 @@
     form.elements.origin.value = isNew ? "OWN" : record?.origin || "OWN";
     form.elements.cbamMethod.disabled = false;
     form.elements.cbamMethod.value = isNew ? "" : record?.cbamMethod || "";
-    form.elements.country.value = isNew ? "" : record?.country || "";
+    form.elements.productCountry.value = isNew ? "" : record?.country || "";
     form.elements.quantityTonnes.value = isNew ? "" : record?.quantityTonnes || "";
     const rows = isNew ? [{}] : record?.precursors || [];
     form.querySelector("[data-precursor-suggestions]")?.replaceChildren();
@@ -1902,7 +1908,7 @@
     const precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
       ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
     const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value,
-      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.country.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
+      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.productCountry.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
       precursors: form.elements.origin.value === "RESALE" || form.elements.cbamMethod.value === "EU_DEFAULT" ? [] : precursors };
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
@@ -2081,7 +2087,8 @@
   };
   document.addEventListener("click", (event) => {
     const opener = event.target.closest("[data-ledger-open]");
-    if (opener) { window.openLedgerPanel({ key: opener.dataset.ledgerOpen, month: opener.dataset.month ? Number(opener.dataset.month) : null, mode: opener.dataset.ledgerMode || null }); return; }
+    if (opener) { window.openLedgerPanel({ key: opener.dataset.ledgerOpen, month: opener.dataset.month ? Number(opener.dataset.month) : null,
+      evidenceId: opener.dataset.ledgerEvidenceId || null, mode: opener.dataset.ledgerMode || null }); return; }
     const tab = event.target.closest("[data-ledger-file]");
     if (tab) { Object.assign(ledgerState, { evidenceId: tab.dataset.ledgerFile, month: null, mode: null }); renderLedgerPanel(); return; }
     if (event.target.closest("[data-ledger-close]")) { closeLedgerPanel(); return; }
@@ -2325,7 +2332,53 @@
       } catch { /* reported below */ }
     }
     showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-    toast(`已退回 ${done} 条读数，可对照原件重新填写。`);
+    toast(`已退回 ${done} 条待确认值，可对照原件重新填写。`);
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-fact-correction]");
+    if (!form) return;
+    event.preventDefault();
+    const status = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    status.textContent = "正在保存更正…";
+    try {
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "correct_confirmed_fact", projectId: form.dataset.projectId, factId: form.dataset.factId,
+        versionId: form.dataset.versionId, value: form.elements.value.value, unit: form.elements.unit.value,
+        periodStart: form.elements.periodStart.value, periodEnd: form.elements.periodEnd.value,
+        reason: form.elements.reason.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast(`已保存第 ${result.revision} 版${result.bound ? "，本年度已改用新版本" : ""}。如对应监测控制有异常，请在抽屉中登记处理结论。`);
+    } catch (error) {
+      status.textContent = error.message || "更正失败，请重试。";
+      button.disabled = false;
+    }
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-fact-void]");
+    if (!button) return;
+    const form = button.closest("[data-fact-correction]");
+    const status = form.querySelector('[role="status"]');
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 2) { status.textContent = "请先写明作废原因，至少 2 个字。"; form.elements.reason.focus(); return; }
+    if (!window.confirm("确认作废这条已确认数据？旧版本和原因会保留，当前年度将不再使用。")) return;
+    button.disabled = true;
+    status.textContent = "正在作废…";
+    try {
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "void_confirmed_fact", projectId: form.dataset.projectId, factId: form.dataset.factId,
+        versionId: form.dataset.versionId, reason,
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已作废，本年度不再使用这条数值；原记录和原因可在总账查看。");
+    } catch (error) {
+      status.textContent = error.message || "作废失败，请重试。";
+      button.disabled = false;
+    }
   });
 
   // "修改数值" opens the correction fields in the row or card; closing them confirms as read.
@@ -2587,12 +2640,20 @@
     event.preventDefault();
     const feedback = form.querySelector('[role="status"]');
     const button = form.querySelector('button[type="submit"]');
+    if (!["UNCHANGED", "VOIDED"].includes(form.elements.outcome.value) && !form.elements.factVersionId.value) {
+      feedback.textContent = "请先选择更正或确认后的数值版本；若尚无新版本，请先更正数值。";
+      return;
+    }
+    if (form.dataset.samePerson === "1" && form.elements.samePersonReason.value.trim().length < 8) {
+      feedback.textContent = "由登记人自行核对时，请说明无法由另一人复核的原因（至少 8 字）。";
+      return;
+    }
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
         operation: "resolve_control_finding", projectId: form.dataset.controlFindingResolve,
         findingId: form.dataset.findingId, outcome: form.elements.outcome.value,
-        factVersionId: form.elements.outcome.value === "UNCHANGED" ? null : form.elements.factVersionId.value,
+        factVersionId: ["UNCHANGED", "VOIDED"].includes(form.elements.outcome.value) ? null : form.elements.factVersionId.value,
         actionTaken: form.elements.actionTaken.value.trim(), verificationNote: form.elements.verificationNote.value.trim(),
         samePersonReason: form.elements.samePersonReason.value.trim() || null,
       } });
@@ -2619,13 +2680,13 @@
     const note = form.elements.note.value.trim();
     const feedback = form.querySelector(".scope-candidate__feedback");
     if (decision === "request_changes" && note.length < 2) { feedback.textContent = "要求修改时请写明原因。"; return; }
-    if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
+    if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立或沿用材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       form.querySelectorAll("button").forEach((item) => { item.disabled = true; });
       const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_plan", projectId: form.dataset.planDecide, decision, expectedSha256: form.dataset.sha, note: note || null } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      if (decision === "sign") toast(`已签收；新建 ${result.createdRequests} 项材料计划`);
+      if (decision === "sign") toast(`已签收；材料计划已就绪，本次新建 ${result.createdRequests} 项`);
     } catch (error) { feedback.textContent = error.code === "CONFLICT" ? error.message : error.message || "操作失败"; form.querySelectorAll("button").forEach((item) => { item.disabled = false; }); }
   });
 

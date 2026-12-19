@@ -48,7 +48,7 @@
       const summary = customerEnterpriseProgress(data, project);
       const company = summary ? `企业整体：${summary.phaseTitle} · ${summary.nextTitle}${summary.nextWho ? `，由${summary.nextWho}处理` : ""}。` : "";
       const mine = window.LuminoCbamProgress.cbamProgress(data, project.id).mine?.[0];
-      if (mine) return { title: mine.title, detail: `${mine.phaseTitle} · ${mine.detail}。${company}`, view: mine.view, label: "去处理", focus: mine.focus };
+      if (mine) return { title: mine.title, detail: `${mine.phaseTitle} · ${mine.detail.replace(/。+$/, "")}。${company}`, view: mine.view, label: "去处理", focus: mine.focus };
       if (!customerPlanFiles(data, project).length) return { title: "等待项目协调人分配材料", detail: `当前没有分配给你的材料。${company}`, view: "tasks", label: "查看任务" };
       return { title: "当前没有需要你处理的材料", detail: company || "分配给你的材料会显示在任务页。", view: "tasks", label: "查看任务" };
     }
@@ -83,8 +83,10 @@
     const replaced = new Set((data.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
     const assignedOnly = (data.user?.roles || []).includes("customer_contrib")
       && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    const signed = (data.monitoringPlan || []).find((item) => item.projectId === project?.id)?.signed;
+    const defaultDocuments = Boolean(signed?.current && signed.content?.sections.find((section) => section.id === "data")?.items.some((item) => item.request && item.dataItemCode === "SCOPE_DOCUMENTS"));
     return (data.records || []).filter((record) => record.kind === "material_request" && record.projectId === project?.id
-      && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS"))
+      && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS" || defaultDocuments))
       .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id)).length }))
       // Facility, then period, then item: the order people look for them in.
       .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
@@ -117,6 +119,7 @@
     return gaps;
   }
   function customerPlanStatus(data, { record, files }) {
+    if (record.dataItemCode === "SCOPE_DOCUMENTS") return files ? [`已上传 ${files} 份，待核对申报数量`, "warn"] : ["待上传申报凭证", "warn"];
     const ids = new Set((data.evidence || []).filter((item) => item.materialRequestId === record.id).map((item) => item.id));
     const facts = (data.usage?.facts || []).filter((fact) => ids.has(fact.evidenceId));
     const candidates = (data.usage?.candidates || []).filter((item) => ids.has(item.evidenceId));
@@ -470,7 +473,7 @@
         <label class="customer-portal__wide-field">区分名称<input name="variant" maxlength="60" placeholder="例如：外购甲厂方坯"></label>
         <label class="customer-portal__wide-field">产品性质<select name="origin"><option value="OWN">本厂生产</option><option value="RESALE">外购转售（不计入本厂排放）</option></select></label>
         <label class="customer-portal__wide-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品采用欧盟默认值</option><option value="MIXED">混合：成品实测，前体默认值</option><option value="ACTUAL">全实际值：成品与前体均有核查数据</option></select></label>
-        <label>产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
+        <label>产品原产国<input name="productCountry" maxlength="60" placeholder="例如：China"></label>
         <label>申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
         <p class="customer-portal__wide-field">全默认值的数量为企业具名声明的申报数量，成本仅为内部估算；正式交付还要核对报关和数量凭证。方法或数量变化会使旧快照与签字失效。</p>
         ${data.capabilities?.precursorSuggest ? `<details class="customer-portal__wide-field"><summary>不清楚前体？先推算</summary>
@@ -617,16 +620,17 @@
       group.missing = group.annual || group.byDocument ? [] : cells.map((status, index) => (status === "missing" ? index + 1 : null)).filter(Boolean);
       group.done = group.annual || group.byDocument ? group.used.length > 0 && !group.candidates.length : !group.missing.length && !group.candidates.length && !cells.includes("free");
       // Odd periods are pointed out: one day of production, or a value outside the year.
-      group.warnings = [...group.facts, ...group.candidates].filter((entry) => LEDGER_MONTHLY.has(group.item) && entry.periodStart === entry.periodEnd).map((entry) => `${entry.periodStart} 只有 1 天`);
+      const warn = (entry, text) => ({ text, evidenceId: entry.evidenceId, month: Number(entry.periodStart.slice(5, 7)), confirmed: Boolean(entry.versionId) });
+      group.warnings = [...group.facts, ...group.candidates].filter((entry) => LEDGER_MONTHLY.has(group.item) && entry.periodStart === entry.periodEnd).map((entry) => warn(entry, `${entry.periodStart} 只有 1 天`));
       // A monthly figure ten times off the others is most likely a typing error.
       if (LEDGER_MONTHLY.has(group.item)) {
         const perMonth = [...group.facts, ...group.candidates].map((entry) => ({ entry, value: Number(entry.value || 0) / Math.max(1, monthsOf(entry).length) })).filter((item) => item.value > 0);
         const sorted = perMonth.map((item) => item.value).sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)];
-        if (sorted.length >= 3) { for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(`${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`); }
+        if (sorted.length >= 3) { for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(warn(item.entry, `${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`)); }
         else if (sorted.length === 2 && sorted[1] > sorted[0] * 10) {
           const high = perMonth.find((item) => item.value === sorted[1]);
-          group.warnings.push(`${high.entry.periodStart.slice(5)} 的 ${high.entry.rawValue} 是其它月份的 10 倍以上`);
+          group.warnings.push(warn(high.entry, `${high.entry.periodStart.slice(5)} 的 ${high.entry.rawValue} 是其它月份的 10 倍以上`));
         }
       }
       group.free = group.facts.filter((fact) => !bound.has(fact.id)).length;
@@ -672,7 +676,7 @@
       ? `<button type="button" class="ledger-cell ledger-cell--year ${LEDGER_CELL[group.used.length ? "used" : group.candidates.length ? "pending" : group.facts.length ? "free" : "missing"][1]}" data-ledger-open="${safe(group.key)}" title="全年">全年</button>`
       : group.byDocument
         // Precursors are counted by document: a month without one is not missing.
-        ? group.cells.map((status, index) => `<button type="button" class="ledger-cell ${status === "missing" ? "is-none" : LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" title="${index + 1} 月 · ${status === "missing" ? "这个月没有单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${status === "missing" ? "没有单据" : LEDGER_CELL[status][0]}">${index + 1}</button>`).join("")
+        ? group.cells.map((status, index) => `<button type="button" class="ledger-cell ${status === "missing" ? "is-none" : LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${status === "missing" ? "这个月没有单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${status === "missing" ? "没有单据" : LEDGER_CELL[status][0]}">${index + 1}</button>`).join("")
         : group.cells.map((status, index) => `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`).join("");
     const rows = groups.map((group) => {
       const summary = group.used.length ? `${contributorOnly ? "已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
@@ -681,7 +685,7 @@
         : group.free && !group.candidates.length && !group.missing.length ? statusChip(`${group.free} 条未用于本年度`, "warn") : group.candidates.length ? statusChip(`待确认 ${group.candidates.length} 条`, "warn")
         : group.missing.length ? statusChip(`缺 ${group.missing.length === 12 ? "全年" : `${group.missing.length} 个月`}`, "warn") : group.byDocument && !group.facts.length ? statusChip("待上传单据", "warn") : statusChip("待处理", "warn");
       return `<li class="ledger-group${group.done ? " is-done" : ""}" data-ledger-group="${safe(group.key)}">
-        <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · <span class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</span>` : ""}</small></div>
+        <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · ${group.warnings.map((warning) => `<span class="ledger-warn">${safe(warning.text)}，请核对</span>${canEdit ? ` <button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-evidence-id="${safe(warning.evidenceId || "")}" data-month="${safe(warning.month)}">${warning.confirmed ? "更正" : "去核对"}</button>` : ""}`).join("；")}${project.sealedAt ? " · 已封存，请先开启更正版本" : ""}` : ""}</small></div>
         <div class="ledger-strip" role="group" aria-label="${safe(group.label)} 各月">${strip(group)}</div>
         <div class="ledger-group__status">${status}</div>
         <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? (contributorOnly ? "查看提交" : "核对确认") : "手动补录"}</button>${canEdit ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="finding">记录异常</button>` : ""}` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
@@ -691,6 +695,7 @@
         <div class="ledger__legend">${contributorOnly ? `<span class="ledger-cell is-used"></span>已确认<span class="ledger-cell is-pending"></span>待协调人确认` : `<span class="ledger-cell is-used"></span>已用于本年度<span class="ledger-cell is-pending"></span>待你确认<span class="ledger-cell is-free"></span>已确认未用`}<span class="ledger-cell is-missing"></span>缺<span class="ledger-cell is-none"></span>无单据（前体按单据计）</div></div>
       ${legacyFindings.length ? `<p class="ledger__note">有 ${legacyFindings.length} 条历史异常未记录具体前体或外协工序，无法安全归到某一行；请对照原件在对应行重新登记，旧记录仍保留供核查。</p>` : ""}
       <ul class="ledger__groups">${rows}</ul>
+      ${(data.usage?.voidedFacts || []).some((item) => item.projectId === project.id) ? `<details class="ledger-voided"><summary>已作废的数值记录</summary><ul>${data.usage.voidedFacts.filter((item) => item.projectId === project.id).map((item) => `<li>${safe(item.filename)} · ${safe(customerItemLabel(item.dataItemCode))} · ${safe(item.rawValue)} ${safe(item.rawUnit)}（${safe(item.periodStart)} 至 ${safe(item.periodEnd)}）· ${safe(item.voidedBy)} 作废：${safe(item.reason)}${customerFactVersionHistory(item.factId, data.usage?.factVersions)}</li>`).join("")}</ul></details>` : ""}
       <p class="ledger__note">${project.sealedAt ? "点任一格可查看原件和已确认的数据。" : contributorOnly ? "这里是分配给你的材料。点任一格或“上传资料 / 手动补录”，对照原件上传或填写；提交后由企业管理员或项目协调人确认。" : `点任一格或“上传资料 / 手动补录”，在右侧对照原件处理；确认后直接用于 ${safe(project.year)} 年度 CBAM 核算。补录须对应已上传的原件。`}</p></section>
       <aside class="ledger-panel" data-ledger-panel hidden aria-label="对照原件处理"></aside>`;
   }
@@ -704,6 +709,25 @@
     }
     return parts.join("、");
   };
+  function customerFactVersionHistory(factId, versions = []) {
+    const items = (versions || []).filter((item) => item.factId === factId).sort((a, b) => a.revision - b.revision);
+    return items.length > 1 ? `<details class="uf-version-history"><summary>查看 ${items.length} 个历史版本</summary><ol>${items.map((item) => `<li>第 ${safe(item.revision)} 版 · ${safe(item.rawValue)} ${safe(item.rawUnit)} · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)} · ${safe(item.confirmedBy)} 确认 · ${safe(item.filename)}${item.note ? ` · 原因：${safe(item.note)}` : ""}</li>`).join("")}</ol></details>` : "";
+  }
+  function customerFactCorrection(project, fact, canCorrect, versions = []) {
+    const history = customerFactVersionHistory(fact.id, versions);
+    if (!canCorrect || !fact.versionId) return `${history}${project.sealedAt ? `<small>年度已封存，需先开启更正版本。</small>` : ""}`;
+    const units = customerDataItems[fact.dataItemCode]?.units || [];
+    return `${history}<details class="uf-correction"><summary>更正或作废</summary>
+      <form data-fact-correction data-project-id="${safe(project.id)}" data-fact-id="${safe(fact.id)}" data-version-id="${safe(fact.versionId)}">
+        <p>对照原件修改；保存后旧版本仍可追溯。若这条数据根本不应存在，请填原因后作废。</p>
+        <label>数值<input name="value" inputmode="decimal" value="${safe(fact.rawValue)}" required></label>
+        <label>单位<select name="unit" required>${units.map(([key, label]) => `<option value="${safe(key)}" ${key === fact.rawUnit || key.replace("3", "³") === fact.rawUnit ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>
+        <label>起始日期<input name="periodStart" type="date" value="${safe(fact.periodStart)}" required></label>
+        <label>截止日期<input name="periodEnd" type="date" value="${safe(fact.periodEnd)}" required></label>
+        <label class="uf-correction__reason">原因<textarea name="reason" minlength="2" maxlength="500" required placeholder="说明为什么更正或作废，供后续核查"></textarea></label>
+        <div class="uf-correction__actions"><button class="button button--secondary button--sm" type="submit">保存更正</button><button class="text-button" type="button" data-fact-void>作废这条数据</button></div><p role="status"></p>
+      </form></details>`;
+  }
   // Precursor documents (purchase, receipt, issue slips) are one row per document, not per month.
   function customerPrecursorCard(data, project, file, request) {
     const records = (data.records || []).filter((record) => record.projectId === project.id);
@@ -726,7 +750,7 @@
       <td data-label="前体">${select(entry ? choiceOf(entry) : "")}</td>
       <td data-label="数量"><input data-uf-value inputmode="decimal" value="${safe(entry?.rawValue || "")}" placeholder="对照原件填写" ${canEnter ? "" : "disabled"}>${entry ? `<small class="uf-source">${entry.origin === "MANUAL" ? `${safe(entry.enteredBy || "")} 录入，待确认` : `Agent 读出${entry.sourceLocators?.quantity ? ` · 第 ${safe(entry.sourceLocators.quantity.line)} 行「${safe(entry.sourceLocators.quantity.quote)}」` : ""}`}</small>` : ""}</td></tr>`;
     const doneRows = done.map((fact) => `<tr class="uf-row is-done"><td data-label="日期">${safe(fact.periodStart)}</td><td data-label="单据号">${safe(fact.documentRef || "")}</td><td data-label="前体">${safe(fact.precursor ? customerPrecursorLabel(fact.precursor) : "")}</td>
-      <td data-label="数量"><strong>${safe(fact.rawValue)}</strong> ${safe(customerUnitText(fact.rawUnit))}<small class="uf-source">✓ ${safe(fact.confirmedBy)} 已确认</small></td></tr>`).join("");
+      <td data-label="数量"><strong>${safe(Number(String(fact.rawValue).replace(/,/g, "")).toLocaleString("zh-CN", { maximumFractionDigits: 20 }))}</strong> ${safe(customerUnitText(fact.rawUnit))}<small class="uf-source">✓ ${safe(fact.confirmedBy)} 已确认${fact.revision > 1 ? ` · 第 ${safe(fact.revision)} 版（${safe(fact.correctionReason || "已更正")}）` : ""}</small>${customerFactCorrection(project, fact, canConfirm, data.usage?.factVersions)}</td></tr>`).join("");
     const who = data.user?.name || "你";
     return `<details class="uf-card${/^(image\/|application\/pdf)/.test(file.mediaType || "") ? "" : " uf-card--sheet"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" data-options="${safe(JSON.stringify(optionsBy))}" open>
       <summary class="uf-card__head"><div><strong>${safe(request.title || "前体单据")}</strong><small>${safe(file.filename)}</small></div>${pending.length ? statusChip(`读出 ${pending.length} 条待确认`, "warn") : statusChip(`已确认 ${done.length} 张单据`, "")}</summary>
@@ -762,7 +786,7 @@
     const busy = ours.filter((item) => item.scanStatus !== "CLEAN" || ["QUEUED", "RUNNING"].includes(reading.get(item.id)));
     const pendingFile = files.find((file) => group.candidates.some((candidate) => candidate.evidenceId === file.id));
     // Opened without a month: the file waiting for confirmation, else the first missing month's quarter.
-    const focusMonth = group.byDocument ? null : month || (evidenceId || pendingFile ? null : group.missing[0] || null);
+    const focusMonth = month || (group.byDocument || evidenceId || pendingFile ? null : group.missing[0] || null);
     const quarter = focusMonth ? `${year}-Q${Math.ceil(Number(focusMonth) / 3)}` : null;
     const chosen = files.find((file) => file.id === evidenceId)
       || (quarter ? files.find((file) => periodOf(file) === quarter) : pendingFile || files[files.length - 1]);
@@ -820,6 +844,7 @@
       && (group.item === "PRECURSOR_T" || (item.productRecordId || null) === (group.productId || null))
       && (item.precursorKey || null) === precursorKey && (item.stepKey || null) === stepKey);
     const findingRow = (item) => {
+      const voided = (data.usage?.voidedFacts || []).find((entry) => entry.factId === item.sourceFactId && entry.projectId === project.id);
       const eligible = group.facts.filter((fact) => (fact.productRecordId || null) === (item.productRecordId || null)
         && new Date(fact.confirmedAt) >= new Date(item.registeredAt)
         && fact.periodStart <= item.periodStart && fact.periodEnd >= item.periodEnd
@@ -827,15 +852,17 @@
           || item.sourceKind === "FACT_VERSION" && fact.id === item.sourceFactId && fact.revision > item.originalRevision));
       const outcome = { GAP: "FILLED", CANDIDATE: "CONFIRMED", FACT_VERSION: "CORRECTED" }[item.sourceKind];
       const resolution = item.resolution;
-      const outcomeLabel = { FILLED: "缺口已补齐", CONFIRMED: "候选已确认", CORRECTED: "数值已更正", UNCHANGED: "核对后维持原值" };
+      const outcomeLabel = { FILLED: "缺口已补齐", CONFIRMED: "候选已确认", CORRECTED: "数值已更正", UNCHANGED: "核对后维持原值", VOIDED: "错误数值已作废" };
       const state = resolution ? `<small>处理结论：${safe(outcomeLabel[resolution.outcome])} · ${safe(resolution.verifiedBy)} 具名核对${resolution.resolvedFactVersionId ? ` · 采用 ${safe(resolution.resolvedValue)} ${safe(resolution.resolvedUnit)}（${safe(resolution.resolvedConfirmedBy)} 确认）` : ""}${resolution.current === false ? " · 此后数值再次变化，请登记新问题重新评估" : ""}<br>处理：${safe(resolution.actionTaken)}<br>验证：${safe(resolution.verificationNote)}${resolution.samePersonReason ? `<br>同一人复核原因：${safe(resolution.samePersonReason)}` : ""}</small>` : "";
       const choices = eligible.map((fact) => `<option value="${safe(fact.versionId)}">第 ${safe(fact.revision)} 版 · ${safe(fact.value)} ${safe(fact.unit)} · ${safe(fact.confirmedBy)}</option>`).join("");
-      const form = !resolution && canPlan && (choices || item.sourceKind === "FACT_VERSION") ? `<details><summary>登记处理与核对结论</summary><form data-control-finding-resolve="${safe(project.id)}" data-finding-id="${safe(item.id)}">
-        <label>处理结论<select name="outcome" required><option value="${outcome}">${safe(outcomeLabel[outcome])}</option>${item.sourceKind === "FACT_VERSION" ? '<option value="UNCHANGED">核对后维持原值</option>' : ""}</select></label>
+      const samePerson = Boolean(item.registeredByUserId && item.registeredByUserId === data.user?.id);
+      const form = !resolution && canPlan && (choices || item.sourceKind === "FACT_VERSION") ? `<details ${voided ? "open" : ""}><summary>登记处理与核对结论</summary><form data-control-finding-resolve="${safe(project.id)}" data-finding-id="${safe(item.id)}" data-same-person="${samePerson ? "1" : "0"}">
+        ${!voided && item.sourceKind === "FACT_VERSION" && !choices ? '<p class="muted">尚无更正版本。若原值有误，请先在数值旁点击“更正”或“作废”；核对后认为原值正确，可选“维持原值”。</p>' : ""}
+        <label>处理结论<select name="outcome" required>${voided ? '<option value="VOIDED">错误数值已作废</option>' : `${choices ? `<option value="${outcome}">${safe(outcomeLabel[outcome])}</option>` : ""}${item.sourceKind === "FACT_VERSION" ? '<option value="UNCHANGED">核对后维持原值</option>' : ""}`}</select></label>
         <label>确认后的数值版本<select name="factVersionId"><option value="">选择版本；维持原值时可留空</option>${choices}</select></label>
-        <label>实际处理动作<textarea name="actionTaken" minlength="8" maxlength="1000" rows="2" required></textarea></label>
+        <label>实际处理动作<textarea name="actionTaken" minlength="8" maxlength="1000" rows="2" required>${voided ? safe(`作废错误数值：${voided.reason}`) : ""}</textarea></label>
         <label>复核方法与结论<textarea name="verificationNote" minlength="8" maxlength="1000" rows="2" required></textarea></label>
-        <label>登记人与核对人相同时的原因<input name="samePersonReason" maxlength="500" placeholder="由另一人核对时留空"></label>
+        <label ${samePerson ? "" : "hidden"}>由登记人自行核对的原因<input name="samePersonReason" minlength="8" maxlength="500" ${samePerson ? "required" : ""} placeholder="请说明为何无法由另一人复核"></label>
         <button class="button button--secondary button--sm" type="submit">具名确认处理结果</button><p role="status"></p>
       </form></details>` : !resolution ? "<small>等待补齐或确认相应数值；处理结论尚未登记。</small>" : "";
       const productName = item.productRecordId && records.find((record) => record.id === item.productRecordId)?.name;
@@ -855,7 +882,7 @@
       </form>` : `<p class="muted">监测计划签收且本设施相关控制项确认适用后，可以在这里登记。</p>`}</details>`;
     const status = group.done ? (group.byDocument ? `已确认 ${group.used.length} 张单据` : "已齐") : [group.candidates.length ? `待确认 ${group.candidates.length} 条` : "", group.missing.length ? `缺 ${group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing)}` : ""].filter(Boolean).join(" · ");
     return `<div class="ledger-panel__backdrop" data-ledger-close></div><div class="ledger-panel__sheet" role="dialog" aria-modal="true" aria-label="${safe(group.label)}">
-      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
+      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.map((warning) => warning.text).join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
       <div class="ledger-panel__body">${tabs}${busyNote}${upload}${body}${findingPanel}</div></div>`;
   }
 
@@ -1130,7 +1157,7 @@
     const canSign = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
     const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
     return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
-        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立材料计划。</small></div></div>
+        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立或沿用材料计划。</small></div></div>
       ${monitoringPlanHtml(plan, { projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [],
         canLink: !project.sealedAt && plan.status === "SIGNED" && plan.current && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) })}
       ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
@@ -1650,8 +1677,8 @@
             const fact = row.fact;
             const oneDay = fact.periodStart === fact.periodEnd;
             const use = !bound.has(fact.id) && canConfirm ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId || "")}">用于 ${safe(project.year)} 年度</button>` : "";
-            return `<tr class="uf-row is-done${row.focus ? " is-focus" : ""}">${`<td data-label="期间">${safe(row.period)}${oneDay ? `<small class="uf-warn">只有 ${safe(fact.periodStart.slice(5))} 一天</small>` : ""}</td>`}${product}<td data-label="数值"><strong>${safe(fact.rawValue)}</strong> ${safe(customerUnitText(fact.rawUnit))}</td>
-              <td data-label="来源"><small>${fact.origin === "MANUAL" && fact.enteredBy ? `${safe(fact.enteredBy)} 录入 · ` : ""}✓ ${safe(fact.confirmedBy)} 已确认${fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}</td></tr>`;
+            return `<tr class="uf-row is-done${row.focus ? " is-focus" : ""}">${`<td data-label="期间">${safe(row.period)}${oneDay ? `<small class="uf-warn">只有 ${safe(fact.periodStart.slice(5))} 一天</small>` : ""}</td>`}${product}<td data-label="数值"><strong>${safe(Number(String(fact.rawValue).replace(/,/g, "")).toLocaleString("zh-CN", { maximumFractionDigits: 20 }))}</strong> ${safe(customerUnitText(fact.rawUnit))}</td>
+              <td data-label="来源"><small>${fact.origin === "MANUAL" && fact.enteredBy ? `${safe(fact.enteredBy)} 录入 · ` : ""}✓ ${safe(fact.confirmedBy)} 已确认${fact.revision > 1 ? ` · 第 ${safe(fact.revision)} 版（${safe(fact.correctionReason || "已更正")}）` : fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}${customerFactCorrection(project, fact, canConfirm, data.usage?.factVersions)}</td></tr>`;
           }
           const candidate = row.candidate;
           const source = candidate ? `${candidate.origin === "MANUAL" ? `${safe(candidate.enteredBy || "")} 录入，待确认` : "Agent 读出"}${candidate.sourceLocators?.quantity ? ` · <button class="text-button" type="button" data-uf-page="${safe(page(row))}">${safe(where(candidate.sourceLocators.quantity))}</button>` : ""}${candidate.flags?.includes("UNIT_UNCONFIRMED") ? `<br><small class="uf-warn">原文单位「${safe(candidate.rawUnit)}」，请在上方选择单位</small>` : ""}` : "<small>没有读出，请对照原件填写</small>";
@@ -1669,8 +1696,8 @@
         const who = data.user?.name || "你";
         const action = !open.length ? "" : canConfirm
           ? `<button class="button button--primary" type="button" data-uf-submit="confirm">以 ${safe(who)} 的名义确认并用于 ${safe(project.year)} 年度</button>`
-          : canEnter && counts.empty ? `<button class="button button--primary" type="button" data-uf-submit="enter">提交给协调人确认</button>` : canEnter ? `<small class="uf-hint">已提交，等企业管理员或项目协调人确认。</small>` : "";
-        const reject = canConfirm && counts.read ? `<button class="text-button" type="button" data-uf-reject>这份读错了，退回</button>` : "";
+          : canEnter && counts.empty ? `<button class="button button--primary" type="button" data-uf-submit="enter">提交给协调人确认</button>` : "";
+        const reject = canConfirm && (counts.read || counts.entered) ? `<button class="text-button" type="button" data-uf-reject>${counts.read ? "这份读错了，退回" : "退回给录入人"}</button>` : "";
         const status = !open.length ? statusChip(`已完成 · ${counts.done} 条`, "") : statusChip([counts.read ? `读出 ${counts.read} 条待确认` : "", counts.entered ? `录入 ${counts.entered} 条待确认` : "", counts.empty ? `缺 ${counts.empty} 个月` : ""].filter(Boolean).join(" · "), "warn");
         const doneLine = counts.done && seesSelection ? `<p class="uf-landed">已确认的数据进入企业数据资产${rows.some((row) => row.fact && bound.has(row.fact.id)) ? `，并用于 ${safe(project.year)} 年度 CBAM 核算` : ""}。<button class="text-button" type="button" data-customer-view="data-calculation" data-focus=".customer-usage[aria-label='CBAM 数据输入']">查看核算用的数据 →</button></p>` : "";
         cards.push({ open: open.length > 0, html: `<details class="uf-card${open.length ? "" : " is-done"}${/^(image\/|application\/pdf)/.test(file.mediaType || "") ? "" : " uf-card--sheet"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" ${open.length || only ? "open" : ""}>
@@ -1686,10 +1713,12 @@
                 const others = rows.filter((row) => row.productId && row.productId !== focusProduct);
                 return mine.map(rowHtml).join("") + (others.length ? `<tr class="uf-divider"><td colspan="4">同一份原件上的其它产品（可以一并填写）</td></tr>${others.map(rowHtml).join("")}` : "");
               })()}</tbody></table>
-              ${open.length ? `<p class="uf-hint">${counts.entered && !counts.read && canConfirm ? "<strong>这些数值是人工录入的，Agent 没有从这份原件读出数值；确认前请对照左边原件逐项核对，确认原件确实是这项资料。</strong>" : ""}${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>
+              ${open.length && counts.entered && canConfirm ? `<p class="uf-manual-warning" role="note">这些数值是人工录入的，Agent 没有从这份原件读出数值；确认前请对照左边原件逐项核对，确认原件确实是这项资料。</p>` : ""}
+              ${open.length && (canConfirm || counts.empty) ? `<p class="uf-hint">${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>` : ""}
+              ${open.length ? `
               <div class="uf-actions">${action}${reject}<p class="uf-result" role="status" data-uf-result></p></div>
-              <div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
-                <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-uf-reject-confirm>退回这份的 ${counts.read} 条读数</button><button class="text-button" type="button" data-uf-reject-cancel>取消</button></div></div>` : ""}
+              ${reject ? `<div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
+                <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-uf-reject-confirm>退回这份的 ${counts.read + counts.entered} 条待确认值</button><button class="text-button" type="button" data-uf-reject-cancel>取消</button></div></div>` : ""}` : ""}
               ${doneLine}
             </div>
           </div></details>` });
@@ -1779,7 +1808,7 @@
     const factRowOf = (item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}${customerDataItems[item.dataItemCode]?.gasVolume ? `<small>计量温度：${safe(customerVolumeReferences[item.volumeReference] || "未说明")}</small>` : ""}</td>
       <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(customerProductLabel({ name: item.productName, variant: item.productVariant, cnCode: item.productCn }))}${item.outputBasis && !item.documentRef ? ` · ${safe(customerBasisLabels[item.outputBasis])}` : ""}</small>` : ""}${customerPrecursorLines(item)}<small>${safe(item.filename)}</small></td>
       <td data-label="原文"><small>${source(item)}</small></td>
-      <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip(item.sourceLocators?.edited ? "修改后确认" : "已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small>${item.sourceLocators?.edited ? `<small>原为 ${safe(item.sourceLocators.edited.before.rawValue)} ${safe(item.sourceLocators.edited.before.rawUnit || "")}（${safe(item.sourceLocators.edited.before.periodStart)} 至 ${safe(item.sourceLocators.edited.before.periodEnd)}）</small>` : ""}</td></tr>`;
+      <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip(item.sourceLocators?.edited ? "修改后确认" : "已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}${item.revision > 1 ? ` · 第 ${safe(item.revision)} 版（${safe(item.correctionReason || "已更正")}）` : ""}</small>${item.sourceLocators?.edited ? `<small>原为 ${safe(item.sourceLocators.edited.before.rawValue)} ${safe(item.sourceLocators.edited.before.rawUnit || "")}（${safe(item.sourceLocators.edited.before.periodStart)} 至 ${safe(item.sourceLocators.edited.before.periodEnd)}）</small>` : ""}${customerFactCorrection(project, item, canConfirm, data.usage?.factVersions)}</td></tr>`;
     // Values the Agent read with nothing to warn about may be confirmed together, by name.
     const clean = canConfirm ? usage.candidates.filter((item) => item.origin === "MODEL" && !item.outdated && !(item.conflictingFactIds || []).length && !customerDataItems[item.dataItemCode]?.verified
       && (item.flags || []).every((flag) => flag === "PRECURSOR_MATCHED")

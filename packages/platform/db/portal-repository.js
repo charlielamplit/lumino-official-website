@@ -383,7 +383,7 @@ async function portalWorkspace(session, options = {}) {
       export12m: (scoped ? [] : export12m.rows).map((row) => ({ projectId: row.project_id, productId: row.record_id, quantityT: row.quantity_t,
         shipmentCount: row.shipment_count, periodStart: row.period_start, periodEnd: row.period_end })),
       voidedEvidence: (scoped ? [] : voided).map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
-      user: { name: session.name, email: session.email, roles: session.roles },
+      user: { id: session.userId, name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
       projects: projects.rows.map((row) => ({
         id: row.id, year: row.service_year, status: row.status,
@@ -1181,7 +1181,7 @@ async function updateRecordWith(client, session, { recordId, kind, record, reque
     }
     if (kind === "facility") {
       const current = (await client.query(
-        `SELECT r.payload, p.service_year, EXISTS (SELECT 1 FROM activity_facts f WHERE f.tenant_id = r.tenant_id AND f.facility_record_id = r.id AND f.data_item_code = ANY($3::text[])) AS fuel
+        `SELECT r.payload, p.service_year, EXISTS (SELECT 1 FROM activity_facts f WHERE f.tenant_id = r.tenant_id AND f.facility_record_id = r.id AND f.data_item_code = ANY($3::text[]) AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)) AS fuel
          FROM portal_project_records r JOIN portal_annual_projects p ON p.id = r.project_id WHERE r.id = $1 AND r.tenant_id = $2 AND r.kind = 'facility' FOR UPDATE OF r`,
         [recordId, session.tenantId, FUEL_ITEMS],
       )).rows[0];

@@ -67,7 +67,9 @@ async function bindCbamUsage(session, { projectId, factId, factVersionId, replac
     const fact = (await client.query(
       `SELECT f.id, f.facility_record_id, f.product_record_id, f.data_item_code, f.output_basis, f.precursor_key FROM activity_facts f
        JOIN portal_project_records r ON r.id = f.facility_record_id AND r.tenant_id = f.tenant_id AND r.project_id = $3
-       WHERE f.id = $1 AND f.tenant_id = $2 FOR UPDATE OF f`,
+       WHERE f.id = $1 AND f.tenant_id = $2
+         AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)
+       FOR UPDATE OF f`,
       [factId, session.tenantId, projectId],
     )).rows[0];
     if (!fact) throw fail("RESOURCE_NOT_FOUND", 404, "用量不属于该年度项目");
@@ -156,7 +158,7 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   // calculation without mutating the historical binding or its audit trail.
   inputs = inputs.filter((row) => actualFacilities.has(row.facility_record_id) && (!row.product_record_id || actualProducts.has(row.product_record_id)));
   const fuelled = new Set((await client.query(
-    "SELECT DISTINCT f.facility_record_id AS id FROM activity_facts f JOIN portal_project_records r ON r.id = f.facility_record_id WHERE f.tenant_id = $1 AND r.project_id = $2 AND f.data_item_code = ANY($3::text[])",
+    "SELECT DISTINCT f.facility_record_id AS id FROM activity_facts f JOIN portal_project_records r ON r.id = f.facility_record_id WHERE f.tenant_id = $1 AND r.project_id = $2 AND f.data_item_code = ANY($3::text[]) AND NOT EXISTS (SELECT 1 FROM activity_fact_voids gone WHERE gone.fact_id = f.id)",
     [tenantId, project.id, FUEL_ITEMS],
   )).rows.map((row) => row.id));
   const of = (kind) => records.filter((row) => row.kind === kind);
