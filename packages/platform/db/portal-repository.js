@@ -383,7 +383,7 @@ async function portalWorkspace(session, options = {}) {
       export12m: (scoped ? [] : export12m.rows).map((row) => ({ projectId: row.project_id, productId: row.record_id, quantityT: row.quantity_t,
         shipmentCount: row.shipment_count, periodStart: row.period_start, periodEnd: row.period_end })),
       voidedEvidence: (scoped ? [] : voided).map((row) => ({ id: row.id, projectId: row.project_id, filename: row.filename, reason: row.reason, voidedBy: row.voider_name, voidedAt: row.created_at })),
-      user: { name: session.name, email: session.email, roles: session.roles },
+      user: { id: session.userId, name: session.name, email: session.email, roles: session.roles },
       tenant: { id: session.tenantId, name: session.tenantName, isDemo: session.isDemo },
       projects: projects.rows.map((row) => ({
         id: row.id, year: row.service_year, status: row.status,

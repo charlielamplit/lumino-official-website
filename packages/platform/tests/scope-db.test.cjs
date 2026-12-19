@@ -504,7 +504,8 @@ test("default-only project locks a named method without a facility, then invalid
   await db.reviewMonitoringPlan(reviewer, { projectId: project.id, planId: planPending.id, expectedSha256: planPending.contentSha256, decision: "APPROVED" });
   const planPublished = (await db.portalMonitoringPlan(session)).find((item) => item.projectId === project.id).published;
   const signedPlan = await db.decideMonitoringPlan(session, { projectId: project.id, decision: "sign", expectedSha256: planPublished.contentSha256 });
-  assert.equal(signedPlan.createdRequests, 0, "no facility actual-data plan is created");
+  assert.equal(signedPlan.createdRequests, 1, "default-only signing creates one project-level declaration evidence plan, without facility actual-data plans");
+  assert.deepEqual((await records({ session }, "material_request")).map((item) => item.dataItemCode), ["SCOPE_DOCUMENTS"]);
   await db.updatePortalProjectRecord(session, { recordId: product.id, kind: "product", record: { ...original, quantityTonnes: 120 } });
   assert.equal((await db.portalCbam(session)).find((item) => item.projectId === project.id).snapshots[0].current, false);
   await assert.rejects(db.createCbamEstimate(session, { snapshotId: first.snapshotId, lookup }), { code: "REVISION_CONFLICT" });

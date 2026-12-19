@@ -680,7 +680,8 @@
     if (linkedFacilityIds.has(previousFacility)) planForm.elements.facilityId.value = previousFacility;
     planForm.elements.quarter.value = previousQuarter;
     // Facility, then period, then item: the order people look for them in.
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode])
+    const defaultDocuments = customerPlanFiles(customerPortalData, project).some((item) => item.record.dataItemCode === "SCOPE_DOCUMENTS");
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && (customerDataItems[record.dataItemCode] || defaultDocuments && record.dataItemCode === "SCOPE_DOCUMENTS"))
       .sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-CN", { numeric: true }));
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
@@ -2639,6 +2640,14 @@
     event.preventDefault();
     const feedback = form.querySelector('[role="status"]');
     const button = form.querySelector('button[type="submit"]');
+    if (!["UNCHANGED", "VOIDED"].includes(form.elements.outcome.value) && !form.elements.factVersionId.value) {
+      feedback.textContent = "请先选择更正或确认后的数值版本；若尚无新版本，请先更正数值。";
+      return;
+    }
+    if (form.dataset.samePerson === "1" && form.elements.samePersonReason.value.trim().length < 8) {
+      feedback.textContent = "由登记人自行核对时，请说明无法由另一人复核的原因（至少 8 字）。";
+      return;
+    }
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
@@ -2671,13 +2680,13 @@
     const note = form.elements.note.value.trim();
     const feedback = form.querySelector(".scope-candidate__feedback");
     if (decision === "request_changes" && note.length < 2) { feedback.textContent = "要求修改时请写明原因。"; return; }
-    if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
+    if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立或沿用材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       form.querySelectorAll("button").forEach((item) => { item.disabled = true; });
       const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_plan", projectId: form.dataset.planDecide, decision, expectedSha256: form.dataset.sha, note: note || null } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      if (decision === "sign") toast(`已签收；新建 ${result.createdRequests} 项材料计划`);
+      if (decision === "sign") toast(`已签收；材料计划已就绪，本次新建 ${result.createdRequests} 项`);
     } catch (error) { feedback.textContent = error.code === "CONFLICT" ? error.message : error.message || "操作失败"; form.querySelectorAll("button").forEach((item) => { item.disabled = false; }); }
   });
 

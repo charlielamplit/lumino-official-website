@@ -57,10 +57,10 @@ function draftPlan(content, { year, previous = null } = {}) {
 
   for (const product of content.products.filter((item) => item.cbamMethod === "EU_DEFAULT")) {
     routes.push(`${label(product)}：成品采用欧盟默认值；原产国 ${product.country || "待确认"}，申报数量 ${product.quantityTonnes || "待确认"} 吨。`);
-    add({ key: `${product.id}|EU_DEFAULT`, facilityId: null, facilityName: "申报资料", dataItemCode: null,
+    add({ key: `${product.id}|EU_DEFAULT`, facilityId: null, facilityName: "申报资料", dataItemCode: "SCOPE_DOCUMENTS",
       title: `${product.name} · 默认值来源与申报留档`,
-      method: "核对 CN 编码、原产国、申报数量及欧盟当年默认值和生产路线；保留报关与数量凭证、默认值表版本及具名确认记录。",
-      documents: ["报关单", "申报数量凭证", "欧盟默认值表"], frequency: "ANNUAL", request: false });
+      method: "核对 CN 编码、原产国、申报数量及欧盟当年默认值和生产路线；上传报关或发运数量凭证，默认值表版本与具名确认记录随测算留存。",
+      documents: ["报关单", "发运台账或申报数量凭证", "系统留存的欧盟默认值表版本"], frequency: "ANNUAL", request: true });
   }
 
   for (const facility of content.facilities) {

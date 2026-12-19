@@ -83,8 +83,10 @@
     const replaced = new Set((data.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
     const assignedOnly = (data.user?.roles || []).includes("customer_contrib")
       && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    const signed = (data.monitoringPlan || []).find((item) => item.projectId === project?.id)?.signed;
+    const defaultDocuments = Boolean(signed?.current && signed.content?.sections.find((section) => section.id === "data")?.items.some((item) => item.request && item.dataItemCode === "SCOPE_DOCUMENTS"));
     return (data.records || []).filter((record) => record.kind === "material_request" && record.projectId === project?.id
-      && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS"))
+      && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS" || defaultDocuments))
       .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id)).length }))
       // Facility, then period, then item: the order people look for them in.
       .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
@@ -117,6 +119,7 @@
     return gaps;
   }
   function customerPlanStatus(data, { record, files }) {
+    if (record.dataItemCode === "SCOPE_DOCUMENTS") return files ? [`已上传 ${files} 份，待核对申报数量`, "warn"] : ["待上传申报凭证", "warn"];
     const ids = new Set((data.evidence || []).filter((item) => item.materialRequestId === record.id).map((item) => item.id));
     const facts = (data.usage?.facts || []).filter((fact) => ids.has(fact.evidenceId));
     const candidates = (data.usage?.candidates || []).filter((item) => ids.has(item.evidenceId));
@@ -673,7 +676,7 @@
       ? `<button type="button" class="ledger-cell ledger-cell--year ${LEDGER_CELL[group.used.length ? "used" : group.candidates.length ? "pending" : group.facts.length ? "free" : "missing"][1]}" data-ledger-open="${safe(group.key)}" title="全年">全年</button>`
       : group.byDocument
         // Precursors are counted by document: a month without one is not missing.
-        ? group.cells.map((status, index) => `<button type="button" class="ledger-cell ${status === "missing" ? "is-none" : LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" title="${index + 1} 月 · ${status === "missing" ? "这个月没有单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${status === "missing" ? "没有单据" : LEDGER_CELL[status][0]}">${index + 1}</button>`).join("")
+        ? group.cells.map((status, index) => `<button type="button" class="ledger-cell ${status === "missing" ? "is-none" : LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${status === "missing" ? "这个月没有单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${status === "missing" ? "没有单据" : LEDGER_CELL[status][0]}">${index + 1}</button>`).join("")
         : group.cells.map((status, index) => `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`).join("");
     const rows = groups.map((group) => {
       const summary = group.used.length ? `${contributorOnly ? "已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
@@ -783,7 +786,7 @@
     const busy = ours.filter((item) => item.scanStatus !== "CLEAN" || ["QUEUED", "RUNNING"].includes(reading.get(item.id)));
     const pendingFile = files.find((file) => group.candidates.some((candidate) => candidate.evidenceId === file.id));
     // Opened without a month: the file waiting for confirmation, else the first missing month's quarter.
-    const focusMonth = group.byDocument ? null : month || (evidenceId || pendingFile ? null : group.missing[0] || null);
+    const focusMonth = month || (group.byDocument || evidenceId || pendingFile ? null : group.missing[0] || null);
     const quarter = focusMonth ? `${year}-Q${Math.ceil(Number(focusMonth) / 3)}` : null;
     const chosen = files.find((file) => file.id === evidenceId)
       || (quarter ? files.find((file) => periodOf(file) === quarter) : pendingFile || files[files.length - 1]);
@@ -852,12 +855,14 @@
       const outcomeLabel = { FILLED: "缺口已补齐", CONFIRMED: "候选已确认", CORRECTED: "数值已更正", UNCHANGED: "核对后维持原值", VOIDED: "错误数值已作废" };
       const state = resolution ? `<small>处理结论：${safe(outcomeLabel[resolution.outcome])} · ${safe(resolution.verifiedBy)} 具名核对${resolution.resolvedFactVersionId ? ` · 采用 ${safe(resolution.resolvedValue)} ${safe(resolution.resolvedUnit)}（${safe(resolution.resolvedConfirmedBy)} 确认）` : ""}${resolution.current === false ? " · 此后数值再次变化，请登记新问题重新评估" : ""}<br>处理：${safe(resolution.actionTaken)}<br>验证：${safe(resolution.verificationNote)}${resolution.samePersonReason ? `<br>同一人复核原因：${safe(resolution.samePersonReason)}` : ""}</small>` : "";
       const choices = eligible.map((fact) => `<option value="${safe(fact.versionId)}">第 ${safe(fact.revision)} 版 · ${safe(fact.value)} ${safe(fact.unit)} · ${safe(fact.confirmedBy)}</option>`).join("");
-      const form = !resolution && canPlan && (choices || item.sourceKind === "FACT_VERSION") ? `<details ${voided ? "open" : ""}><summary>登记处理与核对结论</summary><form data-control-finding-resolve="${safe(project.id)}" data-finding-id="${safe(item.id)}">
-        <label>处理结论<select name="outcome" required>${voided ? '<option value="VOIDED">错误数值已作废</option>' : `<option value="${outcome}">${safe(outcomeLabel[outcome])}</option>${item.sourceKind === "FACT_VERSION" ? '<option value="UNCHANGED">核对后维持原值</option>' : ""}`}</select></label>
+      const samePerson = Boolean(item.registeredByUserId && item.registeredByUserId === data.user?.id);
+      const form = !resolution && canPlan && (choices || item.sourceKind === "FACT_VERSION") ? `<details ${voided ? "open" : ""}><summary>登记处理与核对结论</summary><form data-control-finding-resolve="${safe(project.id)}" data-finding-id="${safe(item.id)}" data-same-person="${samePerson ? "1" : "0"}">
+        ${!voided && item.sourceKind === "FACT_VERSION" && !choices ? '<p class="muted">尚无更正版本。若原值有误，请先在数值旁点击“更正”或“作废”；核对后认为原值正确，可选“维持原值”。</p>' : ""}
+        <label>处理结论<select name="outcome" required>${voided ? '<option value="VOIDED">错误数值已作废</option>' : `${choices ? `<option value="${outcome}">${safe(outcomeLabel[outcome])}</option>` : ""}${item.sourceKind === "FACT_VERSION" ? '<option value="UNCHANGED">核对后维持原值</option>' : ""}`}</select></label>
         <label>确认后的数值版本<select name="factVersionId"><option value="">选择版本；维持原值时可留空</option>${choices}</select></label>
         <label>实际处理动作<textarea name="actionTaken" minlength="8" maxlength="1000" rows="2" required>${voided ? safe(`作废错误数值：${voided.reason}`) : ""}</textarea></label>
         <label>复核方法与结论<textarea name="verificationNote" minlength="8" maxlength="1000" rows="2" required></textarea></label>
-        <label>登记人与核对人相同时的原因<input name="samePersonReason" maxlength="500" placeholder="由另一人核对时留空"></label>
+        <label ${samePerson ? "" : "hidden"}>由登记人自行核对的原因<input name="samePersonReason" minlength="8" maxlength="500" ${samePerson ? "required" : ""} placeholder="请说明为何无法由另一人复核"></label>
         <button class="button button--secondary button--sm" type="submit">具名确认处理结果</button><p role="status"></p>
       </form></details>` : !resolution ? "<small>等待补齐或确认相应数值；处理结论尚未登记。</small>" : "";
       const productName = item.productRecordId && records.find((record) => record.id === item.productRecordId)?.name;
@@ -1152,7 +1157,7 @@
     const canSign = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
     const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
     return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
-        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立材料计划。</small></div></div>
+        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立或沿用材料计划。</small></div></div>
       ${monitoringPlanHtml(plan, { projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [],
         canLink: !project.sealedAt && plan.status === "SIGNED" && plan.current && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) })}
       ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>

@@ -7,7 +7,9 @@ test("default-only plan records declarant sources without installation controls"
     facilities: [], links: [] }, { year: 2026 });
   assert.deepEqual(plan.sections.find((section) => section.id === "controls").items, []);
   assert.match(plan.sections.find((section) => section.id === "routes").lines[0], /欧盟默认值/);
-  assert.deepEqual(plan.sections.find((section) => section.id === "data").items[0].documents, ["报关单", "申报数量凭证", "欧盟默认值表"]);
+  const declaration = plan.sections.find((section) => section.id === "data").items[0];
+  assert.deepEqual(declaration.documents, ["报关单", "发运台账或申报数量凭证", "系统留存的欧盟默认值表版本"]);
+  assert.deepEqual([declaration.dataItemCode, declaration.request], ["SCOPE_DOCUMENTS", true]);
 });
 
 test("a mixed portfolio keeps actual installation controls only for measured products", () => {

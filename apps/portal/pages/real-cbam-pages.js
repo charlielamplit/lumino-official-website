@@ -82,7 +82,9 @@ function realCbamWorkBoard(data, project, progress) {
       <span class="cbam-work__go">${own ? "处理 →" : ""}</span></button></li>`;
   const list = [...mine.map((item) => row(item, true)), ...others.slice(0, 3).map((item) => row(item, false))].join("")
     || '<li class="cbam-work__empty"><p class="workbench-quiet">你现在没有待办。其他人的进展会在这里更新。</p></li>';
-  const note = !current.total ? "监测计划签收后，系统按计划建立每个季度要收集的材料。"
+  const madeProducts = (data.records || []).filter((item) => item.kind === "product" && item.projectId === project.id && item.origin !== "RESALE");
+  const defaultsOnly = madeProducts.length > 0 && madeProducts.every((item) => item.cbamMethod === "EU_DEFAULT");
+  const note = !current.total ? defaultsOnly ? "默认值路径的申报凭证列在“我的任务”，请上传并核对报关或发运数量。" : "监测计划签收后，系统按计划建立所需材料任务。"
     : current.ok === current.total ? `${current.q} 的材料都已确认。`
       : `剩余：${current.missing.slice(0, 3).join("、")}${current.missing.length > 3 ? ` 等 ${current.missing.length} 项` : ""}。`;
   const quarterRows = quarters.map((item) => `<li class="cbam-work__quarter is-${item.tone === "ok" ? "ok" : item.tone === "warn" ? "warn" : "muted"}"><span>${item.q} 数据包</span><strong>${safe(item.label)}${item.total ? ` · ${item.ok}/${item.total}` : ""}</strong></li>`).join("");
@@ -178,7 +180,7 @@ function renderRealPlan(data, project) {
   const label = !plan ? ["起草中", "warn"] : ({ PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] }[plan.status] || ["起草中", "warn"]);
   panel.innerHTML = `
     ${pageHeader(`${safe(data.tenant.name)} / CBAM`, "监测计划", statusChip(`${project.year} · ${label[0]}`, label[1]))}
-    <section class="plan-chain ds-card" aria-label="责任链"><header class="ds-card__head"><h2>谁编制、谁复核、谁签收</h2><span>签收后，系统按计划建立每个季度要收集的材料</span></header>
+    <section class="plan-chain ds-card" aria-label="责任链"><header class="ds-card__head"><h2>谁编制、谁复核、谁签收</h2><span>签收后，系统按计划建立或沿用所需材料任务</span></header>
       <ol class="plan-chain__steps">${chain.map(([role, who, note], index) => `<li class="${index === 1 && !plan ? "" : ""}"><small>${String(index + 1).padStart(2, "0")} · ${safe(role)}</small><strong>${safe(who)}</strong><span>${safe(note)}</span></li>`).join("")}</ol></section>
     ${customerMonitoringPlanSection(data, project)}`;
 }

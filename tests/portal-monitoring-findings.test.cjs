@@ -26,7 +26,7 @@ test("a missing ledger month opens a named review record against the signed faci
     facilities: [{ id: "facility-1", name: "一厂", location: "上海" }], links: [{ facilityId: "facility-1", productId: "product-1" }] }, { year: 2026 });
   const control = content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "REVIEW");
   editControl(content, control.key, { applicability: "APPLICABLE", procedure: "逐月交叉核对产量台账和原件", frequency: "每月", ownerRole: "生产主管", record: "复核记录" });
-  const data = { records, cbam: [], evidence: [], usage: { facts: [], candidates: [] }, user: { roles: ["customer_admin"] },
+  const data = { records, cbam: [], evidence: [], usage: { facts: [], candidates: [] }, user: { id: "admin-1", roles: ["customer_admin"] },
     monitoringPlan: [{ projectId: project.id, signed: { id: "plan-1", current: true, content }, findings: [] }] };
   const key = ui.customerLedgerGroups(data, project, records, null).find((item) => item.item === "PRODUCTION_T").key;
   const html = ui.customerLedgerPanel(data, project, key, { month: 6, mode: "finding" });
@@ -41,9 +41,12 @@ test("a missing ledger month opens a named review record against the signed faci
     dataItemCode: "PRODUCTION_T", planRevision: 1, periodStart: "2026-06-01", periodEnd: "2026-06-30",
     sourceKind: "FACT_VERSION", factVersionId: "version-1", originalValue: "10", originalUnit: "t",
     originalConfirmedBy: "陈静", registeredBy: "陈静", registeredAt: "2026-07-01T00:00:00Z",
-    description: "产量与生产台账不一致", filename: "产量.xlsx", resolution: null }];
+    description: "产量与生产台账不一致", filename: "产量.xlsx", registeredByUserId: "admin-1", resolution: null }];
   const review = ui.customerLedgerPanel(data, project, key, { mode: "finding" });
   assert.match(review, /data-control-finding-resolve="project-1"/);
+  assert.match(review, /data-same-person="1"/);
+  assert.match(review, /尚无更正版本。若原值有误/);
+  assert.doesNotMatch(review, /<option value="CORRECTED">/);
   assert.match(review, /核对后维持原值/);
   data.monitoringPlan[0].findings[0].resolution = { outcome: "UNCHANGED", verifiedBy: "李主管",
     actionTaken: "核查生产台账与原件", verificationNote: "确认原始记录无误" };
