@@ -279,16 +279,26 @@ test("one snapshot can carry default, mixed and actual products without blending
   assert.deepEqual(rows.map((row) => row.method), ["MIXED", "ACTUAL", "EU_DEFAULT"]);
   assert.deepEqual([rows[0].precursors[0].source, rows[1].see, codes(rows[1]), rows[2].output, rows[2].facilityRecordId],
     ["EU_DEFAULT", null, ["SUPPLIER_DECLARATION_MISSING"], 80, null]);
+  assert.equal(rows[0].totalCosts[0].total, Number((rows[0].certificates * rows[0].costs[0].price * 60).toFixed(2)),
+    "mixed cost uses declared import tonnes, not the 100 t of factory output");
+  assert.deepEqual(rows[1].totalCosts, [], "blocked actual values cannot produce a total cost");
   assert.equal(rows[2].totalCosts[0].total, Number((rows[2].certificates * rows[2].costs[0].price * 80).toFixed(2)));
   assert.equal(estimate(input, lookup).byCn.length, 3, "same CN products with different methods retain separate values");
-  const statement = { precursor: INOX, values: [{ value: "2", periodStart: "2026-01-01", periodEnd: "2026-12-31", factVersionId: "verified" }], allocations: [{ value: "0.5", periodStart: "2026-01-01", periodEnd: "2026-12-31" }] };
+  const proof = { documentRef: "SD-1", reportSha256: "verified-report", periodStart: "2026-01-01", periodEnd: "2026-12-31" };
+  const statement = { precursor: INOX, values: [{ value: "2", factVersionId: "verified", ...proof }], allocations: [{ value: "0.5", ...proof }] };
   const verified = content({ products: [mixed, actual], inputs: input.inputs, declared: [statement] });
   verified.scope.productionLinks = verified.scope.productionLinks.filter((link) => link.productId !== "default");
   const [mixedRow, actualRow] = estimate(verified, lookup).products;
   assert.equal(mixedRow.precursors[0].source, "EU_DEFAULT", "mixed stays on defaults even when a supplier statement exists");
   assert.equal(actualRow.precursors[0].source, "VERIFIED_SUPPLIER");
+  assert.equal(actualRow.totalCosts[0].total, Number((actualRow.certificates * actualRow.costs[0].price * 40).toFixed(2)),
+    "actual cost also uses declared import tonnes");
   const { defaultComparison } = require("../cbam-estimate.js");
   const [mixedScenario, actualScenario] = defaultComparison(estimate(verified, lookup), lookup).products;
+  assert.equal(mixedScenario.current.costs[0].total, mixedRow.totalCosts[0].total,
+    "cost comparison and stored estimate must agree for mixed goods");
+  assert.equal(actualScenario.current.costs[0].total, actualRow.totalCosts[0].total,
+    "cost comparison and stored estimate must agree for measured goods");
   assert.equal(mixedScenario.fullChain, null, "a mixed result cannot masquerade as actual supplier data");
   assert.equal(actualScenario.fullChain?.see, actualRow.see, "the all-actual card uses the verified actual result");
 });

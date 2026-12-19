@@ -7,7 +7,7 @@ const { perUnit } = require("./fuel-factors.js");
 
 // Specific embedded emissions of steel and aluminium goods, from one locked snapshot.
 // A missing input is a stated reason and no number; it is never read as zero.
-const ENGINE_VERSION = "see-direct-7";
+const ENGINE_VERSION = "see-direct-8";
 const SECTORS = new Set(["Iron and Steel", "Aluminium"]);
 const FUELS = new Set(FUEL_ITEMS);
 const COUNTRY_ALIASES = new Map(Object.entries({ 中国: "China", 中华人民共和国: "China", 中国大陆: "China", prc: "China", cn: "China", 日本: "Japan", 印度: "India", 越南: "Viet Nam", 印度尼西亚: "Indonesia", 印尼: "Indonesia",
@@ -98,6 +98,12 @@ function certificates(see, sefa, lookup) {
   return { certificates: perTonne, costs: lookup.certificatePrices.map(({ quarter, price }) => ({ quarter, price, perTonne: Number((perTonne * price).toFixed(2)) })) };
 }
 
+function totalCosts(cost, quantity) {
+  const tonnes = Number(quantity);
+  return Number.isFinite(tonnes) && tonnes > 0 && cost.certificates !== null
+    ? cost.costs.map(({ quarter, price }) => ({ quarter, price, total: Number((cost.certificates * price * tonnes).toFixed(2)) })) : [];
+}
+
 // When the finished good uses its EU default SEE, Regulation (EU) 2025/2620
 // Annex point 4 requires the matching Column B benchmark. The actual-value
 // process + precursor allocation cannot be reused for this scenario.
@@ -131,8 +137,7 @@ function estimateDefaultGoods({ serviceYear, products }, lookup) {
     return { productRecordId: product.productRecordId, name: product.name, cnCode: product.cnCode,
       country: value.country || null, quantityTonnes: Number.isFinite(quantity) && quantity > 0 ? quantity : null,
       method: "EU_DEFAULT", see, allocation, ...cost,
-      totalCosts: Number.isFinite(quantity) && quantity > 0
-        ? cost.costs.map((row) => ({ quarter: row.quarter, price: row.price, total: Number((cost.certificates * row.price * quantity).toFixed(2)) })) : [],
+      totalCosts: totalCosts(cost, quantity),
       issues };
   });
   return { engineVersion: ENGINE_VERSION, serviceYear, dataPack: lookup.dataPack, products: rows };
@@ -248,7 +253,9 @@ function estimate(content, lookup) {
     const direct = ownFuel + outsourcedEmissions;
     const see = issues.length ? null : round((sum(lines, (line) => line.quantity * line.value) + direct) / output.quantity);
     const allocation = see === null ? { sefa: null, issues: [] } : freeAllocation(product, lines, output.quantity, year, lookup);
-    return { allocation, ...certificates(see, allocation.sefa, lookup), method: product.cbamMethod || "LEGACY_ACTUAL", country: product.country || null, quantityTonnes: product.quantityTonnes || null,
+    const cost = certificates(see, allocation.sefa, lookup);
+    return { allocation, ...cost, totalCosts: totalCosts(cost, product.quantityTonnes || (product.cbamMethod ? null : output.quantity)),
+      method: product.cbamMethod || "LEGACY_ACTUAL", country: product.country || null, quantityTonnes: product.quantityTonnes || null,
       facilityRecordId: link.facilityId, productRecordId: product.recordId, name: product.name, variant: product.variant, cnCode: product.cnCode, output: output.quantity === null ? null : round(output.quantity),
       fullYear: output.spans.length === 1 && output.spans[0][0] === day(`${year}-01-01`) && output.spans[0][1] === day(`${year}-12-31`),
       ownDirect: see === null ? null : round(direct / output.quantity), outsourced: (link.outsourced || []).map((row) => ({ ...row, status: stepStatus(row) })), precursors: lines, see, issues };
@@ -286,9 +293,10 @@ function estimate(content, lookup) {
 // every precursor value comes from a verified supplier declaration.
 function defaultComparison(result, lookup, country = "China") {
   if (!result?.products) return null;
-  const withTotal = (scenario, quantity) => ({ ...scenario, costs: scenario.costs.map((item) => ({ ...item,
-    total: Number.isFinite(Number(quantity)) && Number(quantity) > 0
-      ? Number((scenario.certificates * item.price * Number(quantity)).toFixed(2)) : null })) });
+  const withTotal = (scenario, quantity) => {
+    const totals = totalCosts(scenario, quantity);
+    return { ...scenario, costs: scenario.costs.map((item, index) => ({ ...item, total: totals[index]?.total ?? null })) };
+  };
   const products = result.products.filter((row) => row.see !== null && row.see !== undefined).map((row) => {
     const fallback = defaultValue({ cnCode: row.cnCode, country: row.country || country }, result.serviceYear, lookup);
     const own = certificates(row.see, row.allocation?.sefa ?? null, lookup);
