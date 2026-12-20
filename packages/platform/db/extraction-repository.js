@@ -608,8 +608,8 @@ async function portalUsage(session, options = {}) {
        JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
        WHERE v.tenant_id = $1 ORDER BY v.fact_id, v.revision`, [session.tenantId],
     )).rows;
-    // Values a person returned, with why, until something newer comes from the same file:
-    // whoever entered it, or anyone else who uploads, enters it again.
+    // Values a person returned, with why, until something newer comes from the same file.
+    // A manual value goes back to its entrant; an Agent read goes back to the file's assignee.
     const returned = (await client.query(
       `SELECT DISTINCT ON (c.evidence_id) c.id, c.evidence_id, c.project_id, c.raw_value, c.raw_unit, c.period_start::text AS period_start, c.period_end::text AS period_end,
               c.decision_note, c.decided_at, c.origin, decider.name AS decided_by, entrant.name AS entered_by, c.entered_by = $2 AS entered_by_self, e.filename
@@ -662,7 +662,8 @@ async function portalUsage(session, options = {}) {
         periodStart: row.period_start, periodEnd: row.period_end, note: row.note, confirmedAt: row.confirmed_at,
         confirmedBy: row.confirmed_by, filename: row.filename })),
       extractions: extractions.filter(inScope).map((row) => ({ evidenceId: row.evidence_id, status: row.awaiting_values ? "QUEUED" : row.status, errorCode: row.awaiting_values ? null : row.error_code })),
-      returned: returned.filter(inScope).map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
+      returned: returned.filter(inScope).filter((row) => !visible || row.origin !== "MANUAL" || row.entered_by_self)
+        .map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
         periodStart: row.period_start, periodEnd: row.period_end, note: row.decision_note, decidedBy: row.decided_by, decidedAt: row.decided_at,
         origin: row.origin, enteredBy: row.entered_by, enteredBySelf: Boolean(row.entered_by_self) })),
     };
