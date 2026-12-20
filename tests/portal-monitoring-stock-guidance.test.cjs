@@ -20,11 +20,12 @@ test("an older signed 2026 plan retains its record and shows the corrected stock
   const html = render(plan(2026, oldRule));
   assert.match(html, /上一年度的声明不能用于本年度/);
   assert.match(html, /role="note"/);
-  assert.match(html, /期初外购前体库存按 2026 默认值/);
-  assert.match(html, /当前平台尚不自动采用历史声明/);
+  assert.match(html, /期初外购库存按 2026 默认值/);
+  assert.match(html, /期初自产库存可用 2026 年实际值作代理/);
+  assert.match(html, /当前平台尚未完成跨年证据联动/);
 });
 
 test("later-year historical plans show the verified-stock route; new plans need no correction banner", () => {
-  assert.match(render(plan(2027, oldRule)), /上年经核查报告和批次证据的库存/);
+  assert.match(render(plan(2027, oldRule)), /没有时须逐条录入，不能按 stocks 处理/);
   assert.doesNotMatch(render(plan(2027, "新的正确方法")), /role="note"/);
 });

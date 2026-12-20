@@ -187,7 +187,7 @@
     PRECURSOR_T: { label: "前体", perPrecursor: true, evidence: { PURCHASE_INVOICE: ["PURCHASED_QUANTITY"], GOODS_RECEIPT: ["RECEIVED_QUANTITY"], MATERIAL_ISSUE: ["ISSUED_QUANTITY"] }, units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]],
       evidenceHint: "前体数量须以采购发票、入库单或生产领料单为依据" },
     PRECURSOR_SEE: { label: "供应商排放声明", perPrecursor: true, annual: true, verified: true, evidence: { SUPPLIER_DECLARATION: ["DIRECT_SEE", "EMBEDDED_ALLOCATION"] }, units: [["tCO2e/t", "吨 CO₂e／吨"], ["kgCO2e/t", "千克 CO₂e／吨"], ["kgCO2e/kg", "千克 CO₂e／千克"]],
-      evidenceHint: "当前流程仅接收本年度供应商声明及对应核查报告；上年库存请保留批次和来源证据，待库存规则单独核实" },
+      evidenceHint: "实际值须核对前体生产年份及该年份经核查报告。跨年资料可上传存档；当前入口尚未完成生产年份证据联动，暂不能把历史声明选用于核算" },
     OUTSOURCED_GAS_NM3: { label: "外协工序用气", gasVolume: true, perStep: true, perProduct: true, annual: true, evidence: { CONTRACTOR_BATCH_RECORD: ["BATCH_METERED"], CONTRACTOR_CONFIRMATION: ["SHARE_ALLOCATED"] }, units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]],
       evidenceHint: "外协用气须以外协厂批次计量记录或年度数据确认函为依据" },
   };
@@ -718,8 +718,8 @@
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
     const oldPrecursorRule = plan.content.sections.some((section) => section.id === "data" && section.items?.some((item) => item.dataItemCode === "PRECURSOR_SEE" && item.method?.includes("上一年度的声明不能用于本年度")));
     const stockNotice = Number(plan.content.year) === 2026
-      ? "规则更新：原计划对上年声明的绝对表述不适用于库存判断。2026 年期初外购前体库存按 2026 默认值处理；期初自产库存需另按 2026 实际值代理规则核实。当前平台尚不自动采用历史声明。"
-      : "规则更新：原计划对上年声明的绝对表述不适用于有上年经核查报告和批次证据的库存。库存须单独核实；当前平台尚不自动采用历史声明。";
+      ? "规则更新：能否使用前体实际值取决于生产年份及对应年份经核查报告。2026 年期初外购库存按 2026 默认值；期初自产库存可用 2026 年实际值作代理（待功能接通）。当前平台尚未完成跨年证据联动。"
+      : "规则更新：能否使用前体实际值取决于生产年份及对应年份经核查报告。上年库存有上年经核查报告时可结转；没有时须逐条录入，不能按 stocks 处理。当前平台尚未完成跨年证据联动。";
     const sections = plan.content.sections.map((section) => {
       if (section.id !== "data") return `<section class="plan-section"><h4>${safe(section.title)}</h4><ul>${section.lines.map((line) => `<li>${safe(line)}</li>`).join("")}</ul></section>`;
       const rows = section.items.map((item) => editable

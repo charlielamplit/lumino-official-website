@@ -279,7 +279,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
     if (decision === "confirm") {
       const item = dataItem(candidate.data_item_code);
       if (item.verified && (candidate.start_text < `${candidate.service_year}-01-01` || candidate.end_text > `${candidate.service_year}-12-31`))
-        throw fail("VALIDATION_FAILED", 400, "历史供应商声明需按库存来源和生产年份另行核实，不能确认为本年新购前体的实际值");
+        throw fail("VALIDATION_FAILED", 400, "当前入口尚未核实前体生产年份证据及对应年份经核查报告；请保留历史声明，待跨年证据联动后确认");
       if (volumeReference !== null && (!item.gasVolume || !["C0", "C20"].includes(volumeReference))) throw fail("VALIDATION_FAILED", 400, "计量温度不正确");
       if (item.perPrecursor) {
         const chosen = precursor === null ? null : normalizePrecursorChoice(precursor);
