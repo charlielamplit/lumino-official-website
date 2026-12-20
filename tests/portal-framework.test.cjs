@@ -68,10 +68,12 @@ test("customer entry authenticates separately and never grants a sample workspac
 test("staff and enterprise login routes follow an explicit choice, not the email domain", () => {
   const html = read("index.html");
   const events = read("runtime/portal-events.js");
-  assert.match(html, /name="loginAccountType" value="customer" checked/);
+  assert.match(html, /name="loginAccountType" value="customer"/);
   assert.match(html, /name="loginAccountType" value="staff"/);
+  assert.doesNotMatch(html, /name="loginAccountType" value="(?:customer|staff)" checked/);
   assert.match(html, /value="sample-staff:[^"]+@/);
   assert.match(events, /elements\.loginAccountType\.value === "staff"/);
+  assert.match(events, /if \(!loginAccountType\) \{/);
   assert.match(events, /staffPasswordLogin\(email, password\)/);
   assert.match(events, /portalCustomerPasswordLogin\(email, password\)/);
   assert.doesNotMatch(events, /isStaffEmail|domain === "lumino\.tech"/);

@@ -1098,7 +1098,7 @@
     });
     const email = ($("#loginEmail")?.value || "").trim();
     if (step === "email") {
-      form.elements.loginAccountType.value = "customer";
+      form.elements.loginAccountType.value = "";
       updateLoginAccountTypeHint();
       updateLoginEmailHint(email);
     }
@@ -1143,9 +1143,16 @@
       const errorNode = $("#loginPasswordError");
       errorNode.hidden = true;
       errorNode.textContent = "";
+      const loginAccountType = $("#loginForm").elements.loginAccountType.value;
+      if (!loginAccountType) {
+        errorNode.textContent = "请先选择登录身份";
+        errorNode.hidden = false;
+        $("#loginForm input[name=loginAccountType]")?.focus();
+        return;
+      }
       const password = $("#loginPassword")?.value || "";
       if (password.length < 6) { toast("请输入至少 6 位密码"); return; }
-      if ($("#loginForm").elements.loginAccountType.value === "staff") {
+      if (loginAccountType === "staff") {
         const submit = $("#loginForm")?.querySelector('[data-step-panel="password"] button[type="submit"]');
         const original = submit?.textContent || "登录";
         try {
