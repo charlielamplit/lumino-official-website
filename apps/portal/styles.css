@@ -1894,6 +1894,11 @@ button:active, a:active { transform: translateY(1px); }
   font-size: 13px;
 }
 .login-options { margin-top: 8px; font-size: 12px; }
+.login-account-type { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; padding: 0; border: 0; }
+.login-account-type legend { margin-bottom: 8px; font-size: 12px; font-weight: 600; color: var(--ink-secondary); }
+.login-account-type .check { display: flex; align-items: center; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); cursor: pointer; color: var(--ink); }
+.login-account-type .check:has(input:checked) { border-color: var(--green); background: var(--green-soft); }
+.login-box .login-account-type input[type="radio"] { flex: 0 0 16px; width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0; accent-color: var(--green); }
 .login-workspace-lead { margin: 0 0 16px; font-size: 13px; }
 .workspace-list {
   display: flex;

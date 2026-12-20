@@ -65,6 +65,18 @@ test("customer entry authenticates separately and never grants a sample workspac
   assert.match(boot, /sessionMode === "staff" && window\.LuminoLeadsClient\?\.hasStaffSession\(\)/);
 });
 
+test("staff and enterprise login routes follow an explicit choice, not the email domain", () => {
+  const html = read("index.html");
+  const events = read("runtime/portal-events.js");
+  assert.match(html, /name="loginAccountType" value="customer" checked/);
+  assert.match(html, /name="loginAccountType" value="staff"/);
+  assert.match(html, /value="sample-staff:[^"]+@/);
+  assert.match(events, /elements\.loginAccountType\.value === "staff"/);
+  assert.match(events, /staffPasswordLogin\(email, password\)/);
+  assert.match(events, /portalCustomerPasswordLogin\(email, password\)/);
+  assert.doesNotMatch(events, /isStaffEmail|domain === "lumino\.tech"/);
+});
+
 test("a reviewer-only colleague lands in the expert workbench, named as reviewer", () => {
   const events = read("runtime/portal-events.js");
   const core = read("runtime/portal-core.js");
