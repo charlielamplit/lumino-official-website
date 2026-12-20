@@ -8,6 +8,10 @@ const { stepStatus } = require("./outsourced-steps.js");
 // item (same key) are kept when the scope changes and a new revision is drafted.
 const STEPS = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", GALVANIZING: "热浸镀锌", PLATING: "电镀", OTHER: "其他" };
 const FREQUENCIES = ["QUARTERLY", "ANNUAL"];
+const LEGACY_PRECURSOR_METHOD = "向供应商索取本年度经第三方核查的排放声明与核查报告；上一年度的声明不能用于本年度，没有时使用欧盟默认值。";
+const precursorMethod = (year) => `本年新购前体的实际值须有对应来源和生产年份的经核查报告；当前资料流程仅接收本年度声明。${Number(year) === 2026
+  ? "2026 年期初外购库存按 2026 默认值处理，期初自产库存须另核实 2026 实际值代理规则。"
+  : "上年库存如有上年经核查报告和批次证据，可按库存规则另行核实。"}库存暂不作为本年新购声明直接计入；缺少合格实际值时使用欧盟默认值。`;
 
 function draftPlan(content, { year, previous = null } = {}) {
   const products = new Map(content.products.map((item) => [item.id, item]));
@@ -16,7 +20,8 @@ function draftPlan(content, { year, previous = null } = {}) {
   const items = [];
   const add = (item) => {
     const before = kept.get(item.key);
-    items.push(before ? { ...item, method: before.method, frequency: before.frequency, owner: before.owner, note: before.note } : { owner: "", note: "", ...item });
+    items.push(before ? { ...item, method: item.dataItemCode === "PRECURSOR_SEE" && before.method === LEGACY_PRECURSOR_METHOD ? item.method : before.method,
+      frequency: before.frequency, owner: before.owner, note: before.note } : { owner: "", note: "", ...item });
   };
   const routes = [];
   const suppliers = [];
@@ -43,7 +48,7 @@ function draftPlan(content, { year, previous = null } = {}) {
     }
     if (precursors.some((item) => item.sourcing === "PURCHASED")) {
       add({ key: `${facility.id}|PRECURSOR_SEE`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "PRECURSOR_SEE", title: "供应商排放声明",
-        method: "向供应商索取本年度经第三方核查的排放声明与核查报告；上一年度的声明不能用于本年度，没有时使用欧盟默认值。", documents: ["供应商排放声明", "第三方核查报告"], frequency: "ANNUAL", request: true });
+        method: precursorMethod(year), documents: ["供应商排放声明", "第三方核查报告"], frequency: "ANNUAL", request: true });
     }
     for (const precursor of precursors.filter((item) => item.sourcing === "PURCHASED")) {
       suppliers.push(`${facility.name}：前体 CN ${precursor.cnCode}，供应商 ${precursor.supplier}${precursor.producer ? `，实际生产厂 ${precursor.producer}` : ""}${precursor.country ? `（${precursor.country}）` : ""}。`);

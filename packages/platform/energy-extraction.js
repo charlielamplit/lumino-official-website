@@ -98,7 +98,7 @@ function withoutValue(text, raw) {
   return parts.length === 2 ? parts.join(" ") : text;
 }
 
-// yearsBack: a supplier may report the year before the one being collected.
+// A wider annual range is only valid when the caller's data item explicitly allows it.
 function requestedRange(period, yearsBack = 0) {
   if (/^\d{4}$/.test(period)) return { start: `${Number(period) - yearsBack}-01-01`, end: `${period}-12-31` };
   const match = /^(\d{4})-Q([1-4])$/.exec(period);

@@ -244,7 +244,7 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
       [session.tenantId, session.userId],
     )).rows[0];
     const candidate = member && (await client.query(
-      `SELECT c.*, l.master_id, l.version_id AS master_version_id, pl.master_id AS product_master_id, pl.version_id AS product_master_version_id, c.period_start::text AS start_text, c.period_end::text AS end_text, e.sha256 AS evidence_sha256,
+      `SELECT c.*, l.master_id, l.version_id AS master_version_id, pl.master_id AS product_master_id, pl.version_id AS product_master_version_id, c.period_start::text AS start_text, c.period_end::text AS end_text, p.service_year, e.sha256 AS evidence_sha256,
               (e.status = 'STORED' AND (c.origin = 'MANUAL' OR e.sha256 = d.source_sha256) AND scan.id IS NOT NULL
                AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
                AND (c.product_record_id IS NULL OR EXISTS (SELECT 1 FROM portal_project_records k WHERE k.tenant_id = c.tenant_id AND k.project_id = c.project_id
@@ -278,6 +278,8 @@ async function decideExtractionCandidate(session, { candidateId, expectedRevisio
     let verified = null;
     if (decision === "confirm") {
       const item = dataItem(candidate.data_item_code);
+      if (item.verified && (candidate.start_text < `${candidate.service_year}-01-01` || candidate.end_text > `${candidate.service_year}-12-31`))
+        throw fail("VALIDATION_FAILED", 400, "历史供应商声明需按库存来源和生产年份另行核实，不能确认为本年新购前体的实际值");
       if (volumeReference !== null && (!item.gasVolume || !["C0", "C20"].includes(volumeReference))) throw fail("VALIDATION_FAILED", 400, "计量温度不正确");
       if (item.perPrecursor) {
         const chosen = precursor === null ? null : normalizePrecursorChoice(precursor);

@@ -46,7 +46,7 @@ function validateSupplierItems(payload, { segments, requestedPeriod, basis, decl
   const items = payload?.items;
   if (!Array.isArray(items) || items.length > MAX_ITEMS) throw review("MODEL_OUTPUT_INVALID");
   if (!items.length) throw review("NO_USAGE_FOUND");
-  const range = requestedRange(requestedPeriod, 1);
+  const range = requestedRange(requestedPeriod);
   const cite = citer(segments);
   const seen = new Set();
   return items.map((item) => {

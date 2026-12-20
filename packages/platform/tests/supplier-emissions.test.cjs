@@ -41,7 +41,7 @@ test("indirect, default, unproven or out-of-period values are refused", () => {
   code("DOCUMENT_NO_UNPROVEN", [item({ documentNo: "SD-0" })]);
   code("DUPLICATE_DOCUMENT_LINE", [item(), item()]);
   code("PERIOD_OUTSIDE_REQUEST", [item({ periodQuote: "2024年" })], swap(1, ["报告期 2024年"]));
-  assert.deepEqual([run([item({ periodQuote: "2025年度" })], swap(1, ["报告期 2025年度"]))[0].periodStart], ["2025-01-01"]);
+  code("PERIOD_OUTSIDE_REQUEST", [item({ periodQuote: "2025年度" })], swap(1, ["报告期 2025年度"]));
   code("PERIOD_UNCLEAR", [item({ periodQuote: "2025年 2026年" })], swap(1, ["2025年 2026年"]));
 });
 
