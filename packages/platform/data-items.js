@@ -23,7 +23,7 @@ const DATA_ITEMS = Object.freeze({
     evidenceError: "前体数量须以采购发票、入库单或生产领料单为依据",
     evidence: Object.freeze({ PURCHASE_INVOICE: Object.freeze(["PURCHASED_QUANTITY"]), GOODS_RECEIPT: Object.freeze(["RECEIVED_QUANTITY"]), MATERIAL_ISSUE: Object.freeze(["ISSUED_QUANTITY"]) }) }),
   // Collected once a year. Usable only with a verification report on file.
-  PRECURSOR_SEE: Object.freeze({ title: "供应商排放声明", unit: "tCO2e/t", units: Object.freeze({ "tCO2e/t": "1", "kgCO2e/t": "0.001", "kgCO2e/kg": "1" }), perPrecursor: true, extract: true, annual: true, yearsBack: 1, verified: true, max: 100,
+  PRECURSOR_SEE: Object.freeze({ title: "供应商排放声明", unit: "tCO2e/t", units: Object.freeze({ "tCO2e/t": "1", "kgCO2e/t": "0.001", "kgCO2e/kg": "1" }), perPrecursor: true, extract: true, annual: true, verified: true, max: 100,
     perProduct: () => false, purpose: () => "PRECURSOR_EMISSIONS", evidenceError: "须以供应商排放声明为依据",
     evidence: Object.freeze({ SUPPLIER_DECLARATION: Object.freeze(["DIRECT_SEE", "EMBEDDED_ALLOCATION"]) }) }),
   // Read by a person: what share of a contractor's gas is ours is a judgement, not a quote.

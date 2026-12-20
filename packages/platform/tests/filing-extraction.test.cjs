@@ -21,9 +21,9 @@ test("facility and quarter are read from quotes, and doubts are flagged", () => 
   const single = [{ ref: "L1", locator: { line: 1 }, text: "领料单 二厂" }, { ref: "L2", locator: { line: 2 }, text: "日期 2026-02-10" }];
   const [quarter] = validateFilingItems({ uses: [use({ subjectQuote: "领料单", facilityRef: "L1", facilityQuote: "二厂", periodRef: "L2", periodQuote: "2026-02-10" })] }, { segments: single, facilities, year: "2026" });
   assert.deepEqual([quarter.proposal.span, quarter.proposal.quarter, quarter.flags], ["QUARTER", 1, []]);
-  // Supplier declarations of last year may be filed; annual items need no quarter.
+  // A historical supplier report stays visible as a period mismatch, not a current-year declaration.
   const [declaration] = validateFilingItems({ uses: [{ ...use({ periodRef: "L3", periodQuote: "2025-12-31" }), dataItem: "PRECURSOR_SEE", documentType: "VERIFICATION_REPORT" }] }, { segments, facilities, year: "2026" });
-  assert.deepEqual([declaration.proposal.quarter, declaration.flags], [1, ["FACILITY_UNRESOLVED"]]);
+  assert.deepEqual([declaration.proposal.quarter, declaration.flags], [1, ["FACILITY_UNRESOLVED", "PERIOD_OUTSIDE_YEAR"]]);
 });
 
 test("only known plans, matching document types and real quotes are accepted", () => {

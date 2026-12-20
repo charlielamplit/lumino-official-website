@@ -187,7 +187,7 @@
     PRECURSOR_T: { label: "前体", perPrecursor: true, evidence: { PURCHASE_INVOICE: ["PURCHASED_QUANTITY"], GOODS_RECEIPT: ["RECEIVED_QUANTITY"], MATERIAL_ISSUE: ["ISSUED_QUANTITY"] }, units: [["t", "吨"], ["kg", "千克"], ["万t", "万吨"]],
       evidenceHint: "前体数量须以采购发票、入库单或生产领料单为依据" },
     PRECURSOR_SEE: { label: "供应商排放声明", perPrecursor: true, annual: true, verified: true, evidence: { SUPPLIER_DECLARATION: ["DIRECT_SEE", "EMBEDDED_ALLOCATION"] }, units: [["tCO2e/t", "吨 CO₂e／吨"], ["kgCO2e/t", "千克 CO₂e／吨"], ["kgCO2e/kg", "千克 CO₂e／千克"]],
-      yearsBack: 1, evidenceHint: "数值须以供应商排放声明为依据；核查报告只作核查依据，在确认时选择" },
+      evidenceHint: "实际值须核对前体生产年份及该年份经核查报告。跨年资料可上传存档；当前入口尚未完成生产年份证据联动，暂不能把历史声明选用于核算" },
     OUTSOURCED_GAS_NM3: { label: "外协工序用气", gasVolume: true, perStep: true, perProduct: true, annual: true, evidence: { CONTRACTOR_BATCH_RECORD: ["BATCH_METERED"], CONTRACTOR_CONFIRMATION: ["SHARE_ALLOCATED"] }, units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]],
       evidenceHint: "外协用气须以外协厂批次计量记录或年度数据确认函为依据" },
   };
@@ -716,6 +716,10 @@
   const planFrequency = { QUARTERLY: "每季度", ANNUAL: "每年" };
   function monitoringPlanHtml(plan, { editable = false, projectId = "" } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
+    const oldPrecursorRule = plan.content.sections.some((section) => section.id === "data" && section.items?.some((item) => item.dataItemCode === "PRECURSOR_SEE" && item.method?.includes("上一年度的声明不能用于本年度")));
+    const stockNotice = Number(plan.content.year) === 2026
+      ? "规则更新：能否使用前体实际值取决于生产年份及对应年份经核查报告。2026 年期初外购库存按 2026 默认值；期初自产库存可用 2026 年实际值作代理（待功能接通）。当前平台尚未完成跨年证据联动。"
+      : "规则更新：能否使用前体实际值取决于生产年份及对应年份经核查报告。上年库存有上年经核查报告时可结转；没有时须逐条录入，不能按 stocks 处理。当前平台尚未完成跨年证据联动。";
     const sections = plan.content.sections.map((section) => {
       if (section.id !== "data") return `<section class="plan-section"><h4>${safe(section.title)}</h4><ul>${section.lines.map((line) => `<li>${safe(line)}</li>`).join("")}</ul></section>`;
       const rows = section.items.map((item) => editable
@@ -731,7 +735,7 @@
     const comments = (plan.comments || []).map((item) => `<li><strong>${item.side === "LUMINO" ? "Lumino" : "企业"} · ${safe(item.author)} · ${safe(item.section)}</strong> <small>${safe(when(item.at))}</small><br>${safe(item.text)}</li>`).join("");
     const [label, tone] = planStatus[plan.status];
     return `<div class="plan-head">${statusChip(`第 ${plan.revision} 版 · ${label}`, tone)}<small>编制 ${safe(plan.preparedBy)}${plan.publishedAt ? ` · 发布 ${safe(when(plan.publishedAt))}` : ""}${plan.decidedAt ? ` · ${plan.status === "SIGNED" ? "签收" : "要求修改"} ${safe(plan.decidedBy)} ${safe(when(plan.decidedAt))}` : ""}${plan.current === false ? " · 年度范围已有改动" : ""}</small></div>
-      ${plan.decisionNote ? `<p class="estimate-review is-warn">修改要求：${safe(plan.decisionNote)}</p>` : ""}${sections}
+      ${plan.decisionNote ? `<p class="estimate-review is-warn">修改要求：${safe(plan.decisionNote)}</p>` : ""}${oldPrecursorRule ? `<p class="estimate-review is-warn" role="note">${safe(stockNotice)}</p>` : ""}${sections}
       ${comments ? `<section class="plan-section"><h4>批注</h4><ul class="verification-history">${comments}</ul></section>` : ""}`;
   }
 

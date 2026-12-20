@@ -1090,10 +1090,12 @@ test("declarations are checked against supplier, unit, size, period and document
     see(file, { periodEnd: "2027-01-01" }), see(file, { productRecordId: who.steel.id }), see(file, { outputBasis: "ISSUED_QUANTITY" }), see(report), see(file, { documentRef: null })]) {
     await assert.rejects(db.enterManualUsage(who.session, bad), { code: "VALIDATION_FAILED" });
   }
-  await db.enterManualUsage(who.session, see(file, { value: "1850", unit: "kgCO2e/t", periodStart: "2025-01-01", periodEnd: "2025-12-31" }));
-  const { fact } = await decide(who, (await usage(who)).candidates[0], "confirm", proof(report));
-  assert.equal(Number((await usage(who)).facts[0].value), 1.85);
-  await assert.rejects(bind(who, fact), { code: "VALIDATION_FAILED" }, "last year's value is kept but not used");
+  await assert.rejects(db.enterManualUsage(who.session, see(file, { value: "1850", unit: "kgCO2e/t", periodStart: "2025-01-01", periodEnd: "2025-12-31" })),
+    { code: "VALIDATION_FAILED" }, "historical declarations need a separately proven stock path");
+  await db.enterManualUsage(who.session, see(file));
+  const [legacy] = (await usage(who)).candidates;
+  await query("UPDATE extraction_candidates SET period_start = '2025-01-01', period_end = '2025-12-31' WHERE id = $1", [legacy.id]);
+  await assert.rejects(decide(who, legacy, "confirm", proof(report)), { code: "VALIDATION_FAILED" }, "old queued candidates cannot bypass the new rule");
 });
 
 test("two values of one period for one precursor cannot both be locked", async () => {
