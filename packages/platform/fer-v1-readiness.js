@@ -2,6 +2,25 @@
 
 const inventory = require("./fer-v1-inventory.json");
 
+// These are operator-entered text fields, not Excel-generated identifiers. The
+// published workbook permits only English letters, digits and . \\ - ' " &.
+// Confirmed names become part of the report version: later drop-downs depend on them.
+const TEXT_INPUTS = Object.freeze([
+  ["operator_identity", "运营方英文名称", "客户提供；企业负责人具名确认"],
+  ["operator_identity", "运营方英文地址及注册信息", "客户提供；企业负责人具名确认"],
+  ["installation_identity", "设施英文名称、地址及地点描述", "客户提供；设施负责人具名确认"],
+  ["verifier_identity", "核查机构英文名称及认可信息", "核查机构提供；企业负责人具名确认"],
+  ["monitoring_summary", "监测方法与质量控制英文摘要", "专家起草；运营方具名确认"],
+  ["process_groups", "工序英文名称及分组说明", "工艺负责人提供或专家起草；运营方具名确认"],
+  ["production_routes", "生产路线英文自由文本", "工艺负责人提供或专家起草；运营方具名确认"],
+  ["connected_installations", "相连设施及供应商设施英文名称、地址", "供应商或采购负责人提供；运营方具名确认"],
+  ["unknown_origin_placeholders", "未知来源设施英文占位名称", "采购负责人提供来源国；专家起草名称并由运营方具名确认"],
+  ["product_identity", "产品英文名称", "客户提供或专家起草；运营方具名确认"],
+  ["precursor_identity", "前体英文产品名及来源设施名称", "供应商或采购负责人提供；运营方具名确认"],
+].map(([fieldKey, label, responsibility]) => Object.freeze({
+  fieldKey, label, responsibility, language: "en", characterSet: "A-Z a-z 0-9 . \\ - ' \" &", versioned: true,
+})));
+
 // A logical field can occupy many cells in the EU template. The inventory proves that
 // no A–K sheet is silently omitted; future work may only promote gaps with evidence.
 const FIELDS = Object.freeze([
@@ -122,4 +141,4 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
   };
 }
 
-module.exports = { FIELDS, inventory, assessFerV1Readiness };
+module.exports = { FIELDS, TEXT_INPUTS, inventory, assessFerV1Readiness };

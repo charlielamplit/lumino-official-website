@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { FIELDS, inventory, assessFerV1Readiness } = require("../fer-v1-readiness.js");
+const { FIELDS, TEXT_INPUTS, inventory, assessFerV1Readiness } = require("../fer-v1-readiness.js");
 
 const facility = { recordId: "f", masterVersionId: "facility-v2", name: "常州工厂" };
 const product = { recordId: "p", masterVersionId: "product-v3", name: "钢结构件", cnCode: "73089098", precursors: [] };
@@ -19,6 +19,16 @@ test("the pinned V1.0 inventory covers every input and formula-output sheet", ()
   assert.ok(inventory.inputs.K_PrecursorAveraging.ranges.some((range) => range[3] === "other-editable"), "K inputs are not statically yellow");
   assert.deepEqual(new Set(FIELDS.map((item) => item.sheet)), new Set(Object.keys(inventory.inputs)));
   assert.equal(FIELDS.length, 37);
+});
+
+test("operator-entered English names and narrative fields have owners and version rules", () => {
+  const keys = new Set(FIELDS.map((item) => item.key));
+  assert.ok(TEXT_INPUTS.every((item) => keys.has(item.fieldKey) && item.language === "en"
+    && item.characterSet === "A-Z a-z 0-9 . \\ - ' \" &" && item.responsibility.includes("具名确认") && item.versioned));
+  for (const key of ["operator_identity", "installation_identity", "process_groups", "production_routes",
+    "product_identity", "connected_installations", "unknown_origin_placeholders", "precursor_identity"]) {
+    assert.ok(TEXT_INPUTS.some((item) => item.fieldKey === key), `${key} needs an English text-input contract`);
+  }
 });
 
 test("simple steel sample shows evidence-backed fields and does not infer no precursors from an empty list", () => {
