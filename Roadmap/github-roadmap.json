@@ -836,7 +836,7 @@
       "parentId": "E05",
       "title": "[Feature] CBAM 运营方排放报告 V1.0 字段契约与差距门禁",
       "state": "open",
-      "labels": ["Roadmap", "type/feature", "status/ready", "priority/P0", "area/cbam", "area/data-assets"],
+      "labels": ["Roadmap", "type/feature", "status/in-progress", "priority/P0", "area/cbam", "area/data-assets"],
       "summary": "将欧委会 2026-12-18 FER 模板的 A–K、SER 与 CP 字段映射到已有数据资产、确认事实及计算结果，明确可填、缺失、不适用和来源版本。",
       "scope": [
         "按官方 V1.0 固定模板与手册版本，建立黄色输入项、公式输出项、来源证据及人工判断的字段字典",

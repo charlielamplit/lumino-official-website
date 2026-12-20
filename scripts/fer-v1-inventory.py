@@ -1,0 +1,92 @@
+"""Inventory editable cells in the pinned Commission FER V1.0 workbook.
+
+Run: python3 scripts/fer-v1-inventory.py /path/to/official.xlsx output.json
+Requires openpyxl. The published workbook stays outside the repository.
+"""
+
+import hashlib
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+from openpyxl import load_workbook
+from openpyxl.cell.read_only import ReadOnlyCell
+from openpyxl.utils import get_column_letter
+
+
+TEMPLATE_SHA256 = "744194f601befd2cb0f5c086e7301e0d3713d9e315808854bf828a228772fc44"
+INPUT_SHEETS = (
+    "A_InstData", "B_EmInst", "C_Emissions&Energy", "D_CN_selector",
+    "E_ProcessConstruction", "F_ConnectInst", "G_HeatEF", "H_ElectrEF",
+    "I_Processes&Products", "J_Precursors", "K_PrecursorAveraging",
+)
+OUTPUT_SHEETS = (
+    "Summary_1_Instal", "Summary_2_Precursors", "Summary_3a_Precur_SEEdir",
+    "Summary_3b_Precur_SEEindir", "Summary_3c_Precur_SEFA",
+    "Summary_4_goods", "CP_Interface",
+)
+
+
+def kind(cell):
+    fill = cell.fill
+    rgb = fill.fgColor.rgb if fill and fill.patternType == "solid" and fill.fgColor.type == "rgb" else None
+    return {"FFFFFF00": "yellow", "FFFFFFCC": "light-yellow"}.get(rgb, "other-editable")
+
+
+def runs(cells):
+    by_column = defaultdict(list)
+    for column, row, category in cells:
+        by_column[(column, category)].append(row)
+    out = []
+    for (column, category), rows in sorted(by_column.items()):
+        start = end = rows[0]
+        for row in rows[1:]:
+            if row == end + 1:
+                end = row
+            else:
+                out.append([get_column_letter(column), start, end, category])
+                start = end = row
+        out.append([get_column_letter(column), start, end, category])
+    return out
+
+
+def inventory(source):
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    if digest != TEMPLATE_SHA256:
+        raise ValueError("Workbook hash differs from Commission V1.0; review and version the contract before regenerating")
+    workbook = load_workbook(source, read_only=True, data_only=False)
+    if not set(INPUT_SHEETS + OUTPUT_SHEETS).issubset(workbook.sheetnames):
+        raise ValueError("Commission V1.0 sheet set changed")
+    result = {"templateVersion": "1.0-2026-12-18", "templateSha256": digest, "inputs": {}, "outputs": {}}
+    for name in INPUT_SHEETS:
+        cells = []
+        for row in workbook[name]:
+            for cell in row:
+                if not isinstance(cell, ReadOnlyCell) or cell.protection.locked is not False:
+                    continue
+                if cell.data_type == "f":
+                    raise ValueError(f"Editable formula at {name}!{cell.coordinate}; do not overwrite")
+                cells.append((cell.column, cell.row, kind(cell)))
+        result["inputs"][name] = {"editableCellCount": len(cells), "ranges": runs(cells)}
+    for name in OUTPUT_SHEETS:
+        formulas = editable = 0
+        for row in workbook[name]:
+            for cell in row:
+                if not isinstance(cell, ReadOnlyCell):
+                    continue
+                formulas += cell.data_type == "f"
+                editable += cell.protection.locked is False
+        if editable:
+            raise ValueError(f"Unexpected editable output cells in {name}")
+        result["outputs"][name] = {"formulaCellCount": formulas}
+    return result
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    output = inventory(Path(sys.argv[1]))
+    Path(sys.argv[2]).write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")) + "\n")
+    print(f"{sum(x['editableCellCount'] for x in output['inputs'].values())} editable grid cells (not logical required fields); "
+          f"{sum(x['formulaCellCount'] for x in output['outputs'].values())} output formulas")
