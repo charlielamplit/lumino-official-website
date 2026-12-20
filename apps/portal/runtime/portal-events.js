@@ -11,11 +11,6 @@
 
 
 
-  function isStaffEmail(email) {
-    const domain = String(email || "").split("@")[1]?.toLowerCase() || "";
-    return domain === "luminoyou.com" || domain === "lumino.tech" || domain === "esgai.cn";
-  }
-
   function isValidWorkEmail(email) {
     return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email || "").trim());
   }
@@ -1088,12 +1083,8 @@
       if (submit) submit.disabled = true;
       return;
     }
-    if (isStaffEmail(value)) {
-      hint.textContent = "员工账号：继续后输入密码";
-    } else {
-      hint.textContent = "继续后输入密码；登录后进入企业工作台";
-      hint.classList.add("is-muted");
-    }
+    hint.textContent = "继续后选择登录身份并输入密码";
+    hint.classList.add("is-muted");
     if (submit) submit.disabled = false;
   }
 
@@ -1106,11 +1097,15 @@
       panel.hidden = panel.dataset.stepPanel !== step;
     });
     const email = ($("#loginEmail")?.value || "").trim();
-    if (step === "email") updateLoginEmailHint(email);
+    if (step === "email") {
+      form.elements.loginAccountType.value = "";
+      updateLoginAccountTypeHint();
+      updateLoginEmailHint(email);
+    }
     if (step === "setup" && $("#setupEmailLabel")) $("#setupEmailLabel").textContent = email;
     if (focus) {
       const panel = form?.querySelector(`[data-step-panel="${step}"]`);
-      const target = panel?.querySelector("input:not([type=checkbox])") || panel?.querySelector("h2");
+      const target = step === "password" ? $("#loginPassword") : panel?.querySelector("input:not([type=checkbox])") || panel?.querySelector("h2");
       if (target?.tagName === "H2") target.tabIndex = -1;
       window.setTimeout(() => target?.focus(), 0);
     }
@@ -1120,6 +1115,18 @@
     const node = document.getElementById("passwordEmailLabel");
     if (node) node.textContent = email;
   }
+
+  function updateLoginAccountTypeHint() {
+    const hint = $("#loginSetupHint");
+    if (!hint) return;
+    hint.textContent = $("#loginForm").elements.loginAccountType.value === "staff"
+      ? "首次登录请先打开平台管理员发给你的“设置密码”链接。"
+      : "首次登录请先打开企业管理员发给你的“设置密码”链接。";
+  }
+
+  $("#loginForm")?.addEventListener("change", (event) => {
+    if (event.target.name === "loginAccountType") updateLoginAccountTypeHint();
+  });
 
   $("#loginEmail")?.addEventListener("input", (event) => updateLoginEmailHint(event.target.value));
   $("#loginForm").addEventListener("submit", async (event) => {
@@ -1136,9 +1143,16 @@
       const errorNode = $("#loginPasswordError");
       errorNode.hidden = true;
       errorNode.textContent = "";
+      const loginAccountType = $("#loginForm").elements.loginAccountType.value;
+      if (!loginAccountType) {
+        errorNode.textContent = "请先选择登录身份";
+        errorNode.hidden = false;
+        $("#loginForm input[name=loginAccountType]")?.focus();
+        return;
+      }
       const password = $("#loginPassword")?.value || "";
       if (password.length < 6) { toast("请输入至少 6 位密码"); return; }
-      if (isStaffEmail(email)) {
+      if (loginAccountType === "staff") {
         const submit = $("#loginForm")?.querySelector('[data-step-panel="password"] button[type="submit"]');
         const original = submit?.textContent || "登录";
         try {
@@ -1152,6 +1166,8 @@
           toast(`已登录 ${profile.name || profile.email}，${{ expert: "查看指派给你的 CBAM 项目", ops: "查看客户与项目" }[staffRole] || "可查看线索收件箱"}`);
         } catch (error) {
           clearStaffSession();
+          errorNode.textContent = error.message || "登录失败，请重试";
+          errorNode.hidden = false;
           toast(error.message || "员工登录失败");
         } finally {
           if (submit) { submit.disabled = false; submit.textContent = original; }
@@ -1201,9 +1217,11 @@
     const [kind, value] = String(event.target.value).split(/:(.*)/s);
     event.target.value = "";
     if (kind === "proto" && value) { window.location.href = `/apps/portal-prototype/?demoRole=${encodeURIComponent(value)}`; return; }
-    if (kind === "sample" && value) {
+    if ((kind === "sample" || kind === "sample-staff") && value) {
       $("#loginEmail").value = value;
       $("#loginEmail").dispatchEvent(new Event("input", { bubbles: true }));
+      $("#loginForm").elements.loginAccountType.value = kind === "sample-staff" ? "staff" : "customer";
+      updateLoginAccountTypeHint();
       $("#loginForm").requestSubmit();
     }
   });
@@ -1371,6 +1389,10 @@
         $("#loginForm").hidden = false;
         const emailInput = $("#loginEmail");
         if (emailInput) { emailInput.value = session.email; emailInput.dispatchEvent(new Event("input", { bubbles: true })); }
+        syncLoginEmailLabels(session.email);
+        $("#loginForm").elements.loginAccountType.value = "staff";
+        updateLoginAccountTypeHint();
+        setLoginStep("password", true);
         toast("密码已设置。请用员工邮箱和新密码登录。");
         return;
       }

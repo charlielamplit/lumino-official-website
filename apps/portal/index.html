@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261211-seal280">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261219-login350">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -63,9 +63,9 @@
                   <option value="sample:zhengmin@huadong-steel.example">华东精工 · 内部审批人</option>
                   <option value="sample:zhouting@huadong-steel.example">华东精工 · 数据贡献者</option>
                   <option value="sample:chenjing@jiangnan-steel.example">江南钢构 · 企业管理员（从头开始）</option>
-                  <option value="sample:zhouming@lumino.tech">Lumino · 平台管理员</option>
-                  <option value="sample:lina@lumino.tech">Lumino · 运营</option>
-                  <option value="sample:wangchen@lumino.tech">Lumino · CBAM 专家</option>
+                  <option value="sample-staff:zhouming@lumino.tech">Lumino · 平台管理员</option>
+                  <option value="sample-staff:lina@lumino.tech">Lumino · 运营</option>
+                  <option value="sample-staff:wangchen@lumino.tech">Lumino · CBAM 专家</option>
                 </optgroup>
                 <optgroup label="原型 · 设计参考（冻结，不是产品）">
                   <option value="proto:customer_owner">项目协调人</option>
@@ -98,9 +98,14 @@
           <div class="login-step" data-step-panel="password" hidden>
             <p class="login-email-chip"><span id="passwordEmailLabel"></span> <button class="link-button" type="button" data-login-back>更换</button></p>
             <h2>输入密码</h2>
-            <label>密码<input id="loginPassword" type="password" autocomplete="current-password" minlength="6" placeholder="输入员工账号密码"></label>
+            <fieldset class="login-account-type">
+              <legend>登录身份</legend>
+              <label class="check"><input type="radio" name="loginAccountType" value="customer"> 企业成员</label>
+              <label class="check"><input type="radio" name="loginAccountType" value="staff"> Lumino 员工</label>
+            </fieldset>
+            <label>密码<input id="loginPassword" type="password" autocomplete="current-password" minlength="6" placeholder="输入账号密码"></label>
             <div class="login-options"><label class="check" title="同一浏览器的所有标签页共用登录；公用电脑请取消勾选"><input type="checkbox" id="loginKeep" checked> 在此设备保持登录</label><button class="link-button" type="button" id="forgotPasswordInline">忘记密码</button></div>
-            <p class="login-email-hint login-email-hint--muted">首次登录请先打开企业管理员发给你的“设置密码”链接。</p>
+            <p class="login-email-hint login-email-hint--muted" id="loginSetupHint">首次登录请先打开企业管理员发给你的“设置密码”链接。</p>
             <p class="login-email-hint login-session-note" id="loginSessionNote" role="status" hidden></p>
             <p class="login-email-hint is-error" id="loginPasswordError" role="alert" hidden></p>
             <button class="button button--primary button--large login-continue" type="submit">登录</button>
@@ -416,7 +421,7 @@
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261211-seal280" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261211-finder243" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261219-login350" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261207-one3" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>
