@@ -129,6 +129,24 @@ test("the ledger shows each needed item by month and says what is still missing"
   assert.match(html, /data-ledger-mode="upload">上传资料/);
 });
 
+test("a scoped contributor sees only assigned data items and quarters, without false annual gaps", () => {
+  const data = base({ user: { name: "苏禾", roles: ["customer_contrib"] } });
+  data.records.find((record) => record.id === "a").precursors = [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "甲钢厂", country: "CN" }];
+  data.usage.facts = [
+    { id: "a-q2", evidenceId: "eo", dataItemCode: "PRODUCTION_T", facilityRecordId: "f1", productRecordId: "a", periodStart: "2026-04-01", periodEnd: "2026-06-30", value: 100, unit: "t" },
+    { id: "b-q2", evidenceId: "eo", dataItemCode: "PRODUCTION_T", facilityRecordId: "f1", productRecordId: "b", periodStart: "2026-04-01", periodEnd: "2026-06-30", value: 200, unit: "t" },
+    { id: "gas-q2", evidenceId: "eg", dataItemCode: "NATURAL_GAS_NM3", facilityRecordId: "f1", periodStart: "2026-04-01", periodEnd: "2026-06-30", value: 300, unit: "Nm3" },
+  ];
+  const groups = vm.runInNewContext(`${source}\ncustomerLedgerGroups`, { safe, statusChip: (value) => `<chip>${value}</chip>` })(data, P, data.records, data.cbam[0]);
+  assert.deepEqual([...new Set(groups.map((group) => group.item))].sort(), ["NATURAL_GAS_NM3", "PRODUCTION_T"], "unassigned precursors do not appear");
+  assert.deepEqual([...groups.find((group) => group.productId === "a").missing], [], "unassigned months are not gaps");
+  const html = ledger(data, P, data.records, data.cbam[0], false);
+  assert.match(html, /我负责的材料已确认 100 吨/);
+  assert.match(html, /分配给你的材料都已齐/);
+  assert.match(html, /class="ledger-cell is-unassigned"[^>]*aria-label="1 月未分配给我"/);
+  assert.doesNotMatch(html, /缺 6 个月|供应商排放声明/);
+});
+
 test("closing the ledger panel hides it and restores page scrolling", () => {
   const events = fs.readFileSync(path.join(__dirname, "../apps/portal/runtime/portal-events.js"), "utf8");
   const block = events.slice(events.indexOf("const ledgerState ="), events.indexOf("window.renderLedgerPanel ="));

@@ -560,6 +560,19 @@
     const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
     // A data contributor does not see the year's selection: to them a confirmed value is done.
     const contributorView = !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    // Scoped contributors receive only their assigned requests and evidence. Never turn
+    // another person's quarter into a missing month in the contributor's ledger.
+    const assignedMonths = new Map();
+    if (contributorView) for (const request of records.filter((record) => record.kind === "material_request" && record.projectId === project.id)) {
+      const key = `${request.facilityId}|${request.dataItemCode}`;
+      const months = assignedMonths.get(key) || new Set();
+      if (request.period === String(year)) for (let month = 1; month <= 12; month += 1) months.add(month);
+      else {
+        const quarter = new RegExp(`^${year}-Q([1-4])$`).exec(String(request.period || ""));
+        if (quarter) for (let month = Number(quarter[1]) * 3 - 2; month <= Number(quarter[1]) * 3; month += 1) months.add(month);
+      }
+      assignedMonths.set(key, months);
+    }
     const bound = contributorView ? new Set(facts.map((fact) => fact.id)) : new Set((state?.bindings || []).map((item) => item.factId));
     const candidates = (data.usage?.candidates || []).filter((item) => item.projectId === project.id);
     const precursorLabel = (precursor) => (precursor ? customerPrecursorLabel(precursor) : "");
@@ -613,6 +626,11 @@
       const mark = (months, status) => { for (const month of months) if (rank[status] > rank[cells[month - 1]]) cells[month - 1] = status; };
       for (const fact of group.facts) mark(monthsOf(fact), bound.has(fact.id) ? "used" : "free");
       for (const candidate of group.candidates) mark(monthsOf(candidate), "pending");
+      if (contributorView) {
+        const assigned = assignedMonths.get(`${group.facilityId}|${group.item}`);
+        group.assigned = Boolean(assigned?.size);
+        for (let month = 1; month <= 12; month += 1) if (!assigned?.has(month)) cells[month - 1] = "unassigned";
+      }
       group.cells = cells;
       group.used = group.facts.filter((fact) => bound.has(fact.id));
       group.unit = group.used[0]?.unit || group.facts[0]?.unit || customerDataItems[group.item]?.units?.[0]?.[0] || "";
@@ -636,7 +654,8 @@
       group.free = group.facts.filter((fact) => !bound.has(fact.id)).length;
     }
     const order = { PRODUCTION_T: 0, NATURAL_GAS_NM3: 1, PRECURSOR_T: 3, PRECURSOR_SEE: 4, OUTSOURCED_GAS_NM3: 5 };
-    return [...groups.values()].sort((a, b) => (order[a.item] ?? 2) - (order[b.item] ?? 2) || a.label.localeCompare(b.label, "zh-CN"));
+    return [...groups.values()].filter((group) => !contributorView || group.assigned)
+      .sort((a, b) => (order[a.item] ?? 2) - (order[b.item] ?? 2) || a.label.localeCompare(b.label, "zh-CN"));
   }
   const LEDGER_CELL = { used: ["已用于本年度", "is-used"], pending: ["待你确认", "is-pending"], free: ["已确认，未用于本年度", "is-free"], missing: ["缺", "is-missing"] };
   function customerLedger(data, project, records, state, canEdit) {
@@ -669,17 +688,19 @@
     const todo = contributorOnly ? [...missingLines, ...otherMissing, ...(pending ? [`${pending} 条等协调人确认`] : [])]
       : [...before, ...missingLines, ...otherMissing, ...otherReady, ...(pending ? [`${pending} 条待你确认`] : []), ...(otherFree ? [`另有 ${otherFree} 条已确认但未用于本年度`] : [])];
     const headline = project.sealedAt ? "本年度已封存，数据只读；需要修改时，由企业管理员或项目协调人开启更正版本。"
-      : contributorOnly ? (todo.length ? `还差：${todo.join("；")}。缺的月份请上传原件或对照原件填写。` : "分配给你的材料都已齐。")
+      : contributorOnly ? (todo.length ? `我负责的材料还差：${todo.join("；")}。缺的月份请上传原件或对照原件填写。` : "分配给你的材料都已齐。")
       : !todo.length ? "本年度需要的数据都已齐，可以锁定快照并测算。"
       : `还差：${todo.join("；")}${gaps.size > 3 || unprovided.length > 2 || readyToUse.length > 2 ? " 等" : ""}。全年补齐后测算才完整；已用于本年度的数据也可以先锁定快照出季度包。`;
+    const monthCell = (group, status, index) => status === "unassigned"
+      ? `<span class="ledger-cell is-unassigned" title="${index + 1} 月 · 未分配给我" aria-label="${index + 1} 月未分配给我">${index + 1}</span>`
+      : group.byDocument && status === "missing"
+        ? `<button type="button" class="ledger-cell is-none" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · 这个月没有单据" aria-label="${index + 1} 月没有单据">${index + 1}</button>`
+        : `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`;
     const strip = (group) => group.annual || group.item === "PRECURSOR_SEE"
       ? `<button type="button" class="ledger-cell ledger-cell--year ${LEDGER_CELL[group.used.length ? "used" : group.candidates.length ? "pending" : group.facts.length ? "free" : "missing"][1]}" data-ledger-open="${safe(group.key)}" title="全年">全年</button>`
-      : group.byDocument
-        // Precursors are counted by document: a month without one is not missing.
-        ? group.cells.map((status, index) => `<button type="button" class="ledger-cell ${status === "missing" ? "is-none" : LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${status === "missing" ? "这个月没有单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${status === "missing" ? "没有单据" : LEDGER_CELL[status][0]}">${index + 1}</button>`).join("")
-        : group.cells.map((status, index) => `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`).join("");
+      : group.cells.map((status, index) => monthCell(group, status, index)).join("");
     const rows = groups.map((group) => {
-      const summary = group.used.length ? `${contributorOnly ? "已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
+      const summary = group.used.length ? `${contributorOnly ? "我负责的材料已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
       const status = group.done ? statusChip(group.byDocument ? `${group.used.length} 张单据` : "已齐", "") : project.sealedAt ? statusChip("已封存", "")
         : group.optional && !group.candidates.length ? statusChip(group.facts.length ? "已确认，尚未用于核算" : "可补充核查声明", "")
         : group.free && !group.candidates.length && !group.missing.length ? statusChip(`${group.free} 条未用于本年度`, "warn") : group.candidates.length ? statusChip(`待确认 ${group.candidates.length} 条`, "warn")
@@ -691,12 +712,12 @@
         <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? (contributorOnly ? "查看提交" : "核对确认") : "手动补录"}</button>${canEdit ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="finding">记录异常</button>` : ""}` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
     }).join("");
     return `<section class="ledger" data-ledger aria-label="本年度数据总账">
-      <div class="ledger__head"><div><h2>本年度数据</h2><p class="ledger__headline">${safe(headline)}</p></div>
-        <div class="ledger__legend">${contributorOnly ? `<span class="ledger-cell is-used"></span>已确认<span class="ledger-cell is-pending"></span>待协调人确认` : `<span class="ledger-cell is-used"></span>已用于本年度<span class="ledger-cell is-pending"></span>待你确认<span class="ledger-cell is-free"></span>已确认未用`}<span class="ledger-cell is-missing"></span>缺<span class="ledger-cell is-none"></span>无单据（前体按单据计）</div></div>
+      <div class="ledger__head"><div><h2>${contributorOnly ? "我负责的材料" : "本年度数据"}</h2><p class="ledger__headline">${safe(headline)}</p></div>
+        <div class="ledger__legend">${contributorOnly ? `<span class="ledger-cell is-used"></span>已确认<span class="ledger-cell is-pending"></span>待协调人确认<span class="ledger-cell is-unassigned"></span>未分配给我` : `<span class="ledger-cell is-used"></span>已用于本年度<span class="ledger-cell is-pending"></span>待你确认<span class="ledger-cell is-free"></span>已确认未用`}<span class="ledger-cell is-missing"></span>缺<span class="ledger-cell is-none"></span>无单据（前体按单据计）</div></div>
       ${legacyFindings.length ? `<p class="ledger__note">有 ${legacyFindings.length} 条历史异常未记录具体前体或外协工序，无法安全归到某一行；请对照原件在对应行重新登记，旧记录仍保留供核查。</p>` : ""}
       <ul class="ledger__groups">${rows}</ul>
       ${(data.usage?.voidedFacts || []).some((item) => item.projectId === project.id) ? `<details class="ledger-voided"><summary>已作废的数值记录</summary><ul>${data.usage.voidedFacts.filter((item) => item.projectId === project.id).map((item) => `<li>${safe(item.filename)} · ${safe(customerItemLabel(item.dataItemCode))} · ${safe(item.rawValue)} ${safe(item.rawUnit)}（${safe(item.periodStart)} 至 ${safe(item.periodEnd)}）· ${safe(item.voidedBy)} 作废：${safe(item.reason)}${customerFactVersionHistory(item.factId, data.usage?.factVersions)}</li>`).join("")}</ul></details>` : ""}
-      <p class="ledger__note">${project.sealedAt ? "点任一格可查看原件和已确认的数据。" : contributorOnly ? "这里是分配给你的材料。点任一格或“上传资料 / 手动补录”，对照原件上传或填写；提交后由企业管理员或项目协调人确认。" : `点任一格或“上传资料 / 手动补录”，在右侧对照原件处理；确认后直接用于 ${safe(project.year)} 年度 CBAM 核算。补录须对应已上传的原件。`}</p></section>
+      <p class="ledger__note">${project.sealedAt ? "点任一格可查看原件和已确认的数据。" : contributorOnly ? "这里只显示分配给你的材料和季度；灰色月份未分配给你，不代表企业全年缺数据。点任一格或“上传资料 / 手动补录”，对照原件上传或填写；提交后由企业管理员或项目协调人确认。" : `点任一格或“上传资料 / 手动补录”，在右侧对照原件处理；确认后直接用于 ${safe(project.year)} 年度 CBAM 核算。补录须对应已上传的原件。`}</p></section>
       <aside class="ledger-panel" data-ledger-panel hidden aria-label="对照原件处理"></aside>`;
   }
   const customerMonthRanges = (months) => {

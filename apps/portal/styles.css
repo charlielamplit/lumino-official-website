@@ -8156,6 +8156,7 @@ div.reject-row { display: grid; gap: 6px; padding: 12px 14px; background: var(--
 .ledger-cell.is-pending { color: #6b4500; background: #f6dfae; border-color: #e7c27a; }
 .ledger-cell.is-free { color: var(--green); background: var(--mint, #e3f1ea); border-color: color-mix(in oklch, var(--green) 35%, transparent); }
 .ledger-cell.is-missing { background: var(--white); border-color: var(--line-strong); }
+.ledger-cell.is-unassigned { display: grid; place-items: center; background: var(--surface-subtle); border-color: transparent; color: var(--muted); cursor: default; }
 .ledger-cell.is-missing.is-optional { border-style: dashed; }
 .ledger-cell:hover { outline: 2px solid color-mix(in oklch, var(--green) 30%, transparent); outline-offset: 1px; }
 .ledger-cell--year { grid-column: 1 / -1; }
