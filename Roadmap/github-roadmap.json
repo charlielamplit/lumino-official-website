@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-08",
+  "updatedAt": "2026-12-20",
   "labels": [
     {
       "name": "Roadmap",
@@ -740,26 +740,29 @@
     },
     {
       "id": "E05",
+      "updatedAt": "2026-12-20",
       "kind": "epic",
       "title": "[Epic] CBAM 工作流产品化加固",
       "state": "open",
       "labels": [
         "Roadmap",
         "type/epic",
-        "status/backlog",
-        "priority/P1",
+        "status/in-progress",
+        "priority/P0",
         "area/cbam"
       ],
-      "summary": "保持现有 CBAM 工作流能力，同时补齐真实数据源、角色交付、法规版本和生产级回归。",
+      "summary": "保持现有 CBAM 工作流能力，补齐真实数据源、角色交付和法规版本，并以 2026-12-18 欧委会运营方排放报告 V1.0 为正式实际值交付目标。",
       "scope": [
         "产品、工厂、季度数据、计算、成本和报告",
         "供应商、进口商、核查员和企业角色",
-        "申报期法规与因子版本"
+        "申报期法规与因子版本",
+        "运营方完整排放报告 FER、汇总 SER 与独立核查交接"
       ],
       "acceptance": [
         "原有状态机和角色测试无回归",
         "计算与报告均引用锁定事实和规则版本",
-        "法规内容提示适用期与来源"
+        "法规内容提示适用期与来源",
+        "正式实际值交付按欧委会 V1.0 逐字段及逐格复算验收，未具备的范围清楚阻断"
       ],
       "references": [
         "packages/agent/tests/workflow-engine.test.cjs",
@@ -825,6 +828,118 @@
         "tests/portal-permissions.test.cjs",
         "packages/agent/tests/stage-gates.test.cjs"
       ]
+    },
+    {
+      "id": "F05-03",
+      "updatedAt": "2026-12-21",
+      "kind": "feature",
+      "parentId": "E05",
+      "title": "[Feature] CBAM 运营方排放报告 V1.0 字段契约与差距门禁",
+      "state": "open",
+      "labels": ["Roadmap", "type/feature", "status/ready", "priority/P0", "area/cbam", "area/data-assets"],
+      "summary": "将欧委会 2026-12-18 FER 模板的 A–K、SER 与 CP 字段映射到已有数据资产、确认事实及计算结果，明确可填、缺失、不适用和来源版本。",
+      "scope": [
+        "按官方 V1.0 固定模板与手册版本，建立黄色输入项、公式输出项、来源证据及人工判断的字段字典",
+        "运营方填写的企业、设施、产品、工序、来源设施及自由文本须有英文名称、手册字符约束、提供者、具名确认人与名称版本",
+        "以一座钢铁设施的简单品和复杂品为样例，生成逐字段缺口清单与报告就绪门禁",
+        "界定运营方 FER、SER、核查员报告和进口商年度申报的不同责任"
+      ],
+      "acceptance": [
+        "每个适用模板输入字段有数据来源、责任人、期间、单位、版本或明确缺口；缺口不以零填充",
+        "文本字段缺英文或不符字符约束时显示缺口；名称变更触发相关下拉引用及报告版本复核",
+        "样例逐字段映射经业务复核，现有内部成本估算及交付草稿不被标为正式 FER"
+      ],
+      "references": ["docs/plans/2026-12-20-cbam-fer-v1-execution.md", "packages/platform/cbam-deliverable.js"]
+    },
+    {
+      "id": "F05-04",
+      "updatedAt": "2026-12-20",
+      "kind": "feature",
+      "parentId": "E05",
+      "dependencies": ["F05-03"],
+      "title": "[Feature] CBAM 设施源流、生产过程及热电平衡数据资产",
+      "state": "open",
+      "labels": ["Roadmap", "type/feature", "status/backlog", "priority/P0", "area/cbam", "area/data-assets"],
+      "summary": "在同一 Portal 数据资产池建立 FER 的设施、源流、生产过程、相连设施、热电流和非 CBAM 工序数据，不复制客户页面。",
+      "scope": [
+        "A–I 所需设施身份、排放源流、方法与因子、CN/工序/产品关系、功能单位及热电进出流",
+        "原件、单位、期间、确认人、工序分配依据和非 CBAM 排除项的版本血缘",
+        "衔接现有监测控制 #336、数据总账和方法选择 #345"
+      ],
+      "acceptance": [
+        "同一设施的总排放、非 CBAM 活动与各 CBAM 工序归因可对账，差额有具名解释",
+        "热电或源流未覆盖时正式实际值结果阻断；现有三方法内部估算无回归"
+      ],
+      "references": ["docs/plans/2026-12-20-cbam-fer-v1-execution.md", "packages/platform/data-items.js", "packages/platform/monitoring-plan.js"]
+    },
+    {
+      "id": "F05-05",
+      "updatedAt": "2026-12-21",
+      "kind": "feature",
+      "parentId": "E05",
+      "dependencies": ["F05-03"],
+      "title": "[Feature] CBAM 前体来源、生产年份、库存结转与加权分配",
+      "state": "open",
+      "labels": ["Roadmap", "type/feature", "status/backlog", "priority/P0", "area/cbam", "area/data-assets"],
+      "summary": "按官方 J/K 表建立自产及外购前体的来源设施、年度、批次、消耗与期初期末库存，计算同 CN 加权 SEE 与 SEFA。",
+      "scope": [
+        "供应商声明与核查原件、未知设施/国家占位、实际值与当年默认值选择",
+        "自产前体、跨年库存和 2026 期初库存特例；默认加权与有证据的工序专用分配",
+        "按有证据的前体生产年份匹配该年经核查报告；没有生产年份证据则按报告年，不能仅凭声明年份一律拒绝历史实际值",
+        "欧盟或豁免国家来源保留设施与国家证据，并按模板将 SEE/SEFA 置零；实际值统一换算为每吨货物，功能单位数值未换算时阻断",
+        "按先进先出核对上年库存、当年消耗和转出量；没有上年经核查 FER 时逐条录入，不使用 stocks 选项",
+        "沿用 #310 的供应商入口和 #23 的事实版本，不将其替换为供应商自己上传的单一年度均值"
+      ],
+      "acceptance": [
+        "同一 CN 的多来源、多年份前体消耗与剩余库存守恒，SEEdir、SEEindir、SEFA 按来源正确加权",
+        "2027 年及以后有生产年份证据和对应年份经核查报告的历史实际值可采用；缺任一证据时不能误选实际值；2026 期初外购和自产特例各有回归",
+        "库存无经核查历史数据、来源国不明、供应商声明失效、欧盟或豁免来源、转出量和单位换算等情形按模板规则处理并保留证据"
+      ],
+      "references": ["docs/plans/2026-12-20-cbam-fer-v1-execution.md", "packages/platform/cbam-estimate.js", "packages/platform/monitoring-plan.js"]
+    },
+    {
+      "id": "F05-06",
+      "updatedAt": "2026-12-20",
+      "kind": "feature",
+      "parentId": "E05",
+      "dependencies": ["F05-04", "F05-05"],
+      "title": "[Feature] CBAM 正式实际值 SEE 与 SEFA 计算及 SER 对账",
+      "state": "open",
+      "labels": ["Roadmap", "type/feature", "status/backlog", "priority/P0", "area/cbam", "area/quality"],
+      "summary": "从已确认的设施、工序、能源与前体数据计算正式实际值，逐产品形成官方 SER 所需字段，并与 V1.0 工作簿对账。",
+      "scope": [
+        "先覆盖明确支持的钢铁样例，再按行业分批扩展；未支持行业不输出正式报告数字",
+        "工序归因、热电/废气修正、自产与外购前体、功能单位及默认值占比",
+        "从已冻结事实和法规版本形成 Summary 1–4 与 CP 所需结果；成本情景独立展示"
+      ],
+      "acceptance": [
+        "简单品、复杂品、多来源前体的 SEEdir、适用的 SEEindir、SEFA 与欧盟模板同输入逐格一致或有可审查差异说明",
+        "缺输入、非法工艺路线、期间不一致或计算不守恒时阻断正式报告，不产生零成本或虚假实测结果"
+      ],
+      "references": ["docs/plans/2026-12-20-cbam-fer-v1-execution.md", "packages/platform/cbam-estimate.js"]
+    },
+    {
+      "id": "F05-07",
+      "updatedAt": "2026-12-21",
+      "kind": "feature",
+      "parentId": "E05",
+      "dependencies": ["F05-06"],
+      "title": "[Feature] CBAM 官方 FER V1.0 工作簿生成、校验与核查交接",
+      "state": "open",
+      "labels": ["Roadmap", "type/feature", "status/backlog", "priority/P0", "area/cbam", "area/quality"],
+      "summary": "将正式数据填入欧委会原版工作簿，保留公式与校验，产出可复算、可审查、版本锁定的 FER，而非将自制交付草稿改名。",
+      "scope": [
+        "仅填官方输入单元格，保留原版公式、隐藏表、保护与模板哈希；桌面 Excel 2021+ 重算和红色错误校验",
+        "英文文本和受限字符在导出前校验并阻断不合规值，不自动删改；产品/工序/设施名称及模板唯一名在报告版本内保持稳定",
+        "FER/SER/CP 输出复核、运营方具名批准、核查员接收与 Registry 状态留档",
+        "注册与未注册运营方两条交接路径；不代称 Portal 签发第三方核查报告"
+      ],
+      "acceptance": [
+        "一座完整样例设施导出的 V1.0 工作簿在受支持桌面 Excel 打开、重算且适用必填项及错误指示通过",
+        "深黄色必填格及红绿指示经人工复核；模板内置检查只作初步校验，不能代替正式核查",
+        "工作簿、输入快照、公式版本、复核与核查交接均可追溯；错误或更正会使旧交付版本失效"
+      ],
+      "references": ["docs/plans/2026-12-20-cbam-fer-v1-execution.md", "packages/platform/cbam-deliverable.js", "packages/platform/db/verification-repository.js"]
     },
     {
       "id": "E06",
