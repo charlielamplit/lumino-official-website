@@ -102,7 +102,7 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
     fields: fields.filter((item) => item.sheet === sheet),
   }]));
   const gaps = fields.filter((field) => field.status !== statuses.SOURCE_PRESENT && field.status !== statuses.NOT_APPLICABLE);
-  // Conditional cell-level mapping is not yet business-reviewed; keep FER release blocked until it is.
+  // shortcut: cell-level applicability is unreviewed; remove this block only after every applicable range is mapped and business-approved.
   const mappingComplete = false;
   return {
     reportKind: "OPERATOR_FER_DRAFT_READINESS",
