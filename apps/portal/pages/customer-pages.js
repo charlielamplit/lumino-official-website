@@ -636,7 +636,8 @@
       group.unit = group.used[0]?.unit || group.facts[0]?.unit || customerDataItems[group.item]?.units?.[0]?.[0] || "";
       group.total = group.used.reduce((sum, fact) => sum + Number(fact.value || 0), 0);
       group.missing = group.annual || group.byDocument ? [] : cells.map((status, index) => (status === "missing" ? index + 1 : null)).filter(Boolean);
-      group.done = group.annual || group.byDocument ? group.used.length > 0 && !group.candidates.length : !group.missing.length && !group.candidates.length && !cells.includes("free");
+      group.done = group.item === "PRECURSOR_SEE" ? ["DIRECT_SEE", "EMBEDDED_ALLOCATION"].every((basis) => group.used.some((fact) => fact.outputBasis === basis)) && !group.candidates.length
+        : group.annual || group.byDocument ? group.used.length > 0 && !group.candidates.length : !group.missing.length && !group.candidates.length && !cells.includes("free");
       // Odd periods are pointed out: one day of production, or a value outside the year.
       const warn = (entry, text) => ({ text, evidenceId: entry.evidenceId, month: Number(entry.periodStart.slice(5, 7)), confirmed: Boolean(entry.versionId) });
       group.warnings = [...group.facts, ...group.candidates].filter((entry) => LEDGER_MONTHLY.has(group.item) && entry.periodStart === entry.periodEnd).map((entry) => warn(entry, `${entry.periodStart} 只有 1 天`));
@@ -700,8 +701,10 @@
       ? `<button type="button" class="ledger-cell ledger-cell--year ${LEDGER_CELL[group.used.length ? "used" : group.candidates.length ? "pending" : group.facts.length ? "free" : "missing"][1]}" data-ledger-open="${safe(group.key)}" title="全年">全年</button>`
       : group.cells.map((status, index) => monthCell(group, status, index)).join("");
     const rows = groups.map((group) => {
-      const summary = group.used.length ? `${contributorOnly ? "我负责的材料已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
-      const status = group.done ? statusChip(group.byDocument ? `${group.used.length} 张单据` : "已齐", "") : project.sealedAt ? statusChip("已封存", "")
+      const summary = group.item === "PRECURSOR_SEE" && group.used.length ? [
+        ["DIRECT_SEE", "排放声明"], ["EMBEDDED_ALLOCATION", "免费配额"]].map(([basis, label]) => `${label}：${group.used.filter((fact) => fact.outputBasis === basis).map((fact) => `${fmt(Number(fact.value))} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === fact.unit)?.[1]?.split("（")[0] || fact.unit)}`).join("、") || "缺少"}`).join("；")
+        : group.used.length ? `${contributorOnly ? "我负责的材料已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
+      const status = group.done ? statusChip(group.byDocument ? `${group.used.length} 张单据` : "已齐", "") : group.item === "PRECURSOR_SEE" && group.used.length && !group.candidates.length ? statusChip("声明数值待补齐", "warn") : project.sealedAt ? statusChip("已封存", "")
         : group.optional && !group.candidates.length ? statusChip(group.facts.length ? "已确认，尚未用于核算" : "可补充核查声明", "")
         : group.free && !group.candidates.length && !group.missing.length ? statusChip(`${group.free} 条未用于本年度`, "warn") : group.candidates.length ? statusChip(`待确认 ${group.candidates.length} 条`, "warn")
         : group.missing.length ? statusChip(`缺 ${group.missing.length === 12 ? "全年" : `${group.missing.length} 个月`}`, "warn") : group.byDocument && !group.facts.length ? statusChip("待上传单据", "warn") : statusChip("待处理", "warn");
@@ -995,6 +998,9 @@
       return `<li>${safe(record.name)}：${none ? "已声明本年度厂内无燃料燃烧" : recorded ? "已有燃料数据" : "未说明"} ${action}</li>`;
     }).join("");
     const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
+    const actualGoods = records.some((record) => record.kind === "product" && record.cbamMethod === "ACTUAL");
+    const mixedGoods = records.some((record) => record.kind === "product" && record.cbamMethod === "MIXED");
+    const supplierHint = `只有附第三方核查报告的声明可用于核算。${actualGoods ? "全实际值产品缺少时不能计算。" : ""}${mixedGoods ? "混合方法产品缺少时采用欧盟默认值。" : ""}`;
     // The results and cost tabs show the estimate itself: each product's embedded emissions and certificate cost.
     if (view === "results") return realResultsView(customerPortalData, project, state, estimateView);
     if (view === "cost") return realCostView(customerPortalData, project, state);
@@ -1009,7 +1015,7 @@
       <section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerFuelTitle"><h2 id="customerFuelTitle">厂内燃料</h2>
       <p>有燃料燃烧（锅炉、烘干、发电机、火焰切割等）就上传账单或台账；没有的，由企业管理员具名声明。</p><ul>${fuelRows}</ul></section>` : "";
     return `${table}<section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerCbamSnapshotTitle"><div class="customer-master__head"><h2 id="customerCbamSnapshotTitle">输入快照</h2>${lock}</div>
-      <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${periodPanel}${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>只有附第三方核查报告的声明可用于核算；缺少时，测算采用欧盟默认值。</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
+      <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${periodPanel}${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>${supplierHint}</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
   }
 
   function renderTenantCbamDetails(data, project, records, counts, productTab, dataTab) {
