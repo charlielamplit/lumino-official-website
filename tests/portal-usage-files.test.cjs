@@ -65,12 +65,23 @@ test("an administrator can return a manually entered value with a reason, while 
   const usage = { candidates: [manual], facts: [] };
   const admin = cards(base({ usage }), P, { only: "eg" }).html;
   assert.match(admin, /data-uf-reject>退回给录入人/);
-  assert.match(admin, /退回原因（会显示给上传的人）/);
+  assert.match(admin, /退回原因（会显示给录入人和上传的人）/);
   assert.match(admin, /退回这份的 1 条待确认值/);
   assert.match(admin, /uf-manual-warning/);
   const contributor = cards(base({ user: { name: "苏禾", roles: ["customer_contrib"] }, usage }), P, { only: "eg" }).html;
   assert.doesNotMatch(contributor, /data-uf-reject/);
   assert.doesNotMatch(contributor, /改过的数值会标出原读数/);
+});
+
+test("a returned manual value shows its reason in the entrant's file drawer", () => {
+  const data = base({ user: { name: "苏禾", roles: ["customer_contrib"] }, usage: { candidates: [], facts: [], returned: [
+    { evidenceId: "eg", periodStart: "2026-04-01", periodEnd: "2026-06-30", rawValue: "1207", rawUnit: "Nm3",
+      decidedBy: "林岚", note: "原件是会议纪要，需补<账单>。", enteredBySelf: true },
+  ] } });
+  const gas = cards(data, P, { only: "eg" }).html;
+  assert.match(gas, /退回意见 · 请对照原件重新录入/);
+  assert.match(gas, /原件是会议纪要，需补&lt;账单&gt;。/);
+  assert.doesNotMatch(cards(data, P, { only: "eo" }).html, /原件是会议纪要/);
 });
 
 test("only an unsealed administrator sees a confirmed fact's correction and void controls", () => {

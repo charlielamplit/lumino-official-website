@@ -1632,6 +1632,7 @@
     const replaced = new Set(evidence.map((item) => item.supersedesEvidenceId).filter(Boolean));
     const candidates = data.usage?.candidates || [];
     const facts = data.usage?.facts || [];
+    const returned = data.usage?.returned || [];
     const bound = new Set(((data.cbam || []).find((item) => item.projectId === project.id)?.bindings || []).map((item) => item.factId));
     const seesSelection = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const quarter = (period) => /^(\d{4})-Q([1-4])$/.exec(String(period || ""));
@@ -1653,6 +1654,7 @@
         evidenceIds.add(file.id);
         const own = (list) => list.filter((entry) => entry.evidenceId === file.id);
         const pending = own(candidates);
+        const returnedForFile = own(returned);
         const confirmed = own(facts).filter((fact) => fact.dataItemCode === request.dataItemCode && fact.facilityRecordId === request.facilityId);
         const rows = [];
         const used = new Set();
@@ -1726,6 +1728,7 @@
           <div class="uf-card__body">
             <div class="uf-original" data-uf-original><p class="muted">正在打开原件…</p></div>
             <div class="uf-values">
+              ${returnedForFile.length ? `<div class="usage-returned" role="status"><strong>退回意见 · 请对照原件重新录入</strong><ul>${returnedForFile.map((item) => `<li>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}，${safe(item.rawValue)} ${safe(item.rawUnit || "")}：${safe(item.decidedBy)} 退回：${safe(item.note)}</li>`).join("")}</ul></div>` : ""}
               ${open.length ? `<div class="uf-shared">${shared}</div>` : ""}
               <table class="uf-table"><thead><tr><th>期间</th>${request.dataItemCode === "PRODUCTION_T" ? "<th>产品</th>" : ""}<th>数值</th><th>来源</th></tr></thead><tbody>${(() => {
                 // Opened from one product's row: that product first, the same original's other products after.
@@ -1738,7 +1741,7 @@
               ${open.length && (canConfirm || counts.empty) ? `<p class="uf-hint">${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>` : ""}
               ${open.length ? `
               <div class="uf-actions">${action}${reject}<p class="uf-result" role="status" data-uf-result></p></div>
-              ${reject ? `<div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
+              ${reject ? `<div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
                 <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-uf-reject-confirm>退回这份的 ${counts.read + counts.entered} 条待确认值</button><button class="text-button" type="button" data-uf-reject-cancel>取消</button></div></div>` : ""}` : ""}
               ${doneLine}
             </div>
