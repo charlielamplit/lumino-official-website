@@ -4,12 +4,16 @@ const { assessFerPrecursorPath: assess, assessFerPrecursorBalance: balance } = r
 const { assessFerV1Readiness } = require("../fer-v1-readiness.js");
 
 const evidence = (year, extra = {}) => ({ year, evidenceId: `source-${year}`, sha256: "a".repeat(64), ...extra });
-const report = (year, extra = {}) => evidence(year, { verifier: "Example Verifier", ...extra });
+const report = (year, extra = {}) => evidence(year, { verifier: "Example Verifier", originFacilityId: "supplier-A",
+  coveredCnCodes: ["72111900"], ...extra });
+const yearProof = (year, extra = {}) => evidence(year, { confirmedBy: "operator-1", cnCode: "72111900",
+  originFacilityId: "supplier-A", ...extra });
 const values = { unit: "tCO2e/t", seeDir: "1.2", seeIndir: "0.3", sefa: "0.4", reportEvidenceId: "source-2026" };
-const bought = (extra = {}) => ({ reportingYear: 2027, sourcing: "PURCHASED", countryCode: "CN", ...extra });
+const bought = (extra = {}) => ({ reportingYear: 2027, sourcing: "PURCHASED", cnCode: "72111900",
+  facilityRecordId: "f", originFacilityId: "supplier-A", countryCode: "CN", ...extra });
 
 test("2027 purchased precursor may use a verified 2026 report when production year is evidenced", () => {
-  const actual = assess(bought({ productionYear: 2026, productionYearEvidence: evidence(2026, { confirmedBy: "operator-1" }),
+  const actual = assess(bought({ productionYear: 2026, productionYearEvidence: yearProof(2026),
     verifiedReport: report(2026), values }));
   assert.equal(actual.mode, "ACTUAL");
   assert.equal(actual.productionYear, 2026);
@@ -20,32 +24,36 @@ test("2027 purchased precursor may use a verified 2026 report when production ye
 test("unsupported past year cannot be chosen from the supplier report alone", () => {
   const missing = assess(bought({ productionYear: 2026, verifiedReport: report(2026), values }));
   assert.deepEqual([missing.mode, missing.defaultYear, missing.reason], ["DEFAULT", 2027, "PRODUCTION_YEAR_UNPROVEN"]);
-  const wrongYear = assess(bought({ productionYear: 2026, productionYearEvidence: evidence(2025, { confirmedBy: "operator-1" }),
+  const wrongYear = assess(bought({ productionYear: 2026, productionYearEvidence: yearProof(2025),
     verifiedReport: report(2026), values }));
   assert.equal(wrongYear.mode, "DEFAULT");
   assert.equal(assess(bought({ productionYear: 2025 })).defaultYear, 2027);
-  assert.equal(assess(bought({ productionYear: 2025, productionYearEvidence: evidence(2025, { confirmedBy: "operator-1" }) })).mode, "BLOCKED");
+  assert.equal(assess(bought({ productionYear: 2025, productionYearEvidence: yearProof(2025) })).mode, "BLOCKED");
+  assert.equal(assess(bought({ productionYear: 2026, productionYearEvidence: yearProof(2026, { cnCode: "72085120" }),
+    verifiedReport: report(2026), values })).mode, "DEFAULT");
 });
 
 test("verified report year and per-tonne SEEdir, SEEindir and SEFA all have to match", () => {
-  const base = bought({ productionYear: 2026, productionYearEvidence: evidence(2026, { confirmedBy: "operator-1" }), values });
+  const base = bought({ productionYear: 2026, productionYearEvidence: yearProof(2026), values });
   assert.equal(assess({ ...base, verifiedReport: report(2027) }).mode, "DEFAULT");
   assert.deepEqual([assess({ ...base, verifiedReport: report(2026), values: { ...values, unit: "tCO2e/FU" } }).mode,
     assess({ ...base, verifiedReport: report(2026), values: { ...values, sefa: null } }).mode], ["BLOCKED", "BLOCKED"]);
+  assert.equal(assess({ ...base, verifiedReport: report(2026, { originFacilityId: "other" }) }).reason, "VERIFIED_REPORT_SOURCE_MISMATCH");
+  assert.equal(assess({ ...base, verifiedReport: report(2026, { coveredCnCodes: ["72085120"] }) }).mode, "BLOCKED");
 });
 
 test("2026 opening purchased stock uses 2026 defaults; own stock needs a current actual proxy", () => {
   assert.deepEqual([assess(bought({ reportingYear: 2026, openingStock: true, verifiedReport: report(2025) })).mode,
-    assess({ reportingYear: 2026, sourcing: "OWN", countryCode: "CN", openingStock: true }).reason],
+    assess({ reportingYear: 2026, sourcing: "OWN", cnCode: "72111900", facilityRecordId: "f", countryCode: "CN", openingStock: true }).reason],
   ["DEFAULT", "OWN_2026_ACTUAL_MISSING"]);
-  const own = assess({ reportingYear: 2026, sourcing: "OWN", countryCode: "CN", openingStock: true,
-    own2026Actual: { ...evidence(2026, { confirmedBy: "operator-1" }), ...values } });
+  const own = assess({ reportingYear: 2026, sourcing: "OWN", cnCode: "72111900", facilityRecordId: "f", countryCode: "CN", openingStock: true,
+    own2026Actual: { ...evidence(2026, { confirmedBy: "operator-1" }), ...values, cnCode: "72111900", facilityRecordId: "f" } });
   assert.equal(own.mode, "OWN_2026_PROXY");
 });
 
 test("later opening stock uses the previous verified FER K values or stays individual", () => {
   const stock = assess(bought({ openingStock: true, previousFer: { ...report(2026), ...values,
-    kValueRef: "K!AI24:AM24", confirmedBy: "operator-1" } }));
+    kValueRef: "K!AI24:AM24", confirmedBy: "operator-1", cnCode: "72111900", facilityRecordId: "f" } }));
   assert.equal(stock.mode, "STOCK_ACTUAL");
   assert.equal(stock.jProductionYear, null);
   const separate = assess(bought({ openingStock: true }));
@@ -76,7 +84,7 @@ test("J available and transferred quantity reconciles exactly with K consumption
 
 test("FER readiness shows a checked path as review required, never as report ready", () => {
   const lot = bought({ id: "lot-1", facilityRecordId: "f", productRecordId: "p", cnCode: "72111900", productionYear: 2026,
-    productionYearEvidence: evidence(2026, { confirmedBy: "operator-1" }),
+    productionYearEvidence: yearProof(2026),
     verifiedReport: report(2026), values });
   const snapshot = { sha256: "b".repeat(64), content: { serviceYear: 2027,
     scope: { facilities: [{ recordId: "f" }], products: [{ recordId: "p", precursors: [{ cnCode: "72111900" }] }] }, inputs: [], precursorLots: [lot] } };

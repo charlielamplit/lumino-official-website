@@ -25,7 +25,8 @@ function assessFerPrecursorBalance({ availableT, transferredOutT, consumedT, clo
 // J selects a source/year/value path. K consumption and averaging are separate;
 // this never turns a declaration into a product-level emission by itself.
 // shortcut: source eligibility only; stock mass balance and K weighting must be checked before any FER export.
-function assessFerPrecursorPath({ reportingYear, sourcing, originKind = "KNOWN", countryCode, countryEvidence = null,
+function assessFerPrecursorPath({ reportingYear, sourcing, cnCode, facilityRecordId = null, originFacilityId = null,
+  originKind = "KNOWN", countryCode, countryEvidence = null,
   openingStock = false, productionYear = null, productionYearEvidence = null, verifiedReport = null,
   previousFer = null, own2026Actual = null, values = null } = {}) {
   const year = Number(reportingYear);
@@ -33,6 +34,7 @@ function assessFerPrecursorPath({ reportingYear, sourcing, originKind = "KNOWN",
     || !["KNOWN", "UNKNOWN_FACILITY", "EU_EXEMPT"].includes(originKind)) {
     throw new TypeError("Invalid FER precursor source or reporting year");
   }
+  if (!/^\d{8}$/.test(String(cnCode || ""))) return result("BLOCKED", "PRECURSOR_CN_MISSING");
   if (!/^[A-Z]{2}$/.test(String(countryCode || ""))) return result("BLOCKED", "ORIGIN_COUNTRY_MISSING");
   if (originKind === "EU_EXEMPT") {
     return validEvidence(countryEvidence) && countryEvidence.countryCode === countryCode
@@ -42,21 +44,27 @@ function assessFerPrecursorPath({ reportingYear, sourcing, originKind = "KNOWN",
   }
   if (openingStock && year === 2026) {
     if (sourcing === "PURCHASED") return result("DEFAULT", "OPENING_PURCHASED_2026", { defaultYear: 2026, countryCode });
-    return validEvidence(own2026Actual) && Number(own2026Actual.year) === 2026 && own2026Actual.confirmedBy && validValues(own2026Actual)
+    return validEvidence(own2026Actual) && Number(own2026Actual.year) === 2026 && own2026Actual.confirmedBy
+      && own2026Actual.facilityRecordId === facilityRecordId && own2026Actual.cnCode === cnCode && validValues(own2026Actual)
       ? result("OWN_2026_PROXY", "OPENING_OWN_2026", { values: own2026Actual, sourceEvidence: own2026Actual })
       : result("BLOCKED", "OWN_2026_ACTUAL_MISSING");
   }
   if (openingStock && year > 2026 && validReport(previousFer, year - 1) && validValues(previousFer)
-    && previousFer.kValueRef && previousFer.confirmedBy) {
+    && previousFer.kValueRef && previousFer.confirmedBy && previousFer.facilityRecordId === facilityRecordId
+    && previousFer.cnCode === cnCode) {
     return result("STOCK_ACTUAL", "PREVIOUS_VERIFIED_FER_K", { values: previousFer, sourceEvidence: previousFer, jProductionYear: null });
   }
   const chosenYear = productionYear === null ? year : Number(productionYear);
   if (!Number.isInteger(chosenYear) || chosenYear < 1900 || chosenYear > year) return result("BLOCKED", "PRODUCTION_YEAR_INVALID");
   if (chosenYear !== year && (!validEvidence(productionYearEvidence) || Number(productionYearEvidence.year) !== chosenYear
-    || !productionYearEvidence.confirmedBy)) return result("DEFAULT", "PRODUCTION_YEAR_UNPROVEN", { defaultYear: year, countryCode, jTreatment: "INDIVIDUAL" });
+    || !productionYearEvidence.confirmedBy || productionYearEvidence.cnCode !== cnCode
+    || productionYearEvidence.originFacilityId !== originFacilityId))
+    return result("DEFAULT", "PRODUCTION_YEAR_UNPROVEN", { defaultYear: year, countryCode, jTreatment: "INDIVIDUAL" });
   if (chosenYear < 2026) return result("BLOCKED", "PRE_2026_PRODUCTION_YEAR_REQUIRES_SPECIAL_TREATMENT");
   if (originKind === "UNKNOWN_FACILITY") return result("DEFAULT", "UNKNOWN_FACILITY", { defaultYear: chosenYear, countryCode, jTreatment: "INDIVIDUAL" });
   if (!validReport(verifiedReport, chosenYear)) return result("DEFAULT", "VERIFIED_REPORT_MISSING", { defaultYear: chosenYear, countryCode, jTreatment: "INDIVIDUAL" });
+  if (!originFacilityId || verifiedReport.originFacilityId !== originFacilityId || !verifiedReport.coveredCnCodes?.includes(cnCode))
+    return result("BLOCKED", "VERIFIED_REPORT_SOURCE_MISMATCH", { productionYear: chosenYear });
   if (!validValues(values) || values.reportEvidenceId !== verifiedReport.evidenceId)
     return result("BLOCKED", "ACTUAL_PER_TONNE_VALUES_MISSING", { productionYear: chosenYear });
   return result("ACTUAL", "PRODUCTION_YEAR_VERIFIED", { productionYear: chosenYear, values,
