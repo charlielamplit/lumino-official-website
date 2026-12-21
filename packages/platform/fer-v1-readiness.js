@@ -2,6 +2,7 @@
 
 const inventory = require("./fer-v1-inventory.json");
 const { assessFerPrecursorPath, assessFerPrecursorBalance } = require("./fer-v1-precursor-path.js");
+const { assessFerPrecursorAveraging } = require("./fer-v1-precursor-averaging.js");
 
 // These are operator-entered text fields, not Excel-generated identifiers. The
 // published workbook permits only English letters, digits and . \\ - ' " &.
@@ -90,6 +91,12 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
       } catch { return { lotId: lot?.id || null, mode: "BLOCKED", reason: "INVALID_PRECURSOR_SOURCE" }; }
     });
   const precursorBalanceDecisions = selectedLots.map((lot) => ({ lotId: lot.id || null, ...assessFerPrecursorBalance(lot) }));
+  const selectedProcessConsumptions = (Array.isArray(content.precursorProcessConsumptions) ? content.precursorProcessConsumptions : [])
+    .filter((row) => row?.facilityRecordId === facilityId && row.productRecordId === productId);
+  const strategies = (Array.isArray(content.precursorAveragingStrategies) ? content.precursorAveragingStrategies : [])
+    .filter((row) => row?.facilityRecordId === facilityId && row.productRecordId === productId);
+  const precursorAveraging = assessFerPrecursorAveraging({ reportingYear: content.serviceYear, lots: selectedLots, processConsumptions: selectedProcessConsumptions,
+    strategyByCn: Object.fromEntries(strategies.map((row) => [row.cnCode, row.strategy])) });
   const inputs = content.inputs || [];
   const fullYear = String(content.serviceYear || "");
   const output = inputs.filter((row) => facilityId && productId && row.dataItemCode === "PRODUCTION_T" && row.facilityRecordId === facilityId
@@ -122,6 +129,12 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
     precursor_inventory: precursorBalanceDecisions.length && precursorBalanceDecisions.every((item) => item.balanced)
       ? source(statuses.REVIEW_REQUIRED, "逐来源可用量、转出量、消耗量与结存量算术守恒；仍须核对原件、期间和 K 表工序分配")
       : source(statuses.MISSING, "需要逐来源前体可用、转出、消耗与结存量守恒及原件"),
+    precursor_averaging: precursorAveraging.status === "REVIEW_REQUIRED"
+      ? source(statuses.REVIEW_REQUIRED, "同 CN 消耗加权已初算；仍须核对工序分配证据、默认值原件及欧盟工作簿")
+      : source(statuses.MISSING, `K 表同 CN 加权待补齐：${precursorAveraging.reason}`),
+    precursor_process_consumption: precursorAveraging.status === "REVIEW_REQUIRED"
+      ? source(statuses.REVIEW_REQUIRED, "各工序消耗与来源批次算术一致；仍须核对领用原件及具名决定")
+      : source(statuses.MISSING, `K 表工序消耗待补齐：${precursorAveraging.reason}`),
   };
   const fields = FIELDS.map((field) => {
     const decision = applicabilityDecisions[field.key];
@@ -151,6 +164,7 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
     sourcePresent: fields.filter((field) => field.status === statuses.SOURCE_PRESENT).length,
     precursorPathDecisions,
     precursorBalanceDecisions,
+    precursorAveraging,
     notApplicable: fields.filter((field) => field.status === statuses.NOT_APPLICABLE).length,
     gapCount: gaps.length,
     unreviewedEditableRanges: Object.values(bySheet).reduce((total, row) => total + row.editableRanges, 0),

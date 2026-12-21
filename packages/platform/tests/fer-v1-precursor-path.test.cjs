@@ -57,8 +57,12 @@ test("later opening stock uses the previous verified FER K values or stays indiv
   assert.equal(stock.mode, "STOCK_ACTUAL");
   assert.equal(stock.jProductionYear, null);
   const separate = assess(bought({ openingStock: true }));
-  assert.equal(separate.jTreatment, "INDIVIDUAL");
-  assert.equal(separate.mode, "DEFAULT");
+  assert.deepEqual([separate.mode, separate.reason], ["BLOCKED", "OPENING_STOCK_SOURCE_YEAR_MISSING"]);
+  const individual = assess(bought({ openingStock: true, productionYear: 2026,
+    productionYearEvidence: yearProof(2026), verifiedReport: report(2026), values }));
+  assert.deepEqual([individual.mode, individual.jTreatment], ["ACTUAL", "INDIVIDUAL"]);
+  assert.equal(assess(bought({ openingStock: true, productionYear: 2027 })).reason,
+    "OPENING_STOCK_SOURCE_YEAR_INVALID");
 });
 
 test("EU/exempt origin needs country classification evidence before zero SEE and SEFA", () => {
@@ -103,4 +107,18 @@ test("FER readiness shows a checked path as review required, never as report rea
     availableT: "100", transferredOutT: "10", consumedT: "70", closingStockT: "20" }] } });
   assert.equal(balanced.precursorBalanceDecisions[0].balanced, true);
   assert.equal(balanced.bySheet.J_Precursors.fields.find((item) => item.key === "precursor_inventory").status, "REVIEW_REQUIRED");
+  assert.equal(balanced.bySheet.K_PrecursorAveraging.fields.find((item) => item.key === "precursor_averaging").status, "MISSING");
+  const withProcess = assessSnapshot({ ...snapshot, content: { ...snapshot.content,
+    precursorLots: [{ ...lot, availableT: "100", transferredOutT: "10", consumedT: "70", closingStockT: "20" }],
+    precursorProcessConsumptions: [{ facilityRecordId: "f", productRecordId: "p", cnCode: "72111900",
+      processId: "rolling", quantityT: "70" }] } });
+  assert.equal(withProcess.precursorAveraging.byCn[0].values.seeDir, "1.2");
+  assert.equal(withProcess.bySheet.K_PrecursorAveraging.fields.find((item) => item.key === "precursor_averaging").status, "REVIEW_REQUIRED");
+  assert.equal(withProcess.ready, false);
+  const otherFacilityProcess = assessSnapshot({ ...snapshot, content: { ...snapshot.content,
+    precursorLots: [{ ...lot, availableT: "100", transferredOutT: "10", consumedT: "70", closingStockT: "20" }],
+    precursorProcessConsumptions: [{ facilityRecordId: "other", productRecordId: "p", cnCode: "72111900",
+      processId: "rolling", quantityT: "70" }] } });
+  assert.equal(otherFacilityProcess.precursorAveraging.reason, "PROCESS_CONSUMPTION_MISSING");
+  assert.equal(wrongYear.precursorAveraging.reason, "PRECURSOR_REPORTING_YEAR_MISMATCH");
 });

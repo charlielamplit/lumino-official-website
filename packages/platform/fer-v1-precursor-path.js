@@ -54,7 +54,13 @@ function assessFerPrecursorPath({ reportingYear, sourcing, cnCode, facilityRecor
     && previousFer.cnCode === cnCode) {
     return result("STOCK_ACTUAL", "PREVIOUS_VERIFIED_FER_K", { values: previousFer, sourceEvidence: previousFer, jProductionYear: null });
   }
+  // Without a verified previous FER, old stock is entered as individual
+  // original sources. Its production year cannot be silently set to this year.
+  if (openingStock && year > 2026 && productionYear === null)
+    return result("BLOCKED", "OPENING_STOCK_SOURCE_YEAR_MISSING");
   const chosenYear = productionYear === null ? year : Number(productionYear);
+  if (openingStock && year > 2026 && chosenYear >= year)
+    return result("BLOCKED", "OPENING_STOCK_SOURCE_YEAR_INVALID");
   if (!Number.isInteger(chosenYear) || chosenYear < 1900 || chosenYear > year) return result("BLOCKED", "PRODUCTION_YEAR_INVALID");
   if (chosenYear !== year && (!validEvidence(productionYearEvidence) || Number(productionYearEvidence.year) !== chosenYear
     || !productionYearEvidence.confirmedBy || productionYearEvidence.cnCode !== cnCode
