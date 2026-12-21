@@ -1,7 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { assessFerPrecursorAveraging: assess } = require("../fer-v1-precursor-averaging.js");
-const { templateSha256 } = require("../fer-v1-inventory.json");
 
 const sha256 = "a".repeat(64);
 const actual = (id, consumedT, seeDir, extra = {}) => ({
@@ -53,16 +52,21 @@ test("source totals and process totals must both reconcile, including transfers 
     processConsumptions: [process("wire", "0.3")] }).reason, "PRECURSOR_MASS_BALANCE_FAILED");
 });
 
-test("2026 purchased opening stock needs a pinned same-CN, same-country, same-year default", () => {
+test("2026 purchased opening stock uses the official lookup, never a caller-supplied rate or SEFA", () => {
   const lot = actual("opening", "8", "1", { reportingYear: 2026, openingStock: true });
-  const defaultValues = { cnCode: "72111900", countryCode: "CN", year: 2026, templateSha256,
-    unit: "tCO2e/t", seeDir: "5", seeIndir: "6", sefa: "7" };
-  const input = { lots: [{ ...lot, defaultValues }], processConsumptions: [process("wire", "8")] };
-  assert.equal(assess(input).byCn[0].values.seeDir, "5");
-  assert.equal(assess({ ...input, lots: [{ ...lot, defaultValues: { ...defaultValues, year: 2027 } }] }).reason,
-    "OFFICIAL_DEFAULT_VALUE_MISSING");
-  assert.equal(assess({ ...input, lots: [{ ...lot, defaultValues: { ...defaultValues, templateSha256: "other" } }] }).reason,
-    "OFFICIAL_DEFAULT_VALUE_MISSING");
+  const input = { lots: [lot], processConsumptions: [process("wire", "8")] };
+  const result = assess(input);
+  assert.equal(result.reason, "INDIRECT_APPLICABILITY_REVIEW_REQUIRED");
+  assert.equal(result.defaultValue.base.seeDir, "3.187");
+  assert.equal(result.defaultValue.seeDir, "3.5057");
+  assert.equal(result.defaultValue.sefa, null);
+  assert.equal(assess({ ...input, lots: [{ ...lot, defaultValues: { seeDir: "99", seeIndir: "99", sefa: "99" } }] }).reason,
+    "INDIRECT_APPLICABILITY_REVIEW_REQUIRED");
+  const cement = { ...lot, cnCode: "25232900" };
+  const cementResult = assess({ lots: [cement], processConsumptions: [process("wire", "8", { cnCode: "25232900" })] });
+  assert.equal(cementResult.reason, "SEFA_BENCHMARK_MISSING");
+  assert.equal(cementResult.defaultValue.base.seeDir, "1.350");
+  assert.equal(cementResult.defaultValue.seeDir, "1.485");
 });
 
 test("invalid path, duplicate allocations and source-specific overuse cannot yield an average", () => {

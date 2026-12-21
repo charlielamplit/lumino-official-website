@@ -1,7 +1,7 @@
 "use strict";
 
-const inventory = require("./fer-v1-inventory.json");
 const { assessFerPrecursorPath, assessFerPrecursorBalance } = require("./fer-v1-precursor-path.js");
+const { lookupFerDefaultValue } = require("./fer-v1-default-values.js");
 
 const SCALE = 10n ** 12n;
 const COMPONENTS = ["seeDir", "seeIndir", "sefa"];
@@ -47,10 +47,10 @@ function assessFerPrecursorAveraging({ reportingYear = null, lots = [], processC
     if (quantity === null) return failure("PRECURSOR_CONSUMPTION_INVALID", { lotId: lot.id });
     let source = path.values;
     if (path.mode === "DEFAULT") {
-      const chosen = lot.defaultValues;
-      if (!chosen || chosen.cnCode !== lot.cnCode || chosen.countryCode !== path.countryCode
-        || Number(chosen.year) !== path.defaultYear || chosen.templateSha256 !== inventory.templateSha256)
-        return failure("OFFICIAL_DEFAULT_VALUE_MISSING", { lotId: lot.id, defaultYear: path.defaultYear });
+      const chosen = lookupFerDefaultValue({ countryCode: path.countryCode, cnCode: lot.cnCode, year: path.defaultYear });
+      if (chosen.status !== "FOUND") return failure(chosen.reason, { lotId: lot.id, defaultYear: path.defaultYear });
+      if (chosen.seeIndir === null) return failure("INDIRECT_APPLICABILITY_REVIEW_REQUIRED", { lotId: lot.id, defaultValue: chosen });
+      if (chosen.sefa === null) return failure("SEFA_BENCHMARK_MISSING", { lotId: lot.id, defaultValue: chosen });
       source = chosen;
     }
     if (source?.unit !== "tCO2e/t" && path.mode !== "ZERO")
