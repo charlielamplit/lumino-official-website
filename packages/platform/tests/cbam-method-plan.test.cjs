@@ -21,3 +21,18 @@ test("a mixed portfolio keeps actual installation controls only for measured pro
   assert.equal(plan.sections.find((section) => section.id === "controls").items.length, 8);
   assert.ok(plan.sections.find((section) => section.id === "data").items.some((item) => item.key === "default|EU_DEFAULT"));
 });
+
+test("precursor guidance follows production-year evidence and upgrades an old plan copy", () => {
+  const content = { products: [{ id: "p", name: "钢结构件", cnCode: "73089098", cbamMethod: "MIXED",
+    precursors: [{ cnCode: "72104900", sourcing: "PURCHASED", supplier: "甲", country: "中国" }] }],
+  facilities: [{ id: "f", name: "一厂", location: "上海" }], links: [{ id: "l", productId: "p", facilityId: "f", outsourced: [] }] };
+  const first = draftPlan(content, { year: 2026 });
+  const method = first.sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRECURSOR_SEE");
+  assert.match(method.method, /前体实际值按生产年份判断/);
+  assert.match(method.method, /期初外购库存按 2026 默认值/);
+  assert.doesNotMatch(method.method, /上一年度的声明不能用于本年度/);
+  method.method = "向供应商索取本年度经第三方核查的排放声明与核查报告；上一年度的声明不能用于本年度，没有时使用欧盟默认值。";
+  const revised = draftPlan(content, { year: 2026, previous: first });
+  assert.match(revised.sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRECURSOR_SEE").method, /前体实际值按生产年份判断/);
+  assert.match(draftPlan(content, { year: 2027 }).sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRECURSOR_SEE").method, /没有时须逐条录入/);
+});

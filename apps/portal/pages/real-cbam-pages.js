@@ -473,14 +473,15 @@ function realResultsView(data, project, state, detail) {
       <td>${row.certificates === null || row.certificates === undefined ? "—" : realNumber(row.certificates, 3)}</td></tr>`).join("");
   const history = (state.estimateHistory || []).map((item, index) => `<li><div class="cbam-history__row"><b>v${safe(item.snapshotRevision)}</b>
       <span><strong>快照第 ${safe(item.snapshotRevision)} 版的测算</strong><small>${safe(realWhen(item.createdAt))} · ${safe(item.createdBy)}</small></span>
-      ${statusChip(index === 0 ? "当前" : "已被替代", index === 0 ? "" : "locked")}</div></li>`).join("");
+      ${statusChip(index === 0 ? (state.snapshots?.[0]?.current ? "当前" : "旧输入") : "已被替代", index === 0 && state.snapshots?.[0]?.current ? "" : "locked")}</div></li>`).join("");
   return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}
+    ${state.snapshots?.[0] && !state.snapshots[0].current ? '<p class="estimate-review is-warn">下列数值来自旧输入快照，仅供追溯；当前范围须重新确认、锁定快照并测算。</p>' : ""}
     ${rows ? `<section class="ds-card real-results" aria-label="单位产品隐含排放"><header class="ds-card__head"><h2>单位产品隐含排放</h2><span>tCO₂e / 吨产品 · 钢铁、铝只计直接排放</span></header>
       <div class="plan-table"><table class="data-table"><thead><tr><th>产品</th><th>产量</th><th>隐含排放</th><th>依据</th><th>每吨需证书</th></tr></thead><tbody>${rows}</tbody></table></div></section>` : ""}
     <div class="cbam-results__bottom">
       <section class="cbam-history ds-card" aria-label="计算版本记录"><header class="ds-card__head"><h2>计算版本记录</h2><span>新计算生成新版本，不覆盖旧结果</span></header>
         <ul class="cbam-history__list">${history || '<li><p class="workbench-quiet">还没有测算。</p></li>'}</ul></section>
-      <aside class="cbam-results__aside" aria-label="页面说明"><strong>这一页回答什么</strong><p>当前确认的数据下，每个产品每吨的隐含排放是多少、依据是什么。正式结果需经 Lumino 专家复核签字后才进入交付包。</p></aside>
+      <aside class="cbam-results__aside" aria-label="页面说明"><strong>这一页回答什么</strong><p>${state.snapshots?.[0]?.current ? "当前确认的数据下，每个产品每吨的隐含排放是多少、依据是什么。" : "上方数值是旧快照的历史测算，不能代表当前范围。"}正式结果需经 Lumino 专家复核签字后才进入交付包。</p></aside>
     </div>
     <details class="estimate-detail"${state.estimate ? "" : " open"}><summary>测算明细：前体数量、来源与说明</summary>${detail}</details></div>`;
 }
@@ -518,7 +519,7 @@ function realCostView(data, project, state) {
         ${lines.map(([label, unit, render]) => `<div class="cbam-scenario__label" role="rowheader"><span>${safe(label)}</span><small>${safe(unit)}</small></div>${cols.map((col, index) => render(col, index)).join("")}`).join("")}
       </div></section>`;
   }).join("");
-  return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${cards}
+  return `<div class="cbam-results" data-template="T5">${realRunCard(data, project, state)}${state.snapshots?.[0] && !state.snapshots[0].current ? '<p class="estimate-review is-warn">下列成本来自旧输入快照，仅供追溯；当前范围须重新确认、锁定快照并测算。</p>' : ""}${cards}
     <p class="cbam-scenario__note">证书成本按最近一个已公布季度的证书价格估算，已扣除免费配额，未扣除原产国已付碳价。默认值按各产品登记的原产国和欧盟当年数据；历史未登记原产国的测算仍按中国参考，需核对。申报用哪种数值以法规和核查要求为准，不能按成本挑选。内部测算，不构成报价或合规结论；正式结果以 Lumino 专家签字的交付包为准。</p></div>`;
 }
 

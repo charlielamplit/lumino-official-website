@@ -623,11 +623,13 @@
     const products = projectRecords.filter((record) => record.kind === "product");
     const facilities = projectRecords.filter((record) => record.kind === "facility");
     const links = projectRecords.filter((record) => record.kind === "production_link");
+    const allDefault = products.length > 0 && products.every((record) => record.cbamMethod === "EU_DEFAULT");
+    stashedSections.customerProductionLinksSection.hidden = allDefault;
     const linkForm = $("#customerProductionLinkForm");
     const canEditLinks = !project?.sealedAt && project?.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
-    const canLink = canEditLinks && products.length > 0 && facilities.length > 0;
+    const canLink = canEditLinks && !allDefault && products.length > 0 && facilities.length > 0;
     linkForm.hidden = !canLink;
-    $("#customerProductionLinksSetup").hidden = !canEditLinks || canLink;
+    $("#customerProductionLinksSetup").hidden = !canEditLinks || allDefault || canLink;
     $("#customerProductionLinksHint").textContent = !project
       ? "先启动年度项目，再建立产品与设施关系。"
       : !products.length || !facilities.length
