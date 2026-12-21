@@ -31,11 +31,19 @@ function assessFerPrecursorPath({ reportingYear, sourcing, cnCode, facilityRecor
   previousFer = null, own2026Actual = null, values = null } = {}) {
   const year = Number(reportingYear);
   if (!Number.isInteger(year) || year < 2026 || !["PURCHASED", "OWN"].includes(sourcing)
-    || !["KNOWN", "UNKNOWN_FACILITY", "EU_EXEMPT"].includes(originKind)) {
+    || !["KNOWN", "UNKNOWN_FACILITY", "UNKNOWN_COUNTRY", "EU_EXEMPT"].includes(originKind)) {
     throw new TypeError("Invalid FER precursor source or reporting year");
   }
   if (!/^\d{8}$/.test(String(cnCode || ""))) return result("BLOCKED", "PRECURSOR_CN_MISSING");
-  if (!/^[A-Z]{2}$/.test(String(countryCode || ""))) return result("BLOCKED", "ORIGIN_COUNTRY_MISSING");
+  if (originKind === "UNKNOWN_COUNTRY") {
+    if (sourcing !== "PURCHASED" || countryCode || !validEvidence(countryEvidence)
+      || Number(countryEvidence.year) !== year
+      || countryEvidence.classification !== "UNKNOWN_COUNTRY" || countryEvidence.cnCode !== cnCode
+      || !countryEvidence.ruleVersion || !countryEvidence.confirmedBy)
+      return result("BLOCKED", "UNKNOWN_COUNTRY_EVIDENCE_MISSING");
+  } else if (!/^[A-Z]{2}$/.test(String(countryCode || ""))) return result("BLOCKED", "ORIGIN_COUNTRY_MISSING");
+  const defaultOrigin = originKind === "UNKNOWN_COUNTRY"
+    ? { originKind, countryCode: null, sourceEvidence: countryEvidence } : { countryCode };
   if (originKind === "EU_EXEMPT") {
     return validEvidence(countryEvidence) && countryEvidence.countryCode === countryCode
       && countryEvidence.classification === "EU_EXEMPT" && countryEvidence.ruleVersion && countryEvidence.confirmedBy
@@ -43,13 +51,13 @@ function assessFerPrecursorPath({ reportingYear, sourcing, cnCode, facilityRecor
       : result("BLOCKED", "ORIGIN_CLASSIFICATION_EVIDENCE_MISSING");
   }
   if (openingStock && year === 2026) {
-    if (sourcing === "PURCHASED") return result("DEFAULT", "OPENING_PURCHASED_2026", { defaultYear: 2026, countryCode });
+    if (sourcing === "PURCHASED") return result("DEFAULT", "OPENING_PURCHASED_2026", { defaultYear: 2026, ...defaultOrigin });
     return validEvidence(own2026Actual) && Number(own2026Actual.year) === 2026 && own2026Actual.confirmedBy
       && own2026Actual.facilityRecordId === facilityRecordId && own2026Actual.cnCode === cnCode && validValues(own2026Actual)
       ? result("OWN_2026_PROXY", "OPENING_OWN_2026", { values: own2026Actual, sourceEvidence: own2026Actual })
       : result("BLOCKED", "OWN_2026_ACTUAL_MISSING");
   }
-  if (openingStock && year > 2026 && validReport(previousFer, year - 1) && validValues(previousFer)
+  if (openingStock && year > 2026 && originKind !== "UNKNOWN_COUNTRY" && validReport(previousFer, year - 1) && validValues(previousFer)
     && previousFer.kValueRef && previousFer.confirmedBy && previousFer.facilityRecordId === facilityRecordId
     && previousFer.cnCode === cnCode) {
     return result("STOCK_ACTUAL", "PREVIOUS_VERIFIED_FER_K", { values: previousFer, sourceEvidence: previousFer, jProductionYear: null });
@@ -65,10 +73,11 @@ function assessFerPrecursorPath({ reportingYear, sourcing, cnCode, facilityRecor
   if (chosenYear !== year && (!validEvidence(productionYearEvidence) || Number(productionYearEvidence.year) !== chosenYear
     || !productionYearEvidence.confirmedBy || productionYearEvidence.cnCode !== cnCode
     || productionYearEvidence.originFacilityId !== originFacilityId))
-    return result("DEFAULT", "PRODUCTION_YEAR_UNPROVEN", { defaultYear: year, countryCode, jTreatment: "INDIVIDUAL" });
+    return result("DEFAULT", "PRODUCTION_YEAR_UNPROVEN", { defaultYear: year, ...defaultOrigin, jTreatment: "INDIVIDUAL" });
   if (chosenYear < 2026) return result("BLOCKED", "PRE_2026_PRODUCTION_YEAR_REQUIRES_SPECIAL_TREATMENT");
-  if (originKind === "UNKNOWN_FACILITY") return result("DEFAULT", "UNKNOWN_FACILITY", { defaultYear: chosenYear, countryCode, jTreatment: "INDIVIDUAL" });
-  if (!validReport(verifiedReport, chosenYear)) return result("DEFAULT", "VERIFIED_REPORT_MISSING", { defaultYear: chosenYear, countryCode, jTreatment: "INDIVIDUAL" });
+  if (originKind === "UNKNOWN_COUNTRY") return result("DEFAULT", "UNKNOWN_COUNTRY", { defaultYear: chosenYear, ...defaultOrigin, jTreatment: "INDIVIDUAL" });
+  if (originKind === "UNKNOWN_FACILITY") return result("DEFAULT", "UNKNOWN_FACILITY", { defaultYear: chosenYear, ...defaultOrigin, jTreatment: "INDIVIDUAL" });
+  if (!validReport(verifiedReport, chosenYear)) return result("DEFAULT", "VERIFIED_REPORT_MISSING", { defaultYear: chosenYear, ...defaultOrigin, jTreatment: "INDIVIDUAL" });
   if (!originFacilityId || verifiedReport.originFacilityId !== originFacilityId || !verifiedReport.coveredCnCodes?.includes(cnCode))
     return result("BLOCKED", "VERIFIED_REPORT_SOURCE_MISMATCH", { productionYear: chosenYear });
   if (!validValues(values) || values.reportEvidenceId !== verifiedReport.evidenceId)

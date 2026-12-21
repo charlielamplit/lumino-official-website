@@ -79,6 +79,27 @@ test("unknown facility has to use the country default and cannot use a supplier 
   assert.equal(assess(bought({ originKind: "UNKNOWN_FACILITY", countryCode: null })).mode, "BLOCKED");
 });
 
+test("unknown country needs CN-bound evidence and selects Annex IV, never an actual supplier value", () => {
+  const origin = bought({ reportingYear: 2026, originKind: "UNKNOWN_COUNTRY", countryCode: null,
+    countryEvidence: evidence(2026, { cnCode: "72111900", classification: "UNKNOWN_COUNTRY",
+      ruleVersion: "EU-2026-1740", confirmedBy: "operator-1" }), verifiedReport: report(2026), values });
+  assert.equal(assess({ ...origin, countryEvidence: null }).reason, "UNKNOWN_COUNTRY_EVIDENCE_MISSING");
+  assert.equal(assess({ ...origin, countryEvidence: { ...origin.countryEvidence, year: 2025 } }).mode, "BLOCKED");
+  assert.equal(assess({ ...origin, countryCode: "CN" }).mode, "BLOCKED");
+  assert.equal(assess({ ...origin, countryEvidence: { ...origin.countryEvidence, cnCode: "72085120" } }).mode, "BLOCKED");
+  const path = assess(origin);
+  assert.deepEqual([path.mode, path.reason, path.originKind, path.countryCode],
+    ["DEFAULT", "UNKNOWN_COUNTRY", "UNKNOWN_COUNTRY", null]);
+  const snapshot = { sha256: "b".repeat(64), content: { serviceYear: 2026,
+    scope: { facilities: [{ recordId: "f" }], products: [{ recordId: "p", precursors: [{ cnCode: "72111900" }] }] },
+    precursorLots: [{ ...origin, id: "unknown-1", productRecordId: "p" }] } };
+  const result = assessFerV1Readiness({ snapshot, facilityId: "f", productId: "p" });
+  assert.equal(result.precursorDefaultDecisions[0].seeDir, "9.053");
+  assert.equal(result.precursorDefaultDecisions[0].seeIndir, null);
+  assert.equal(result.precursorDefaultDecisions[0].sefa, "1.33575");
+  assert.equal(result.ready, false);
+});
+
 test("J available and transferred quantity reconciles exactly with K consumption and closing stock", () => {
   assert.equal(balance({ availableT: "0.3", transferredOutT: "0", consumedT: "0.1", closingStockT: "0.2" }).balanced, true);
   assert.equal(balance({ availableT: "100.000001", transferredOutT: "2", consumedT: "90", closingStockT: "8" }).reason, "SOURCE_MASS_MISMATCH");

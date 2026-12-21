@@ -95,7 +95,7 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
   const precursorDefaultDecisions = selectedLots.flatMap((lot, index) => {
     const path = precursorPathDecisions[index];
     return path.mode === "DEFAULT" ? [{ lotId: lot.id || null,
-      ...lookupFerDefaultValue({ countryCode: path.countryCode, cnCode: lot.cnCode, year: path.defaultYear }) }] : [];
+      ...lookupFerDefaultValue({ countryCode: path.countryCode, cnCode: lot.cnCode, year: path.defaultYear, originKind: path.originKind }) }] : [];
   });
   const selectedProcessConsumptions = (Array.isArray(content.precursorProcessConsumptions) ? content.precursorProcessConsumptions : [])
     .filter((row) => row?.facilityRecordId === facilityId && row.productRecordId === productId);
@@ -135,7 +135,11 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
       : source(statuses.MISSING, precursorDefaultDecisions.length
         ? precursorDefaultDecisions.some((item) => item.status !== "FOUND")
           ? "前体默认值未能从已核对的 2026 年 Annex I 逐码匹配，须核实年份与 CN/TARIC"
-          : "默认排放值已从修订 Annex I 查找；SEFA 不在该表，间接排放 N/A 仍须判断适用性"
+          : precursorDefaultDecisions.some((item) => item.sefa === null)
+            ? "默认排放值已匹配，但 SEFA 基准路线仍须核对"
+            : precursorDefaultDecisions.some((item) => item.indirectApplicability === "UNKNOWN_ORIGIN_TEMPLATE_BLANK")
+              ? "来源国未知的前体已按 Annex IV 最高值匹配；J 表间接排放留空，K 表加权口径仍须核对"
+              : "默认排放值和 SEFA 基准已匹配；间接排放 N/A 仍须判断适用性"
         : precursorPathDecisions.length ? "前体来源、生产年份或实际值证据不符合 V1.0 路径" : "需要逐批次前体取值与证据"),
     precursor_inventory: precursorBalanceDecisions.length && precursorBalanceDecisions.every((item) => item.balanced)
       ? source(statuses.REVIEW_REQUIRED, "逐来源可用量、转出量、消耗量与结存量算术守恒；仍须核对原件、期间和 K 表工序分配")

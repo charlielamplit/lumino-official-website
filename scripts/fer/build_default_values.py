@@ -55,6 +55,27 @@ def extract(sheet):
     return result
 
 
+def extract_annex_iv(sheet):
+    result = []
+    sector = None
+    seen = set()
+    for row_number, row in enumerate(sheet.iter_rows(min_row=3, max_col=4, values_only=True), 3):
+        if row[0] in SECTORS:
+            sector = row[0]
+            continue
+        code = re.sub(r"\s+", "", str(row[0] or ""))
+        if not CODE.fullmatch(code):
+            continue
+        highest = value(row[2])
+        if highest == "see below":
+            continue
+        if code in seen or sector is None:
+            raise ValueError(f"Invalid Annex IV code at A{row_number}: {code}")
+        seen.add(code)
+        result.append([code, highest, str(row[3] or ""), row_number, sector])
+    return result
+
+
 def main(path):
     source = Path(path)
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -72,6 +93,7 @@ def main(path):
         "columns": ["cnOrTaric", "baseSeeDir", "baseSeeIndir", "baseTotal", "benchmarkRoute", "row", "sector"],
         "countries": {code: {"sheet": name, "rows": extract(workbook[name])} for code, name in sorted(COUNTRIES.items())},
         "other": {"sheet": "_Other Countries and Territorie", "rows": extract(workbook["_Other Countries and Territorie"])},
+        "annexIV": {"sheet": "Annex IV", "rows": extract_annex_iv(workbook["Annex IV"])},
     }
     OUTPUT.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"Wrote {OUTPUT}: {sum(len(v['rows']) for v in output['countries'].values())} country rows")

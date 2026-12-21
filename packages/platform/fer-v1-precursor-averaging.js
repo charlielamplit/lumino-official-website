@@ -47,7 +47,7 @@ function assessFerPrecursorAveraging({ reportingYear = null, lots = [], processC
     if (quantity === null) return failure("PRECURSOR_CONSUMPTION_INVALID", { lotId: lot.id });
     let source = path.values;
     if (path.mode === "DEFAULT") {
-      const chosen = lookupFerDefaultValue({ countryCode: path.countryCode, cnCode: lot.cnCode, year: path.defaultYear });
+      const chosen = lookupFerDefaultValue({ countryCode: path.countryCode, cnCode: lot.cnCode, year: path.defaultYear, originKind: path.originKind });
       if (chosen.status !== "FOUND") return failure(chosen.reason, { lotId: lot.id, defaultYear: path.defaultYear });
       if (chosen.seeIndir === null) return failure("INDIRECT_APPLICABILITY_REVIEW_REQUIRED", { lotId: lot.id, defaultValue: chosen });
       if (chosen.sefa === null) return failure("SEFA_BENCHMARK_MISSING", { lotId: lot.id, defaultValue: chosen });
