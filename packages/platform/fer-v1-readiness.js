@@ -1,6 +1,7 @@
 "use strict";
 
 const inventory = require("./fer-v1-inventory.json");
+const { assessFerPrecursorPath } = require("./fer-v1-precursor-path.js");
 
 // These are operator-entered text fields, not Excel-generated identifiers. The
 // published workbook permits only English letters, digits and . \\ - ' " &.
@@ -79,6 +80,15 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
   const content = snapshot?.content || snapshot || {};
   const facility = (content.scope?.facilities || []).find((row) => row.recordId === facilityId) || null;
   const product = (content.scope?.products || []).find((row) => row.recordId === productId) || null;
+  const precursorPathDecisions = (Array.isArray(content.precursorLots) ? content.precursorLots : [])
+    .filter((lot) => facility && product && lot?.facilityRecordId === facilityId && lot.productRecordId === productId
+      && product.precursors?.some((precursor) => precursor.cnCode === lot.cnCode))
+    .map((lot) => {
+      try {
+        if (Number(lot.reportingYear) !== Number(content.serviceYear)) throw new TypeError("Lot belongs to a different reporting year");
+        return { lotId: lot.id || null, ...assessFerPrecursorPath(lot) };
+      } catch { return { lotId: lot?.id || null, mode: "BLOCKED", reason: "INVALID_PRECURSOR_SOURCE" }; }
+    });
   const inputs = content.inputs || [];
   const fullYear = String(content.serviceYear || "");
   const output = inputs.filter((row) => facilityId && productId && row.dataItemCode === "PRODUCTION_T" && row.facilityRecordId === facilityId
@@ -105,6 +115,9 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
       ? source(statuses.REVIEW_REQUIRED, "已有前体清单；来源设施、生产年份和库存批次仍待确认",
         product.masterVersionId ? [{ version: product.masterVersionId }] : [])
       : source(statuses.REVIEW_REQUIRED, "前体为空仍须具名确认该产品为简单品，不能据空数组推定不适用"),
+    precursor_values: precursorPathDecisions.length && precursorPathDecisions.every((item) => item.mode !== "BLOCKED")
+      ? source(statuses.REVIEW_REQUIRED, "前体取值路径已有初步证据判断；仍须核对原件有效性、默认值版本、J/K 批次消耗与加权")
+      : source(statuses.MISSING, precursorPathDecisions.length ? "前体来源、生产年份或实际值证据不符合 V1.0 路径" : "需要逐批次前体取值与证据"),
   };
   const fields = FIELDS.map((field) => {
     const decision = applicabilityDecisions[field.key];
@@ -132,6 +145,7 @@ function assessFerV1Readiness({ tenantName = "", snapshot = null, monitoringPlan
     ready: mappingComplete && gaps.length === 0,
     mappingComplete,
     sourcePresent: fields.filter((field) => field.status === statuses.SOURCE_PRESENT).length,
+    precursorPathDecisions,
     notApplicable: fields.filter((field) => field.status === statuses.NOT_APPLICABLE).length,
     gapCount: gaps.length,
     unreviewedEditableRanges: Object.values(bySheet).reduce((total, row) => total + row.editableRanges, 0),
