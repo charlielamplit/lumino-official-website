@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { assessFerPrecursorPath: assess } = require("../fer-v1-precursor-path.js");
+const { assessFerPrecursorPath: assess, assessFerPrecursorBalance: balance } = require("../fer-v1-precursor-path.js");
 const { assessFerV1Readiness } = require("../fer-v1-readiness.js");
 
 const evidence = (year, extra = {}) => ({ year, evidenceId: `source-${year}`, sha256: "a".repeat(64), ...extra });
@@ -67,6 +67,13 @@ test("unknown facility has to use the country default and cannot use a supplier 
   assert.equal(assess(bought({ originKind: "UNKNOWN_FACILITY", countryCode: null })).mode, "BLOCKED");
 });
 
+test("J available and transferred quantity reconciles exactly with K consumption and closing stock", () => {
+  assert.equal(balance({ availableT: "0.3", transferredOutT: "0", consumedT: "0.1", closingStockT: "0.2" }).balanced, true);
+  assert.equal(balance({ availableT: "100.000001", transferredOutT: "2", consumedT: "90", closingStockT: "8" }).reason, "SOURCE_MASS_MISMATCH");
+  assert.equal(balance({ availableT: "100", transferredOutT: null, consumedT: "90", closingStockT: "10" }).reason, "QUANTITY_MISSING_OR_INVALID");
+  assert.equal(balance({ availableT: "100", transferredOutT: "-1", consumedT: "90", closingStockT: "11" }).balanced, false);
+});
+
 test("FER readiness shows a checked path as review required, never as report ready", () => {
   const lot = bought({ id: "lot-1", facilityRecordId: "f", productRecordId: "p", cnCode: "72111900", productionYear: 2026,
     productionYearEvidence: evidence(2026, { confirmedBy: "operator-1" }),
@@ -77,10 +84,15 @@ test("FER readiness shows a checked path as review required, never as report rea
   const result = assessSnapshot(snapshot);
   assert.equal(result.precursorPathDecisions[0].mode, "ACTUAL");
   assert.equal(result.bySheet.J_Precursors.fields.find((item) => item.key === "precursor_values").status, "REVIEW_REQUIRED");
+  assert.equal(result.bySheet.J_Precursors.fields.find((item) => item.key === "precursor_inventory").status, "MISSING");
   assert.equal(result.ready, false);
   const bad = assessSnapshot({ ...snapshot, content: { ...snapshot.content, precursorLots: [{ ...lot, values: { ...values, unit: "tCO2e/FU" } }] } });
   assert.equal(bad.bySheet.J_Precursors.fields.find((item) => item.key === "precursor_values").status, "MISSING");
   const wrongYear = assessSnapshot({ ...snapshot, content: { ...snapshot.content, precursorLots: [{ ...lot, reportingYear: 2026 }] } });
   assert.equal(wrongYear.precursorPathDecisions[0].reason, "INVALID_PRECURSOR_SOURCE");
   assert.equal(assessFerV1Readiness({ snapshot, facilityId: "other", productId: "p" }).precursorPathDecisions.length, 0);
+  const balanced = assessSnapshot({ ...snapshot, content: { ...snapshot.content, precursorLots: [{ ...lot,
+    availableT: "100", transferredOutT: "10", consumedT: "70", closingStockT: "20" }] } });
+  assert.equal(balanced.precursorBalanceDecisions[0].balanced, true);
+  assert.equal(balanced.bySheet.J_Precursors.fields.find((item) => item.key === "precursor_inventory").status, "REVIEW_REQUIRED");
 });

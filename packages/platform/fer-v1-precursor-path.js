@@ -6,6 +6,21 @@ const validReport = (item, year) => Number(item?.year) === year && validEvidence
 const validValues = (item) => item?.unit === "tCO2e/t" && ["seeDir", "seeIndir", "sefa"].every((key) =>
   item[key] !== null && item[key] !== undefined && /^\d+(?:\.\d+)?$/.test(String(item[key])) && Number.isFinite(Number(item[key])));
 const result = (mode, reason, extra = {}) => ({ mode, reason, ...extra });
+const tonnes = (value) => {
+  const match = /^(\d{1,15})(?:\.(\d{1,12}))?$/.exec(String(value ?? ""));
+  return match ? { n: BigInt(match[1] + (match[2] || "")), scale: (match[2] || "").length } : null;
+};
+
+// J available/transfer quantities and K consumption must reconcile before averaging.
+function assessFerPrecursorBalance({ availableT, transferredOutT, consumedT, closingStockT } = {}) {
+  const rows = [availableT, transferredOutT, consumedT, closingStockT].map(tonnes);
+  if (rows.some((row) => !row)) return { balanced: false, reason: "QUANTITY_MISSING_OR_INVALID" };
+  const scale = Math.max(...rows.map((row) => row.scale));
+  const [available, transferred, consumed, closing] = rows.map((row) => row.n * (10n ** BigInt(scale - row.scale)));
+  return available === transferred + consumed + closing
+    ? { balanced: true, reason: "SOURCE_MASS_BALANCED" }
+    : { balanced: false, reason: "SOURCE_MASS_MISMATCH" };
+}
 
 // J selects a source/year/value path. K consumption and averaging are separate;
 // this never turns a declaration into a product-level emission by itself.
@@ -49,4 +64,4 @@ function assessFerPrecursorPath({ reportingYear, sourcing, originKind = "KNOWN",
     jTreatment: "INDIVIDUAL" });
 }
 
-module.exports = { assessFerPrecursorPath };
+module.exports = { assessFerPrecursorPath, assessFerPrecursorBalance };
