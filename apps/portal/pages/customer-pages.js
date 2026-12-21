@@ -732,7 +732,7 @@
   };
   function customerFactVersionHistory(factId, versions = []) {
     const items = (versions || []).filter((item) => item.factId === factId).sort((a, b) => a.revision - b.revision);
-    return items.length > 1 ? `<details class="uf-version-history"><summary>查看 ${items.length} 个历史版本</summary><ol>${items.map((item) => `<li>第 ${safe(item.revision)} 版 · ${safe(item.rawValue)} ${safe(item.rawUnit)} · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)} · ${safe(item.confirmedBy)} 确认 · ${safe(item.filename)}${item.note ? ` · 原因：${safe(item.note)}` : ""}</li>`).join("")}</ol></details>` : "";
+    return items.length > 1 ? `<details class="uf-version-history"><summary>查看 ${items.length} 个历史版本</summary><ol>${items.map((item) => `<li>第 ${safe(item.revision)} 版 · ${safe(item.rawValue)} ${safe(item.rawUnit)} · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)}${item.origin === "MANUAL" && item.enteredBy ? ` · ${safe(item.enteredBy)}${item.revision > 1 ? " 更正" : " 录入"}` : ""} · ${safe(item.confirmedBy)} 确认 · ${safe(item.filename)}${item.note ? ` · 原因：${safe(item.note)}` : ""}</li>`).join("")}</ol></details>` : "";
   }
   function customerFactCorrection(project, fact, canCorrect, versions = []) {
     const history = customerFactVersionHistory(fact.id, versions);
@@ -1701,7 +1701,7 @@
             const oneDay = fact.periodStart === fact.periodEnd;
             const use = !bound.has(fact.id) && canConfirm ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId || "")}">用于 ${safe(project.year)} 年度</button>` : "";
             return `<tr class="uf-row is-done${row.focus ? " is-focus" : ""}">${`<td data-label="期间">${safe(row.period)}${oneDay ? `<small class="uf-warn">只有 ${safe(fact.periodStart.slice(5))} 一天</small>` : ""}</td>`}${product}<td data-label="数值"><strong>${safe(Number(String(fact.rawValue).replace(/,/g, "")).toLocaleString("zh-CN", { maximumFractionDigits: 20 }))}</strong> ${safe(customerUnitText(fact.rawUnit))}</td>
-              <td data-label="来源"><small>${fact.origin === "MANUAL" && fact.enteredBy ? `${safe(fact.enteredBy)} 录入 · ` : ""}✓ ${safe(fact.confirmedBy)} 已确认${fact.revision > 1 ? ` · 第 ${safe(fact.revision)} 版（${safe(fact.correctionReason || "已更正")}）` : fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}${customerFactCorrection(project, fact, canConfirm, data.usage?.factVersions)}</td></tr>`;
+              <td data-label="来源"><small>${fact.origin === "MANUAL" && fact.enteredBy ? `${safe(fact.enteredBy)} ${fact.revision > 1 ? "更正" : "录入"} · ` : ""}✓ ${safe(fact.confirmedBy)} 已确认${fact.revision > 1 ? ` · 第 ${safe(fact.revision)} 版（${safe(fact.correctionReason || "已更正")}）` : fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}${customerFactCorrection(project, fact, canConfirm, data.usage?.factVersions)}</td></tr>`;
           }
           const candidate = row.candidate;
           const source = candidate ? `${candidate.origin === "MANUAL" ? `${safe(candidate.enteredBy || "")} 录入，待确认` : "Agent 读出"}${candidate.sourceLocators?.quantity ? ` · <button class="text-button" type="button" data-uf-page="${safe(page(row))}">${safe(where(candidate.sourceLocators.quantity))}</button>` : ""}${candidate.flags?.includes("UNIT_UNCONFIRMED") ? `<br><small class="uf-warn">原文单位「${safe(candidate.rawUnit)}」，请在上方选择单位</small>` : ""}` : "<small>没有读出，请对照原件填写</small>";
@@ -1784,7 +1784,7 @@
     const roles = data.user?.roles || [];
     const canConfirm = !project?.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canReject = !project?.sealedAt && (canConfirm || roles.includes("customer_contrib"));
-    const origin = (item) => (item.origin === "MANUAL" ? `补录 · ${safe(item.enteredBy)}` : "系统提取");
+    const origin = (item) => (item.origin === "MANUAL" ? `${item.revision > 1 ? "更正" : "补录"} · ${safe(item.enteredBy)}` : "系统提取");
     const source = (item) => item.sourceLocators?.manual ? `录入说明：${safe(item.sourceLocators.manual.note)}` : ["quantity", "unit", "period", "metric", "material", "document", "supplier", "product"].map((key) => item.sourceLocators?.[key]).filter(Boolean)
       .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index)
       .map((place) => `${place.sheet ? `工作表「${safe(place.sheet)}」` : place.page ? `第 ${safe(place.page)} 页` : ""}第 ${safe(place.line)} 行「${safe(place.quote)}」${place.ocr ? "（扫描识别）" : ""}`).join("<br>");

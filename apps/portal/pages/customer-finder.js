@@ -83,7 +83,7 @@
       ["数值", amount(fact), fact.rawValue && !sameAsRead ? `原文 ${fact.rawValue} ${fact.rawUnit}` : ""],
       ["期间", period(fact), ""],
       ["设施与产品", [fact.facilityName, fact.productName ? `${fact.productName}${fact.productCn ? ` · CN ${fact.productCn}` : ""}` : ""].filter(Boolean).join(" · "), ""],
-      ["来源", fact.origin === "MANUAL" ? `手工录入${fact.enteredBy ? ` · ${fact.enteredBy}` : ""}` : "Agent 从原件读出", fact.origin === "MANUAL" ? "对照原件录入，由具名人员确认" : "数值已由服务器回到原文核对"],
+      ["来源", fact.origin === "MANUAL" ? `${fact.revision > 1 ? "人工更正" : "手工录入"}${fact.enteredBy ? ` · ${fact.enteredBy}` : ""}` : "Agent 从原件读出", fact.origin === "MANUAL" ? "对照原件处理，由具名人员确认" : "数值已由服务器回到原文核对"],
       ["确认", `${fact.confirmedBy} · ${when(fact.confirmedAt)}`, `第 ${fact.revision} 版`],
       ["本年度使用", factUse(data, fact, evidence?.projectId), ""],
     ].filter(([, value]) => value);

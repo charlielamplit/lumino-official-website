@@ -92,12 +92,15 @@ test("only an unsealed administrator sees a confirmed fact's correction and void
   assert.match(admin, /data-fact-correction/);
   assert.match(admin, /data-fact-void/);
   assert.match(admin, /<strong>1,207<\/strong>/);
-  const revised = cards(base({ usage: { ...usage, factVersions: [
-    { factId: "f1", versionId: "old", revision: 1, rawValue: "999", rawUnit: "Nm3", periodStart: "2026-04-01", periodEnd: "2026-04-30", confirmedBy: "陈静", filename: "燃气.png" },
-    { factId: "f1", versionId: "v1", revision: 2, rawValue: "1207", rawUnit: "Nm3", periodStart: "2026-04-01", periodEnd: "2026-04-30", confirmedBy: "陈静", filename: "燃气.png", note: "复核更正" },
+  const revised = cards(base({ usage: { ...usage, facts: [{ ...fact, revision: 2, origin: "MANUAL", enteredBy: "陈静" }], factVersions: [
+    { factId: "f1", versionId: "old", revision: 1, rawValue: "999", rawUnit: "Nm3", periodStart: "2026-04-01", periodEnd: "2026-04-30", origin: "MANUAL", enteredBy: "苏禾", confirmedBy: "陈静", filename: "燃气.png" },
+    { factId: "f1", versionId: "v1", revision: 2, rawValue: "1207", rawUnit: "Nm3", periodStart: "2026-04-01", periodEnd: "2026-04-30", origin: "MANUAL", enteredBy: "陈静", confirmedBy: "陈静", filename: "燃气.png", note: "复核更正" },
   ] } }), P, { only: "eg" }).html;
   assert.match(revised, /查看 2 个历史版本/);
-  assert.match(revised, /第 1 版 · 999 Nm3/);
+  assert.match(revised, /第 1 版 · 999 Nm3[^<]*苏禾 录入 · 陈静 确认/);
+  assert.match(revised, /第 2 版 · 1207 Nm3[^<]*陈静 更正 · 陈静 确认/);
+  assert.match(revised, /陈静 更正 · ✓ 陈静 已确认/);
+  assert.doesNotMatch(revised, /陈静 录入 · ✓/);
   const contributor = cards(base({ user: { name: "苏禾", roles: ["customer_contrib"] }, usage }), P, { only: "eg" }).html;
   assert.doesNotMatch(contributor, /data-fact-correction|data-fact-void/);
   const sealed = cards(base({ usage }), { ...P, sealedAt: "2026-12-31" }, { only: "eg" }).html;

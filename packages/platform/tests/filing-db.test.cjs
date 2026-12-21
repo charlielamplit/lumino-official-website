@@ -220,8 +220,8 @@ test("a confirmed fact is corrected by a new version, then voided without erasin
   await db.createCbamSnapshot(who.session, { projectId: who.project.id });
   assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, true);
   assert.deepEqual((await db.portalUsage(who.session)).factVersions.filter((item) => item.factId === first.id)
-    .map((item) => [item.revision, item.rawValue, item.periodStart, item.confirmedBy]),
-    [[1, "1207", "2026-06-19", "协调人"], [2, "1200", "2026-06-01", "协调人"]]);
+    .map((item) => [item.revision, item.rawValue, item.periodStart, item.origin, item.enteredBy, item.confirmedBy]),
+    [[1, "1207", "2026-06-19", "MANUAL", "协调人", "协调人"], [2, "1200", "2026-06-01", "MANUAL", "协调人", "协调人"]]);
   await assert.rejects(db.correctConfirmedFact(who.session, correction), { code: "REVISION_CONFLICT" });
   await query("UPDATE portal_annual_projects SET sealed_at = now() WHERE id = $1", [who.project.id]);
   await assert.rejects(db.voidConfirmedFact(who.session, { projectId: who.project.id, factId: first.id,

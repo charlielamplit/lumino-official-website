@@ -602,8 +602,10 @@ async function portalUsage(session, options = {}) {
     const factVersions = (await client.query(
       `SELECT v.fact_id, f.facility_record_id, v.id AS version_id, v.revision, v.evidence_id, v.raw_value, v.raw_unit,
               v.period_start::text AS period_start, v.period_end::text AS period_end, v.note,
-              v.confirmed_at, actor.name AS confirmed_by, e.filename
+              v.confirmed_at, actor.name AS confirmed_by, c.origin, entrant.name AS entered_by, e.filename
        FROM activity_fact_versions v JOIN activity_facts f ON f.id = v.fact_id AND f.tenant_id = v.tenant_id
+       JOIN extraction_candidates c ON c.id = v.candidate_id AND c.tenant_id = v.tenant_id
+       LEFT JOIN users entrant ON entrant.id = c.entered_by
        JOIN users actor ON actor.id = v.confirmed_by
        JOIN portal_evidence e ON e.id = v.evidence_id AND e.tenant_id = v.tenant_id
        WHERE v.tenant_id = $1 ORDER BY v.fact_id, v.revision`, [session.tenantId],
@@ -660,7 +662,7 @@ async function portalUsage(session, options = {}) {
       factVersions: factVersions.filter(inScope).map((row) => ({ factId: row.fact_id, versionId: row.version_id,
         revision: row.revision, evidenceId: row.evidence_id, rawValue: row.raw_value, rawUnit: row.raw_unit,
         periodStart: row.period_start, periodEnd: row.period_end, note: row.note, confirmedAt: row.confirmed_at,
-        confirmedBy: row.confirmed_by, filename: row.filename })),
+        confirmedBy: row.confirmed_by, origin: row.origin, enteredBy: row.entered_by, filename: row.filename })),
       extractions: extractions.filter(inScope).map((row) => ({ evidenceId: row.evidence_id, status: row.awaiting_values ? "QUEUED" : row.status, errorCode: row.awaiting_values ? null : row.error_code })),
       returned: returned.filter(inScope).filter((row) => !visible || row.origin !== "MANUAL" || row.entered_by_self)
         .map((row) => ({ candidateId: row.id, evidenceId: row.evidence_id, projectId: row.project_id, filename: row.filename, rawValue: row.raw_value, rawUnit: row.raw_unit,
