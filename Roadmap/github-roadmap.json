@@ -880,7 +880,7 @@
       "dependencies": ["F05-03"],
       "title": "[Feature] CBAM 前体来源、生产年份、库存结转与加权分配",
       "state": "open",
-      "labels": ["Roadmap", "type/feature", "status/backlog", "priority/P0", "area/cbam", "area/data-assets"],
+      "labels": ["Roadmap", "type/feature", "status/in-progress", "priority/P0", "area/cbam", "area/data-assets"],
       "summary": "按官方 J/K 表建立自产及外购前体的来源设施、年度、批次、消耗与期初期末库存，计算同 CN 加权 SEE 与 SEFA。",
       "scope": [
         "供应商声明与核查原件、未知设施/国家占位、实际值与当年默认值选择",
