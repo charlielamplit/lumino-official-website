@@ -60,7 +60,7 @@ function realOverviewProgress(progress, summary, selected = null) {
   const rows = REAL_OVERVIEW_PHASES.map(([title], index) => {
     const state = !available ? "待同步" : index < done ? "已完成" : index === active ? "进行中" : "未开始";
     const tone = !available ? "locked" : index < done ? "" : index === active ? "warn" : "locked";
-    return `<li><button class="cbam-overview__phase${index === selected ? " is-selected" : ""}" type="button" data-real-road="${index}" data-customer-view="roadmap" aria-label="查看阶段 ${index + 1}：${safe(title)}，${state}"><small>${String(index + 1).padStart(2, "0")}</small><strong>${safe(title)}</strong>${statusChip(state, tone)}</button></li>`;
+    return `<li><button class="cbam-overview__phase${index === active ? " is-current" : ""}${index === selected ? " is-selected" : ""}" type="button" data-real-road="${index}" data-customer-view="roadmap" aria-label="查看阶段 ${index + 1}：${safe(title)}，${state}"${index === active ? ' aria-current="step"' : ""}${selected !== null ? ` aria-pressed="${index === selected}"` : ""}><small>${String(index + 1).padStart(2, "0")}</small><strong>${safe(title)}</strong>${statusChip(state, tone)}</button></li>`;
   }).join("");
   return `<section class="ds-card cbam-overview__progress" aria-label="全年五阶段进度"><header class="ds-card__head"><div><h2>全年进度</h2><span>${available ? `${Math.min(done, 5)}/5 阶段已完成${currentTitle ? ` · 当前：${safe(currentTitle)}` : ""}` : "企业进度待同步"}</span></div><button class="text-button" type="button" data-customer-view="roadmap">查看完整流程 →</button></header><ol>${rows}</ol></section>`;
 }
@@ -190,8 +190,11 @@ function renderRealRoadmap(data, project) {
     const done = Number(summary?.phasesDone || 0);
     const selected = realRoadPhase !== null && REAL_OVERVIEW_PHASES[realRoadPhase] ? realRoadPhase : Math.min(done, 4);
     const [title, description] = REAL_OVERVIEW_PHASES[selected];
+    const currentTitle = summary?.phaseTitle || "进度待同步";
+    const selectedState = !summary ? "待同步" : selected < done ? "已完成" : title === currentTitle ? "进行中" : "未开始";
+    const selectedTone = selectedState === "已完成" ? "" : selectedState === "进行中" ? "warn" : "locked";
     panel.innerHTML = `<div class="cbam-work">${pageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", `<div class="head-actions"><button class="text-button" type="button" data-customer-view="cbam">返回项目总览 →</button>${statusChip(`${project.year} · ${summary ? `${done}/5 阶段已完成` : "进度待同步"}`)}</div>`)}
-      ${realOverviewProgress(null, summary, selected)}<section class="ds-card cbam-overview__phase-detail"><small>阶段 ${String(selected + 1).padStart(2, "0")}</small><h2>${safe(title)}</h2><p>${safe(description)}</p><p>企业当前：${safe(summary?.phaseTitle || "进度待同步")}${summary?.nextTitle ? ` · ${safe(summary.nextTitle)}` : ""}${summary?.nextWho ? ` · 由${safe(summary.nextWho)}处理` : ""}。</p><button class="text-button" type="button" data-customer-view="${ownView}">查看${ownLabel} →</button></section></div>`;
+      ${realOverviewProgress(null, summary, selected)}<section class="ds-card cbam-overview__phase-detail"><div class="cbam-overview__phase-detail-head"><small>正在查看 · 阶段 ${String(selected + 1).padStart(2, "0")}</small>${statusChip(selectedState, selectedTone)}</div><h2>${safe(title)}</h2><p>${safe(description)}</p><div class="cbam-overview__phase-current"><strong>项目当前 · ${safe(currentTitle)}</strong>${summary?.nextTitle ? `<span>下一步：${safe(summary.nextTitle)}${summary.nextWho ? ` · 由${safe(summary.nextWho)}处理` : ""}</span>` : ""}</div><button class="text-button" type="button" data-customer-view="${ownView}">查看${ownLabel} →</button></section></div>`;
     return;
   }
   const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
@@ -200,8 +203,8 @@ function renderRealRoadmap(data, project) {
   const selected = realRoadPhase !== null && list[realRoadPhase] ? realRoadPhase : currentIndex;
   const phase = list[selected];
   const [stLabel, stChip] = REAL_PHASE_CHIP[phase.state];
-  const nav = list.map((item, index) => `<button type="button" class="road-stage${index === selected ? " is-selected" : ""} is-${REAL_PHASE_CLASS[item.state]}" data-real-road="${index}" aria-pressed="${index === selected}">
-      <span class="road-stage__meta"><span class="road-stage__n">${item.n}</span><span class="road-stage__st">${REAL_PHASE_CHIP[item.state][0]}</span></span>
+  const nav = list.map((item, index) => `<button type="button" class="road-stage${index === selected ? " is-selected" : ""} is-${REAL_PHASE_CLASS[item.state]}" data-real-road="${index}" aria-pressed="${index === selected}"${index === currentIndex && progress.phases.done < list.length ? ' aria-current="step"' : ""}>
+      <span class="road-stage__meta"><span class="road-stage__n">${item.n}</span>${statusChip(...REAL_PHASE_CHIP[item.state])}</span>
       <strong class="road-stage__title">${safe(item.title)}</strong><small class="road-stage__when">${safe(item.when)}</small></button>`).join("");
   const openStage = phase.stages.find((stage) => stage.state === "OPEN");
   const [metaK, metaV] = phase.state === "DONE" ? ["完成", phase.stages[phase.stages.length - 1].summary]
@@ -231,10 +234,11 @@ function renderRealRoadmap(data, project) {
   panel.innerHTML = `
     ${pageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", `<div class="head-actions"><button class="text-button" type="button" data-customer-view="cbam">返回项目总览 →</button>${statusChip(`${project.year} · ${progress.phases.done}/5 已完成`, progress.phases.done === 5 ? "" : "warn")}</div>`)}
     <section class="road-page" aria-label="全年流程">
+      <div class="road-current-context"><strong>项目当前 · ${safe(current?.title || "全年完成")}</strong><span>${safe(progress.next?.title || "查看已记录的阶段与交付结果")}${progress.next?.who ? ` · 由${safe(progress.next.who)}处理` : ""}</span></div>
       <nav class="road-stages" aria-label="五个阶段">${nav}</nav>
       <div class="road-body">
         <article class="road-detail panel">
-          <header class="road-detail__head"><div class="road-detail__eyebrow"><small>阶段 ${phase.n} · ${safe(phase.when)}</small>${statusChip(stLabel, stChip)}</div>
+          <header class="road-detail__head"><div class="road-detail__eyebrow"><small>正在查看 · 阶段 ${phase.n} · ${safe(phase.when)}</small>${statusChip(stLabel, stChip)}</div>
             <strong class="road-detail__title">${safe(phase.title)}</strong><p class="road-detail__desc">${safe(phase.desc)}</p></header>
           <dl class="road-detail__kv"><div><dt>负责</dt><dd>${safe(phase.who)}</dd></div><div><dt>${metaK}</dt><dd>${safe(metaV)}</dd></div></dl>
           ${quarters ? `<div class="road-qs" role="list">${quarters}</div>` : ""}${outs}${steps}
