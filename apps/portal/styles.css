@@ -4507,7 +4507,7 @@ body.drawer-open { overflow: hidden; }
 .cbam-overview__context strong { font-size: 21px; }
 .cbam-overview__context span, .cbam-overview__flow p { color: var(--muted); line-height: 1.6; }
 .cbam-overview__context dl { display: grid; grid-template-columns: repeat(3, minmax(90px, 1fr)); margin: 0; border-left: 1px solid var(--line); }
-.cbam-overview__context dl div { display: grid; align-content: center; gap: 4px; padding: 8px 18px; }
+.cbam-overview__context dl div { display: grid; align-content: start; gap: 4px; padding: 8px 18px; }
 .cbam-overview__context dt { color: var(--muted); font-size: 12px; }
 .cbam-overview__context dl small { color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
 .cbam-overview__context dd { margin: 0; font-size: 25px; font-weight: 700; }
