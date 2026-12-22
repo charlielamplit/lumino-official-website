@@ -179,7 +179,7 @@
         <p>材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。</p></section>` : "";
     const nextAction = `${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
       <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
-      <button class="button button--primary" type="button" ${step.switchTo ? customerTaskAttrs({ other: true, projectId: step.switchTo, view: step.view, focus: step.focus }) : `data-customer-view="${safe(step.view)}" data-focus="${safe(step.focus || "")}"`}>${safe(step.label)} <span aria-hidden="true">→</span></button>
+      <button class="button button--primary" type="button" ${step.switchTo ? customerTaskAttrs({ other: true, projectId: step.switchTo, view: "cbam", focus: "" }) : `data-customer-view="cbam"`}>${project ? "查看项目总览" : safe(step.label)} <span aria-hidden="true">→</span></button>
     </section>${customerOtherYears(data, project)}`;
     const queuePreview = customerMineList(customerMineAll(data, project)) || `<p class="workbench-quiet">${project ? "现在没有需要你做的事。轮到你时会列在这里。" : step.detail}</p>`;
     const meta = project ? scoped ? `${project.year} · CBAM 年度项目` : `${project.year} · ${counts.product} 项产品 · ${counts.facility} 座设施` : "待建立年度项目";
@@ -1510,15 +1510,13 @@
         return { phaseTitle: progress.phases.current?.title || "全年完成", nextTitle: progress.next?.title,
           nextWho: progress.next?.who, phasesDone: progress.phases.done, phasesTotal: progress.phases.list.length };
       })() : null);
-      const plans = contributor ? customerPlanFiles(data, project) : [];
       const company = summary ? `${summary.phaseTitle} · ${summary.nextTitle}${summary.nextWho ? ` · 由${summary.nextWho}处理` : ""}` : "企业进度读取中";
       const ownView = contributor ? "assigned" : "approvals";
       const ownLabel = contributor ? "分配给我的工作" : "待我审批";
       $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({ org: data.tenant.name,
         aside: statusChip(`${project.year} · ${summary?.phaseTitle || "年度项目"}`),
         nextAction: `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">企业整体 · ${safe(project.year)} 年度</small><strong>${safe(company)}</strong><span>${summary ? `${summary.phasesDone}/${summary.phasesTotal} 阶段已完成。` : ""}${contributor ? "企业由项目协调人推进；你负责已分配的设施与材料。" : "你负责确认允许发出的交付版本；待办里显示需要你决定的事项。"}</span></div><button class="button button--primary" type="button" data-customer-view="${ownView}">查看${ownLabel} →</button></section>`,
-        board: `<section class="ds-card cbam-overview__privacy"><h2>你的项目视角</h2><p>${contributor ? safe(plans.length ? `已分配 ${plans.length} 项材料；具体设施、期间与上传状态在“分配给我”。` : "项目协调人还没有给你分配材料。") : "当前交付版本、待批准或退回事项在“待我审批”和“合规交付”中。"}</p><p>${contributor ? "产品范围、测算和审批详情由相应负责人管理。你上传的资料经具名确认后进入项目数据。" : "项目协调人维护范围、监测计划与数据；你核对当前版本与专家签字后作出审批决定。"}</p><button class="text-button" type="button" data-customer-view="roadmap">了解全年流程 →</button></section>
-          <section class="ds-card cbam-overview__flow"><header class="ds-card__head"><h2>这项工作如何进入年度交付</h2></header><ol><li>确认产品与设施范围、制定监测计划</li><li>按季度收集并确认生产数据</li><li>汇总测算、专家复核与企业审批</li><li>资料交给欧盟进口商；核查结论由独立机构出具</li></ol></section>` });
+        board: realCbamOverviewBoard(data, project, null) });
       return;
     }
     const progress = window.LuminoCbamProgress.cbamProgress(data, project?.id);

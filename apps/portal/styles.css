@@ -4512,6 +4512,23 @@ body.drawer-open { overflow: hidden; }
 .cbam-overview__context dl small { color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
 .cbam-overview__context dd { margin: 0; font-size: 25px; font-weight: 700; }
 .cbam-overview__links { display: flex; flex-wrap: wrap; gap: 8px 24px; grid-column: 1 / -1; padding-top: 14px; border-top: 1px solid var(--line); }
+.cbam-overview__role { display: grid; align-content: start; gap: 8px; width: min(360px, 32vw); padding-left: 24px; border-left: 1px solid var(--line); }
+.cbam-overview__role small { color: var(--muted); font-weight: 400; }
+.cbam-overview__role strong { font-size: 17px; }
+.cbam-overview__role button { justify-self: start; }
+.cbam-overview__progress { padding: 22px 24px; }
+.cbam-overview__progress .ds-card__head { margin: 0 0 16px; padding: 0 0 16px; }
+.cbam-overview__progress ol { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 0; margin: 0; list-style: none; }
+.cbam-overview__phase { display: grid; align-content: start; justify-items: start; gap: 9px; width: 100%; min-height: 112px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--ink); text-align: left; cursor: pointer; }
+.cbam-overview__phase:hover, .cbam-overview__phase.is-selected { border-color: var(--green); background: var(--mint); }
+.cbam-overview__phase:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.cbam-overview__phase small { color: var(--muted); font-size: 12px; }
+.cbam-overview__phase strong { line-height: 1.35; }
+.cbam-overview__phase-detail { display: grid; gap: 10px; padding: 24px; }
+.cbam-overview__phase-detail small { color: var(--green); }
+.cbam-overview__phase-detail h2, .cbam-overview__phase-detail p { margin: 0; }
+.cbam-overview__phase-detail p { color: var(--muted); line-height: 1.6; }
+.cbam-overview__phase-detail button { justify-self: start; }
 .cbam-overview__quarters, .cbam-overview__parallel, .cbam-overview__flow, .cbam-overview__privacy { padding: 22px 24px; }
 .cbam-overview__quarters .ds-card__head, .cbam-overview__parallel .ds-card__head, .cbam-overview__flow .ds-card__head { margin: 0 0 16px; padding: 0 0 16px; }
 .cbam-overview__quarters ol, .cbam-overview__flow ol { display: grid; padding: 0; margin: 0; list-style: none; }
@@ -4541,8 +4558,8 @@ body.drawer-open { overflow: hidden; }
 .cbam-overview__flow p { margin: 16px 0 8px; }
 .cbam-overview__privacy { display: grid; gap: 8px; }
 .cbam-overview__privacy h2 { margin: 0; font-size: 18px; }
-@media (max-width: 960px) { .cbam-overview__context { grid-template-columns: 1fr; } .cbam-overview__context dl { border-left: 0; border-top: 1px solid var(--line); } .cbam-overview__parallel > div { grid-template-columns: 1fr; } .cbam-overview__flow ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .cbam-overview__context dl { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cbam-overview__context dl div { padding: 12px 5px; } .cbam-overview__context dl small { white-space: normal; } .cbam-overview__quarters ol { grid-template-columns: repeat(2, 1fr); } .cbam-overview__quarters > ol > li:nth-child(2) { border-right: 0; } .cbam-overview__quarters > ol > li:nth-child(-n+2) { border-bottom: 1px solid var(--line); } .cbam-overview__flow ol { grid-template-columns: 1fr; } }
+@media (max-width: 960px) { .cbam-overview__context { grid-template-columns: 1fr; } .cbam-overview__context dl { border-left: 0; border-top: 1px solid var(--line); } .cbam-overview__role { width: auto; padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); } .cbam-overview__progress ol { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cbam-overview__parallel > div { grid-template-columns: 1fr; } .cbam-overview__flow ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .cbam-overview__context dl { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cbam-overview__context dl div { padding: 12px 5px; } .cbam-overview__context dl small { white-space: normal; } .cbam-overview__progress ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cbam-overview__quarters ol { grid-template-columns: repeat(2, 1fr); } .cbam-overview__quarters > ol > li:nth-child(2) { border-right: 0; } .cbam-overview__quarters > ol > li:nth-child(-n+2) { border-bottom: 1px solid var(--line); } .cbam-overview__flow ol { grid-template-columns: 1fr; } }
 .cbam-work__board {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(240px, 280px);
