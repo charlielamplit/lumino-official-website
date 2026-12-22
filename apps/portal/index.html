@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261222-ia01j">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261222-ia02a">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -284,8 +284,8 @@
           <section class="customer-workspace__step" id="customerOverviewStep" data-customer-step-panel="review" aria-labelledby="customerOverviewTitle">
             <div class="customer-workspace__step-head"><small>第四步 · 核对范围</small><h3 id="customerOverviewTitle">项目基础信息</h3><p id="customerOverviewHint"></p></div>
             <div class="customer-workspace__overview"><button type="button" data-customer-step-target="product"><strong id="customerOverviewProducts">0</strong><span>产品与 CN 码</span><small>查看或补充 →</small></button><button type="button" data-customer-step-target="facility"><strong id="customerOverviewFacilities">0</strong><span>生产设施</span><small>查看或补充 →</small></button></div>
-            <p class="customer-workspace__review-note">进入项目后可在工作台继续查看范围和待办。材料需求要结合生产工艺、能源与前体路径确定；此处无需猜测材料名称或填写一个邮箱。</p>
-            <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="facility">← 返回生产设施</button><button type="button" class="button button--primary" id="customerCompleteSetup" data-customer-view="cbam">完成引导，进入 CBAM 项目 →</button></div>
+            <p class="customer-workspace__review-note">这是已保存的项目草稿。进入项目后可上传资料、核对 Agent 候选和继续补充范围；不完整的编码线索不会自动成为已登记的 CN 编码。年度范围确认和测算有独立门槛。</p>
+            <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="facility">← 返回生产设施</button><button type="button" class="button button--primary" id="customerCompleteSetup" data-customer-view="cbam">进入项目总览 →</button></div>
           </section>
         </div>
       </section>
@@ -406,7 +406,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
   <script src="../../packages/shared/lead-source.js?v=20261207-one3" defer></script>
   <script src="../../packages/shared/auth-store.js?v=20261207-one3" defer></script>
-  <script src="../../packages/agent/domain/cbam-progress.js?v=20261218-sync334" defer></script>
+  <script src="../../packages/agent/domain/cbam-progress.js?v=20261222-ia02a" defer></script>
   <script src="../../packages/agent/domain/cbam-answers.js?v=20261204-r10" defer></script>
   <script src="../../packages/shared/service-contract.js?v=20261027-6" defer></script>
   <script src="../../packages/shared/leads-client.js?v=20261207-one3" defer></script>
@@ -415,11 +415,11 @@
   <script src="/apps/portal/runtime/portal-config.js?v=20261207-one3" defer></script>
   <script src="/apps/portal/runtime/portal-core.js?v=20261207-one3" defer></script>
   <script src="/apps/portal/pages/multi-service-pages.js?v=20261207-one3" defer></script>
-  <script src="/apps/portal/pages/customer-pages.js?v=20261222-ia01e" defer></script>
-  <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia01g" defer></script>
+  <script src="/apps/portal/pages/customer-pages.js?v=20261222-ia02a" defer></script>
+  <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261222-ia01b" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>

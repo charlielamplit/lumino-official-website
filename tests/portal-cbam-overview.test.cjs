@@ -47,6 +47,34 @@ test("overview uses the selected year's records and does not imply verification"
   assert.match(html, /data-customer-view="roadmap"/);
 });
 
+test("an unconfirmed year shows a saved draft entry without changing the confirmation gate", () => {
+  const project = { id: "draft", year: 2026, status: "SETUP_DRAFT" };
+  const progress = { phases: { done: 2, current: { title: "季度数据循环" } } };
+  const draft = render({ records: [] }, project, progress);
+  assert.match(draft, /年度范围草稿/);
+  assert.match(draft, /已保存草稿/);
+  assert.match(draft, /data-customer-view="setup">继续完善启动信息/);
+  const confirmed = render({ records: [], scope: { states: [{ projectId: "draft", confirmation: { current: true, revision: 1 } }] } }, project, progress);
+  assert.doesNotMatch(confirmed, /年度范围草稿/);
+});
+
+test("setup step is restored within its own user and project", () => {
+  const events = fs.readFileSync(path.join(__dirname, "../apps/portal/runtime/portal-events.js"), "utf8");
+  const from = events.indexOf("const CUSTOMER_SETUP_STEPS =");
+  const to = events.indexOf("function setCustomerWorkspaceStep(", from);
+  const saved = new Map();
+  const restore = vm.runInNewContext(`${events.slice(from, to)}\nrestoredCustomerWorkspaceStep`, {
+    window: { sessionStorage: { getItem: (key) => saved.get(key) || null } },
+  });
+  const who = { tenant: { id: "tenant-a" }, user: { id: "user-a" } };
+  saved.set("lumino-portal-setup-step:tenant-a:user-a:2026", "facility");
+  assert.equal(restore(who, { id: "2026" }, { product: 0, facility: 0 }, false), "facility");
+  assert.equal(restore(who, { id: "2027" }, { product: 0, facility: 0 }, false), "product");
+  assert.equal(restore({ ...who, user: { id: "user-b" } }, { id: "2026" }, { product: 1, facility: 0 }, false), "facility");
+  saved.set("lumino-portal-setup-step:tenant-a:user-a:2026", "unknown");
+  assert.equal(restore(who, { id: "2026" }, { product: 1, facility: 1 }, false), "review");
+});
+
 test("overview does not ask for a completed quarter to be replenished", () => {
   const completeRender = makeRender({ quarters: [1, 2, 3, 4].map((n) => ({ q: `Q${n}`, label: "已确认", tone: "ok", total: 5, ok: 5, missing: [] })) });
   const html = completeRender({ records: [] }, { id: "2026", year: 2026 }, { phases: { done: 4, current: { title: "核查与交付" } } });

@@ -812,10 +812,24 @@
     if (available.some((item) => item.id === current)) form.elements.supersedesEvidenceId.value = current;
   }
 
+  const CUSTOMER_SETUP_STEPS = ["identity", "product", "facility", "review"];
+  const customerSetupStepKey = (data, project) => `lumino-portal-setup-step:${data.tenant.id}:${data.user.id}:${project.id}`;
+
+  function restoredCustomerWorkspaceStep(data, project, counts, defaultsOnly) {
+    if (!project) return "identity";
+    let savedStep = null;
+    try { savedStep = window.sessionStorage.getItem(customerSetupStepKey(data, project)); } catch { /* optional */ }
+    return CUSTOMER_SETUP_STEPS.includes(savedStep) ? savedStep : !counts.product ? "product" : !counts.facility && !defaultsOnly ? "facility" : "review";
+  }
+
   function setCustomerWorkspaceStep(step, focus = false) {
     const hasProject = !$("#customerProjectSummary").hidden;
-    if (!hasProject && step !== "identity") return;
+    if (!CUSTOMER_SETUP_STEPS.includes(step) || (!hasProject && step !== "identity")) return;
     customerWorkspaceStep = step;
+    if (hasProject) {
+      const project = customerProject();
+      if (project) try { window.sessionStorage.setItem(customerSetupStepKey(customerPortalData, project), step); } catch { /* optional */ }
+    }
     document.querySelectorAll("[data-customer-step]").forEach((button) => {
       button.disabled = !hasProject && button.dataset.customerStep !== "identity";
       if (button.dataset.customerStep === step) button.setAttribute("aria-current", "step");
@@ -940,10 +954,12 @@
     window.setTimeout(() => window.LuminoTenantAgent?.refresh(), 0);
     $("#loginScreen").hidden = true;
     $("#portal").hidden = false;
-    $("#customerWorkspaceTitle").textContent = "启动 CBAM 年度项目";
-    $("#customerWorkspaceIntro").textContent = "分步建立项目范围，完成后进入 CBAM 项目继续工作。";
     $("#customerTenantName").value = data.tenant.name;
     const project = customerProject();
+    $("#customerWorkspaceTitle").textContent = project ? `继续完善 ${project.year} 年度项目` : "启动 CBAM 年度项目";
+    $("#customerWorkspaceIntro").textContent = project
+      ? "已保存的内容会保留在本年度草稿中。可以随时返回项目总览；正式范围确认和测算另有核对门槛。"
+      : "先建立年度项目草稿，再逐步核对产品、CN 编码与生产设施。";
     $("#customerSetupForm").hidden = Boolean(project);
     $("#customerProjectSummary").hidden = !project;
     const projectRecords = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
@@ -956,7 +972,7 @@
       facility: counts.facility ? `已保存 ${counts.facility}` : defaultsOnly ? "默认值无需登记" : "待设置",
       review: counts.product && (counts.facility || defaultsOnly) ? "可进入" : "待核对",
     })) $(`[data-customer-step-status="${step}"]`).textContent = label;
-    if (!customerWorkspaceStep || (!project && customerWorkspaceStep !== "identity")) customerWorkspaceStep = !project ? "identity" : !counts.product ? "product" : !counts.facility && !defaultsOnly ? "facility" : "review";
+    if (!customerWorkspaceStep || (!project && customerWorkspaceStep !== "identity")) customerWorkspaceStep = restoredCustomerWorkspaceStep(data, project, counts, defaultsOnly);
     renderCustomerPortalPages(data, project, counts);
     if (project) {
       $("#customerProjectDetail").textContent = `${data.tenant.name} · CBAM ${project.year} 年度项目 · ${counts.product && (counts.facility || defaultsOnly) ? "基础范围已建立" : "范围待完善"}`;
@@ -1027,11 +1043,12 @@
       $("#customerOverviewFacilities").textContent = String(counts.facility);
       // Agent product candidates count: the wizard may end, and they are adopted on the products page.
       const productsReady = counts.product || waitingProducts;
-      $("#customerOverviewHint").textContent = !productsReady || (!counts.facility && !defaultsOnly)
-        ? "请先保存产品 CN 码；成品实测还需一座生产设施，全默认值请逐产品补充原产国和申报数量。"
-        : counts.product ? defaultsOnly ? "产品已选择全默认值，核对原产国与申报数量后进入项目；无需生产设施。" : "产品与生产设施已保存。核对后进入项目，查看范围与材料准备状态。"
-          : `Agent 已读出 ${waitingProducts} 项产品候选。完成引导后，在“产品与设施”页逐条采用。`;
-      $("#customerCompleteSetup").disabled = !productsReady || (!counts.facility && !defaultsOnly);
+      const scopeReady = productsReady && (counts.facility || defaultsOnly);
+      $("#customerOverviewHint").textContent = !scopeReady
+        ? "年度项目已保存为草稿。可以先进入项目上传报关单或产品清单，再补全 CN 编码与生产设施；正式确认范围和测算仍需通过各自的核对。"
+        : counts.product ? defaultsOnly ? "产品已选择全默认值。进入项目后继续核对原产国与申报数量；无需登记生产设施。" : "产品与生产设施已保存。进入项目后还需核对并正式确认年度范围。"
+          : `Agent 已读出 ${waitingProducts} 项产品候选。进入项目后，在“产品与设施”页逐条核对采用。`;
+      $("#customerCompleteSetup").textContent = scopeReady ? "进入项目总览 →" : "进入已保存的项目草稿 →";
     }
     document.querySelectorAll("[data-usage-form]").forEach((usageForm) => syncCustomerUsageForm(usageForm));
     const precursorForm = $("#customerPrecursorForm");
@@ -1514,6 +1531,7 @@
     if (!button) return;
     if (button.dataset.customerSetupStep) setCustomerWorkspaceStep(button.dataset.customerSetupStep);
     setCustomerPortalView(button.dataset.customerView, true);
+    if (button.dataset.focus) ensureCustomerTaskTab(button.dataset.customerView);
   });
   $("#portal")?.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-annual-correction]");
@@ -2754,7 +2772,9 @@
     selectCustomerProject(button.dataset.customerSwitchProject);
     // From a task in another year: switch, then open where it is done.
     if (button.dataset.thenView) {
+      if (button.dataset.thenStep) setCustomerWorkspaceStep(button.dataset.thenStep);
       setCustomerPortalView(button.dataset.thenView, true);
+      if (button.dataset.thenFocus) ensureCustomerTaskTab(button.dataset.thenView);
       if (button.dataset.thenFocus) focusCustomerSection(button.dataset.thenFocus);
     }
   });
@@ -2801,11 +2821,17 @@
     if (node) node.textContent = `已处理 ${done} 项${failed.length ? `；${failed.length} 项未完成（${[...new Set(failed)].slice(0, 2).join("；")}），请逐条处理` : ""}。`;
   });
 
-  // "去处理": after the page switch, bring the place where the task is done into view.
+  // "去处理": restore the action tab before focusing its form.
+  function ensureCustomerTaskTab(view) {
+    const tab = view === "products" ? "products:products" : view === "data-calculation" ? "data-calculation:data" : null;
+    if (tab) document.querySelector(`[data-customer-tab="${tab}"]`)?.click();
+  }
+
+  // After the page switch, bring the place where the task is done into view.
   function focusCustomerSection(selector) {
     window.setTimeout(() => {
       const target = [...document.querySelectorAll(selector)].find((node) => node.offsetParent);
-      if (!target) return;
+      if (!target) { toast("此待办的处理位置已变化，请查看本页状态或返回任务列表。"); return; }
       const details = target.closest("details") || (target.matches("form") && target.closest("details"));
       if (details) details.open = true;
       target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
