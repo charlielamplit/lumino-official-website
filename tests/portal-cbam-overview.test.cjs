@@ -116,16 +116,34 @@ test("roadmap keeps the project phase distinct from the stage being inspected", 
     safe: (value) => String(value ?? ""), statusChip: (label, tone = "") => `<span class="status-chip ${tone}">${label}</span>`,
     customerEnterpriseProgress: () => ({ phaseTitle: "核查与交付", phasesDone: 4, nextTitle: "发给进口商", nextWho: "沈悦" }),
     customerScopedContributor: () => role === "customer_contrib",
-  })({ tenant: { name: "华东精工" }, user: { roles: [role] } }, { id: "2026", year: 2026, createdAt: "2026-12-10" });
+  })({ tenant: { name: "华东精工" }, user: { name: "沈悦", roles: [role] },
+    team: [{ name: "沈悦", roles: ["customer_admin"] }, { name: "周婷", roles: ["customer_contrib"] }],
+    scope: { states: [{ projectId: "2026", confirmation: { confirmedBy: "沈悦", revision: 1 } }] },
+    cbam: [{ projectId: "2026", expert: "刘洋" }],
+  }, { id: "2026", year: 2026, createdAt: "2026-12-10" });
   run("customer_admin");
   assert.match(panel.innerHTML, /← 返回项目总览/);
   assert.match(panel.innerHTML, /项目当前 · 核查与交付/);
   assert.match(panel.innerHTML, /正在查看 · 阶段 01/);
   assert.match(panel.innerHTML, /阶段核心/);
   assert.match(panel.innerHTML, /确定出口产品、CN 编码与生产设施/);
+  assert.match(panel.innerHTML, /负责人及分工/);
+  assert.match(panel.innerHTML, /<strong>沈悦<\/strong><small>企业确认<\/small>/);
+  assert.match(panel.innerHTML, /<strong>刘洋<\/strong><small>Lumino 专家<\/small>/);
+  assert.match(panel.innerHTML, /查看产品与设施 →/);
+  assert.doesNotMatch(panel.innerHTML, /你 · Lumino 专家|去这一阶段的页面/);
   run("customer_contrib");
   assert.match(panel.innerHTML, /← 返回项目总览/);
   assert.match(panel.innerHTML, /项目当前 · 核查与交付/);
   assert.match(panel.innerHTML, /正在查看 · 阶段 01/);
   assert.match(panel.innerHTML, /查看分配给我/);
+});
+
+test("annual project archive uses the same subpage hierarchy as the roadmap", () => {
+  const annualSource = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/customer-pages.js"), "utf8");
+  const annual = annualSource.slice(annualSource.indexOf("function renderTenantCbamDetails("), annualSource.indexOf("const productRows =", annualSource.indexOf("function renderTenantCbamDetails(")));
+  assert.match(annual, /class="cbam-work cbam-roadmap"/);
+  assert.match(annual, /realCbamSubpageHeader\(`/);
+  assert.match(annual, /年度项目档案/);
+  assert.doesNotMatch(annual, /返回项目总览 →/);
 });

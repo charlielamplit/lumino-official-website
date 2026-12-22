@@ -173,11 +173,42 @@ function realCbamWorkBoard(data, project, progress) {
     </div>${realStageDetails(progress)}`;
 }
 
+// Project subpages share the same visible route back to the overview.
+function realCbamSubpageHeader(meta, title, aside = "") {
+  return `<nav class="cbam-roadmap__breadcrumb" aria-label="页面层级"><button class="button button--secondary" type="button" data-customer-view="cbam">← 返回项目总览</button><span aria-hidden="true">/</span><span aria-current="page">${safe(title)}</span></nav>${pageHeader(meta, title, aside)}`;
+}
+
 // 全年流程: five phases, the selected one's detail, and what has been recorded so far.
 function realRoadmapHeader(data, project, completion) {
   const tone = completion === "进度待同步" ? "locked" : completion.includes("5/5") ? "" : "warn";
-  return `<nav class="cbam-roadmap__breadcrumb" aria-label="页面层级"><button class="button button--secondary" type="button" data-customer-view="cbam">← 返回项目总览</button><span aria-hidden="true">/</span><span aria-current="page">全年流程</span></nav>${pageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", statusChip(`${project.year} · ${completion}`, tone))}`;
+  return realCbamSubpageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", statusChip(`${project.year} · ${completion}`, tone));
 }
+
+function realRoadmapOwners(data, project, phaseIndex) {
+  const members = (data.team || []).filter((member) => member.active !== false);
+  const cbam = realCbamState(data, project);
+  const plan = realPlanState(data, project);
+  const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
+  const verification = realVerification(data, project);
+  const people = (roles, duty, recordedName) => {
+    if (recordedName) return [{ name: recordedName, duty }];
+    const assigned = members.filter((member) => (member.roles || []).some((role) => roles.includes(role)));
+    if (assigned.length) return assigned.map((member) => ({ name: member.name, duty }));
+    return (data.user?.roles || []).some((role) => roles.includes(role)) && data.user?.name
+      ? [{ name: data.user.name, duty }] : [{ name: "待指定", duty }];
+  };
+  const expert = (name, duty) => [{ name: name || "待指派", duty }];
+  const owners = [
+    () => [...people(["customer_admin", "customer_owner"], "企业确认", scope?.confirmedBy), ...expert(cbam?.expert, "Lumino 专家")],
+    () => [...expert(plan?.published?.preparedBy || cbam?.expert, "Lumino 编制"), ...people(["customer_admin", "customer_owner"], "企业签收", plan?.signed?.decidedBy)],
+    () => [...people(["customer_contrib"], "资料提供"), ...people(["customer_admin", "customer_owner"], "数据确认")],
+    () => [...people(["customer_admin", "customer_owner"], "锁定输入"), ...expert(cbam?.expert, "Lumino 制备"), ...expert(cbam?.review?.reviewer || cbam?.assignedReviewer, "Lumino 复核")],
+    () => [...people(["customer_approver"], "企业审批", cbam?.approval?.approvedBy), ...people(["customer_admin", "customer_owner"], "发给进口商"), ...expert(verification?.verifier, "独立核查")],
+  ][phaseIndex]?.() || [];
+  return `<span class="road-owners">${owners.map(({ name, duty }) => `<span class="road-owner"><strong>${safe(name)}</strong><small>${safe(duty)}</small></span>`).join("")}</span>`;
+}
+
+const REAL_ROADMAP_DESTINATIONS = ["查看产品与设施", "查看监测计划", "查看材料与数据", "查看数据与核算", "查看报告与交付"];
 function renderRealRoadmap(data, project) {
   const panel = document.querySelector('[data-customer-view-panel="roadmap"]');
   if (!panel) return;
@@ -245,9 +276,9 @@ function renderRealRoadmap(data, project) {
         <article class="road-detail panel">
           <header class="road-detail__head"><div class="road-detail__eyebrow"><small>正在查看 · 阶段 ${phase.n} · ${safe(phase.when)}</small>${statusChip(stLabel, stChip)}</div>
             <strong class="road-detail__title">${safe(phase.title)}</strong><p class="cbam-roadmap__core"><strong>阶段核心</strong><span>${safe(phaseCore)}</span></p><p class="road-detail__desc">${safe(phase.desc)}</p></header>
-          <dl class="road-detail__kv"><div><dt>负责</dt><dd>${safe(phase.who)}</dd></div><div><dt>${metaK}</dt><dd>${safe(metaV)}</dd></div></dl>
+          <dl class="road-detail__kv"><div><dt>负责人及分工</dt><dd>${realRoadmapOwners(data, project, selected)}</dd></div><div><dt>${metaK}</dt><dd>${safe(metaV)}</dd></div></dl>
           ${quarters ? `<div class="road-qs" role="list">${quarters}</div>` : ""}${outs}${steps}
-          <div class="road-detail__foot"><button type="button" class="button button--secondary" data-customer-view="${safe(phase.view)}">去这一阶段的页面 →</button></div>
+          <div class="road-detail__foot"><button type="button" class="button button--secondary" data-customer-view="${safe(phase.view)}">${REAL_ROADMAP_DESTINATIONS[selected]} →</button></div>
         </article>
         <aside class="road-dates panel"><div class="panel-head"><h2>全年已记录的节点</h2></div><div class="road-dates__list">${dates}</div>
           <p class="road-dates__note">年度申报由欧盟进口商完成，截止日期以欧盟规定为准。</p></aside>

@@ -638,6 +638,10 @@ button:active, a:active { transform: translateY(1px); }
 .road-detail__kv > div { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .road-detail__kv dt { margin: 0; color: var(--muted); }
 .road-detail__kv dd { margin: 0; color: var(--ink); }
+.road-owners { display: flex; flex-wrap: wrap; align-items: start; gap: 6px; }
+.road-owner { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); overflow-wrap: anywhere; }
+.road-owner strong { font-weight: 600; }
+.road-owner small { color: var(--muted); font-size: 12px; }
 .road-qs { display: flex; flex-direction: column; }
 .road-q {
   display: grid;
