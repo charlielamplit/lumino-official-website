@@ -122,6 +122,8 @@
   }
 
   function clearRealCustomerViewData() {
+    // The live upload form may be mounted in a role page that is cleared below.
+    placeCustomerEvidence("cbam");
     customerPortalData = null;
     customerCnExisting = new Set();
     customerCnSelected.clear();
@@ -1044,17 +1046,18 @@
   async function restorePortalCustomerSession({ focus = false } = {}) {
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     if (!token) return false;
+    let data;
     try {
-      const data = await portalCustomerApi("/api/portal-workspace", { token });
-      // Every enterprise, a demo one included, sees the product (docs/pitfalls.md #1).
-      showCustomerWorkspace(data);
-      if (focus) setCustomerPortalView(customerPortalView || "home", true);
-      return true;
+      data = await portalCustomerApi("/api/portal-workspace", { token });
     } catch (_) {
       clearPortalCustomerSession();
       LuminoAuthStore.removeItem("lumino-portal-session-mode");
       return false;
     }
+    // A rendering error must remain visible; it is not an invalid session.
+    showCustomerWorkspace(data);
+    if (focus) setCustomerPortalView(customerPortalView || "home", true);
+    return true;
   }
 
   // An account in several enterprises chooses one after the password is checked.
