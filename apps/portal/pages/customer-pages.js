@@ -7,7 +7,7 @@
 
   function cbamWorkPageMarkup({ org, aside = "", before = "", nextAction = "", stateCard = "", board = "" }) {
     return `<div class="cbam-work" data-template="T1">
-      ${pageHeader(`${safe(org)} / CBAM`, "当前工作", aside)}
+      ${pageHeader(`${safe(org)} / CBAM`, "项目总览", aside)}
       ${before}${nextAction}${stateCard}${board}
     </div>`;
   }
@@ -56,7 +56,7 @@
     const { task, company } = customerPersonalNext(progress);
     if (!task && !company) return project.sealedAt
       ? { title: `${project.year} 年度已封存`, detail: "数据只读，封存包可随时下载；需要修改时在年度项目中开启更正版本。", view: "cbam-deliverables", label: "查看封存包" }
-      : { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
+      : { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 项目总览中更新。", view: "cbam", label: "查看进度" };
     if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
     // Nothing of theirs in this year: their work in another year comes first.
     const elsewhere = customerMineAll(data, project).find((item) => item.other);
@@ -1049,7 +1049,7 @@
     ] : [];
     const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project?.sealedAt ? statusChip(`第 ${project.revision} 版 · 已封存`, "") : statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
+      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, `<div class="head-actions"><button class="text-button" type="button" data-customer-view="cbam">返回项目总览 →</button>${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project?.sealedAt ? statusChip(`第 ${project.revision} 版 · 已封存`, "") : statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
       <section class="annual-real">
         ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
           <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
@@ -1088,10 +1088,13 @@
     const contributorOnly = !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const inputs = contributorOnly ? (project ? customerLedger(data, project, records, cbam || null, false) : "") : customerCbamInputs(data, project, records, dataTab);
     const canPlan = !project?.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const evidence = document.querySelector('[data-customer-view-panel="data-calculation"] .customer-evidence');
+    if (evidence) $("#customerCbamWorkFrame").after(evidence);
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, contributorOnly ? "我的材料" : "数据与核算", contributorOnly ? statusChip(project?.sealedAt ? `${year} · 已封存` : `${year} · 分配给我的材料`, project?.sealedAt ? "" : "warn") : `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${contributorOnly ? "" : cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回项目总览", attrs: 'data-customer-view="cbam"' } })}
+      ${dataTab === "data" ? '<div data-real-evidence-slot></div>' : ""}
       ${dataTab === "data" && canPlan ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
@@ -1139,7 +1142,7 @@
               <label>设备或流程<input name="subject" maxlength="200" minlength="2" placeholder="例如：天然气流量计 A" required></label>
               <label>记录责任岗位<input name="ownerRole" maxlength="120" minlength="2" value="${safe(item.ownerRole)}" required></label>
               <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>保存关联</button><p role="status"></p>
-              ${choices.length ? "" : '<p class="muted">先从 CBAM 当前工作的资料入口上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
+              ${choices.length ? "" : '<p class="muted">先到“数据与核算 → 材料与数据”上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
             return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
             ${item.applicability === "NOT_APPLICABLE" ? `<p>不适用：${safe(item.reason)}</p>` : item.applicability === "APPLICABLE"
               ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
@@ -1355,7 +1358,7 @@
           <label>生产批次编号<input name="batchRef" minlength="2" maxlength="120" value="${safe(reporting?.batchRef || "")}" required></label>
           <label>这笔发运与生产批次的关联依据<textarea name="traceabilityNote" minlength="10" maxlength="500" rows="2" required>${safe(reporting?.traceabilityNote || "")}</textarea></label>
           <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">${reporting ? "更新生产年度归属" : "确认生产年度归属"}</button></div><p role="status"></p></form>`
-          : assignment?.current && !productionEvidence.length ? '<p>请先在“当前工作”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}
+          : assignment?.current && !productionEvidence.length ? '<p>请先在“数据与核算 → 材料与数据”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}
         ${reporting?.current ? emission?.candidate?.reason
           ? `<p>年度排放来源未就绪：${safe(emission.candidate.reason)}</p>`
           : emission?.candidate ? `<p>候选年度来源：${safe(emission.candidate.reportingYear)} 年 · ${safe(emission.candidate.product)} / ${safe(emission.candidate.facility)} · ${safe(emission.candidate.see)} tCO₂e/t · 快照第 ${safe(emission.candidate.snapshotRevision)} 版 · 专家 ${safe(emission.candidate.reviewer)} 批准 · SHA-256 ${safe(emission.candidate.estimateSha256.slice(0, 12))}…</p>`
@@ -1394,7 +1397,7 @@
                 ${claims.length ? `<ul>${claims.map((claim) => `<li>${safe(claim.evidenceFilename)} · 原件位置 ${safe(claim.sourceLocator)} · 摘录“${safe(claim.sourceQuote)}” · ${safe(claim.receivedBy)} · ${safe(new Date(claim.receivedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(claim.recordedBy)} 代录 · ${claim.evidenceCurrent ? "文件安全检查与校验有效，内容待核对" : "文件已失效"} · ${receipt ? "后续已由受邀链接确认收到" : "尚未由进口商直接确认"}</li>`).join("")}</ul>` : ""}
                 ${canAdd && currentShare && !receipt && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(share.recipientContact) ? `<button class="text-button" type="button" data-importer-access-issue="${safe(share.id)}">生成进口商一次性访问链接</button><div data-importer-link-result></div>` : ""}
                 ${canAdd && currentShare ? `<details><summary>登记回执原件（待进口商确认）</summary><form class="account-form" data-quarter-packet-receipt-claim="${safe(project.id)}" data-share-id="${safe(share.id)}">
-                  <p>先在“当前工作”上传进口商发来的回执原件并等待安全检查，再选择原件和原文位置。企业代录只记证据，不会显示“已回执”。</p>
+                  <p>先在“数据与核算 → 材料与数据”上传进口商发来的回执原件并等待安全检查，再选择原件和原文位置。企业代录只记证据，不会显示“已回执”。</p>
                   <label>回执原件<select name="evidenceId" required><option value="">请选择已通过安全检查的文件</option>${receiptEvidence.map((item) => `<option value="${safe(item.id)}">${safe(item.filename)} · ${safe(item.sha256.slice(0, 12))}…</option>`).join("")}</select></label>
                   <label>回执所在位置<input name="sourceLocator" minlength="2" maxlength="300" required placeholder="例如：第 1 页回执编号与签收时间"></label>
                   <label>原文摘录<textarea name="sourceQuote" minlength="5" maxlength="500" required placeholder="请照抄原件中的签收文字或回执编号"></textarea></label>
@@ -1423,7 +1426,7 @@
         <label>出口数量（吨）<input name="quantityT" type="number" min="0.001" max="999999999" step="0.001" required></label>
         <label>报关单号或其他单据编号<input name="sourceRef" maxlength="200" placeholder="只填编号，例如 312620260000123" required></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">登记发运</button></div><p role="status"></p></form>` : ""}
-      ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、中国商品编号、数量和页码或行号。中国商品编号与欧盟 CN 按前 6 位 HS 编码对应；第 7–8 位不同须由企业具名确认。登记值有误时先作废再重新登记，原件录入有误时重新核对。需要上传原件时，可在 CBAM 当前工作的资料入口选择“出口报关单”。</p>
+      ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、中国商品编号、数量和页码或行号。中国商品编号与欧盟 CN 按前 6 位 HS 编码对应；第 7–8 位不同须由企业具名确认。登记值有误时先作废再重新登记，原件录入有误时重新核对。需要上传原件时，可在“数据与核算 → 材料与数据”选择“出口报关单”。</p>
         ${candidateList}
         ${shipmentReadList}
         ${evidence.length && data.capabilities?.evidenceUpload ? `<form class="deliverable-dispatch__form account-form" data-shipment-evidence-review>
@@ -1500,14 +1503,22 @@
 
   // The ten stages and the one next step, worked out from saved data (cbam-progress.js).
   function renderTenantCbamWork(data, project) {
-    if (project && customerScopedContributor(data)) {
-      const summary = customerEnterpriseProgress(data, project);
-      const plans = customerPlanFiles(data, project);
+    if (project && !customerCanCreateProject(data)) {
+      const contributor = customerScopedContributor(data);
+      const summary = customerEnterpriseProgress(data, project) || (!contributor ? (() => {
+        const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+        return { phaseTitle: progress.phases.current?.title || "全年完成", nextTitle: progress.next?.title,
+          nextWho: progress.next?.who, phasesDone: progress.phases.done, phasesTotal: progress.phases.list.length };
+      })() : null);
+      const plans = contributor ? customerPlanFiles(data, project) : [];
       const company = summary ? `${summary.phaseTitle} · ${summary.nextTitle}${summary.nextWho ? ` · 由${summary.nextWho}处理` : ""}` : "企业进度读取中";
+      const ownView = contributor ? "assigned" : "approvals";
+      const ownLabel = contributor ? "分配给我的工作" : "待我审批";
       $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({ org: data.tenant.name,
         aside: statusChip(`${project.year} · ${summary?.phaseTitle || "年度项目"}`),
-        nextAction: `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">企业整体 · CBAM</small><strong>${safe(company)}</strong><span>${summary ? `${summary.phasesDone}/${summary.phasesTotal} 阶段已完成。` : ""}这里只显示企业进度摘要；你的材料在任务页。</span></div><button class="button button--primary" type="button" data-customer-view="tasks">查看我的任务 →</button></section>`,
-        board: `<section class="ds-card customer-portal__panel"><h2>我的材料</h2><p>${safe(plans.length ? `已分配 ${plans.length} 项材料，请到任务页上传和查看处理状态。` : "项目协调人还没有给你分配材料。分配后，这里会显示你的任务。")}</p></section>` });
+        nextAction: `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">企业整体 · ${safe(project.year)} 年度</small><strong>${safe(company)}</strong><span>${summary ? `${summary.phasesDone}/${summary.phasesTotal} 阶段已完成。` : ""}${contributor ? "企业由项目协调人推进；你负责已分配的设施与材料。" : "你负责确认允许发出的交付版本；待办里显示需要你决定的事项。"}</span></div><button class="button button--primary" type="button" data-customer-view="${ownView}">查看${ownLabel} →</button></section>`,
+        board: `<section class="ds-card cbam-overview__privacy"><h2>你的项目视角</h2><p>${contributor ? safe(plans.length ? `已分配 ${plans.length} 项材料；具体设施、期间与上传状态在“分配给我”。` : "项目协调人还没有给你分配材料。") : "当前交付版本、待批准或退回事项在“待我审批”和“合规交付”中。"}</p><p>${contributor ? "产品范围、测算和审批详情由相应负责人管理。你上传的资料经具名确认后进入项目数据。" : "项目协调人维护范围、监测计划与数据；你核对当前版本与专家签字后作出审批决定。"}</p><button class="text-button" type="button" data-customer-view="roadmap">了解全年流程 →</button></section>
+          <section class="ds-card cbam-overview__flow"><header class="ds-card__head"><h2>这项工作如何进入年度交付</h2></header><ol><li>确认产品与设施范围、制定监测计划</li><li>按季度收集并确认生产数据</li><li>汇总测算、专家复核与企业审批</li><li>资料交给欧盟进口商；核查结论由独立机构出具</li></ol></section>` });
       return;
     }
     const progress = window.LuminoCbamProgress.cbamProgress(data, project?.id);
@@ -1530,7 +1541,7 @@
         org: data.tenant.name,
         aside: `<div class="head-actions">${window.LuminoTenantAgent?.button(next?.stageId || "") || ""}${statusChip(`${project.year} · ${progress.phases.current ? progress.phases.current.title : "全年完成"}`, next ? "warn" : "")}</div>`,
         nextAction: (project.sealedAt ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">${safe(project.year)} 年度 · 第 ${safe(project.revision)} 版</small><strong>年度已封存，当前只读</strong><span>可查看封存包；如需修改，请在年度项目中开启更正版本。</span></div>${go("annual", "查看封存与更正")}</section>` : cbamNext) + otherYears,
-        board: realCbamWorkBoard(data, project, progress),
+        board: realCbamOverviewBoard(data, project, progress),
       });
       return;
     }

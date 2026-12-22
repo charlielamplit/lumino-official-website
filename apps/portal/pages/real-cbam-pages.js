@@ -41,6 +41,45 @@ function realQuarters(data, project) {
 }
 const realCurrentQuarter = (quarters) => quarters.find((item) => item.total && item.ok < item.total) || [...quarters].reverse().find((item) => item.total) || quarters[0];
 
+// The project overview states the yearly facts first, then the parallel work and its delivery gates.
+function realCbamOverviewBoard(data, project, progress) {
+  const records = (data.records || []).filter((item) => item.projectId === project.id);
+  const products = records.filter((item) => item.kind === "product");
+  const facilities = records.filter((item) => item.kind === "facility");
+  const cnCodes = new Set(products.map((item) => item.cnCode).filter(Boolean));
+  const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
+  const plan = realPlanState(data, project);
+  const cbam = realCbamState(data, project);
+  const verification = realVerification(data, project);
+  const currentSnapshot = cbam?.snapshots?.[0];
+  const currentVerification = verification?.status === "CLOSED" && currentSnapshot?.current
+    && verification.snapshotId === currentSnapshot.id && verification.estimateSha256 === cbam?.estimate?.sha256;
+  const quarters = realQuarters(data, project);
+  const priority = realCurrentQuarter(quarters);
+  const progressText = progress.phases.current ? `当前：${progress.phases.current.title}` : "五个阶段已完成";
+  const scopeText = scope?.current ? `第 ${scope.revision} 版已确认` : scope ? "范围有改动，待重新确认" : "范围待确认";
+  const planText = plan?.signed?.current ? `第 ${plan.signed.revision} 版已签收` : plan?.published ? "待签收或修订" : "待制备";
+  const quarterRows = quarters.map((item) => `<li><strong>${item.q}</strong><span>${safe(item.label)}</span><small>${item.total ? `${item.ok}/${item.total} 项确认` : "尚无材料计划"}</small></li>`).join("");
+  const step = (view, title, state, body) => `<article class="cbam-overview__stream"><div><h3>${title}</h3>${statusChip(state, state.includes("已") ? "" : "warn")}</div><p>${body}</p><button class="text-button" type="button" data-customer-view="${view}">查看${title} →</button></article>`;
+  return `<section class="ds-card cbam-overview__context" aria-label="年度项目概况">
+      <div><small>申报数据年度 · ${safe(project.year)}</small><strong>${safe(progressText)}</strong><span>${safe(progress.phases.done)}/5 阶段已完成。范围、监测计划与季度收资同步推进；数据在次年汇总并交付。</span></div>
+      <dl><div><dt>产品</dt><dd>${products.length}</dd></div><div><dt>已登记 CN 编码</dt><dd>${cnCodes.size}</dd></div><div><dt>生产设施</dt><dd>${facilities.length}</dd></div></dl>
+      <div class="cbam-overview__links">${realIsEditor(data) ? '<button class="text-button" type="button" data-customer-view="annual">查看版本与项目团队 →</button>' : ""}<button class="text-button" type="button" data-customer-view="roadmap">了解全年流程 →</button></div>
+    </section>
+    <section class="ds-card cbam-overview__quarters" aria-label="季度材料覆盖"><header class="ds-card__head"><div><h2>季度材料</h2><span>${priority.total ? `优先补齐 ${priority.q}；这里是收资期间，不是欧盟法定季度申报。` : "按监测计划建立材料任务后，显示每季的覆盖状态。"}</span></div><button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button></header><ol>${quarterRows}</ol></section>
+    <section class="ds-card cbam-overview__parallel" aria-label="并行的年度工作"><header class="ds-card__head"><div><h2>三项工作同步推进</h2><span>范围与监测计划有变化时，应重新确认受影响的版本。</span></div></header><div>
+      ${step("products", "产品与设施", scopeText, `已登记 ${products.length} 项产品、${facilities.length} 处设施；确认哪些产品和 CN 编码属于本年度。`)}
+      ${step("plan", "监测计划", planText, "明确各项数据的来源、方法和责任人，发布后由企业签收。")}
+      ${step("data-calculation", "资料与数据", quarters.some((item) => item.total) ? "收资中" : "待建立任务", "按设施和期间收集原件，识别结果经具名确认后用于计算。")}
+    </div></section>
+    <section class="ds-card cbam-overview__flow" aria-label="后续核算与交付"><header class="ds-card__head"><div><h2>从数据到交付</h2><span>每一步有责任人与版本门槛；状态以当前快照为准。</span></div></header><ol>
+      <li><strong>01 锁定数据并测算</strong><span>${cbam?.estimate && currentSnapshot?.current ? "当前版已测算" : cbam?.estimate ? "数据已变，待重新测算" : "待计算"}</span></li>
+      <li><strong>02 专家复核与企业审批</strong><span>${cbam?.approval?.current && currentSnapshot?.current ? "当前版已批准" : cbam?.review?.current && currentSnapshot?.current ? "待企业审批" : "待复核"}</span></li>
+      <li><strong>03 发给欧盟进口商</strong><span>${cbam?.approval?.dispatches?.length ? "已记录发出" : "待发出记录"}</span></li>
+      <li><strong>04 独立核查与年度封存</strong><span>${currentVerification ? "当前版已有机构结论" : verification?.status === "CLOSED" ? "上一版有结论，本版待核查" : verification ? "核查进行中" : "尚无核查机构结论"}</span></li>
+    </ol><p>交付包是供进口商使用的资料，欧盟法定申报由进口商办理。核查结论须由独立机构出具。</p><button class="text-button" type="button" data-customer-view="cbam-deliverables">查看报告与交付 →</button></section>`;
+}
+
 // The five phases as a compact rail panel (the demo's "分步门槛" block).
 function realPhasePanel(progress) {
   const { list, done, current } = progress.phases;
@@ -110,6 +149,20 @@ function renderRealRoadmap(data, project) {
   const panel = document.querySelector('[data-customer-view-panel="roadmap"]');
   if (!panel) return;
   if (!project) { panel.innerHTML = ""; return; }
+  if (!realIsEditor(data)) {
+    const summary = customerEnterpriseProgress(data, project) || (!customerScopedContributor(data) ? (() => {
+      const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+      return { phaseTitle: progress.phases.current?.title || "全年完成", phasesDone: progress.phases.done,
+        phasesTotal: progress.phases.list.length, nextTitle: progress.next?.title, nextWho: progress.next?.who };
+    })() : null);
+    const contributor = customerScopedContributor(data);
+    const ownView = contributor ? "assigned" : "approvals";
+    const ownLabel = contributor ? "分配给我" : "待我审批";
+    panel.innerHTML = `${pageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", statusChip(`${project.year} · ${summary?.phasesDone ?? 0}/${summary?.phasesTotal ?? 5} 阶段已完成`))}
+      <section class="ds-card cbam-overview__privacy"><h2>企业目前在做什么</h2><p>${safe(summary?.phaseTitle || "项目进度待同步")}${summary?.nextTitle ? ` · ${safe(summary.nextTitle)}` : ""}${summary?.nextWho ? ` · 由${safe(summary.nextWho)}处理` : ""}</p><p>${contributor ? "你的设施与材料任务在“分配给我”；其余产品、测算和审批详情由对应负责人处理。" : "你的审批任务在“待我审批”；详细项目版本由项目协调人维护。"}</p><div class="cbam-overview__links"><button class="text-button" type="button" data-customer-view="cbam">返回项目总览 →</button><button class="text-button" type="button" data-customer-view="${ownView}">查看${ownLabel} →</button></div></section>
+      <section class="ds-card cbam-overview__flow"><h2>从年度范围到交付</h2><ol><li>确认产品与设施范围</li><li>制备监测计划</li><li>按季度收集并确认材料</li><li>测算、专家复核与企业审批</li><li>交给进口商，配合独立核查</li></ol></section>`;
+    return;
+  }
   const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
   const { list, current } = progress.phases;
   const currentIndex = Math.max(0, list.indexOf(current || list.find((phase) => phase.state !== "DONE") || list[list.length - 1]));
@@ -145,7 +198,7 @@ function renderRealRoadmap(data, project) {
   ].filter(([at]) => at).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const dates = events.map(([at, text]) => `<div class="road-date"><b>${safe(realWhen(at))}</b><span>${safe(text)}</span></div>`).join("") || '<p class="workbench-quiet">还没有记录。</p>';
   panel.innerHTML = `
-    ${pageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", `<div class="head-actions">${statusChip(`${project.year} · ${progress.phases.done}/5 已完成`, progress.phases.done === 5 ? "" : "warn")}</div>`)}
+    ${pageHeader(`${safe(data.tenant.name)} / CBAM`, "全年流程", `<div class="head-actions"><button class="text-button" type="button" data-customer-view="cbam">返回项目总览 →</button>${statusChip(`${project.year} · ${progress.phases.done}/5 已完成`, progress.phases.done === 5 ? "" : "warn")}</div>`)}
     <section class="road-page" aria-label="全年流程">
       <nav class="road-stages" aria-label="五个阶段">${nav}</nav>
       <div class="road-body">
