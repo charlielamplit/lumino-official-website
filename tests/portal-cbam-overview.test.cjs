@@ -101,3 +101,31 @@ test("workbench next step opens project overview while task rows can keep deep l
   assert.match(panel.innerHTML, /data-customer-view="cbam"/);
   assert.doesNotMatch(panel.innerHTML, /data-customer-view="cbam-deliverables"/);
 });
+
+test("roadmap keeps the project phase distinct from the stage being inspected", () => {
+  const panel = { innerHTML: "" };
+  const names = ["年度范围", "监测计划", "季度数据循环", "计算与年度报告", "核查与交付"];
+  const list = names.map((title, index) => ({ n: String(index + 1).padStart(2, "0"), title,
+    state: index === 4 ? "CURRENT" : "DONE", when: "2026", who: "项目团队", desc: "阶段说明", view: "products", outputs: ["结果"],
+    stages: [{ state: index === 4 ? "OPEN" : "DONE", summary: "已记录", tasks: [{ who: "沈悦" }] }] }));
+  const progress = { phases: { list, current: list[4], done: 4 }, next: { title: "发给进口商", who: "沈悦" } };
+  const roadmapSource = source.slice(0, source.indexOf("// 监测计划: its own page"));
+  const run = (role) => vm.runInNewContext(`${roadmapSource}\nrealRoadPhase = 0; renderRealRoadmap`, {
+    document: { querySelector: () => panel }, window: { LuminoCbamProgress: { cbamProgress: () => progress } },
+    pageHeader: (meta, title, aside) => `<header class="page-head"><p>${meta}</p><h1>${title}</h1>${aside}</header>`,
+    safe: (value) => String(value ?? ""), statusChip: (label, tone = "") => `<span class="status-chip ${tone}">${label}</span>`,
+    customerEnterpriseProgress: () => ({ phaseTitle: "核查与交付", phasesDone: 4, nextTitle: "发给进口商", nextWho: "沈悦" }),
+    customerScopedContributor: () => role === "customer_contrib",
+  })({ tenant: { name: "华东精工" }, user: { roles: [role] } }, { id: "2026", year: 2026, createdAt: "2026-12-10" });
+  run("customer_admin");
+  assert.match(panel.innerHTML, /← 返回项目总览/);
+  assert.match(panel.innerHTML, /项目当前 · 核查与交付/);
+  assert.match(panel.innerHTML, /正在查看 · 阶段 01/);
+  assert.match(panel.innerHTML, /阶段核心/);
+  assert.match(panel.innerHTML, /确定出口产品、CN 编码与生产设施/);
+  run("customer_contrib");
+  assert.match(panel.innerHTML, /← 返回项目总览/);
+  assert.match(panel.innerHTML, /项目当前 · 核查与交付/);
+  assert.match(panel.innerHTML, /正在查看 · 阶段 01/);
+  assert.match(panel.innerHTML, /查看分配给我/);
+});
