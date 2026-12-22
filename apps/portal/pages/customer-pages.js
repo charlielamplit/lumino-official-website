@@ -1029,8 +1029,7 @@
     const scopeConfirmation = (data.scope?.states || []).find((item) => item.projectId === project?.id)?.confirmation;
     const scopeLabel = scopeConfirmation?.current ? [`第 ${scopeConfirmation.revision} 版已确认`, ""] : scopeConfirmation ? ["确认后有改动", "warn"] : ["范围草稿", "warn"];
 
-    // The year at a glance: where each stage stands and which version of each record counts.
-    const progress = project ? window.LuminoCbamProgress.cbamProgress(data, project.id) : null;
+    // The archive lists current records and their effective versions.
     const when = (value) => (value ? new Date(value).toLocaleDateString("zh-CN") : "");
     const scope = (data.scope?.states || []).find((item) => item.projectId === project?.id);
     const plan = (data.monitoringPlan || []).find((item) => item.projectId === project?.id);
@@ -1040,20 +1039,17 @@
       && cbam.snapshots[0].id === verification.snapshotId && cbam?.estimate?.sha256 === verification.estimateSha256;
     const versions = project ? [
       ["年度范围", scope?.confirmation ? `第 ${scope.confirmation.revision} 版 · ${scope.confirmation.confirmedBy} ${when(scope.confirmation.confirmedAt)}${scope.confirmation.current ? "" : " · 已有改动，待重新确认"}` : "尚未确认", "products"],
-      ["监测计划", plan?.signed ? `第 ${plan.signed.revision} 版已签收 · ${plan.signed.decidedBy}${plan.signed.current ? "" : " · 范围有改动，修订中"}` : plan?.published ? `第 ${plan.published.revision} 版 · ${{ PUBLISHED: "待签收", CHANGES_REQUESTED: "已要求修改" }[plan.published.status] || plan.published.status}` : "Lumino 起草中", "cbam-deliverables"],
+      ["监测计划", plan?.signed ? `第 ${plan.signed.revision} 版已签收 · ${plan.signed.decidedBy}${plan.signed.current ? "" : " · 范围有改动，修订中"}` : plan?.published ? `第 ${plan.published.revision} 版 · ${{ PUBLISHED: "待签收", CHANGES_REQUESTED: "已要求修改" }[plan.published.status] || plan.published.status}` : "Lumino 起草中", "plan"],
       ["输入快照", cbam?.snapshots?.[0] ? `第 ${cbam.snapshots[0].revision} 版 · ${when(cbam.snapshots[0].createdAt)}${cbam.snapshots[0].current ? "" : " · 输入已变化"}` : "尚未锁定", "data-calculation"],
       ["内部测算", cbam?.estimate ? `已完成 · ${when(cbam.estimate.createdAt)}` : "尚未测算", "data-calculation"],
       ["专家复核", cbam?.review?.current ? `${cbam.review.decision === "APPROVED" ? "已签字" : "已退回"} · ${cbam.review.reviewer}` : cbam?.estimate ? "等待复核" : "—", "data-calculation"],
       ["交付包", cbam?.approvalReturn?.current ? `审批人 ${cbam.approvalReturn.returnedBy} 已退回 · 待补充` : cbam?.review?.current && cbam.review.decision === "APPROVED" ? (cbam.approval?.current ? `可下载 · 已由 ${cbam.approval.approvedBy} 批准` : "可下载 · 待审批人批准") : "专家签字后可下载", "cbam-deliverables"],
       ["第三方核查", verification ? !verificationCurrent ? `上一版（快照第 ${verification.snapshotRevision} 版）${verification.status === "CLOSED" ? `核查${{ VERIFIED: "通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion]}` : "核查进行中"}；本版待核查` : verification.status === "CLOSED" ? `结论：${{ VERIFIED: "通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion]} · 报告 ${verification.reportRef}` : `进行中 · ${verification.verifier}` : "尚未发起", "cbam-deliverables"],
     ] : [];
-    const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
     document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `<div class="cbam-work cbam-roadmap">
-      ${realCbamSubpageHeader(`${org} / CBAM`, `${year} 年度项目档案`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project?.sealedAt ? statusChip(`第 ${project.revision} 版 · 已封存`, "") : statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
+      ${realCbamSubpageHeader(`${org} / CBAM`, `${year} 年度项目档案`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project ? statusChip(project.sealedAt ? `第 ${project.revision} 版 · 已封存` : `第 ${project.revision || 1} 版 · 进行中`, project.sealedAt ? "" : "warn") : statusChip("待建立", "warn")}</div>`)}
       <section class="annual-real">
-        ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
-          <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
-        ${realAnnualCards(data, project, records, progress)}`
+        ${project ? realAnnualCards(data, project, versions)
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section></div>`;
 

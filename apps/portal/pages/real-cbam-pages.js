@@ -98,7 +98,7 @@ function realCbamOverviewBoard(data, project, progress) {
   return `${phaseRail}<section class="ds-card cbam-overview__context" aria-label="年度项目概况">
       <div><small>申报数据年度 · ${safe(project.year)}</small><strong>${safe(progressText)}</strong><span>${safe(progress.phases.done)}/5 阶段已完成。范围、监测计划与季度收资同步推进；数据在次年汇总并交付。</span></div>
       <dl><div><dt>产品档案</dt><dd>${products.length}</dd><small>按产品逐项统计</small></div><div><dt>不同 CN 编码</dt><dd>${cnCodes.size}</dd><small>按编码去重</small></div><div><dt>生产设施</dt><dd>${facilities.length}</dd></div></dl>
-      <div class="cbam-overview__links">${realIsEditor(data) ? '<button class="text-button" type="button" data-customer-view="annual">查看版本与项目团队 →</button>' : ""}<button class="text-button" type="button" data-customer-view="roadmap">了解全年流程 →</button></div>
+      <div class="cbam-overview__links">${realIsEditor(data) ? `<div class="cbam-overview__archive-entry"><div><strong>年度项目档案</strong><span>版本记录、项目团队、封存与更正</span></div><button class="button button--secondary" type="button" data-customer-view="annual">查看项目档案 →</button></div>` : ""}<button class="text-button" type="button" data-customer-view="roadmap">了解全年流程 →</button></div>
     </section>
     <section class="ds-card cbam-overview__quarters" aria-label="季度材料覆盖"><header class="ds-card__head"><div><h2>季度材料</h2><span>${quarterSummary}</span></div>${realIsEditor(data) ? '<button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button>' : ""}</header><ol>${quarterRows}</ol></section>
     <section class="ds-card cbam-overview__parallel" aria-label="并行的年度工作"><header class="ds-card__head"><div><h2>三项工作同步推进</h2><span>范围与监测计划有变化时，应重新确认受影响的版本。</span></div></header><div>
@@ -471,12 +471,8 @@ function renderRealNewYear(data, project) {
         <button class="button button--secondary" type="button" data-customer-view="annual">返回年度项目</button></div></section>`;
 }
 
-// 年度项目: the year at a glance, as the demo shows it: how the three lines run together,
-// the scope in numbers, the plan, the team, then the five phases.
-function realAnnualCards(data, project, records, progress) {
-  const count = (kind) => records.filter((record) => record.kind === kind).length;
-  const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
-  const plan = realPlanState(data, project);
+// The annual archive holds the project's own metadata, people, records and seal history.
+function realAnnualCards(data, project, versions) {
   const cbam = realCbamState(data, project);
   const verification = realVerification(data, project);
   const archive = (data.annualArchive?.seals || []).filter((item) => item.projectId === project.id);
@@ -515,19 +511,15 @@ function realAnnualCards(data, project, records, progress) {
   const team = (data.team || []).filter((member) => member.active !== false).map((member) => `<li><span class="annual-team__mark" aria-hidden="true">${safe(member.name.slice(0, 1))}</span><div><strong>${safe(member.name)}</strong><small>${safe(member.roles.map((role) => names[role]).filter(Boolean).join(" · "))}</small></div></li>`).join("");
   const lumino = `<li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.expert || "待指派")}</strong><small>Lumino 制备专家</small></div></li>
     <li><span class="annual-team__mark is-lumino" aria-hidden="true">L</span><div><strong>${safe(cbam?.assignedReviewer || cbam?.review?.reviewer || "待指派")}</strong><small>${cbam?.review?.independentReview === false ? "复核人 · 未独立复核" : "Lumino 复核人"}</small></div></li>`;
-  return `${archivePanel}<section class="annual-context ds-card"><small>年度执行</small><strong>范围、监测计划与季度收资同步推进</strong>
-      <p>产品范围与监测计划按变化确认，不阻断首轮收资；${safe(project.year)} 年的数据在 ${Number(project.year) + 1} 年汇总、复核、核查并交付进口商，项目不会在 12 月 31 日自动结束。</p></section>
-    <div class="annual-cards">
-      <article class="ds-card"><header class="ds-card__head"><h2>产品与年度范围</h2>${statusChip(scope ? `第 ${scope.revision} 版${scope.current ? " · 已确认" : " · 有改动待确认"}` : "待确认", scope?.current ? "" : "warn")}</header>
-        <dl class="annual-figures"><div><dt>${count("product")}</dt><dd>产品</dd></div><div><dt>${count("facility")}</dt><dd>生产设施</dd></div><div><dt>${count("production_link")}</dt><dd>生产关系</dd></div></dl>
-        <button class="text-button" type="button" data-customer-view="products">查看产品与范围 →</button></article>
-      <article class="ds-card"><header class="ds-card__head"><h2>监测计划</h2>${statusChip(plan?.signed ? `第 ${plan.signed.revision} 版 · 已签收` : plan?.published ? "待签收" : "起草中", plan?.signed?.current ? "" : "warn")}</header>
-        <p>每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。</p>
-        <button class="text-button" type="button" data-customer-view="plan">查看监测计划 →</button></article>
-      <article class="ds-card"><header class="ds-card__head"><h2>项目团队</h2><span>企业与 Lumino 分工</span></header>
-        <ul class="annual-team">${team}${lumino}</ul></article>
+  return `<div class="annual-profile">
+      <section class="panel annual-profile__facts"><div class="panel-head"><div><h2>项目资料</h2><small>年度项目的登记信息</small></div></div>
+        <dl class="annual-profile__details"><div><dt>企业</dt><dd>${safe(data.tenant.name)}</dd></div><div><dt>申报数据年度</dt><dd>${safe(project.year)} 年</dd></div><div><dt>建立日期</dt><dd>${safe(realWhen(project.createdAt) || "待记录")}</dd></div><div><dt>当前版次</dt><dd>第 ${safe(project.revision || 1)} 版</dd></div><div><dt>档案状态</dt><dd>${project.sealedAt ? `已封存 · ${safe(realWhen(project.sealedAt))}` : "进行中 · 可继续更新"}</dd></div></dl></section>
+      <section class="panel annual-profile__team"><div class="panel-head"><div><h2>项目团队</h2><small>企业成员与 Lumino 专家</small></div></div>
+        <ul class="annual-team">${team}${lumino}</ul></section>
     </div>
-    <section class="annual-phases">${realPhasePanel(progress)}${realStageDetails(progress)}</section>`;
+    <section class="panel annual-versions-panel"><div class="panel-head"><div><h2>关键记录与版本</h2><small>当前记录；资料变更后，相关确认、签收或复核可能需要重做。</small></div></div>
+      <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${safe(view)}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
+    ${archivePanel}`;
 }
 
 function renderRealCbamPages(data, project) {

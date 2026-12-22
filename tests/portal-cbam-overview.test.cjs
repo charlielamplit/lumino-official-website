@@ -42,6 +42,8 @@ test("overview uses the selected year's records and does not imply verification"
   assert.match(html, /<details class="cbam-overview__quarter"><summary><strong>Q1<\/strong><span class="status-chip locked">待建立<\/span>/);
   assert.match(html, /本季尚无材料计划/);
   assert.match(html, /data-customer-view="annual"/);
+  assert.match(html, /年度项目档案<\/strong><span>版本记录、项目团队、封存与更正<\/span>/);
+  assert.match(html, /class="button button--secondary" type="button" data-customer-view="annual">查看项目档案 →/);
   assert.match(html, /data-customer-view="roadmap"/);
 });
 
@@ -146,4 +148,24 @@ test("annual project archive uses the same subpage hierarchy as the roadmap", ()
   assert.match(annual, /realCbamSubpageHeader\(`/);
   assert.match(annual, /年度项目档案/);
   assert.doesNotMatch(annual, /返回项目总览 →/);
+});
+
+test("annual archive contains project records without repeating overview progress", () => {
+  const annualSource = source.slice(source.indexOf("function realAnnualCards("), source.indexOf("function renderRealCbamPages("));
+  const renderAnnual = vm.runInNewContext(`${annualSource}\nrealAnnualCards`, {
+    safe: String,
+    statusChip: (label) => label,
+    realCbamState: () => null,
+    realVerification: () => null,
+    realWhen: () => "2026/12/10",
+    realIsEditor: () => true,
+  });
+  const html = renderAnnual({ tenant: { name: "华东精工" }, team: [{ name: "沈悦", roles: ["customer_admin"] }], annualArchive: { ready: true, seals: [] } },
+    { id: "2026", year: 2026, revision: 1, createdAt: "2026-12-10" }, [["年度范围", "第 1 版 · 沈悦", "products"]]);
+  assert.match(html, /annual-profile__facts/);
+  assert.match(html, /annual-profile__team/);
+  assert.match(html, /建立日期/);
+  assert.match(html, /关键记录与版本/);
+  assert.match(html, /年度封存与更正/);
+  assert.doesNotMatch(html, /全年进度|五个阶段|年度执行|annual-figures/);
 });
