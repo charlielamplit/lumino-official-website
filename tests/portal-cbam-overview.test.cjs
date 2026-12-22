@@ -56,16 +56,19 @@ test("approver and contributor see the same project progress frame with scoped w
   const project = { id: "2026", year: 2026 };
   const data = { enterpriseProgress: [{ projectId: "2026", phaseTitle: "核查与交付", phasesDone: 4,
     nextTitle: "把交付包发给进口商并记录", nextWho: "沈悦" }] };
-  const approver = makeRender({ role: "customer_approver" })(data, project, null);
+  const approver = makeRender({ role: "customer_approver" })(data, project, { phases: { done: 4, current: { title: "核查与交付" } } });
   const contributor = makeRender({ role: "customer_contrib" })(data, project, null);
   for (const html of [approver, contributor]) {
     assert.match(html, /全年五阶段进度/);
     assert.match(html, /4\/5 阶段已完成/);
     assert.match(html, /当前：核查与交付/);
     assert.match(html, /data-real-road="4" data-customer-view="roadmap"/);
-    assert.doesNotMatch(html, /产品档案/);
   }
-  assert.match(approver, /查看待我审批/);
+  assert.match(approver, /产品档案/);
+  assert.doesNotMatch(approver, /data-customer-view="products"/);
+  assert.doesNotMatch(approver, /data-customer-view="data-calculation"/);
+  assert.doesNotMatch(contributor, /产品档案/);
+  assert.match(contributor, /查看分配给我的材料/);
   assert.match(contributor, /已分配 2 项材料/);
   assert.match(contributor, /1 项尚未上传/);
 });

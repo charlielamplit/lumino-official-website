@@ -68,8 +68,8 @@ function realOverviewProgress(progress, summary, selected = null) {
 // The project overview states the yearly facts first, then the parallel work and its delivery gates.
 function realCbamOverviewBoard(data, project, progress) {
   const summary = customerEnterpriseProgress(data, project);
-  const phaseRail = realOverviewProgress(progress, realIsEditor(data) ? null : summary);
-  if (!realIsEditor(data)) {
+  const phaseRail = realOverviewProgress(progress, customerScopedContributor(data) ? summary : null);
+  if (customerScopedContributor(data)) {
     const contributor = customerScopedContributor(data);
     const ownView = contributor ? "assigned" : "approvals";
     const ownLabel = contributor ? "分配给我的材料" : "待我审批";
@@ -90,17 +90,17 @@ function realCbamOverviewBoard(data, project, progress) {
   const progressText = progress.phases.current ? `当前：${progress.phases.current.title}` : "五个阶段已完成";
   const scopeText = scope?.current ? `第 ${scope.revision} 版已确认` : scope ? "范围有改动，待重新确认" : "范围待确认";
   const planText = plan?.signed?.current ? `第 ${plan.signed.revision} 版已签收` : plan?.published ? "待签收或修订" : "待制备";
-  const quarterRows = quarters.map((item) => `<li><details class="cbam-overview__quarter"><summary><strong>${item.q}</strong>${statusChip(item.label, item.tone === "ok" ? "" : item.tone === "warn" ? "warn" : "locked")}<small>${item.total ? `${item.ok}/${item.total} 项确认` : "尚无材料计划"}</small></summary><div class="cbam-overview__quarter-detail">${item.missing?.length ? `<p>待补齐</p><ul>${item.missing.map((name) => `<li>${safe(name)}</li>`).join("")}</ul>` : `<p>${item.total ? "本季材料已确认。" : "本季尚无材料计划。"}</p>`}<button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button></div></details></li>`).join("");
+  const quarterRows = quarters.map((item) => `<li><details class="cbam-overview__quarter"><summary><strong>${item.q}</strong>${statusChip(item.label, item.tone === "ok" ? "" : item.tone === "warn" ? "warn" : "locked")}<small>${item.total ? `${item.ok}/${item.total} 项确认` : "尚无材料计划"}</small></summary><div class="cbam-overview__quarter-detail">${item.missing?.length ? `<p>待补齐</p><ul>${item.missing.map((name) => `<li>${safe(name)}</li>`).join("")}</ul>` : `<p>${item.total ? "本季材料已确认。" : "本季尚无材料计划。"}</p>`}${realIsEditor(data) ? '<button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button>' : ""}</div></details></li>`).join("");
   const quarterSummary = quarters.some((item) => item.total && item.ok < item.total)
     ? `优先补齐 ${priority.q}；这里是收资期间，不是欧盟法定季度申报。`
     : quarters.some((item) => item.total) ? "已建立的季度材料均已确认；这里是收资期间，不是欧盟法定季度申报。" : "按监测计划建立材料任务后，显示每季的覆盖状态。";
-  const step = (view, title, state, body) => `<article class="cbam-overview__stream"><div><h3>${title}</h3>${statusChip(state, state.includes("已") ? "" : "warn")}</div><p>${body}</p><button class="text-button" type="button" data-customer-view="${view}">查看${title} →</button></article>`;
+  const step = (view, title, state, body) => `<article class="cbam-overview__stream"><div><h3>${title}</h3>${statusChip(state, state.includes("已") ? "" : "warn")}</div><p>${body}</p>${realIsEditor(data) ? `<button class="text-button" type="button" data-customer-view="${view}">查看${title} →</button>` : ""}</article>`;
   return `${phaseRail}<section class="ds-card cbam-overview__context" aria-label="年度项目概况">
       <div><small>申报数据年度 · ${safe(project.year)}</small><strong>${safe(progressText)}</strong><span>${safe(progress.phases.done)}/5 阶段已完成。范围、监测计划与季度收资同步推进；数据在次年汇总并交付。</span></div>
       <dl><div><dt>产品档案</dt><dd>${products.length}</dd><small>按产品逐项统计</small></div><div><dt>不同 CN 编码</dt><dd>${cnCodes.size}</dd><small>按编码去重</small></div><div><dt>生产设施</dt><dd>${facilities.length}</dd></div></dl>
       <div class="cbam-overview__links">${realIsEditor(data) ? '<button class="text-button" type="button" data-customer-view="annual">查看版本与项目团队 →</button>' : ""}<button class="text-button" type="button" data-customer-view="roadmap">了解全年流程 →</button></div>
     </section>
-    <section class="ds-card cbam-overview__quarters" aria-label="季度材料覆盖"><header class="ds-card__head"><div><h2>季度材料</h2><span>${quarterSummary}</span></div><button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button></header><ol>${quarterRows}</ol></section>
+    <section class="ds-card cbam-overview__quarters" aria-label="季度材料覆盖"><header class="ds-card__head"><div><h2>季度材料</h2><span>${quarterSummary}</span></div>${realIsEditor(data) ? '<button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button>' : ""}</header><ol>${quarterRows}</ol></section>
     <section class="ds-card cbam-overview__parallel" aria-label="并行的年度工作"><header class="ds-card__head"><div><h2>三项工作同步推进</h2><span>范围与监测计划有变化时，应重新确认受影响的版本。</span></div></header><div>
       ${step("products", "产品与设施", scopeText, `已登记 ${products.length} 项产品、${facilities.length} 处设施；确认哪些产品和 CN 编码属于本年度。`)}
       ${step("plan", "监测计划", planText, "明确各项数据的来源、方法和责任人，发布后由企业签收。")}

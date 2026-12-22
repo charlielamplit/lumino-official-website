@@ -1516,7 +1516,7 @@
       $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({ org: data.tenant.name,
         aside: statusChip(`${project.year} · ${summary?.phaseTitle || "年度项目"}`),
         nextAction: `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">企业整体 · ${safe(project.year)} 年度</small><strong>${safe(company)}</strong><span>${summary ? `${summary.phasesDone}/${summary.phasesTotal} 阶段已完成。` : ""}${contributor ? "企业由项目协调人推进；你负责已分配的设施与材料。" : "你负责确认允许发出的交付版本；待办里显示需要你决定的事项。"}</span></div><button class="button button--primary" type="button" data-customer-view="${ownView}">查看${ownLabel} →</button></section>`,
-        board: realCbamOverviewBoard(data, project, null) });
+        board: realCbamOverviewBoard(data, project, contributor ? null : window.LuminoCbamProgress.cbamProgress(data, project.id)) });
       return;
     }
     const progress = window.LuminoCbamProgress.cbamProgress(data, project?.id);
