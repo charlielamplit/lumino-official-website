@@ -122,6 +122,8 @@
   }
 
   function clearRealCustomerViewData() {
+    // The live upload form may be mounted in a role page that is cleared below.
+    placeCustomerEvidence("cbam");
     customerPortalData = null;
     customerCnExisting = new Set();
     customerCnSelected.clear();
@@ -184,22 +186,23 @@
 
   window.addEventListener("resize", () => window.requestAnimationFrame(alignCustomerRail));
 
-  // The CBAM pages in the order the demo workspace shows them, per role: the administrator
-  // and coordinator see the whole year; a contributor sees what is assigned to them; an
-  // approver sees what waits for a decision. Several roles see the union, in this order.
+  // Personal work stays first for contributors and approvers; every role can open the same project overview.
   const REAL_CBAM_VIEWS = new Set(["cbam", "annual", "roadmap", "products", "data-calculation", "plan", "cbam-deliverables", "assigned", "approvals"]);
   const CUSTOMER_ROLE_NAMES = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
   const customerRoleNames = (roles = []) => ["customer_admin", "customer_owner", "customer_contrib", "customer_approver"].filter((role) => roles.includes(role)).map((role) => CUSTOMER_ROLE_NAMES[role]).join(" · ") || "企业成员";
   const customerCanEdit = () => (customerPortalData?.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
   function customerCbamNav(roles = []) {
     if (roles.some((role) => ["customer_admin", "customer_owner"].includes(role))) return [
-      ["cbam", "◉", "当前工作"], ["annual", "○", "年度项目"], ["roadmap", "→", "全年流程"], ["products", "◇", "产品与设施"],
+      ["cbam", "◉", "项目总览"], ["products", "◇", "产品与设施"],
       ["data-calculation", "▦", "数据与核算"], ["plan", "✓", "监测计划"], ["cbam-deliverables", "□", "报告与交付"],
       ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
     ];
     return [
-      ...(roles.includes("customer_contrib") ? [["assigned", "◉", "分配给我"], ["data-calculation", "▦", "我的材料"]] : []),
-      ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"], ["cbam-deliverables", "□", "合规交付"], ["roadmap", "→", "全年流程"]] : []),
+      ...(roles.includes("customer_contrib") ? [["assigned", "◉", "分配给我"]] : []),
+      ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
+      ["cbam", "○", "项目总览"],
+      ...(roles.includes("customer_contrib") ? [["data-calculation", "▦", "我的材料"]] : []),
+      ...(roles.includes("customer_approver") ? [["cbam-deliverables", "□", "合规交付"]] : []),
     ];
   }
   // The CBAM page a person lands on: their own work first.
@@ -271,7 +274,7 @@
     $("#sidebarChannel").hidden = !showSecondary;
     if (showSecondary) {
       $("#sidebarChannel").innerHTML = `<p class="sidebar-channel__eyebrow">CBAM · 已开通</p><strong>${safe(serviceRegistry.cbam.name)}</strong><span>${safe(project.year)} 年度项目 · ${safe(customerRoleNames(customerPortalData.user.roles))}</span>`;
-      const active = (target) => target === view || (["setup", "new-year"].includes(view) && target === "annual");
+      const active = (target) => target === view || (["setup", "new-year", "annual", "roadmap"].includes(view) && target === "cbam");
       $("#roleNav").innerHTML = customerCbamNav(customerPortalData.user.roles).map(([target, icon, label]) =>
         serviceNavButton(target, icon, label, { customerView: target, active: active(target) })).join("");
       // On a phone the sub-menu scrolls sideways: the current page is brought into view.
@@ -594,13 +597,12 @@
     if (cbamViews.has(view) && customerPortalData?.projects?.length) {
       const roles = customerPortalData?.user?.roles || [];
       const mine = customerCbamNav(roles).map(([key]) => key);
-      if (mine.length && !mine.includes(view)) { if (view !== "cbam") toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
+      const canSeeProjectDetail = view === "roadmap" || (view === "annual" && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)));
+      if (mine.length && !mine.includes(view) && !canSeeProjectDetail) { toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
     }
     if (!["home", "services", ...REAL_CBAM_VIEWS, "tasks", "assets", "deliverables", "setup", "members", "new-year"].includes(view)) return;
-    if (view === "new-year" && !customerCanEdit()) view = "annual";
+    if (view === "new-year" && !customerCanEdit()) view = customerCbamHome(customerPortalData?.user?.roles);
     if (view === "members" && !canManageMembers()) view = "home";
-    // People who do not run the project land on their own work when they open CBAM.
-    if (view === "cbam" && !customerCanEdit()) view = customerCbamHome(customerPortalData?.user?.roles);
     customerPortalView = view;
     placeCustomerEvidence(view);
     if (view === "members") void loadMembers();
@@ -778,13 +780,15 @@
     placeCustomerEvidence(customerPortalView);
   }
 
-  // The upload section lives on 当前工作; a contributor uses it from 分配给我.
+  // Keep the upload form out of the overview; move its live DOM node between role material pages.
   function placeCustomerEvidence(view) {
     const evidence = document.querySelector(".customer-evidence");
-    const slot = view === "assigned" ? document.querySelector("[data-real-evidence-slot]") : null;
+    const slot = view === "assigned" ? document.querySelector('[data-customer-view-panel="assigned"] [data-real-evidence-slot]')
+      : view === "data-calculation" && customerDataTab === "data" ? document.querySelector('[data-customer-view-panel="data-calculation"] [data-real-evidence-slot]') : null;
     if (!evidence) return;
     if (slot) slot.append(evidence);
     else if (!evidence.closest('[data-customer-view-panel="cbam"]')) $("#customerCbamWorkFrame").after(evidence);
+    evidence.hidden = !slot;
   }
 
   // Leaving it to the Agent needs no document type and replaces nothing.
@@ -1042,17 +1046,18 @@
   async function restorePortalCustomerSession({ focus = false } = {}) {
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     if (!token) return false;
+    let data;
     try {
-      const data = await portalCustomerApi("/api/portal-workspace", { token });
-      // Every enterprise, a demo one included, sees the product (docs/pitfalls.md #1).
-      showCustomerWorkspace(data);
-      if (focus) setCustomerPortalView(customerPortalView || "home", true);
-      return true;
+      data = await portalCustomerApi("/api/portal-workspace", { token });
     } catch (_) {
       clearPortalCustomerSession();
       LuminoAuthStore.removeItem("lumino-portal-session-mode");
       return false;
     }
+    // A rendering error must remain visible; it is not an invalid session.
+    showCustomerWorkspace(data);
+    if (focus) setCustomerPortalView(customerPortalView || "home", true);
+    return true;
   }
 
   // An account in several enterprises chooses one after the password is checked.
@@ -1292,7 +1297,13 @@
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-customer-plan-upload]");
     if (!button) return;
-    setCustomerPortalView("cbam");
+    customerDataTab = "data";
+    const project = customerProject();
+    const records = (customerPortalData.records || []).filter((record) => record.projectId === project?.id);
+    const counts = Object.fromEntries(["product", "facility", "material_request", "production_link"].map((kind) => [kind, records.filter((record) => record.kind === kind).length]));
+    renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
+    placeCustomerSections();
+    setCustomerPortalView(customerScopedContributor(customerPortalData) ? "assigned" : "data-calculation");
     const form = $("#customerEvidenceForm");
     if (!form || form.hidden) { toast("现在不能上传文件，请稍后再试或联系企业管理员。"); return; }
     form.elements.materialRequestId.value = button.dataset.customerPlanUpload;
@@ -1493,6 +1504,7 @@
       stashCustomerSections();
       renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
       placeCustomerSections();
+      placeCustomerEvidence(customerPortalView);
       if ($("#customerPrecursorForm")) syncCustomerPrecursorForm($("#customerPrecursorForm"));
       if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
       document.querySelector(`[data-customer-tab="${view}:${section}"]`)?.focus();
@@ -1926,7 +1938,7 @@
       return;
     }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
-    $("#customerPrecursorFeedback").textContent = isNew ? "已新增产品。请在“当前工作”关联生产设施。" : "已保存。";
+    $("#customerPrecursorFeedback").textContent = isNew ? "已新增产品。请在“产品与设施”关联生产设施。" : "已保存。";
   });
 
   function limitCustomerUsageDates(event) {
