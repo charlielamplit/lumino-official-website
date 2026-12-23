@@ -1024,7 +1024,10 @@
     const products = records.filter((record) => record.kind === "product");
     const facilities = records.filter((record) => record.kind === "facility");
     const links = records.filter((record) => record.kind === "production_link");
-    const scopeAction = '<button class="text-button" type="button" data-customer-view="setup">查看或补充项目范围 →</button>';
+    const contributorOnly = (data.user?.roles || []).includes("customer_contrib")
+      && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    const canEditScope = project && !project.sealedAt && project.status === "SETUP_DRAFT"
+      && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     // What the scope confirmation says about the page as a whole.
     const scopeConfirmation = (data.scope?.states || []).find((item) => item.projectId === project?.id)?.confirmation;
     const scopeLabel = scopeConfirmation?.current ? [`第 ${scopeConfirmation.revision} 版已确认`, ""] : scopeConfirmation ? ["确认后有改动", "warn"] : ["范围草稿", "warn"];
@@ -1053,24 +1056,40 @@
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
       </section></div>`;
 
-    const productRows = products.map((record) => { const last12 = (data.export12m || []).find((item) => item.productId === record.id && item.projectId === project.id);
+    const pendingScope = (data.scope?.candidates || []).filter((item) => item.projectId === project?.id && item.status === "READY_FOR_REVIEW");
+    const scopeSummary = `<section class="panel prod-scope-summary" aria-label="${safe(year)} 年度范围摘要">
+      <div class="prod-scope-summary__lead"><div><small>${contributorOnly ? "我的关联范围" : "年度范围"} · ${year}</small><strong>${contributorOnly ? "与你的材料任务相关" : scopeConfirmation?.current ? "当前范围已确认" : scopeConfirmation ? "范围变更后待重新确认" : "范围仍在草稿中"}</strong>
+        <span>${contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${safe(scopeConfirmation.revision)} 版由 ${safe(scopeConfirmation.confirmedBy)} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${safe(scope.blockers.length)} 项需要处理。` : "可在产品清单核对后具名确认。"}</span></div>${statusChip(contributorOnly ? "只读 · 我的范围" : scopeLabel[0], contributorOnly ? "locked" : scopeLabel[1])}</div>
+      <dl class="prod-scope-summary__counts"><div><dt>${contributorOnly ? "相关产品" : "年度产品"}</dt><dd>${products.length}</dd></div><div><dt>不同 CN 编码</dt><dd>${new Set(products.map((item) => item.cnCode)).size}</dd></div><div><dt>${contributorOnly ? "相关设施" : "生产设施"}</dt><dd>${facilities.length}</dd></div><div><dt>生产关系</dt><dd>${links.length}</dd></div></dl>
+      ${!contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : ""}
+      ${!contributorOnly && project?.status === "ACTIVE" ? `<p class="prod-scope-summary__impact">已启动的年度不能直接新增或移出产品、设施和生产关系；${realIsEditor(data) ? "现有产品的核算方法与前体可按版本门禁维护。" : "审批人可查看范围与版本，变更由项目协调人处理。"}</p>` : ""}
+      ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}</section>`;
+    const productRows = products.map((record, index) => { const last12 = (data.export12m || []).find((item) => item.productId === record.id && item.projectId === project.id);
       const reason = (data.productScope || []).find((item) => item.projectId === project.id && item.productId === record.id && item.decision === "INCLUDED");
-      return `<div class="prod-row"><div class="prod-row__name"><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small><small>${safe({ EU_DEFAULT: "全默认值", MIXED: "混合：成品实测＋前体默认", ACTUAL: "全实际值" }[record.cbamMethod] || "现有实际数据路径")}${record.country ? ` · ${safe(record.country)}` : ""}${record.quantityTonnes ? ` · ${safe(record.quantityTonnes)} 吨申报数量` : ""}</small><small>${reason ? `纳入理由：${safe(reason.reason)}` : "纳入理由待说明"}</small><small>近12个月已登记出口欧盟量：${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</small></div>
-      <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${record.cbamMethod === "EU_DEFAULT" ? "全默认值无需生产设施" : links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${record.cbamMethod === "EU_DEFAULT" ? "以产品原产国和申报数量测算" : (record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip(scopeLabel[0], scopeLabel[1])}</div></div>`;
+      const connected = record.cbamMethod === "EU_DEFAULT" || links.some((link) => link.productId === record.id);
+      const productState = record.cbamMethod === "EU_DEFAULT" ? "默认值路径" : connected ? "已关联设施" : "待关联设施";
+      return `<div class="prod-row"><div class="prod-row__name"><small class="prod-row__index">P-${String(index + 1).padStart(2, "0")}</small><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small><small>${safe({ EU_DEFAULT: "全默认值", MIXED: "混合：成品实测＋前体默认", ACTUAL: "全实际值" }[record.cbamMethod] || "现有实际数据路径")}${record.country ? ` · ${safe(record.country)}` : ""}${record.quantityTonnes ? ` · ${safe(record.quantityTonnes)} 吨申报数量` : ""}</small>${contributorOnly ? "" : `<small>${reason ? `纳入理由：${safe(reason.reason)}` : "纳入理由待说明"}</small><small>近12个月已登记出口欧盟量：${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</small>`}</div>
+      <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${record.cbamMethod === "EU_DEFAULT" ? "全默认值无需生产设施" : links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${record.cbamMethod === "EU_DEFAULT" ? "以产品原产国和申报数量测算" : (record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip(productState, connected ? "" : "warn")}${canEditScope ? `<button class="text-button" type="button" data-scope-product-edit="${safe(record.id)}" aria-label="修改产品资料：${safe(record.name)}">修改资料</button>` : ""}</div></div>`;
     }).join("");
-    const facilityRows = facilities.map((record) => `<div class="prod-fac"><div class="prod-fac__top"><strong>${safe(record.name)}</strong>${statusChip("已登记")}</div><small class="prod-fac__code">${safe(record.location)}</small><span class="prod-fac__proc">关联 ${links.filter((link) => link.facilityId === record.id).length} 项产品</span></div>`).join("");
+    const facilityRows = facilities.map((record, index) => { const related = links.filter((link) => link.facilityId === record.id); return `<div class="prod-fac"><div class="prod-fac__top"><div><small class="prod-row__index">F-${String(index + 1).padStart(2, "0")}</small><strong>${safe(record.name)}</strong></div>${statusChip(related.length ? "已关联产品" : "待关联产品", related.length ? "" : "warn")}</div><small class="prod-fac__code">${safe(record.location || "地点待补充")}</small><span class="prod-fac__proc">${related.length ? `关联 ${related.length} 项产品：${related.map((link) => safe(products.find((item) => item.id === link.productId)?.name || "产品待核对")).join("、")}` : "尚未纳入本年度生产关系"}</span></div>`; }).join("");
     const productContent = productTab === "products"
-      ? `${customerScopeConfirmation(data, project, records)}${customerScopeSection(data, project, records)}<section class="panel prod-table"><div class="panel-head"><div><h2>出口欧盟的产品与 CN 编码</h2><small>报关归类仍需企业具名核对。</small></div></div>
-          <div class="prod-table__head" aria-hidden="true"><span>产品</span><span>CN Code</span><span>生产配置</span><span>状态</span></div>
-          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">尚未登记产品 CN 码。</p>'}</div></section>${customerProductScope(data, project, products)}${customerPrecursorForm(data, project, products)}
-          <div data-customer-slot="links"></div>${customerScopeOutsourced(data, project, records)}`
+      ? `<section class="panel prod-table"><div class="panel-head"><div><h2>本年度产品清单</h2><small>产品是本页的主对象；完整 CN、同码区分、前体与设施配置在清单中逐项核对。</small></div>${canEditScope ? '<button class="button button--primary button--sm" type="button" data-scope-product-add>添加产品</button>' : ""}</div>
+          <div class="prod-table__head" aria-hidden="true"><span>产品</span><span>CN 编码</span><span>生产配置</span><span>状态 / 操作</span></div>
+          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">本年度还没有产品。可以先保存草稿；正式范围确认前需核对完整 CN 编码。</p>'}</div></section>
+          ${contributorOnly ? "" : `${customerScopeConfirmation(data, project, records)}
+          <details class="panel prod-detail-section" ${pendingScope.length ? "open" : ""}><summary>资料提取与待核对候选 ${pendingScope.length ? `· ${pendingScope.length} 条待处理` : ""}</summary>${customerScopeSection(data, project, records)}</details>
+          <details class="panel prod-detail-section"><summary>逐产品纳入理由与排除记录</summary>${customerProductScope(data, project, products)}</details>
+          ${customerPrecursorForm(data, project, products) ? `<details class="panel prod-detail-section"><summary>前体与同 CN 产品的维护</summary>${customerPrecursorForm(data, project, products)}</details>` : ""}`}`
       : productTab === "facilities"
-        ? `<section class="panel prod-facilities"><div class="panel-head"><div><h2>生产设施与路线</h2><small>前体 → 本厂工序与外协 → 出口产品；不在本年度范围的设施也列出</small></div></div>${realFacilityRoutes(records) || facilityRows || '<p class="workbench-quiet">尚未登记生产设施。</p>'}</section>`
-        : (project && realScopeHistory(data, project)) || systemStatePanel({ title: "尚无导入与变更记录", reason: "产品与设施的变更记录会随正式导入和确认形成。", primary: { label: "查看项目范围", attrs: 'data-customer-view="setup"' } });
+        ? `<section class="panel prod-facilities"><div class="panel-head"><div><h2>本年度生产设施</h2><small>逐座核对设施边界、生产产品与关联状态。</small></div>${canEditScope ? '<button class="button button--secondary button--sm" type="button" data-customer-view="setup" data-customer-setup-step="facility">登记设施</button>' : ""}</div>${facilityRows || '<p class="workbench-quiet">尚未登记生产设施。全默认值产品无需设施；其他产品请先登记实际生产设施。</p>'}</section>
+          <section class="panel prod-facilities"><div class="panel-head"><div><h2>逐设施生产路线</h2><small>前体 → 本厂工序与外协 → 出口产品；未关联项在上方清单中提示。</small></div></div>${realFacilityRoutes(records) || '<p class="workbench-quiet">建立产品与设施关系后，这里会显示生产路线。</p>'}</section>
+          ${contributorOnly ? "" : `<details class="panel prod-detail-section"><summary>维护产品与设施的生产关系</summary><div data-customer-slot="links"></div>${customerScopeOutsourced(data, project, records)}</details>`}`
+        : (project && realScopeHistory(data, project)) || systemStatePanel({ title: "尚无导入与变更记录", reason: "上传范围资料或具名确认后，会在这里留下处理和版本记录。", primary: { label: "查看产品清单", attrs: 'data-customer-tab="products:products"' } });
     document.querySelector('[data-customer-view-panel="products"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}${statusChip(`${year} · ${scopeLabel[0]}`, scopeLabel[1])}</div>`)}
-      ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ["changes", "导入与变更记录"]], productTab, "产品与设施内部页面", "products")}
-      <section class="prod-page" aria-label="产品与设施"><p class="prod-intro">本页只显示当前企业已保存的产品、设施和生产关系。</p>${productContent}${scopeAction}</section>`;
+      ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}</div>`)}
+      <section class="prod-page" aria-label="产品与设施">${scopeSummary}</section>
+      ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(!contributorOnly ? [["changes", "导入与变更记录"]] : [])], productTab, "产品与设施内部页面", "products")}
+      <section class="prod-page" aria-label="${productTab === "products" ? "年度产品" : productTab === "facilities" ? "生产设施与路线" : "导入与变更"}">${productContent}</section>`;
 
     const dataReason = products.length && products.every((item) => item.cbamMethod === "EU_DEFAULT") ? "这些产品采用欧盟默认值。核对原产国和申报数量后，在下方锁定快照并测算；报关和数量凭证仍须留档。"
       : !links.length ? "先在“产品与设施”页建立产品与实际生产设施的关系，再准备季度活动数据。"
@@ -1081,7 +1100,6 @@
     const dataTitle = { data: "尚无已确认的季度数据", results: "尚无正式计算结果", cost: "尚无成本情景" }[dataTab];
     // A data contributor sees "我的材料": the ledger of what was assigned to them, without
     // the calculation, which belongs to the coordinators.
-    const contributorOnly = !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const inputs = contributorOnly ? (project ? customerLedger(data, project, records, cbam || null, false) : "") : customerCbamInputs(data, project, records, dataTab);
     const canPlan = !project?.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const evidence = document.querySelector('[data-customer-view-panel="data-calculation"] .customer-evidence');

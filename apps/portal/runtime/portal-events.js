@@ -221,6 +221,7 @@
       ...(roles.includes("customer_contrib") ? [["assigned", "◉", "分配给我"]] : []),
       ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
       ["cbam", "○", "项目总览"],
+      ["products", "◇", roles.includes("customer_contrib") ? "相关产品与设施" : "产品与设施"],
       ...(roles.includes("customer_contrib") ? [["data-calculation", "▦", "我的材料"]] : []),
       ...(roles.includes("customer_approver") ? [["cbam-deliverables", "□", "合规交付"]] : []),
     ];
@@ -1648,6 +1649,22 @@
       retryCustomerEvidenceScan(assetRetry.dataset.customerEvidenceRetry, assetRetry, $("#customerAssetsFeedback"));
       return;
     }
+    const scopeEdit = event.target.closest("[data-scope-product-edit]");
+    if (scopeEdit) {
+      const recordId = scopeEdit.dataset.scopeProductEdit;
+      const editButton = [...document.querySelectorAll("#customerProductList [data-product-id]")]
+        .find((item) => item.dataset.productId === recordId)?.closest("li")?.querySelector("button");
+      if (editButton) {
+        editButton.click();
+        $("#customerProductEditDialog").dataset.returnScopeRecord = recordId;
+      } else toast("当前产品无法修改，请刷新项目后重试。");
+      return;
+    }
+    if (event.target.closest("[data-scope-product-add]")) {
+      $("#customerAddProductButton").click();
+      $("#customerProductAddDialog").dataset.returnFocus = "products";
+      return;
+    }
     const tab = event.target.closest("[data-customer-tab]");
     if (tab && customerPortalData) {
       const [view, section] = tab.dataset.customerTab.split(":");
@@ -1664,6 +1681,10 @@
       if ($("#customerPrecursorForm")) syncCustomerPrecursorForm($("#customerPrecursorForm"));
       if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
       document.querySelector(`[data-customer-tab="${view}:${section}"]`)?.focus();
+      if (tab.dataset.focus) {
+        const target = document.querySelector(tab.dataset.focus);
+        if (target) { target.closest("details")?.setAttribute("open", ""); target.scrollIntoView({ block: "start" }); }
+      }
       return;
     }
     const button = event.target.closest("[data-customer-view]");
@@ -3698,8 +3719,16 @@
       button.disabled = customerCnSelected.size === 0;
     }
   });
+  // Keep the existing editors available from the project object page as well as the setup wizard.
+  $("#portal").append($("#customerProductAddDialog"), $("#customerProductEditDialog"));
   $("#customerProductEditClose")?.addEventListener("click", () => $("#customerProductEditDialog").close());
-  $("#customerProductEditDialog")?.addEventListener("close", () => resetCustomerRecordForm($("#customerProductEditForm")));
+  $("#customerProductEditDialog")?.addEventListener("close", () => {
+    resetCustomerRecordForm($("#customerProductEditForm"));
+    const recordId = $("#customerProductEditDialog").dataset.returnScopeRecord;
+    delete $("#customerProductEditDialog").dataset.returnScopeRecord;
+    if (recordId) [...document.querySelectorAll("[data-scope-product-edit]")]
+      .find((button) => button.dataset.scopeProductEdit === recordId)?.focus({ preventScroll: true });
+  });
   $("#customerAddProductButton")?.addEventListener("click", () => {
     delete $("#customerProductAddDialog").dataset.returnFocus;
     $("#customerProductSplitNotice").hidden = true;
@@ -3714,7 +3743,9 @@
     if ($("#customerProductAddForm").dataset.splitFrom) resetCustomerRecordForm($("#customerProductAddForm"));
     const openId = $("#customerProductAddDialog").dataset.openRecord;
     delete $("#customerProductAddDialog").dataset.openRecord;
-    const target = $("#customerProductAddDialog").dataset.returnFocus === "list" ? $("#customerSetupSavedTitle") : $("#customerAddProductButton");
+    const target = $("#customerProductAddDialog").dataset.returnFocus === "products"
+      ? document.querySelector("[data-scope-product-add]") || $("#customerAddProductButton")
+      : $("#customerProductAddDialog").dataset.returnFocus === "list" ? $("#customerSetupSavedTitle") : $("#customerAddProductButton");
     delete $("#customerProductAddDialog").dataset.returnFocus;
     if (openId) {
       const edit = $("#customerProductList").querySelector('[data-product-id="' + openId + '"]')?.closest("li")?.querySelector("button");
