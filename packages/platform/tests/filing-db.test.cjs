@@ -185,3 +185,100 @@ test("a mistaken upload is voided with a reason and kept for audit; a file with 
   await db.decideExtractionCandidate(who.session, { candidateId: candidate.id, expectedRevision: candidate.revision, decision: "confirm" });
   await assert.rejects(db.voidPortalEvidence(who.session, { evidenceId: used.id, reason: "传错文件" }), { code: "REVISION_CONFLICT" });
 });
+
+test("a confirmed fact is corrected by a new version, then voided without erasing its evidence or audit", async () => {
+  const who = await tenant("fact-correction");
+  const helper = await contributor(who);
+  const request = (await db.createPortalMaterialRequest(who.session, { projectId: who.project.id, facilityId: who.one.id,
+    dataItemCode: "NATURAL_GAS_NM3", quarter: 2 })).record;
+  const bytes = Buffer.from("2026 年 6 月天然气 1207 Nm3 原始账单");
+  const evidence = await db.reservePortalEvidence(who.session, { materialRequestId: request.id, filename: "gas.txt",
+    mediaType: "text/plain; charset=utf-8", byteLength: bytes.length, sha256: sha(bytes), declaredDocumentType: "ENERGY_INVOICE" });
+  await db.setPortalEvidenceStatus(who.session, evidence.id, "STORED");
+  const scan = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempt, status: "CLEAN" });
+  const entered = await db.enterManualUsage(who.session, { evidenceId: evidence.id, value: "1207", unit: "Nm3",
+    periodStart: "2026-06-19", periodEnd: "2026-06-19", sourceNote: "原件第 1 行" });
+  const first = (await db.decideExtractionCandidate(who.session, { candidateId: entered.candidateId,
+    expectedRevision: entered.revision, decision: "confirm" })).fact;
+  const binding = await db.bindCbamUsage(who.session, { projectId: who.project.id, factId: first.id, factVersionId: first.versionId });
+  await db.createCbamSnapshot(who.session, { projectId: who.project.id });
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, true);
+  const correction = { projectId: who.project.id, factId: first.id, versionId: first.versionId, value: "1200", unit: "Nm3",
+    periodStart: "2026-06-01", periodEnd: "2026-06-30", reason: "核对原件后改为完整六月计量期" };
+  await assert.rejects(db.correctConfirmedFact(helper, correction), { code: "CAPABILITY_FORBIDDEN" });
+  const changed = await db.correctConfirmedFact(who.session, correction);
+  assert.equal(changed.revision, 2);
+  assert.equal(changed.bound, true);
+  const versions = await query("SELECT id, revision, raw_value, period_start::text AS start, note FROM activity_fact_versions WHERE fact_id = $1 ORDER BY revision", [first.id]);
+  assert.deepEqual(versions.map((row) => [row.id, row.revision, row.raw_value, row.start]),
+    [[first.versionId, 1, "1207", "2026-06-19"], [changed.versionId, 2, "1200", "2026-06-01"]]);
+  assert.equal(versions[1].note, correction.reason);
+  assert.equal((await query("SELECT fact_version_id FROM service_asset_bindings WHERE fact_id = $1 AND status = 'ACTIVE'", [first.id]))[0].fact_version_id, changed.versionId);
+  assert.equal((await query("SELECT status FROM service_asset_bindings WHERE id = $1", [binding.bindingId]))[0].status, "WITHDRAWN");
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, false);
+  await db.createCbamSnapshot(who.session, { projectId: who.project.id });
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, true);
+  assert.deepEqual((await db.portalUsage(who.session)).factVersions.filter((item) => item.factId === first.id)
+    .map((item) => [item.revision, item.rawValue, item.periodStart, item.origin, item.enteredBy, item.confirmedBy]),
+    [[1, "1207", "2026-06-19", "MANUAL", "协调人", "协调人"], [2, "1200", "2026-06-01", "MANUAL", "协调人", "协调人"]]);
+  await assert.rejects(db.correctConfirmedFact(who.session, correction), { code: "REVISION_CONFLICT" });
+  await query("UPDATE portal_annual_projects SET sealed_at = now() WHERE id = $1", [who.project.id]);
+  await assert.rejects(db.voidConfirmedFact(who.session, { projectId: who.project.id, factId: first.id,
+    versionId: changed.versionId, reason: "资料不属于本厂" }), { code: "P2370" });
+  await query("UPDATE portal_annual_projects SET sealed_at = NULL WHERE id = $1", [who.project.id]);
+  await assert.rejects(db.voidConfirmedFact(helper, { projectId: who.project.id, factId: first.id,
+    versionId: changed.versionId, reason: "资料不属于本厂" }), { code: "CAPABILITY_FORBIDDEN" });
+  await db.voidConfirmedFact(who.session, { projectId: who.project.id, factId: first.id,
+    versionId: changed.versionId, reason: "资料不属于本厂" });
+  const usage = await db.portalUsage(who.session);
+  assert.equal(usage.facts.some((item) => item.id === first.id), false);
+  assert.deepEqual(usage.voidedFacts.map((item) => [item.factId, item.reason, item.voidedBy]), [[first.id, "资料不属于本厂", "协调人"]]);
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).bindings.length, 0);
+  assert.equal((await db.portalCbam(who.session)).find((item) => item.projectId === who.project.id).snapshots[0].current, false);
+  await assert.rejects(db.bindCbamUsage(who.session, { projectId: who.project.id, factId: first.id,
+    factVersionId: changed.versionId }), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(query("DELETE FROM activity_fact_voids WHERE fact_id = $1", [first.id]), /immutable/);
+  const audit = await query("SELECT action, payload FROM audit_events WHERE entity_id = $1 AND action IN ('portal.fact.correct', 'portal.fact.void') ORDER BY id", [first.id]);
+  assert.deepEqual(audit.map((row) => [row.action, row.payload.reason]),
+    [["portal.fact.correct", correction.reason], ["portal.fact.void", "资料不属于本厂"]]);
+});
+
+test("a fact from a shared annual document keeps its chosen facility when corrected", async () => {
+  const who = await tenant("shared-fact-correction");
+  const request = (await db.withTransaction((client) => db.yearRequestWith(client, who.session, {
+    projectId: who.project.id, dataItemCode: "NATURAL_GAS_NM3",
+  }))).record;
+  const bytes = Buffer.from("2026 年 2 月一厂天然气 500 Nm3");
+  const evidence = await db.reservePortalEvidence(who.session, { materialRequestId: request.id,
+    filename: "shared-gas.txt", mediaType: "text/plain; charset=utf-8", byteLength: bytes.length,
+    sha256: sha(bytes), declaredDocumentType: "ENERGY_INVOICE" });
+  await db.setPortalEvidenceStatus(who.session, evidence.id, "STORED");
+  const scan = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: scan.id, attempt: scan.attempt, status: "CLEAN" });
+  const entered = await db.enterManualUsage(who.session, { evidenceId: evidence.id, facilityId: who.one.id,
+    value: "500", unit: "Nm3", periodStart: "2026-02-01", periodEnd: "2026-02-28", sourceNote: "原件第 1 行" });
+  const first = (await db.decideExtractionCandidate(who.session, { candidateId: entered.candidateId,
+    expectedRevision: entered.revision, decision: "confirm" })).fact;
+  const changed = await db.correctConfirmedFact(who.session, { projectId: who.project.id, factId: first.id,
+    versionId: first.versionId, value: "510", unit: "Nm3", periodStart: "2026-02-01",
+    periodEnd: "2026-02-28", reason: "按一厂表具复核读数" });
+  assert.equal(changed.revision, 2);
+  assert.equal((await query("SELECT facility_record_id FROM activity_facts WHERE id = $1", [first.id]))[0].facility_record_id, who.one.id);
+  // A legacy shared file can hold several facilities. A contributor assigned to one
+  // facility must not receive the other facility's historical versions.
+  await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link",
+    record: { productId: (await db.portalWorkspace(who.session)).records.find((item) => item.kind === "product").id, facilityId: who.two.id } });
+  const other = await db.enterManualUsage(who.session, { evidenceId: evidence.id, facilityId: who.two.id,
+    value: "520", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31", sourceNote: "原件第 2 行" });
+  const otherFact = (await db.decideExtractionCandidate(who.session, { candidateId: other.candidateId,
+    expectedRevision: other.revision, decision: "confirm" })).fact;
+  const helper = await contributor(who);
+  await query(`UPDATE portal_project_records SET payload = jsonb_set(jsonb_set(payload,
+    '{assigneeUserId}', to_jsonb($2::text), true), '{facilityId}', to_jsonb($3::text), true) WHERE id = $1`,
+  [request.id, helper.userId, who.one.id]);
+  const scoped = await db.portalUsage(helper);
+  assert.deepEqual(scoped.facts.map((item) => item.id), [first.id]);
+  assert.deepEqual(scoped.factVersions.map((item) => item.factId), [first.id, first.id]);
+  assert.equal(scoped.factVersions.some((item) => item.factId === otherFact.id), false);
+});

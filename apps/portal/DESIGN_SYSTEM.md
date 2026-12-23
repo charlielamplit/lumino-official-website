@@ -66,8 +66,13 @@
 | Secondary | `.button.button--secondary` | 编辑、取消、预览、非破坏性备选操作 |
 | Text | `.text-button` | 页内导航、展开解释；桌面紧凑，触控设备至少 44px |
 | Icon | `.icon-button` / `.round-action` | 必须有可理解的 `aria-label` |
+| Danger | `.button.button--danger` | 确认弹窗内的删除等破坏性操作；不用于普通导航 |
 
 `.action.primary-action` / `.action.secondary-action` 是已有原型的兼容别名；新建页面只使用 `.button` 命名。
+
+### 确认弹窗
+
+涉及删除、撤销或不可直接恢复的操作，使用居中的原生 `<dialog>` 与 `.portal-confirm-dialog`，不用浏览器原生 `window.confirm`。标题说明动作，正文明确对象、作用范围和保留内容；底部依次为「取消」和描述具体动作的危险按钮。初始焦点放在「取消」，Esc 关闭后返回触发按钮；确认后反馈实际结果，服务端拒绝时展示原因。该模式先用于 IA-02 的年度产品移出，既有其他原生确认逐步迁移。
 
 ### Status
 

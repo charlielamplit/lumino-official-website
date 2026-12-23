@@ -8,6 +8,10 @@ const { stepStatus } = require("./outsourced-steps.js");
 // item (same key) are kept when the scope changes and a new revision is drafted.
 const STEPS = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", GALVANIZING: "热浸镀锌", PLATING: "电镀", OTHER: "其他" };
 const FREQUENCIES = ["QUARTERLY", "ANNUAL"];
+const LEGACY_PRECURSOR_METHOD = "向供应商索取本年度经第三方核查的排放声明与核查报告；上一年度的声明不能用于本年度，没有时使用欧盟默认值。";
+const precursorMethod = (year) => `前体实际值按生产年份判断：有生产年份证据和该年份经核查排放报告时可采用；没有生产年份证据时按本报告年度判断。${Number(year) === 2026
+  ? "2026 年期初外购库存按 2026 默认值处理；期初自产库存可用 2026 年实际值作代理（手册允许，待前体库存核算功能接通）。"
+  : "上年库存有上年经核查排放报告时可按该报告 K 表结转；没有时须逐条录入，不能按 stocks 处理。"}当前平台尚未完成跨年生产年份证据联动，历史声明先存档核实，不能仅凭声明年份认定适用；缺合格实际值时使用欧盟默认值。`;
 const CONTROL_TYPES = [
   ["MEASUREMENT", "计量设备质量保证", "说明仪表检查、校准、溯源及无法校准时的替代措施"],
   ["DATA_FLOW", "数据流风险评估", "说明从原始记录到报告数值的错误风险和核对方法"],
@@ -49,7 +53,8 @@ function draftPlan(content, { year, previous = null } = {}) {
   const items = [];
   const add = (item) => {
     const before = kept.get(item.key);
-    items.push(before ? { ...item, method: before.method, frequency: before.frequency, owner: before.owner, note: before.note } : { owner: "", note: "", ...item });
+    items.push(before ? { ...item, method: item.dataItemCode === "PRECURSOR_SEE" && before.method === LEGACY_PRECURSOR_METHOD ? item.method : before.method,
+      frequency: before.frequency, owner: before.owner, note: before.note } : { owner: "", note: "", ...item });
   };
   const routes = [];
   const suppliers = [];
@@ -57,10 +62,10 @@ function draftPlan(content, { year, previous = null } = {}) {
 
   for (const product of content.products.filter((item) => item.cbamMethod === "EU_DEFAULT")) {
     routes.push(`${label(product)}：成品采用欧盟默认值；原产国 ${product.country || "待确认"}，申报数量 ${product.quantityTonnes || "待确认"} 吨。`);
-    add({ key: `${product.id}|EU_DEFAULT`, facilityId: null, facilityName: "申报资料", dataItemCode: null,
+    add({ key: `${product.id}|EU_DEFAULT`, facilityId: null, facilityName: "申报资料", dataItemCode: "SCOPE_DOCUMENTS",
       title: `${product.name} · 默认值来源与申报留档`,
-      method: "核对 CN 编码、原产国、申报数量及欧盟当年默认值和生产路线；保留报关与数量凭证、默认值表版本及具名确认记录。",
-      documents: ["报关单", "申报数量凭证", "欧盟默认值表"], frequency: "ANNUAL", request: false });
+      method: "核对 CN 编码、原产国、申报数量及欧盟当年默认值和生产路线；上传报关或发运数量凭证，默认值表版本与具名确认记录随测算留存。",
+      documents: ["报关单", "发运台账或申报数量凭证", "系统留存的欧盟默认值表版本"], frequency: "ANNUAL", request: true });
   }
 
   for (const facility of content.facilities) {
@@ -92,7 +97,7 @@ function draftPlan(content, { year, previous = null } = {}) {
     }
     if (precursors.some((item) => item.sourcing === "PURCHASED")) {
       add({ key: `${facility.id}|PRECURSOR_SEE`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "PRECURSOR_SEE", title: "供应商排放声明",
-        method: "向供应商索取本年度经第三方核查的排放声明与核查报告；上一年度的声明不能用于本年度，没有时使用欧盟默认值。", documents: ["供应商排放声明", "第三方核查报告"], frequency: "ANNUAL", request: true });
+        method: precursorMethod(year), documents: ["供应商排放声明", "第三方核查报告"], frequency: "ANNUAL", request: true });
     }
     for (const precursor of precursors.filter((item) => item.sourcing === "PURCHASED")) {
       suppliers.push(`${facility.name}：前体 CN ${precursor.cnCode}，供应商 ${precursor.supplier}${precursor.producer ? `，实际生产厂 ${precursor.producer}` : ""}${precursor.country ? `（${precursor.country}）` : ""}。`);

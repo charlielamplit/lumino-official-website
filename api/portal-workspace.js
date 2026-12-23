@@ -391,6 +391,11 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, { record }, { requestId });
       }
+      if (request.body?.operation === "remove_product") {
+        return sendSuccess(response, await platformDb.removePortalProductRecord(session, {
+          recordId: request.body?.recordId, requestId,
+        }), { requestId });
+      }
       if (request.body?.operation === "withdraw_cbam_binding") {
         const result = await platformDb.withdrawCbamBinding(session, { bindingId: request.body?.bindingId, requestId });
         return sendSuccess(response, result, { requestId });
@@ -608,6 +613,19 @@ export default async function handler(request, response) {
           requestId,
         });
         return sendSuccess(response, result, { requestId });
+      }
+      if (request.body?.operation === "correct_confirmed_fact") {
+        return sendSuccess(response, await platformDb.correctConfirmedFact(session, {
+          projectId: request.body?.projectId, factId: request.body?.factId, versionId: request.body?.versionId,
+          value: request.body?.value, unit: request.body?.unit, periodStart: request.body?.periodStart,
+          periodEnd: request.body?.periodEnd, reason: request.body?.reason, requestId,
+        }), { requestId });
+      }
+      if (request.body?.operation === "void_confirmed_fact") {
+        return sendSuccess(response, await platformDb.voidConfirmedFact(session, {
+          projectId: request.body?.projectId, factId: request.body?.factId, versionId: request.body?.versionId,
+          reason: request.body?.reason, requestId,
+        }), { requestId });
       }
       return sendError(response, "VALIDATION_FAILED", { requestId });
     }

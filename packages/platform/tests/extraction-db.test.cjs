@@ -2261,3 +2261,15 @@ test("a returned value comes back with its reason to whoever entered it; an unsu
   await db.enterManualUsage(contributor.session, issued(file, who, { value: "41" }));
   assert.deepEqual((await usage(who)).returned, []);
 });
+
+test("a contributor is not assigned an administrator's rejected manual value from the same file", async () => {
+  const who = await roller("returned-owner");
+  const file = await precursorFile(who, "MATERIAL_ISSUE");
+  const contributor = await member(who, "customer_contrib");
+  await db.assignPortalMaterialRequest(who.session, { materialRequestId: who.precursorRequest, assigneeUserId: contributor.session.userId });
+  await db.enterManualUsage(who.session, issued(file, who, { value: "999" }));
+  const [wrong] = (await usage(who)).candidates.filter((item) => item.evidenceId === file.id);
+  await decide(who, wrong, "reject", { note: "管理员重复录入，不需要资料员重做" });
+  assert.deepEqual((await db.portalUsage(contributor.session)).returned, [], "only the entrant receives a manual rejection");
+  assert.equal((await usage(who)).returned[0].note, "管理员重复录入，不需要资料员重做");
+});

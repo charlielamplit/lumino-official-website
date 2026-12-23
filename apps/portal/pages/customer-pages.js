@@ -7,7 +7,7 @@
 
   function cbamWorkPageMarkup({ org, aside = "", before = "", nextAction = "", stateCard = "", board = "" }) {
     return `<div class="cbam-work" data-template="T1">
-      ${pageHeader(`${safe(org)} / CBAM`, "当前工作", aside)}
+      ${pageHeader(`${safe(org)} / CBAM`, "项目总览", aside)}
       ${before}${nextAction}${stateCard}${board}
     </div>`;
   }
@@ -48,7 +48,7 @@
       const summary = customerEnterpriseProgress(data, project);
       const company = summary ? `企业整体：${summary.phaseTitle} · ${summary.nextTitle}${summary.nextWho ? `，由${summary.nextWho}处理` : ""}。` : "";
       const mine = window.LuminoCbamProgress.cbamProgress(data, project.id).mine?.[0];
-      if (mine) return { title: mine.title, detail: `${mine.phaseTitle} · ${mine.detail}。${company}`, view: mine.view, label: "去处理", focus: mine.focus };
+      if (mine) return { title: mine.title, detail: `${mine.phaseTitle} · ${mine.detail.replace(/。+$/, "")}。${company}`, view: mine.view, label: "去处理", focus: mine.focus, setupStep: mine.setupStep };
       if (!customerPlanFiles(data, project).length) return { title: "等待项目协调人分配材料", detail: `当前没有分配给你的材料。${company}`, view: "tasks", label: "查看任务" };
       return { title: "当前没有需要你处理的材料", detail: company || "分配给你的材料会显示在任务页。", view: "tasks", label: "查看任务" };
     }
@@ -56,11 +56,11 @@
     const { task, company } = customerPersonalNext(progress);
     if (!task && !company) return project.sealedAt
       ? { title: `${project.year} 年度已封存`, detail: "数据只读，封存包可随时下载；需要修改时在年度项目中开启更正版本。", view: "cbam-deliverables", label: "查看封存包" }
-      : { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 当前工作中更新。", view: "cbam", label: "查看进度" };
-    if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
+      : { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 项目总览中更新。", view: "cbam", label: "查看进度" };
+    if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus, setupStep: task.setupStep };
     // Nothing of theirs in this year: their work in another year comes first.
     const elsewhere = customerMineAll(data, project).find((item) => item.other);
-    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.phaseTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, switchTo: elsewhere.projectId };
+    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.phaseTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, setupStep: elsewhere.setupStep, switchTo: elsewhere.projectId };
     return { title: `${company.phaseTitle}：${company.title}`, detail: `由${company.who}处理，现在没有需要你做的事。`, view: "cbam", label: "查看进度" };
   }
 
@@ -83,8 +83,10 @@
     const replaced = new Set((data.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
     const assignedOnly = (data.user?.roles || []).includes("customer_contrib")
       && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    const signed = (data.monitoringPlan || []).find((item) => item.projectId === project?.id)?.signed;
+    const defaultDocuments = Boolean(signed?.current && signed.content?.sections.find((section) => section.id === "data")?.items.some((item) => item.request && item.dataItemCode === "SCOPE_DOCUMENTS"));
     return (data.records || []).filter((record) => record.kind === "material_request" && record.projectId === project?.id
-      && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS"))
+      && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS" || defaultDocuments))
       .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id)).length }))
       // Facility, then period, then item: the order people look for them in.
       .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
@@ -117,6 +119,7 @@
     return gaps;
   }
   function customerPlanStatus(data, { record, files }) {
+    if (record.dataItemCode === "SCOPE_DOCUMENTS") return files ? [`已上传 ${files} 份，待核对申报数量`, "warn"] : ["待上传申报凭证", "warn"];
     const ids = new Set((data.evidence || []).filter((item) => item.materialRequestId === record.id).map((item) => item.id));
     const facts = (data.usage?.facts || []).filter((fact) => ids.has(fact.evidenceId));
     const candidates = (data.usage?.candidates || []).filter((item) => ids.has(item.evidenceId));
@@ -147,8 +150,8 @@
       .sort((a, b) => rank(a) - rank(b) || a.order - b.order);
   }
   const customerTaskAttrs = (item) => item.other
-    ? `data-customer-switch-project="${safe(item.projectId)}" data-then-view="${safe(item.view)}" data-then-focus="${safe(item.focus || "")}"`
-    : `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"`;
+    ? `data-customer-switch-project="${safe(item.projectId)}" data-then-view="${safe(item.view)}" data-then-focus="${safe(item.focus || "")}"${item.setupStep ? ` data-then-step="${safe(item.setupStep)}"` : ""}`
+    : `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"${item.setupStep ? ` data-customer-setup-step="${safe(item.setupStep)}"` : ""}`;
   function customerMineList(items, limit = 6) {
     const shown = (items || []).slice(0, limit);
     const years = new Set(shown.map((item) => item.year)).size > 1 || shown.some((item) => item.other);
@@ -176,7 +179,7 @@
         <p>材料上传和季度资料包准备的期限由企业负责人设置。进入“我的任务”查看材料，或进入“报告与交付”查看季度计划。</p></section>` : "";
     const nextAction = `${deadlineNotice}<section class="next-action" aria-labelledby="workbenchFocusTitle">
       <div class="next-action__copy"><small class="next-action__kicker">下一步 · CBAM</small><strong id="workbenchFocusTitle">${safe(step.title)}</strong><span>${safe(step.detail)}</span></div>
-      <button class="button button--primary" type="button" ${step.switchTo ? customerTaskAttrs({ other: true, projectId: step.switchTo, view: step.view, focus: step.focus }) : `data-customer-view="${safe(step.view)}" data-focus="${safe(step.focus || "")}"`}>${safe(step.label)} <span aria-hidden="true">→</span></button>
+      <button class="button button--primary" type="button" ${step.switchTo ? customerTaskAttrs({ other: true, projectId: step.switchTo, view: "cbam", focus: "" }) : `data-customer-view="cbam"`}>${project ? "查看项目总览" : safe(step.label)} <span aria-hidden="true">→</span></button>
     </section>${customerOtherYears(data, project)}`;
     const queuePreview = customerMineList(customerMineAll(data, project)) || `<p class="workbench-quiet">${project ? "现在没有需要你做的事。轮到你时会列在这里。" : step.detail}</p>`;
     const meta = project ? scoped ? `${project.year} · CBAM 年度项目` : `${project.year} · ${counts.product} 项产品 · ${counts.facility} 座设施` : "待建立年度项目";
@@ -451,7 +454,7 @@
   function customerPrecursorRow(item = {}) {
     const purchased = item.sourcing !== "OWN";
     return `<fieldset class="customer-precursor-row" data-precursor-row><legend>前体</legend>
-      <label>前体 CN 码<input name="cnCode" inputmode="numeric" maxlength="10" required value="${safe(item.cnCode || "")}"></label>
+      <label>前体 CN 码<input name="cnCode" inputmode="numeric" maxlength="10" list="customerCnOptions" required value="${safe(item.cnCode || "")}"></label>
       <label>来源<select name="sourcing"><option value="PURCHASED" ${purchased ? "selected" : ""}>外购</option><option value="OWN" ${purchased ? "" : "selected"}>自产</option></select></label>
       <label data-precursor-purchased ${purchased ? "" : "hidden"}>供应商<input name="supplier" maxlength="120" value="${safe(item.supplier || "")}" ${purchased ? "required" : ""}></label>
       <label data-precursor-purchased ${purchased ? "" : "hidden"}>原产国（可稍后补充）<input name="country" maxlength="60" value="${safe(item.country || "")}"></label>
@@ -470,7 +473,7 @@
         <label class="customer-portal__wide-field">区分名称<input name="variant" maxlength="60" placeholder="例如：外购甲厂方坯"></label>
         <label class="customer-portal__wide-field">产品性质<select name="origin"><option value="OWN">本厂生产</option><option value="RESALE">外购转售（不计入本厂排放）</option></select></label>
         <label class="customer-portal__wide-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品采用欧盟默认值</option><option value="MIXED">混合：成品实测，前体默认值</option><option value="ACTUAL">全实际值：成品与前体均有核查数据</option></select></label>
-        <label>产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
+        <label>产品原产国<input name="productCountry" maxlength="60" placeholder="例如：China"></label>
         <label>申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
         <p class="customer-portal__wide-field">全默认值的数量为企业具名声明的申报数量，成本仅为内部估算；正式交付还要核对报关和数量凭证。方法或数量变化会使旧快照与签字失效。</p>
         ${data.capabilities?.precursorSuggest ? `<details class="customer-portal__wide-field"><summary>不清楚前体？先推算</summary>
@@ -557,6 +560,19 @@
     const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
     // A data contributor does not see the year's selection: to them a confirmed value is done.
     const contributorView = !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+    // Scoped contributors receive only their assigned requests and evidence. Never turn
+    // another person's quarter into a missing month in the contributor's ledger.
+    const assignedMonths = new Map();
+    if (contributorView) for (const request of records.filter((record) => record.kind === "material_request" && record.projectId === project.id)) {
+      const key = `${request.facilityId}|${request.dataItemCode}`;
+      const months = assignedMonths.get(key) || new Set();
+      if (request.period === String(year)) for (let month = 1; month <= 12; month += 1) months.add(month);
+      else {
+        const quarter = new RegExp(`^${year}-Q([1-4])$`).exec(String(request.period || ""));
+        if (quarter) for (let month = Number(quarter[1]) * 3 - 2; month <= Number(quarter[1]) * 3; month += 1) months.add(month);
+      }
+      assignedMonths.set(key, months);
+    }
     const bound = contributorView ? new Set(facts.map((fact) => fact.id)) : new Set((state?.bindings || []).map((item) => item.factId));
     const candidates = (data.usage?.candidates || []).filter((item) => item.projectId === project.id);
     const precursorLabel = (precursor) => (precursor ? customerPrecursorLabel(precursor) : "");
@@ -610,29 +626,37 @@
       const mark = (months, status) => { for (const month of months) if (rank[status] > rank[cells[month - 1]]) cells[month - 1] = status; };
       for (const fact of group.facts) mark(monthsOf(fact), bound.has(fact.id) ? "used" : "free");
       for (const candidate of group.candidates) mark(monthsOf(candidate), "pending");
+      if (contributorView) {
+        const assigned = assignedMonths.get(`${group.facilityId}|${group.item}`);
+        group.assigned = Boolean(assigned?.size);
+        for (let month = 1; month <= 12; month += 1) if (!assigned?.has(month)) cells[month - 1] = "unassigned";
+      }
       group.cells = cells;
       group.used = group.facts.filter((fact) => bound.has(fact.id));
       group.unit = group.used[0]?.unit || group.facts[0]?.unit || customerDataItems[group.item]?.units?.[0]?.[0] || "";
       group.total = group.used.reduce((sum, fact) => sum + Number(fact.value || 0), 0);
       group.missing = group.annual || group.byDocument ? [] : cells.map((status, index) => (status === "missing" ? index + 1 : null)).filter(Boolean);
-      group.done = group.annual || group.byDocument ? group.used.length > 0 && !group.candidates.length : !group.missing.length && !group.candidates.length && !cells.includes("free");
+      group.done = group.item === "PRECURSOR_SEE" ? ["DIRECT_SEE", "EMBEDDED_ALLOCATION"].every((basis) => group.used.some((fact) => fact.outputBasis === basis)) && !group.candidates.length
+        : group.annual || group.byDocument ? group.used.length > 0 && !group.candidates.length : !group.missing.length && !group.candidates.length && !cells.includes("free");
       // Odd periods are pointed out: one day of production, or a value outside the year.
-      group.warnings = [...group.facts, ...group.candidates].filter((entry) => LEDGER_MONTHLY.has(group.item) && entry.periodStart === entry.periodEnd).map((entry) => `${entry.periodStart} 只有 1 天`);
+      const warn = (entry, text) => ({ text, evidenceId: entry.evidenceId, month: Number(entry.periodStart.slice(5, 7)), confirmed: Boolean(entry.versionId) });
+      group.warnings = [...group.facts, ...group.candidates].filter((entry) => LEDGER_MONTHLY.has(group.item) && entry.periodStart === entry.periodEnd).map((entry) => warn(entry, `${entry.periodStart} 只有 1 天`));
       // A monthly figure ten times off the others is most likely a typing error.
       if (LEDGER_MONTHLY.has(group.item)) {
         const perMonth = [...group.facts, ...group.candidates].map((entry) => ({ entry, value: Number(entry.value || 0) / Math.max(1, monthsOf(entry).length) })).filter((item) => item.value > 0);
         const sorted = perMonth.map((item) => item.value).sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)];
-        if (sorted.length >= 3) { for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(`${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`); }
+        if (sorted.length >= 3) { for (const item of perMonth) if (item.value > median * 10 || item.value < median / 10) group.warnings.push(warn(item.entry, `${item.entry.periodStart.slice(5)} 的 ${item.entry.rawValue} 与其它月份相差 10 倍以上`)); }
         else if (sorted.length === 2 && sorted[1] > sorted[0] * 10) {
           const high = perMonth.find((item) => item.value === sorted[1]);
-          group.warnings.push(`${high.entry.periodStart.slice(5)} 的 ${high.entry.rawValue} 是其它月份的 10 倍以上`);
+          group.warnings.push(warn(high.entry, `${high.entry.periodStart.slice(5)} 的 ${high.entry.rawValue} 是其它月份的 10 倍以上`));
         }
       }
       group.free = group.facts.filter((fact) => !bound.has(fact.id)).length;
     }
     const order = { PRODUCTION_T: 0, NATURAL_GAS_NM3: 1, PRECURSOR_T: 3, PRECURSOR_SEE: 4, OUTSOURCED_GAS_NM3: 5 };
-    return [...groups.values()].sort((a, b) => (order[a.item] ?? 2) - (order[b.item] ?? 2) || a.label.localeCompare(b.label, "zh-CN"));
+    return [...groups.values()].filter((group) => !contributorView || group.assigned)
+      .sort((a, b) => (order[a.item] ?? 2) - (order[b.item] ?? 2) || a.label.localeCompare(b.label, "zh-CN"));
   }
   const LEDGER_CELL = { used: ["已用于本年度", "is-used"], pending: ["待你确认", "is-pending"], free: ["已确认，未用于本年度", "is-free"], missing: ["缺", "is-missing"] };
   function customerLedger(data, project, records, state, canEdit) {
@@ -665,33 +689,38 @@
     const todo = contributorOnly ? [...missingLines, ...otherMissing, ...(pending ? [`${pending} 条等协调人确认`] : [])]
       : [...before, ...missingLines, ...otherMissing, ...otherReady, ...(pending ? [`${pending} 条待你确认`] : []), ...(otherFree ? [`另有 ${otherFree} 条已确认但未用于本年度`] : [])];
     const headline = project.sealedAt ? "本年度已封存，数据只读；需要修改时，由企业管理员或项目协调人开启更正版本。"
-      : contributorOnly ? (todo.length ? `还差：${todo.join("；")}。缺的月份请上传原件或对照原件填写。` : "分配给你的材料都已齐。")
+      : contributorOnly ? (todo.length ? `我负责的材料还差：${todo.join("；")}。缺的月份请上传原件或对照原件填写。` : "分配给你的材料都已齐。")
       : !todo.length ? "本年度需要的数据都已齐，可以锁定快照并测算。"
       : `还差：${todo.join("；")}${gaps.size > 3 || unprovided.length > 2 || readyToUse.length > 2 ? " 等" : ""}。全年补齐后测算才完整；已用于本年度的数据也可以先锁定快照出季度包。`;
+    const monthCell = (group, status, index) => status === "unassigned"
+      ? `<span class="ledger-cell is-unassigned" title="${index + 1} 月 · 未分配给我" aria-label="${index + 1} 月未分配给我">${index + 1}</span>`
+      : group.byDocument && status === "missing"
+        ? `<button type="button" class="ledger-cell is-none" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · 这个月没有单据" aria-label="${index + 1} 月没有单据">${index + 1}</button>`
+        : `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`;
     const strip = (group) => group.annual || group.item === "PRECURSOR_SEE"
       ? `<button type="button" class="ledger-cell ledger-cell--year ${LEDGER_CELL[group.used.length ? "used" : group.candidates.length ? "pending" : group.facts.length ? "free" : "missing"][1]}" data-ledger-open="${safe(group.key)}" title="全年">全年</button>`
-      : group.byDocument
-        // Precursors are counted by document: a month without one is not missing.
-        ? group.cells.map((status, index) => `<button type="button" class="ledger-cell ${status === "missing" ? "is-none" : LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" title="${index + 1} 月 · ${status === "missing" ? "这个月没有单据" : LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${status === "missing" ? "没有单据" : LEDGER_CELL[status][0]}">${index + 1}</button>`).join("")
-        : group.cells.map((status, index) => `<button type="button" class="ledger-cell ${LEDGER_CELL[status][1]}" data-ledger-open="${safe(group.key)}" data-month="${index + 1}" title="${index + 1} 月 · ${LEDGER_CELL[status][0]}" aria-label="${index + 1} 月 ${LEDGER_CELL[status][0]}">${index + 1}</button>`).join("");
+      : group.cells.map((status, index) => monthCell(group, status, index)).join("");
     const rows = groups.map((group) => {
-      const summary = group.used.length ? `${contributorOnly ? "已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
-      const status = group.done ? statusChip(group.byDocument ? `${group.used.length} 张单据` : "已齐", "") : project.sealedAt ? statusChip("已封存", "")
+      const summary = group.item === "PRECURSOR_SEE" && group.used.length ? [
+        ["DIRECT_SEE", "排放声明"], ["EMBEDDED_ALLOCATION", "免费配额"]].map(([basis, label]) => `${label}：${group.used.filter((fact) => fact.outputBasis === basis).map((fact) => `${fmt(Number(fact.value))} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === fact.unit)?.[1]?.split("（")[0] || fact.unit)}`).join("、") || "缺少"}`).join("；")
+        : group.used.length ? `${contributorOnly ? "我负责的材料已确认" : "已用"} ${fmt(group.total)} ${safe(customerDataItems[group.item]?.units?.find(([key]) => key === group.unit)?.[1]?.split("（")[0] || group.unit)}` : "尚无数据";
+      const status = group.done ? statusChip(group.byDocument ? `${group.used.length} 张单据` : "已齐", "") : group.item === "PRECURSOR_SEE" && group.used.length && !group.candidates.length ? statusChip("声明数值待补齐", "warn") : project.sealedAt ? statusChip("已封存", "")
         : group.optional && !group.candidates.length ? statusChip(group.facts.length ? "已确认，尚未用于核算" : "可补充核查声明", "")
         : group.free && !group.candidates.length && !group.missing.length ? statusChip(`${group.free} 条未用于本年度`, "warn") : group.candidates.length ? statusChip(`待确认 ${group.candidates.length} 条`, "warn")
         : group.missing.length ? statusChip(`缺 ${group.missing.length === 12 ? "全年" : `${group.missing.length} 个月`}`, "warn") : group.byDocument && !group.facts.length ? statusChip("待上传单据", "warn") : statusChip("待处理", "warn");
       return `<li class="ledger-group${group.done ? " is-done" : ""}" data-ledger-group="${safe(group.key)}">
-        <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · <span class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</span>` : ""}</small></div>
+        <div class="ledger-group__name"><strong>${safe(group.label)}</strong><small>${summary}${group.warnings.length ? ` · ${group.warnings.map((warning) => `<span class="ledger-warn">${safe(warning.text)}，请核对</span>${canEdit ? ` <button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-evidence-id="${safe(warning.evidenceId || "")}" data-month="${safe(warning.month)}">${warning.confirmed ? "更正" : "去核对"}</button>` : ""}`).join("；")}${project.sealedAt ? " · 已封存，请先开启更正版本" : ""}` : ""}</small></div>
         <div class="ledger-strip" role="group" aria-label="${safe(group.label)} 各月">${strip(group)}</div>
         <div class="ledger-group__status">${status}</div>
         <div class="ledger-group__actions">${canAdd ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="upload">上传资料</button><button class="text-button" type="button" data-ledger-open="${safe(group.key)}">${group.candidates.length ? (contributorOnly ? "查看提交" : "核对确认") : "手动补录"}</button>${canEdit ? `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}" data-ledger-mode="finding">记录异常</button>` : ""}` : `<button class="text-button" type="button" data-ledger-open="${safe(group.key)}">查看</button>`}</div></li>`;
     }).join("");
     return `<section class="ledger" data-ledger aria-label="本年度数据总账">
-      <div class="ledger__head"><div><h2>本年度数据</h2><p class="ledger__headline">${safe(headline)}</p></div>
-        <div class="ledger__legend">${contributorOnly ? `<span class="ledger-cell is-used"></span>已确认<span class="ledger-cell is-pending"></span>待协调人确认` : `<span class="ledger-cell is-used"></span>已用于本年度<span class="ledger-cell is-pending"></span>待你确认<span class="ledger-cell is-free"></span>已确认未用`}<span class="ledger-cell is-missing"></span>缺<span class="ledger-cell is-none"></span>无单据（前体按单据计）</div></div>
+      <div class="ledger__head"><div><h2>${contributorOnly ? "我负责的材料" : "本年度数据"}</h2><p class="ledger__headline">${safe(headline)}</p></div>
+        <div class="ledger__legend">${contributorOnly ? `<span class="ledger-cell is-used"></span>已确认<span class="ledger-cell is-pending"></span>待协调人确认<span class="ledger-cell is-unassigned"></span>未分配给我` : `<span class="ledger-cell is-used"></span>已用于本年度<span class="ledger-cell is-pending"></span>待你确认<span class="ledger-cell is-free"></span>已确认未用`}<span class="ledger-cell is-missing"></span>缺<span class="ledger-cell is-none"></span>无单据（前体按单据计）</div></div>
       ${legacyFindings.length ? `<p class="ledger__note">有 ${legacyFindings.length} 条历史异常未记录具体前体或外协工序，无法安全归到某一行；请对照原件在对应行重新登记，旧记录仍保留供核查。</p>` : ""}
       <ul class="ledger__groups">${rows}</ul>
-      <p class="ledger__note">${project.sealedAt ? "点任一格可查看原件和已确认的数据。" : contributorOnly ? "这里是分配给你的材料。点任一格或“上传资料 / 手动补录”，对照原件上传或填写；提交后由企业管理员或项目协调人确认。" : `点任一格或“上传资料 / 手动补录”，在右侧对照原件处理；确认后直接用于 ${safe(project.year)} 年度 CBAM 核算。补录须对应已上传的原件。`}</p></section>
+      ${(data.usage?.voidedFacts || []).some((item) => item.projectId === project.id) ? `<details class="ledger-voided"><summary>已作废的数值记录</summary><ul>${data.usage.voidedFacts.filter((item) => item.projectId === project.id).map((item) => `<li>${safe(item.filename)} · ${safe(customerItemLabel(item.dataItemCode))} · ${safe(item.rawValue)} ${safe(item.rawUnit)}（${safe(item.periodStart)} 至 ${safe(item.periodEnd)}）· ${safe(item.voidedBy)} 作废：${safe(item.reason)}${customerFactVersionHistory(item.factId, data.usage?.factVersions)}</li>`).join("")}</ul></details>` : ""}
+      <p class="ledger__note">${project.sealedAt ? "点任一格可查看原件和已确认的数据。" : contributorOnly ? "这里只显示分配给你的材料和季度；灰色月份未分配给你，不代表企业全年缺数据。点任一格或“上传资料 / 手动补录”，对照原件上传或填写；提交后由企业管理员或项目协调人确认。" : `点任一格或“上传资料 / 手动补录”，在右侧对照原件处理；确认后直接用于 ${safe(project.year)} 年度 CBAM 核算。补录须对应已上传的原件。`}</p></section>
       <aside class="ledger-panel" data-ledger-panel hidden aria-label="对照原件处理"></aside>`;
   }
   const customerMonthRanges = (months) => {
@@ -704,6 +733,25 @@
     }
     return parts.join("、");
   };
+  function customerFactVersionHistory(factId, versions = []) {
+    const items = (versions || []).filter((item) => item.factId === factId).sort((a, b) => a.revision - b.revision);
+    return items.length > 1 ? `<details class="uf-version-history"><summary>查看 ${items.length} 个历史版本</summary><ol>${items.map((item) => `<li>第 ${safe(item.revision)} 版 · ${safe(item.rawValue)} ${safe(item.rawUnit)} · ${safe(item.periodStart)} 至 ${safe(item.periodEnd)}${item.origin === "MANUAL" && item.enteredBy ? ` · ${safe(item.enteredBy)}${item.revision > 1 ? " 更正" : " 录入"}` : ""} · ${safe(item.confirmedBy)} 确认 · ${safe(item.filename)}${item.note ? ` · 原因：${safe(item.note)}` : ""}</li>`).join("")}</ol></details>` : "";
+  }
+  function customerFactCorrection(project, fact, canCorrect, versions = []) {
+    const history = customerFactVersionHistory(fact.id, versions);
+    if (!canCorrect || !fact.versionId) return `${history}${project.sealedAt ? `<small>年度已封存，需先开启更正版本。</small>` : ""}`;
+    const units = customerDataItems[fact.dataItemCode]?.units || [];
+    return `${history}<details class="uf-correction"><summary>更正或作废</summary>
+      <form data-fact-correction data-project-id="${safe(project.id)}" data-fact-id="${safe(fact.id)}" data-version-id="${safe(fact.versionId)}">
+        <p>对照原件修改；保存后旧版本仍可追溯。若这条数据根本不应存在，请填原因后作废。</p>
+        <label>数值<input name="value" inputmode="decimal" value="${safe(fact.rawValue)}" required></label>
+        <label>单位<select name="unit" required>${units.map(([key, label]) => `<option value="${safe(key)}" ${key === fact.rawUnit || key.replace("3", "³") === fact.rawUnit ? "selected" : ""}>${safe(label)}</option>`).join("")}</select></label>
+        <label>起始日期<input name="periodStart" type="date" value="${safe(fact.periodStart)}" required></label>
+        <label>截止日期<input name="periodEnd" type="date" value="${safe(fact.periodEnd)}" required></label>
+        <label class="uf-correction__reason">原因<textarea name="reason" minlength="2" maxlength="500" required placeholder="说明为什么更正或作废，供后续核查"></textarea></label>
+        <div class="uf-correction__actions"><button class="button button--secondary button--sm" type="submit">保存更正</button><button class="text-button" type="button" data-fact-void>作废这条数据</button></div><p role="status"></p>
+      </form></details>`;
+  }
   // Precursor documents (purchase, receipt, issue slips) are one row per document, not per month.
   function customerPrecursorCard(data, project, file, request) {
     const records = (data.records || []).filter((record) => record.projectId === project.id);
@@ -726,7 +774,7 @@
       <td data-label="前体">${select(entry ? choiceOf(entry) : "")}</td>
       <td data-label="数量"><input data-uf-value inputmode="decimal" value="${safe(entry?.rawValue || "")}" placeholder="对照原件填写" ${canEnter ? "" : "disabled"}>${entry ? `<small class="uf-source">${entry.origin === "MANUAL" ? `${safe(entry.enteredBy || "")} 录入，待确认` : `Agent 读出${entry.sourceLocators?.quantity ? ` · 第 ${safe(entry.sourceLocators.quantity.line)} 行「${safe(entry.sourceLocators.quantity.quote)}」` : ""}`}</small>` : ""}</td></tr>`;
     const doneRows = done.map((fact) => `<tr class="uf-row is-done"><td data-label="日期">${safe(fact.periodStart)}</td><td data-label="单据号">${safe(fact.documentRef || "")}</td><td data-label="前体">${safe(fact.precursor ? customerPrecursorLabel(fact.precursor) : "")}</td>
-      <td data-label="数量"><strong>${safe(fact.rawValue)}</strong> ${safe(customerUnitText(fact.rawUnit))}<small class="uf-source">✓ ${safe(fact.confirmedBy)} 已确认</small></td></tr>`).join("");
+      <td data-label="数量"><strong>${safe(Number(String(fact.rawValue).replace(/,/g, "")).toLocaleString("zh-CN", { maximumFractionDigits: 20 }))}</strong> ${safe(customerUnitText(fact.rawUnit))}<small class="uf-source">✓ ${safe(fact.confirmedBy)} 已确认${fact.revision > 1 ? ` · 第 ${safe(fact.revision)} 版（${safe(fact.correctionReason || "已更正")}）` : ""}</small>${customerFactCorrection(project, fact, canConfirm, data.usage?.factVersions)}</td></tr>`).join("");
     const who = data.user?.name || "你";
     return `<details class="uf-card${/^(image\/|application\/pdf)/.test(file.mediaType || "") ? "" : " uf-card--sheet"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" data-options="${safe(JSON.stringify(optionsBy))}" open>
       <summary class="uf-card__head"><div><strong>${safe(request.title || "前体单据")}</strong><small>${safe(file.filename)}</small></div>${pending.length ? statusChip(`读出 ${pending.length} 条待确认`, "warn") : statusChip(`已确认 ${done.length} 张单据`, "")}</summary>
@@ -762,7 +810,7 @@
     const busy = ours.filter((item) => item.scanStatus !== "CLEAN" || ["QUEUED", "RUNNING"].includes(reading.get(item.id)));
     const pendingFile = files.find((file) => group.candidates.some((candidate) => candidate.evidenceId === file.id));
     // Opened without a month: the file waiting for confirmation, else the first missing month's quarter.
-    const focusMonth = group.byDocument ? null : month || (evidenceId || pendingFile ? null : group.missing[0] || null);
+    const focusMonth = month || (group.byDocument || evidenceId || pendingFile ? null : group.missing[0] || null);
     const quarter = focusMonth ? `${year}-Q${Math.ceil(Number(focusMonth) / 3)}` : null;
     const chosen = files.find((file) => file.id === evidenceId)
       || (quarter ? files.find((file) => periodOf(file) === quarter) : pendingFile || files[files.length - 1]);
@@ -820,6 +868,7 @@
       && (group.item === "PRECURSOR_T" || (item.productRecordId || null) === (group.productId || null))
       && (item.precursorKey || null) === precursorKey && (item.stepKey || null) === stepKey);
     const findingRow = (item) => {
+      const voided = (data.usage?.voidedFacts || []).find((entry) => entry.factId === item.sourceFactId && entry.projectId === project.id);
       const eligible = group.facts.filter((fact) => (fact.productRecordId || null) === (item.productRecordId || null)
         && new Date(fact.confirmedAt) >= new Date(item.registeredAt)
         && fact.periodStart <= item.periodStart && fact.periodEnd >= item.periodEnd
@@ -827,15 +876,17 @@
           || item.sourceKind === "FACT_VERSION" && fact.id === item.sourceFactId && fact.revision > item.originalRevision));
       const outcome = { GAP: "FILLED", CANDIDATE: "CONFIRMED", FACT_VERSION: "CORRECTED" }[item.sourceKind];
       const resolution = item.resolution;
-      const outcomeLabel = { FILLED: "缺口已补齐", CONFIRMED: "候选已确认", CORRECTED: "数值已更正", UNCHANGED: "核对后维持原值" };
+      const outcomeLabel = { FILLED: "缺口已补齐", CONFIRMED: "候选已确认", CORRECTED: "数值已更正", UNCHANGED: "核对后维持原值", VOIDED: "错误数值已作废" };
       const state = resolution ? `<small>处理结论：${safe(outcomeLabel[resolution.outcome])} · ${safe(resolution.verifiedBy)} 具名核对${resolution.resolvedFactVersionId ? ` · 采用 ${safe(resolution.resolvedValue)} ${safe(resolution.resolvedUnit)}（${safe(resolution.resolvedConfirmedBy)} 确认）` : ""}${resolution.current === false ? " · 此后数值再次变化，请登记新问题重新评估" : ""}<br>处理：${safe(resolution.actionTaken)}<br>验证：${safe(resolution.verificationNote)}${resolution.samePersonReason ? `<br>同一人复核原因：${safe(resolution.samePersonReason)}` : ""}</small>` : "";
       const choices = eligible.map((fact) => `<option value="${safe(fact.versionId)}">第 ${safe(fact.revision)} 版 · ${safe(fact.value)} ${safe(fact.unit)} · ${safe(fact.confirmedBy)}</option>`).join("");
-      const form = !resolution && canPlan && (choices || item.sourceKind === "FACT_VERSION") ? `<details><summary>登记处理与核对结论</summary><form data-control-finding-resolve="${safe(project.id)}" data-finding-id="${safe(item.id)}">
-        <label>处理结论<select name="outcome" required><option value="${outcome}">${safe(outcomeLabel[outcome])}</option>${item.sourceKind === "FACT_VERSION" ? '<option value="UNCHANGED">核对后维持原值</option>' : ""}</select></label>
+      const samePerson = Boolean(item.registeredByUserId && item.registeredByUserId === data.user?.id);
+      const form = !resolution && canPlan && (choices || item.sourceKind === "FACT_VERSION") ? `<details ${voided ? "open" : ""}><summary>登记处理与核对结论</summary><form data-control-finding-resolve="${safe(project.id)}" data-finding-id="${safe(item.id)}" data-same-person="${samePerson ? "1" : "0"}">
+        ${!voided && item.sourceKind === "FACT_VERSION" && !choices ? '<p class="muted">尚无更正版本。若原值有误，请先在数值旁点击“更正”或“作废”；核对后认为原值正确，可选“维持原值”。</p>' : ""}
+        <label>处理结论<select name="outcome" required>${voided ? '<option value="VOIDED">错误数值已作废</option>' : `${choices ? `<option value="${outcome}">${safe(outcomeLabel[outcome])}</option>` : ""}${item.sourceKind === "FACT_VERSION" ? '<option value="UNCHANGED">核对后维持原值</option>' : ""}`}</select></label>
         <label>确认后的数值版本<select name="factVersionId"><option value="">选择版本；维持原值时可留空</option>${choices}</select></label>
-        <label>实际处理动作<textarea name="actionTaken" minlength="8" maxlength="1000" rows="2" required></textarea></label>
+        <label>实际处理动作<textarea name="actionTaken" minlength="8" maxlength="1000" rows="2" required>${voided ? safe(`作废错误数值：${voided.reason}`) : ""}</textarea></label>
         <label>复核方法与结论<textarea name="verificationNote" minlength="8" maxlength="1000" rows="2" required></textarea></label>
-        <label>登记人与核对人相同时的原因<input name="samePersonReason" maxlength="500" placeholder="由另一人核对时留空"></label>
+        <label ${samePerson ? "" : "hidden"}>由登记人自行核对的原因<input name="samePersonReason" minlength="8" maxlength="500" ${samePerson ? "required" : ""} placeholder="请说明为何无法由另一人复核"></label>
         <button class="button button--secondary button--sm" type="submit">具名确认处理结果</button><p role="status"></p>
       </form></details>` : !resolution ? "<small>等待补齐或确认相应数值；处理结论尚未登记。</small>" : "";
       const productName = item.productRecordId && records.find((record) => record.id === item.productRecordId)?.name;
@@ -855,7 +906,7 @@
       </form>` : `<p class="muted">监测计划签收且本设施相关控制项确认适用后，可以在这里登记。</p>`}</details>`;
     const status = group.done ? (group.byDocument ? `已确认 ${group.used.length} 张单据` : "已齐") : [group.candidates.length ? `待确认 ${group.candidates.length} 条` : "", group.missing.length ? `缺 ${group.missing.length === 12 ? "全年" : customerMonthRanges(group.missing)}` : ""].filter(Boolean).join(" · ");
     return `<div class="ledger-panel__backdrop" data-ledger-close></div><div class="ledger-panel__sheet" role="dialog" aria-modal="true" aria-label="${safe(group.label)}">
-      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
+      <header class="ledger-panel__head"><div><small>本年度数据 · 对照原件处理</small><strong>${safe(group.label)}</strong><span class="${group.done ? "is-done" : ""}">${safe(status)}</span>${group.warnings.length ? `<em class="ledger-warn">${safe(group.warnings.map((warning) => warning.text).join("；"))}，请核对</em>` : ""}</div><button type="button" class="rt-close" data-ledger-close aria-label="关闭">×</button></header>
       <div class="ledger-panel__body">${tabs}${busyNote}${upload}${body}${findingPanel}</div></div>`;
   }
 
@@ -947,6 +998,9 @@
       return `<li>${safe(record.name)}：${none ? "已声明本年度厂内无燃料燃烧" : recorded ? "已有燃料数据" : "未说明"} ${action}</li>`;
     }).join("");
     const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
+    const actualGoods = records.some((record) => record.kind === "product" && record.cbamMethod === "ACTUAL");
+    const mixedGoods = records.some((record) => record.kind === "product" && record.cbamMethod === "MIXED");
+    const supplierHint = `只有附第三方核查报告的声明可用于核算。${actualGoods ? "全实际值产品缺少时不能计算。" : ""}${mixedGoods ? "混合方法产品缺少时采用欧盟默认值。" : ""}`;
     // The results and cost tabs show the estimate itself: each product's embedded emissions and certificate cost.
     if (view === "results") return realResultsView(customerPortalData, project, state, estimateView);
     if (view === "cost") return realCostView(customerPortalData, project, state);
@@ -961,7 +1015,7 @@
       <section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerFuelTitle"><h2 id="customerFuelTitle">厂内燃料</h2>
       <p>有燃料燃烧（锅炉、烘干、发电机、火焰切割等）就上传账单或台账；没有的，由企业管理员具名声明。</p><ul>${fuelRows}</ul></section>` : "";
     return `${table}<section class="customer-portal__panel customer-cbam-snapshot" aria-labelledby="customerCbamSnapshotTitle"><div class="customer-master__head"><h2 id="customerCbamSnapshotTitle">输入快照</h2>${lock}</div>
-      <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${periodPanel}${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>只有附第三方核查报告的声明可用于核算；缺少时，测算采用欧盟默认值。</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
+      <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${periodPanel}${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>${supplierHint}</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
   }
 
   function renderTenantCbamDetails(data, project, records, counts, productTab, dataTab) {
@@ -975,8 +1029,7 @@
     const scopeConfirmation = (data.scope?.states || []).find((item) => item.projectId === project?.id)?.confirmation;
     const scopeLabel = scopeConfirmation?.current ? [`第 ${scopeConfirmation.revision} 版已确认`, ""] : scopeConfirmation ? ["确认后有改动", "warn"] : ["范围草稿", "warn"];
 
-    // The year at a glance: where each stage stands and which version of each record counts.
-    const progress = project ? window.LuminoCbamProgress.cbamProgress(data, project.id) : null;
+    // The archive lists current records and their effective versions.
     const when = (value) => (value ? new Date(value).toLocaleDateString("zh-CN") : "");
     const scope = (data.scope?.states || []).find((item) => item.projectId === project?.id);
     const plan = (data.monitoringPlan || []).find((item) => item.projectId === project?.id);
@@ -986,27 +1039,24 @@
       && cbam.snapshots[0].id === verification.snapshotId && cbam?.estimate?.sha256 === verification.estimateSha256;
     const versions = project ? [
       ["年度范围", scope?.confirmation ? `第 ${scope.confirmation.revision} 版 · ${scope.confirmation.confirmedBy} ${when(scope.confirmation.confirmedAt)}${scope.confirmation.current ? "" : " · 已有改动，待重新确认"}` : "尚未确认", "products"],
-      ["监测计划", plan?.signed ? `第 ${plan.signed.revision} 版已签收 · ${plan.signed.decidedBy}${plan.signed.current ? "" : " · 范围有改动，修订中"}` : plan?.published ? `第 ${plan.published.revision} 版 · ${{ PUBLISHED: "待签收", CHANGES_REQUESTED: "已要求修改" }[plan.published.status] || plan.published.status}` : "Lumino 起草中", "cbam-deliverables"],
+      ["监测计划", plan?.signed ? `第 ${plan.signed.revision} 版已签收 · ${plan.signed.decidedBy}${plan.signed.current ? "" : " · 范围有改动，修订中"}` : plan?.published ? `第 ${plan.published.revision} 版 · ${{ PUBLISHED: "待签收", CHANGES_REQUESTED: "已要求修改" }[plan.published.status] || plan.published.status}` : "Lumino 起草中", "plan"],
       ["输入快照", cbam?.snapshots?.[0] ? `第 ${cbam.snapshots[0].revision} 版 · ${when(cbam.snapshots[0].createdAt)}${cbam.snapshots[0].current ? "" : " · 输入已变化"}` : "尚未锁定", "data-calculation"],
       ["内部测算", cbam?.estimate ? `已完成 · ${when(cbam.estimate.createdAt)}` : "尚未测算", "data-calculation"],
       ["专家复核", cbam?.review?.current ? `${cbam.review.decision === "APPROVED" ? "已签字" : "已退回"} · ${cbam.review.reviewer}` : cbam?.estimate ? "等待复核" : "—", "data-calculation"],
       ["交付包", cbam?.approvalReturn?.current ? `审批人 ${cbam.approvalReturn.returnedBy} 已退回 · 待补充` : cbam?.review?.current && cbam.review.decision === "APPROVED" ? (cbam.approval?.current ? `可下载 · 已由 ${cbam.approval.approvedBy} 批准` : "可下载 · 待审批人批准") : "专家签字后可下载", "cbam-deliverables"],
       ["第三方核查", verification ? !verificationCurrent ? `上一版（快照第 ${verification.snapshotRevision} 版）${verification.status === "CLOSED" ? `核查${{ VERIFIED: "通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion]}` : "核查进行中"}；本版待核查` : verification.status === "CLOSED" ? `结论：${{ VERIFIED: "通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion]} · 报告 ${verification.reportRef}` : `进行中 · ${verification.verifier}` : "尚未发起", "cbam-deliverables"],
     ] : [];
-    const stageRows = (progress?.stages || []).map((stage) => `<li><span>${safe(stage.id)} ${safe(stage.title)}</span><small>${safe(stage.summary)}</small>${statusChip({ DONE: "已完成", OPEN: "待处理", WAITING: "等待", OFFLINE: "线下进行" }[stage.state], stage.state === "DONE" ? "" : "warn")}</li>`).join("");
-    document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `
-      ${pageHeader(`${org} / CBAM`, `${year} 年度项目`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project?.sealedAt ? statusChip(`第 ${project.revision} 版 · 已封存`, "") : statusChip(progress ? `${progress.phases.done}/5 阶段已完成${progress.phases.current ? ` · 当前：${progress.phases.current.title}` : ""}` : "待建立", progress?.next ? "warn" : "")}</div>`)}
+    document.querySelector('[data-customer-view-panel="annual"]').innerHTML = `<div class="cbam-work cbam-roadmap">
+      ${realCbamSubpageHeader(`${org} / CBAM`, `${year} 年度项目档案`, `<div class="head-actions">${project && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project.year) + 1 ? `<button class="button button--secondary button--sm" type="button" data-customer-view="new-year">新建 ${Number(project.year) + 1} 年度 →</button>` : ""}${project ? statusChip(project.sealedAt ? `第 ${project.revision} 版 · 已封存` : `第 ${project.revision || 1} 版 · 进行中`, project.sealedAt ? "" : "warn") : statusChip("待建立", "warn")}</div>`)}
       <section class="annual-real">
-        ${project ? `<section class="panel"><div class="panel-head"><div><h2>当前版本</h2><small>每项只看最新有效的一版；之后的改动需要重新确认、复核或签收。</small></div></div>
-          <table class="data-table annual-versions"><tbody>${versions.map(([name, value, view]) => `<tr><th scope="row">${safe(name)}</th><td>${safe(value)}</td><td><button class="text-button" type="button" data-customer-view="${view}">查看 →</button></td></tr>`).join("")}</tbody></table></section>
-        ${realAnnualCards(data, project, records, progress)}`
+        ${project ? realAnnualCards(data, project, versions)
           : systemStatePanel({ title: "尚未建立年度项目", reason: "先确认企业与年度，再进入 CBAM 项目。", primary: { label: "建立年度项目", attrs: 'data-customer-view="setup"' } })}
-      </section>`;
+      </section></div>`;
 
     const productRows = products.map((record) => { const last12 = (data.export12m || []).find((item) => item.productId === record.id && item.projectId === project.id);
       const reason = (data.productScope || []).find((item) => item.projectId === project.id && item.productId === record.id && item.decision === "INCLUDED");
       return `<div class="prod-row"><div class="prod-row__name"><strong>${safe(record.name)}</strong><small>${safe(record.variant || "企业已登记")}</small><small>${safe({ EU_DEFAULT: "全默认值", MIXED: "混合：成品实测＋前体默认", ACTUAL: "全实际值" }[record.cbamMethod] || "现有实际数据路径")}${record.country ? ` · ${safe(record.country)}` : ""}${record.quantityTonnes ? ` · ${safe(record.quantityTonnes)} 吨申报数量` : ""}</small><small>${reason ? `纳入理由：${safe(reason.reason)}` : "纳入理由待说明"}</small><small>近12个月已登记出口欧盟量：${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</small></div>
-      <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${(record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip(scopeLabel[0], scopeLabel[1])}</div></div>`;
+      <span class="prod-row__cn">${safe(record.cnCode)}</span><div class="prod-row__cfg"><span>${record.cbamMethod === "EU_DEFAULT" ? "全默认值无需生产设施" : links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "生产设施待关联"}</span><small>${record.cbamMethod === "EU_DEFAULT" ? "以产品原产国和申报数量测算" : (record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier} ${item.cnCode}`)).join("；") : "前体待补充"}</small></div><div class="prod-row__scope">${statusChip(scopeLabel[0], scopeLabel[1])}</div></div>`;
     }).join("");
     const facilityRows = facilities.map((record) => `<div class="prod-fac"><div class="prod-fac__top"><strong>${safe(record.name)}</strong>${statusChip("已登记")}</div><small class="prod-fac__code">${safe(record.location)}</small><span class="prod-fac__proc">关联 ${links.filter((link) => link.facilityId === record.id).length} 项产品</span></div>`).join("");
     const productContent = productTab === "products"
@@ -1034,10 +1084,13 @@
     const contributorOnly = !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const inputs = contributorOnly ? (project ? customerLedger(data, project, records, cbam || null, false) : "") : customerCbamInputs(data, project, records, dataTab);
     const canPlan = !project?.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const evidence = document.querySelector('[data-customer-view-panel="data-calculation"] .customer-evidence');
+    if (evidence) $("#customerCbamWorkFrame").after(evidence);
     document.querySelector('[data-customer-view-panel="data-calculation"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, contributorOnly ? "我的材料" : "数据与核算", contributorOnly ? statusChip(project?.sealedAt ? `${year} · 已封存` : `${year} · 分配给我的材料`, project?.sealedAt ? "" : "warn") : `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("06") || "" : ""}${statusChip(`${year} · ${calcLabel[0]}`, calcLabel[1])}</div>`)}
       ${contributorOnly ? "" : cbamSectionTabs([["data", "材料与数据"], ["results", "计算结果"], ["cost", "成本情景"]], dataTab, "数据与核算内部页面", "data-calculation")}
-      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回当前工作", attrs: 'data-customer-view="cbam"' } })}
+      <p id="customerCbamFeedback" role="status"></p>${inputs || systemStatePanel({ title: dataTitle, reason: dataTab === "data" ? dataReason : "锁定输入快照并完成测算后，这里显示每个产品的隐含排放和证书成本。", primary: { label: "返回项目总览", attrs: 'data-customer-view="cbam"' } })}
+      ${dataTab === "data" ? '<div data-real-evidence-slot></div>' : ""}
       ${dataTab === "data" && canPlan ? '<details class="manual-plans"><summary>补建材料计划（监测计划中没有的资料）</summary><div data-customer-slot="plans"></div></details>' : ""}`;
 
     // The signed estimate's deliverable; editors and approvers may download it.
@@ -1085,7 +1138,7 @@
               <label>设备或流程<input name="subject" maxlength="200" minlength="2" placeholder="例如：天然气流量计 A" required></label>
               <label>记录责任岗位<input name="ownerRole" maxlength="120" minlength="2" value="${safe(item.ownerRole)}" required></label>
               <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>保存关联</button><p role="status"></p>
-              ${choices.length ? "" : '<p class="muted">先从 CBAM 当前工作的资料入口上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
+              ${choices.length ? "" : '<p class="muted">先到“数据与核算 → 材料与数据”上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
             return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
             ${item.applicability === "NOT_APPLICABLE" ? `<p>不适用：${safe(item.reason)}</p>` : item.applicability === "APPLICABLE"
               ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
@@ -1130,7 +1183,7 @@
     const canSign = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
     const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
     return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
-        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立材料计划。</small></div></div>
+        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立或沿用材料计划。</small></div></div>
       ${monitoringPlanHtml(plan, { projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [],
         canLink: !project.sealedAt && plan.status === "SIGNED" && plan.current && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) })}
       ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
@@ -1301,7 +1354,7 @@
           <label>生产批次编号<input name="batchRef" minlength="2" maxlength="120" value="${safe(reporting?.batchRef || "")}" required></label>
           <label>这笔发运与生产批次的关联依据<textarea name="traceabilityNote" minlength="10" maxlength="500" rows="2" required>${safe(reporting?.traceabilityNote || "")}</textarea></label>
           <div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">${reporting ? "更新生产年度归属" : "确认生产年度归属"}</button></div><p role="status"></p></form>`
-          : assignment?.current && !productionEvidence.length ? '<p>请先在“当前工作”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}
+          : assignment?.current && !productionEvidence.length ? '<p>请先在“数据与核算 → 材料与数据”上传并归类生产记录原件，待安全检查完成后再确认生产年度。</p>' : ""}
         ${reporting?.current ? emission?.candidate?.reason
           ? `<p>年度排放来源未就绪：${safe(emission.candidate.reason)}</p>`
           : emission?.candidate ? `<p>候选年度来源：${safe(emission.candidate.reportingYear)} 年 · ${safe(emission.candidate.product)} / ${safe(emission.candidate.facility)} · ${safe(emission.candidate.see)} tCO₂e/t · 快照第 ${safe(emission.candidate.snapshotRevision)} 版 · 专家 ${safe(emission.candidate.reviewer)} 批准 · SHA-256 ${safe(emission.candidate.estimateSha256.slice(0, 12))}…</p>`
@@ -1340,7 +1393,7 @@
                 ${claims.length ? `<ul>${claims.map((claim) => `<li>${safe(claim.evidenceFilename)} · 原件位置 ${safe(claim.sourceLocator)} · 摘录“${safe(claim.sourceQuote)}” · ${safe(claim.receivedBy)} · ${safe(new Date(claim.receivedAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(claim.recordedBy)} 代录 · ${claim.evidenceCurrent ? "文件安全检查与校验有效，内容待核对" : "文件已失效"} · ${receipt ? "后续已由受邀链接确认收到" : "尚未由进口商直接确认"}</li>`).join("")}</ul>` : ""}
                 ${canAdd && currentShare && !receipt && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(share.recipientContact) ? `<button class="text-button" type="button" data-importer-access-issue="${safe(share.id)}">生成进口商一次性访问链接</button><div data-importer-link-result></div>` : ""}
                 ${canAdd && currentShare ? `<details><summary>登记回执原件（待进口商确认）</summary><form class="account-form" data-quarter-packet-receipt-claim="${safe(project.id)}" data-share-id="${safe(share.id)}">
-                  <p>先在“当前工作”上传进口商发来的回执原件并等待安全检查，再选择原件和原文位置。企业代录只记证据，不会显示“已回执”。</p>
+                  <p>先在“数据与核算 → 材料与数据”上传进口商发来的回执原件并等待安全检查，再选择原件和原文位置。企业代录只记证据，不会显示“已回执”。</p>
                   <label>回执原件<select name="evidenceId" required><option value="">请选择已通过安全检查的文件</option>${receiptEvidence.map((item) => `<option value="${safe(item.id)}">${safe(item.filename)} · ${safe(item.sha256.slice(0, 12))}…</option>`).join("")}</select></label>
                   <label>回执所在位置<input name="sourceLocator" minlength="2" maxlength="300" required placeholder="例如：第 1 页回执编号与签收时间"></label>
                   <label>原文摘录<textarea name="sourceQuote" minlength="5" maxlength="500" required placeholder="请照抄原件中的签收文字或回执编号"></textarea></label>
@@ -1369,7 +1422,7 @@
         <label>出口数量（吨）<input name="quantityT" type="number" min="0.001" max="999999999" step="0.001" required></label>
         <label>报关单号或其他单据编号<input name="sourceRef" maxlength="200" placeholder="只填编号，例如 312620260000123" required></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">登记发运</button></div><p role="status"></p></form>` : ""}
-      ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、中国商品编号、数量和页码或行号。中国商品编号与欧盟 CN 按前 6 位 HS 编码对应；第 7–8 位不同须由企业具名确认。登记值有误时先作废再重新登记，原件录入有误时重新核对。需要上传原件时，可在 CBAM 当前工作的资料入口选择“出口报关单”。</p>
+      ${canAdd && active.length ? `<h3>与报关单原件核对</h3><p>先打开已上传的原件，按原件填写单据编号、中国商品编号、数量和页码或行号。中国商品编号与欧盟 CN 按前 6 位 HS 编码对应；第 7–8 位不同须由企业具名确认。登记值有误时先作废再重新登记，原件录入有误时重新核对。需要上传原件时，可在“数据与核算 → 材料与数据”选择“出口报关单”。</p>
         ${candidateList}
         ${shipmentReadList}
         ${evidence.length && data.capabilities?.evidenceUpload ? `<form class="deliverable-dispatch__form account-form" data-shipment-evidence-review>
@@ -1446,27 +1499,33 @@
 
   // The ten stages and the one next step, worked out from saved data (cbam-progress.js).
   function renderTenantCbamWork(data, project) {
-    if (project && customerScopedContributor(data)) {
-      const summary = customerEnterpriseProgress(data, project);
-      const plans = customerPlanFiles(data, project);
+    if (project && !customerCanCreateProject(data)) {
+      const contributor = customerScopedContributor(data);
+      const summary = customerEnterpriseProgress(data, project) || (!contributor ? (() => {
+        const progress = window.LuminoCbamProgress.cbamProgress(data, project.id);
+        return { phaseTitle: progress.phases.current?.title || "全年完成", nextTitle: progress.next?.title,
+          nextWho: progress.next?.who, phasesDone: progress.phases.done, phasesTotal: progress.phases.list.length };
+      })() : null);
       const company = summary ? `${summary.phaseTitle} · ${summary.nextTitle}${summary.nextWho ? ` · 由${summary.nextWho}处理` : ""}` : "企业进度读取中";
+      const ownView = contributor ? "assigned" : "approvals";
+      const ownLabel = contributor ? "分配给我的工作" : "待我审批";
       $("#customerCbamWorkFrame").innerHTML = cbamWorkPageMarkup({ org: data.tenant.name,
         aside: statusChip(`${project.year} · ${summary?.phaseTitle || "年度项目"}`),
-        nextAction: `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">企业整体 · CBAM</small><strong>${safe(company)}</strong><span>${summary ? `${summary.phasesDone}/${summary.phasesTotal} 阶段已完成。` : ""}这里只显示企业进度摘要；你的材料在任务页。</span></div><button class="button button--primary" type="button" data-customer-view="tasks">查看我的任务 →</button></section>`,
-        board: `<section class="ds-card customer-portal__panel"><h2>我的材料</h2><p>${safe(plans.length ? `已分配 ${plans.length} 项材料，请到任务页上传和查看处理状态。` : "项目协调人还没有给你分配材料。分配后，这里会显示你的任务。")}</p></section>` });
+        nextAction: `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">企业整体 · ${safe(project.year)} 年度</small><strong>${safe(company)}</strong><span>${summary ? `${summary.phasesDone}/${summary.phasesTotal} 阶段已完成。` : ""}${contributor ? "企业由项目协调人推进；你负责已分配的设施与材料。" : "你负责确认允许发出的交付版本；待办里显示需要你决定的事项。"}</span></div><button class="button button--primary" type="button" data-customer-view="${ownView}">查看${ownLabel} →</button></section>`,
+        board: realCbamOverviewBoard(data, project, contributor ? null : window.LuminoCbamProgress.cbamProgress(data, project.id)) });
       return;
     }
     const progress = window.LuminoCbamProgress.cbamProgress(data, project?.id);
     const next = progress.next;
     const labels = { DONE: ["已完成", "pass"], OPEN: ["待处理", "fail"], WAITING: ["等待前一步", "blocked"], OFFLINE: ["线下进行", "blocked"] };
-    const go = (view, label, focus = "") => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}" data-focus="${safe(focus || "")}">${safe(label)} <span aria-hidden="true">→</span></button>`;
+    const go = (view, label, focus = "", setupStep = "") => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}" data-focus="${safe(focus || "")}"${setupStep ? ` data-customer-setup-step="${safe(setupStep)}"` : ""}>${safe(label)} <span aria-hidden="true">→</span></button>`;
     const personal = customerPersonalNext(progress);
     const shown = personal.task || personal.company;
     const companyLine = personal.task && personal.company ? `<small class="next-action__company">企业整体：${safe(personal.company.title)}，由${safe(personal.company.who)}处理。</small>` : "";
     const cbamNext = shown ? `<section class="next-action" aria-labelledby="customerCbamNextTitle">
       <div class="next-action__copy"><small class="next-action__kicker">${personal.task && personal.company ? "你的下一步" : "下一步"} · ${safe(shown.phaseTitle || shown.stageTitle)}</small>
         <strong id="customerCbamNextTitle">${safe(shown.title)}</strong><span>${safe(shown.detail)}${personal.task ? "" : ` 由${safe(shown.who)}处理。`}</span>${companyLine}</div>
-      ${personal.task ? go(shown.view, "去处理", shown.focus) : ""}
+      ${personal.task ? go(shown.view, "去处理", shown.focus, shown.setupStep) : ""}
     </section>` : `<section class="next-action" aria-labelledby="customerCbamNextTitle"><div class="next-action__copy"><small class="next-action__kicker">下一步</small>
         <strong id="customerCbamNextTitle">${progress.phases.done === progress.phases.list.length ? `${safe(project?.year || "")} 年度已全部完成` : "系统内的步骤已完成"}</strong><span>${progress.phases.done === progress.phases.list.length ? "已经专家签字、第三方核查并发给进口商。第二年沿用今年的产品、设施和前体，只需确认变化。" : "后续阶段由 Lumino 在线下推进，完成后会在这里更新。"}</span></div>
         ${progress.phases.done === progress.phases.list.length && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project?.year) + 1 ? `<button class="button button--primary" type="button" data-customer-view="new-year">准备 ${Number(project.year) + 1} 年度 <span aria-hidden="true">→</span></button>` : ""}</section>`;
@@ -1476,7 +1535,7 @@
         org: data.tenant.name,
         aside: `<div class="head-actions">${window.LuminoTenantAgent?.button(next?.stageId || "") || ""}${statusChip(`${project.year} · ${progress.phases.current ? progress.phases.current.title : "全年完成"}`, next ? "warn" : "")}</div>`,
         nextAction: (project.sealedAt ? `<section class="next-action"><div class="next-action__copy"><small class="next-action__kicker">${safe(project.year)} 年度 · 第 ${safe(project.revision)} 版</small><strong>年度已封存，当前只读</strong><span>可查看封存包；如需修改，请在年度项目中开启更正版本。</span></div>${go("annual", "查看封存与更正")}</section>` : cbamNext) + otherYears,
-        board: realCbamWorkBoard(data, project, progress),
+        board: realCbamOverviewBoard(data, project, progress),
       });
       return;
     }
@@ -1584,6 +1643,7 @@
     const replaced = new Set(evidence.map((item) => item.supersedesEvidenceId).filter(Boolean));
     const candidates = data.usage?.candidates || [];
     const facts = data.usage?.facts || [];
+    const returned = data.usage?.returned || [];
     const bound = new Set(((data.cbam || []).find((item) => item.projectId === project.id)?.bindings || []).map((item) => item.factId));
     const seesSelection = (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const quarter = (period) => /^(\d{4})-Q([1-4])$/.exec(String(period || ""));
@@ -1605,6 +1665,7 @@
         evidenceIds.add(file.id);
         const own = (list) => list.filter((entry) => entry.evidenceId === file.id);
         const pending = own(candidates);
+        const returnedForFile = own(returned);
         const confirmed = own(facts).filter((fact) => fact.dataItemCode === request.dataItemCode && fact.facilityRecordId === request.facilityId);
         const rows = [];
         const used = new Set();
@@ -1650,8 +1711,8 @@
             const fact = row.fact;
             const oneDay = fact.periodStart === fact.periodEnd;
             const use = !bound.has(fact.id) && canConfirm ? `<button class="text-button" type="button" data-cbam-bind="${safe(fact.id)}" data-cbam-version="${safe(fact.versionId || "")}">用于 ${safe(project.year)} 年度</button>` : "";
-            return `<tr class="uf-row is-done${row.focus ? " is-focus" : ""}">${`<td data-label="期间">${safe(row.period)}${oneDay ? `<small class="uf-warn">只有 ${safe(fact.periodStart.slice(5))} 一天</small>` : ""}</td>`}${product}<td data-label="数值"><strong>${safe(fact.rawValue)}</strong> ${safe(customerUnitText(fact.rawUnit))}</td>
-              <td data-label="来源"><small>${fact.origin === "MANUAL" && fact.enteredBy ? `${safe(fact.enteredBy)} 录入 · ` : ""}✓ ${safe(fact.confirmedBy)} 已确认${fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}</td></tr>`;
+            return `<tr class="uf-row is-done${row.focus ? " is-focus" : ""}">${`<td data-label="期间">${safe(row.period)}${oneDay ? `<small class="uf-warn">只有 ${safe(fact.periodStart.slice(5))} 一天</small>` : ""}</td>`}${product}<td data-label="数值"><strong>${safe(Number(String(fact.rawValue).replace(/,/g, "")).toLocaleString("zh-CN", { maximumFractionDigits: 20 }))}</strong> ${safe(customerUnitText(fact.rawUnit))}</td>
+              <td data-label="来源"><small>${fact.origin === "MANUAL" && fact.enteredBy ? `${safe(fact.enteredBy)} ${fact.revision > 1 ? "更正" : "录入"} · ` : ""}✓ ${safe(fact.confirmedBy)} 已确认${fact.revision > 1 ? ` · 第 ${safe(fact.revision)} 版（${safe(fact.correctionReason || "已更正")}）` : fact.sourceLocators?.edited ? "（修改后）" : ""}</small>${seesSelection ? `<small>${bound.has(fact.id) ? `已用于 ${safe(project.year)} 年度` : "未用于本年度"}</small>` : ""}${use}${customerFactCorrection(project, fact, canConfirm, data.usage?.factVersions)}</td></tr>`;
           }
           const candidate = row.candidate;
           const source = candidate ? `${candidate.origin === "MANUAL" ? `${safe(candidate.enteredBy || "")} 录入，待确认` : "Agent 读出"}${candidate.sourceLocators?.quantity ? ` · <button class="text-button" type="button" data-uf-page="${safe(page(row))}">${safe(where(candidate.sourceLocators.quantity))}</button>` : ""}${candidate.flags?.includes("UNIT_UNCONFIRMED") ? `<br><small class="uf-warn">原文单位「${safe(candidate.rawUnit)}」，请在上方选择单位</small>` : ""}` : "<small>没有读出，请对照原件填写</small>";
@@ -1669,8 +1730,8 @@
         const who = data.user?.name || "你";
         const action = !open.length ? "" : canConfirm
           ? `<button class="button button--primary" type="button" data-uf-submit="confirm">以 ${safe(who)} 的名义确认并用于 ${safe(project.year)} 年度</button>`
-          : canEnter && counts.empty ? `<button class="button button--primary" type="button" data-uf-submit="enter">提交给协调人确认</button>` : canEnter ? `<small class="uf-hint">已提交，等企业管理员或项目协调人确认。</small>` : "";
-        const reject = canConfirm && counts.read ? `<button class="text-button" type="button" data-uf-reject>这份读错了，退回</button>` : "";
+          : canEnter && counts.empty ? `<button class="button button--primary" type="button" data-uf-submit="enter">提交给协调人确认</button>` : "";
+        const reject = canConfirm && (counts.read || counts.entered) ? `<button class="text-button" type="button" data-uf-reject>${counts.read ? "这份读错了，退回" : "退回给录入人"}</button>` : "";
         const status = !open.length ? statusChip(`已完成 · ${counts.done} 条`, "") : statusChip([counts.read ? `读出 ${counts.read} 条待确认` : "", counts.entered ? `录入 ${counts.entered} 条待确认` : "", counts.empty ? `缺 ${counts.empty} 个月` : ""].filter(Boolean).join(" · "), "warn");
         const doneLine = counts.done && seesSelection ? `<p class="uf-landed">已确认的数据进入企业数据资产${rows.some((row) => row.fact && bound.has(row.fact.id)) ? `，并用于 ${safe(project.year)} 年度 CBAM 核算` : ""}。<button class="text-button" type="button" data-customer-view="data-calculation" data-focus=".customer-usage[aria-label='CBAM 数据输入']">查看核算用的数据 →</button></p>` : "";
         cards.push({ open: open.length > 0, html: `<details class="uf-card${open.length ? "" : " is-done"}${/^(image\/|application\/pdf)/.test(file.mediaType || "") ? "" : " uf-card--sheet"}" data-uf-card data-evidence-id="${safe(file.id)}" data-project-id="${safe(project.id)}" data-media="${safe(file.mediaType || "")}" data-filename="${safe(file.filename)}" ${open.length || only ? "open" : ""}>
@@ -1678,6 +1739,7 @@
           <div class="uf-card__body">
             <div class="uf-original" data-uf-original><p class="muted">正在打开原件…</p></div>
             <div class="uf-values">
+              ${returnedForFile.length ? `<div class="usage-returned" role="status"><strong>退回意见 · 请对照原件重新录入</strong><ul>${returnedForFile.map((item) => `<li>${safe(item.periodStart)} 至 ${safe(item.periodEnd)}，${safe(item.rawValue)} ${safe(item.rawUnit || "")}：${safe(item.decidedBy)} 退回：${safe(item.note)}</li>`).join("")}</ul></div>` : ""}
               ${open.length ? `<div class="uf-shared">${shared}</div>` : ""}
               <table class="uf-table"><thead><tr><th>期间</th>${request.dataItemCode === "PRODUCTION_T" ? "<th>产品</th>" : ""}<th>数值</th><th>来源</th></tr></thead><tbody>${(() => {
                 // Opened from one product's row: that product first, the same original's other products after.
@@ -1686,10 +1748,12 @@
                 const others = rows.filter((row) => row.productId && row.productId !== focusProduct);
                 return mine.map(rowHtml).join("") + (others.length ? `<tr class="uf-divider"><td colspan="4">同一份原件上的其它产品（可以一并填写）</td></tr>${others.map(rowHtml).join("")}` : "");
               })()}</tbody></table>
-              ${open.length ? `<p class="uf-hint">${counts.entered && !counts.read && canConfirm ? "<strong>这些数值是人工录入的，Agent 没有从这份原件读出数值；确认前请对照左边原件逐项核对，确认原件确实是这项资料。</strong>" : ""}${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>
+              ${open.length && counts.entered && canConfirm ? `<p class="uf-manual-warning" role="note">这些数值是人工录入的，Agent 没有从这份原件读出数值；确认前请对照左边原件逐项核对，确认原件确实是这项资料。</p>` : ""}
+              ${open.length && (canConfirm || counts.empty) ? `<p class="uf-hint">${flagged ? "原文单位不是标准写法，请先在上方选好单位。" : ""}改过的数值会标出原读数；空着的行不会提交。</p>` : ""}
+              ${open.length ? `
               <div class="uf-actions">${action}${reject}<p class="uf-result" role="status" data-uf-result></p></div>
-              <div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
-                <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-uf-reject-confirm>退回这份的 ${counts.read} 条读数</button><button class="text-button" type="button" data-uf-reject-cancel>取消</button></div></div>` : ""}
+              ${reject ? `<div class="uf-reject" data-uf-reject-box hidden><label>退回原因（会显示给录入人和上传的人）<textarea rows="2" maxlength="500" placeholder="例如：读错了月份，请对照原件第 5 行"></textarea></label>
+                <div class="action-bar"><button class="button button--secondary button--sm" type="button" data-uf-reject-confirm>退回这份的 ${counts.read + counts.entered} 条待确认值</button><button class="text-button" type="button" data-uf-reject-cancel>取消</button></div></div>` : ""}` : ""}
               ${doneLine}
             </div>
           </div></details>` });
@@ -1731,7 +1795,7 @@
     const roles = data.user?.roles || [];
     const canConfirm = !project?.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canReject = !project?.sealedAt && (canConfirm || roles.includes("customer_contrib"));
-    const origin = (item) => (item.origin === "MANUAL" ? `补录 · ${safe(item.enteredBy)}` : "系统提取");
+    const origin = (item) => (item.origin === "MANUAL" ? `${item.revision > 1 ? "更正" : "补录"} · ${safe(item.enteredBy)}` : "系统提取");
     const source = (item) => item.sourceLocators?.manual ? `录入说明：${safe(item.sourceLocators.manual.note)}` : ["quantity", "unit", "period", "metric", "material", "document", "supplier", "product"].map((key) => item.sourceLocators?.[key]).filter(Boolean)
       .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index)
       .map((place) => `${place.sheet ? `工作表「${safe(place.sheet)}」` : place.page ? `第 ${safe(place.page)} 页` : ""}第 ${safe(place.line)} 行「${safe(place.quote)}」${place.ocr ? "（扫描识别）" : ""}`).join("<br>");
@@ -1779,7 +1843,7 @@
     const factRowOf = (item) => `<tr class="shared-row"><td data-label="用量"><small class="shared-type">${safe(customerItemLabel(item.dataItemCode))} · 已确认 · 第 ${safe(item.revision)} 版 · ${origin(item)}</small>${amount(item)}${customerDataItems[item.dataItemCode]?.gasVolume ? `<small>计量温度：${safe(customerVolumeReferences[item.volumeReference] || "未说明")}</small>` : ""}</td>
       <td data-label="设施 · 文件"><strong>${safe(item.facilityName)}</strong>${item.productRecordId ? `<small>${safe(customerProductLabel({ name: item.productName, variant: item.productVariant, cnCode: item.productCn }))}${item.outputBasis && !item.documentRef ? ` · ${safe(customerBasisLabels[item.outputBasis])}` : ""}</small>` : ""}${customerPrecursorLines(item)}<small>${safe(item.filename)}</small></td>
       <td data-label="原文"><small>${source(item)}</small></td>
-      <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip(item.sourceLocators?.edited ? "修改后确认" : "已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}</small>${item.sourceLocators?.edited ? `<small>原为 ${safe(item.sourceLocators.edited.before.rawValue)} ${safe(item.sourceLocators.edited.before.rawUnit || "")}（${safe(item.sourceLocators.edited.before.periodStart)} 至 ${safe(item.sourceLocators.edited.before.periodEnd)}）</small>` : ""}</td></tr>`;
+      <td data-label="状态">${customerUnverified(item) ? statusChip("已确认 · 未核查，不能用于核算", "warn") : statusChip(item.sourceLocators?.edited ? "修改后确认" : "已具名确认")}</td><td data-label="确认"><small>${safe(item.confirmedBy)} · ${safe(String(item.confirmedAt).slice(0, 10))}${item.revision > 1 ? ` · 第 ${safe(item.revision)} 版（${safe(item.correctionReason || "已更正")}）` : ""}</small>${item.sourceLocators?.edited ? `<small>原为 ${safe(item.sourceLocators.edited.before.rawValue)} ${safe(item.sourceLocators.edited.before.rawUnit || "")}（${safe(item.sourceLocators.edited.before.periodStart)} 至 ${safe(item.sourceLocators.edited.before.periodEnd)}）</small>` : ""}${customerFactCorrection(project, item, canConfirm, data.usage?.factVersions)}</td></tr>`;
     // Values the Agent read with nothing to warn about may be confirmed together, by name.
     const clean = canConfirm ? usage.candidates.filter((item) => item.origin === "MODEL" && !item.outdated && !(item.conflictingFactIds || []).length && !customerDataItems[item.dataItemCode]?.verified
       && (item.flags || []).every((flag) => flag === "PRECURSOR_MATCHED")

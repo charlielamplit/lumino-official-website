@@ -8,6 +8,23 @@
     toast.timer = window.setTimeout(() => element.classList.remove("show"), 2800);
   }
 
+  function confirmPortalAction({ title, object, impact, confirmLabel, trigger }) {
+    const dialog = $("#portalConfirmDialog");
+    if (dialog.open) return Promise.resolve(false);
+    $("#portalConfirmTitle").textContent = title;
+    $("#portalConfirmObject").textContent = object;
+    $("#portalConfirmImpact").textContent = impact;
+    $("#portalConfirmSubmit").textContent = confirmLabel;
+    dialog.returnValue = "cancel";
+    dialog.showModal();
+    dialog.querySelector('[value="cancel"]').focus();
+    return new Promise((resolve) => dialog.addEventListener("close", () => {
+      const confirmed = dialog.returnValue === "confirm";
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      resolve(confirmed);
+    }, { once: true }));
+  }
+
 
 
 
@@ -122,6 +139,8 @@
   }
 
   function clearRealCustomerViewData() {
+    // The live upload form may be mounted in a role page that is cleared below.
+    placeCustomerEvidence("cbam");
     customerPortalData = null;
     customerCnExisting = new Set();
     customerCnSelected.clear();
@@ -158,6 +177,9 @@
     $("#customerProductList").replaceChildren();
     $("#customerFacilityList").replaceChildren();
     $("#customerProductCount").textContent = "";
+    $("#customerProductCandidateNotice").hidden = true;
+    $("#customerProductCandidateCount").textContent = "0";
+    $("#customerProductEmpty").hidden = false;
     $("#customerFacilityCount").textContent = "";
     document.querySelectorAll("[data-customer-record]").forEach(resetCustomerRecordForm);
     $("#customerCnSelected").replaceChildren();
@@ -184,22 +206,23 @@
 
   window.addEventListener("resize", () => window.requestAnimationFrame(alignCustomerRail));
 
-  // The CBAM pages in the order the demo workspace shows them, per role: the administrator
-  // and coordinator see the whole year; a contributor sees what is assigned to them; an
-  // approver sees what waits for a decision. Several roles see the union, in this order.
+  // Personal work stays first for contributors and approvers; every role can open the same project overview.
   const REAL_CBAM_VIEWS = new Set(["cbam", "annual", "roadmap", "products", "data-calculation", "plan", "cbam-deliverables", "assigned", "approvals"]);
   const CUSTOMER_ROLE_NAMES = { customer_admin: "企业管理员", customer_owner: "项目协调人", customer_contrib: "数据贡献者", customer_approver: "内部审批人" };
   const customerRoleNames = (roles = []) => ["customer_admin", "customer_owner", "customer_contrib", "customer_approver"].filter((role) => roles.includes(role)).map((role) => CUSTOMER_ROLE_NAMES[role]).join(" · ") || "企业成员";
   const customerCanEdit = () => (customerPortalData?.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
   function customerCbamNav(roles = []) {
     if (roles.some((role) => ["customer_admin", "customer_owner"].includes(role))) return [
-      ["cbam", "◉", "当前工作"], ["annual", "○", "年度项目"], ["roadmap", "→", "全年流程"], ["products", "◇", "产品与设施"],
+      ["cbam", "◉", "项目总览"], ["products", "◇", "产品与设施"],
       ["data-calculation", "▦", "数据与核算"], ["plan", "✓", "监测计划"], ["cbam-deliverables", "□", "报告与交付"],
       ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
     ];
     return [
-      ...(roles.includes("customer_contrib") ? [["assigned", "◉", "分配给我"], ["data-calculation", "▦", "我的材料"]] : []),
-      ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"], ["cbam-deliverables", "□", "合规交付"], ["roadmap", "→", "全年流程"]] : []),
+      ...(roles.includes("customer_contrib") ? [["assigned", "◉", "分配给我"]] : []),
+      ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
+      ["cbam", "○", "项目总览"],
+      ...(roles.includes("customer_contrib") ? [["data-calculation", "▦", "我的材料"]] : []),
+      ...(roles.includes("customer_approver") ? [["cbam-deliverables", "□", "合规交付"]] : []),
     ];
   }
   // The CBAM page a person lands on: their own work first.
@@ -271,7 +294,7 @@
     $("#sidebarChannel").hidden = !showSecondary;
     if (showSecondary) {
       $("#sidebarChannel").innerHTML = `<p class="sidebar-channel__eyebrow">CBAM · 已开通</p><strong>${safe(serviceRegistry.cbam.name)}</strong><span>${safe(project.year)} 年度项目 · ${safe(customerRoleNames(customerPortalData.user.roles))}</span>`;
-      const active = (target) => target === view || (["setup", "new-year"].includes(view) && target === "annual");
+      const active = (target) => target === view || (["setup", "new-year", "annual", "roadmap"].includes(view) && target === "cbam");
       $("#roleNav").innerHTML = customerCbamNav(customerPortalData.user.roles).map(([target, icon, label]) =>
         serviceNavButton(target, icon, label, { customerView: target, active: active(target) })).join("");
       // On a phone the sub-menu scrolls sideways: the current page is brought into view.
@@ -488,12 +511,51 @@
 
   function renderCustomerProductSectors() {
     if (!customerPortalData || !customerCnCatalog.length) return;
-    for (const label of document.querySelectorAll("[data-product-id]")) {
+    for (const label of document.querySelectorAll("#customerProductList [data-product-id]")) {
       const record = customerPortalData.records?.find((item) => item.id === label.dataset.productId);
       const code = record?.cnCode;
       const catalog = customerCnCatalog.find((item) => item.cnCode === code);
-      if (record && catalog) label.textContent = `CN ${code} · ${customerSectorLabels[catalog.sector] || catalog.sector} · ${record.name}`;
+      if (record && catalog) label.querySelector("small").textContent = `CN ${code}${record.variant ? ` · ${record.variant}` : ""} · ${customerSectorLabels[catalog.sector] || catalog.sector}`;
     }
+  }
+
+  function renderCustomerPreviousProducts(data, project, canEdit) {
+    const option = $("#customerPreviousProductOption");
+    option.hidden = !canEdit;
+    if (!canEdit) return;
+    const available = (data.masters || []).filter((item) => item.kind === "product"
+      && item.uses?.some((use) => use.year < project.year)
+      && !item.uses.some((use) => use.projectId === project.id));
+    const years = [...new Set(available.flatMap((item) => item.uses.filter((use) => use.year < project.year).map((use) => use.year)))].sort((a, b) => b - a);
+    const yearSelect = $("#customerPreviousYear");
+    const selectedYear = Number(yearSelect.value);
+    yearSelect.replaceChildren(...years.map((year) => new Option(`${year} 年度`, String(year))));
+    const year = years.includes(selectedYear) ? selectedYear : years[0];
+    if (year) yearSelect.value = String(year);
+    yearSelect.closest("label").hidden = !years.length;
+    const list = $("#customerPreviousProductList");
+    list.replaceChildren();
+    for (const item of available.filter((master) => master.uses.some((use) => use.year === year))) {
+      const row = document.createElement("li");
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = item.id;
+      const text = document.createElement("span");
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const meta = document.createElement("small");
+      meta.textContent = `CN ${item.cnCode}${item.variant ? ` · ${item.variant}` : ""} · 主档第 ${item.revision} 版`;
+      text.append(name, meta);
+      label.append(checkbox, text);
+      row.append(label);
+      list.append(row);
+    }
+    $("#customerPreviousProductEmpty").textContent = years.length
+      ? "选择要加入本年度的产品；每次最多 50 项，带入后请核对详情。"
+      : "暂无可从往年带入的产品，或往年产品已全部加入本年度。";
+    $("#customerPreviousProductAdd").hidden = !years.length;
+    $("#customerPreviousProductAdd").disabled = true;
   }
 
   async function portalCustomerApi(path, { method = "GET", body, token } = {}) {
@@ -568,11 +630,26 @@
   function resetCustomerRecordForm(form) {
     form.reset();
     delete form.dataset.recordId;
-    form.querySelector('button[type="submit"]').textContent = {
+    if (form.id === "customerProductEditForm") {
+      form.querySelector("[data-precursor-rows]").replaceChildren();
+      $("#customerProductPrecursors").open = false;
+    }
+    if (form.id === "customerProductAddForm") {
+      delete form.dataset.splitFrom;
+      $("#customerProductSplitFields").hidden = true;
+      $("#customerProductSplitFields").querySelector("[data-split-purchased]").hidden = true;
+      form.elements.variant.required = false;
+      form.elements.cnCode.readOnly = false;
+      form.elements.precursorCnCode.required = false;
+      form.elements.precursorSupplier.required = false;
+    }
+    form.querySelector('button[type="submit"]').textContent = form.id === "customerProductEditForm" ? "保存修改" : {
       product: "保存产品", facility: "保存设施",
     }[form.dataset.customerRecord];
-    form.querySelector("[data-customer-cancel]").hidden = true;
-    if (form.dataset.customerRecord === "product") $("#customerProductManual").open = false;
+    const cancel = form.querySelector("[data-customer-cancel]");
+    if (cancel && form.id !== "customerProductEditForm") cancel.hidden = true;
+    if (form.id === "customerProductAddForm") $("#customerProductManual").open = false;
+    if (form.id === "customerProductEditForm" && $("#customerProductEditDialog").open) $("#customerProductEditDialog").close();
   }
 
   function setCustomerPortalView(view, focus = false) {
@@ -594,13 +671,12 @@
     if (cbamViews.has(view) && customerPortalData?.projects?.length) {
       const roles = customerPortalData?.user?.roles || [];
       const mine = customerCbamNav(roles).map(([key]) => key);
-      if (mine.length && !mine.includes(view)) { if (view !== "cbam") toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
+      const canSeeProjectDetail = view === "roadmap" || (view === "annual" && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)));
+      if (mine.length && !mine.includes(view) && !canSeeProjectDetail) { toast("当前角色看不到这一页，已打开你负责的页面。"); view = customerCbamHome(roles); }
     }
     if (!["home", "services", ...REAL_CBAM_VIEWS, "tasks", "assets", "deliverables", "setup", "members", "new-year"].includes(view)) return;
-    if (view === "new-year" && !customerCanEdit()) view = "annual";
+    if (view === "new-year" && !customerCanEdit()) view = customerCbamHome(customerPortalData?.user?.roles);
     if (view === "members" && !canManageMembers()) view = "home";
-    // People who do not run the project land on their own work when they open CBAM.
-    if (view === "cbam" && !customerCanEdit()) view = customerCbamHome(customerPortalData?.user?.roles);
     customerPortalView = view;
     placeCustomerEvidence(view);
     if (view === "members") void loadMembers();
@@ -623,11 +699,13 @@
     const products = projectRecords.filter((record) => record.kind === "product");
     const facilities = projectRecords.filter((record) => record.kind === "facility");
     const links = projectRecords.filter((record) => record.kind === "production_link");
+    const allDefault = products.length > 0 && products.every((record) => record.cbamMethod === "EU_DEFAULT");
+    stashedSections.customerProductionLinksSection.hidden = allDefault;
     const linkForm = $("#customerProductionLinkForm");
     const canEditLinks = !project?.sealedAt && project?.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
-    const canLink = canEditLinks && products.length > 0 && facilities.length > 0;
+    const canLink = canEditLinks && !allDefault && products.length > 0 && facilities.length > 0;
     linkForm.hidden = !canLink;
-    $("#customerProductionLinksSetup").hidden = !canEditLinks || canLink;
+    $("#customerProductionLinksSetup").hidden = !canEditLinks || allDefault || canLink;
     $("#customerProductionLinksHint").textContent = !project
       ? "先启动年度项目，再建立产品与设施关系。"
       : !products.length || !facilities.length
@@ -680,7 +758,8 @@
     if (linkedFacilityIds.has(previousFacility)) planForm.elements.facilityId.value = previousFacility;
     planForm.elements.quarter.value = previousQuarter;
     // Facility, then period, then item: the order people look for them in.
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && customerDataItems[record.dataItemCode])
+    const defaultDocuments = customerPlanFiles(customerPortalData, project).some((item) => item.record.dataItemCode === "SCOPE_DOCUMENTS");
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && (customerDataItems[record.dataItemCode] || defaultDocuments && record.dataItemCode === "SCOPE_DOCUMENTS"))
       .sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-CN", { numeric: true }));
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
@@ -775,13 +854,15 @@
     placeCustomerEvidence(customerPortalView);
   }
 
-  // The upload section lives on 当前工作; a contributor uses it from 分配给我.
+  // Keep the upload form out of the overview; move its live DOM node between role material pages.
   function placeCustomerEvidence(view) {
     const evidence = document.querySelector(".customer-evidence");
-    const slot = view === "assigned" ? document.querySelector("[data-real-evidence-slot]") : null;
+    const slot = view === "assigned" ? document.querySelector('[data-customer-view-panel="assigned"] [data-real-evidence-slot]')
+      : view === "data-calculation" && customerDataTab === "data" ? document.querySelector('[data-customer-view-panel="data-calculation"] [data-real-evidence-slot]') : null;
     if (!evidence) return;
     if (slot) slot.append(evidence);
     else if (!evidence.closest('[data-customer-view-panel="cbam"]')) $("#customerCbamWorkFrame").after(evidence);
+    evidence.hidden = !slot;
   }
 
   // Leaving it to the Agent needs no document type and replaces nothing.
@@ -805,10 +886,24 @@
     if (available.some((item) => item.id === current)) form.elements.supersedesEvidenceId.value = current;
   }
 
+  const CUSTOMER_SETUP_STEPS = ["identity", "product", "facility", "review"];
+  const customerSetupStepKey = (data, project) => `lumino-portal-setup-step:${data.tenant.id}:${data.user.id}:${project.id}`;
+
+  function restoredCustomerWorkspaceStep(data, project, counts, defaultsOnly) {
+    if (!project) return "identity";
+    let savedStep = null;
+    try { savedStep = window.sessionStorage.getItem(customerSetupStepKey(data, project)); } catch { /* optional */ }
+    return CUSTOMER_SETUP_STEPS.includes(savedStep) ? savedStep : !counts.product ? "product" : !counts.facility && !defaultsOnly ? "facility" : "review";
+  }
+
   function setCustomerWorkspaceStep(step, focus = false) {
     const hasProject = !$("#customerProjectSummary").hidden;
-    if (!hasProject && step !== "identity") return;
+    if (!CUSTOMER_SETUP_STEPS.includes(step) || (!hasProject && step !== "identity")) return;
     customerWorkspaceStep = step;
+    if (hasProject) {
+      const project = customerProject();
+      if (project) try { window.sessionStorage.setItem(customerSetupStepKey(customerPortalData, project), step); } catch { /* optional */ }
+    }
     document.querySelectorAll("[data-customer-step]").forEach((button) => {
       button.disabled = !hasProject && button.dataset.customerStep !== "identity";
       if (button.dataset.customerStep === step) button.setAttribute("aria-current", "step");
@@ -933,10 +1028,12 @@
     window.setTimeout(() => window.LuminoTenantAgent?.refresh(), 0);
     $("#loginScreen").hidden = true;
     $("#portal").hidden = false;
-    $("#customerWorkspaceTitle").textContent = "启动 CBAM 年度项目";
-    $("#customerWorkspaceIntro").textContent = "分步建立项目范围，完成后进入 CBAM 项目继续工作。";
     $("#customerTenantName").value = data.tenant.name;
     const project = customerProject();
+    $("#customerWorkspaceTitle").textContent = project ? `继续完善 ${project.year} 年度项目` : "启动 CBAM 年度项目";
+    $("#customerWorkspaceIntro").textContent = project
+      ? "已保存的内容会保留在本年度草稿中。可以随时返回项目总览；正式范围确认和测算另有核对门槛。"
+      : "先建立年度项目草稿，再逐步核对产品、CN 编码与生产设施。";
     $("#customerSetupForm").hidden = Boolean(project);
     $("#customerProjectSummary").hidden = !project;
     const projectRecords = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
@@ -945,22 +1042,23 @@
     const defaultsOnly = madeProducts.length > 0 && madeProducts.every((record) => record.cbamMethod === "EU_DEFAULT");
     for (const [step, label] of Object.entries({
       identity: project ? "已确认" : "待确认",
-      product: counts.product ? `已保存 ${counts.product}` : "待设置",
-      facility: counts.facility ? `已保存 ${counts.facility}` : defaultsOnly ? "默认值无需登记" : "待设置",
-      review: counts.product && (counts.facility || defaultsOnly) ? "可进入" : "待核对",
+      product: counts.product ? `已保存 ${counts.product}` : "可后补",
+      facility: counts.facility ? `已保存 ${counts.facility}` : defaultsOnly ? "默认值无需登记" : "可后补",
+      review: counts.product && (counts.facility || defaultsOnly) ? "可进入" : "可进入草稿",
     })) $(`[data-customer-step-status="${step}"]`).textContent = label;
-    if (!customerWorkspaceStep || (!project && customerWorkspaceStep !== "identity")) customerWorkspaceStep = !project ? "identity" : !counts.product ? "product" : !counts.facility && !defaultsOnly ? "facility" : "review";
+    if (!customerWorkspaceStep || (!project && customerWorkspaceStep !== "identity")) customerWorkspaceStep = restoredCustomerWorkspaceStep(data, project, counts, defaultsOnly);
     renderCustomerPortalPages(data, project, counts);
     if (project) {
       $("#customerProjectDetail").textContent = `${data.tenant.name} · CBAM ${project.year} 年度项目 · ${counts.product && (counts.facility || defaultsOnly) ? "基础范围已建立" : "范围待完善"}`;
       $("#customerProductNext").dataset.customerStepTarget = defaultsOnly ? "review" : "facility";
-      $("#customerProductNext").textContent = defaultsOnly ? "默认值无需设施，核对范围 →" : "继续登记生产设施 →";
+      $("#customerProductNext").textContent = !counts.product ? "先跳过产品，继续登记设施 →" : defaultsOnly ? "默认值无需设施，核对范围 →" : "继续登记生产设施 →";
       $("#customerFacilityGuide").textContent = defaultsOnly ? "全部产品采用成品欧盟默认值，无需登记生产设施。可直接核对范围并进入项目。" : "填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。";
       $("#customerProjectSummary").dataset.projectId = project.id;
       const canEdit = !project.sealedAt && project.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
       document.querySelectorAll("[data-customer-record]").forEach((form) => { form.hidden = !canEdit; });
       $("#customerCnPicker").hidden = !canEdit;
       $("#customerProductManual").hidden = !canEdit;
+      $("#customerAddProductButton").hidden = !canEdit;
       $("#customerTenantDisplay").hidden = false;
       $("#customerTenantDisplayName").textContent = data.tenant.name;
       $("#customerTenantEditButton").hidden = !canEdit;
@@ -974,34 +1072,93 @@
         ["product", "customerProductList", "customerProductCount"],
         ["facility", "customerFacilityList", "customerFacilityCount"],
       ]) {
-        const records = (data.records || []).filter((record) => record.projectId === project.id && record.kind === kind);
+        const records = (data.records || []).filter((record) => record.projectId === project.id && record.kind === kind)
+          .sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.id).localeCompare(String(b.id)));
         const list = $(`#${listId}`);
         list.replaceChildren();
-        for (const record of records) {
+        for (const [index, record] of records.entries()) {
           const item = document.createElement("li");
           const label = document.createElement("span");
-          label.textContent = descriptions[kind](record);
-          if (kind === "product") label.dataset.productId = record.id;
+          if (kind === "product") {
+            item.className = "customer-product-row";
+            const number = document.createElement("span");
+            number.className = "customer-product-row__number";
+            number.textContent = `P-${String(index + 1).padStart(2, "0")}`;
+            number.setAttribute("aria-label", `年度清单序号 ${index + 1}`);
+            item.append(number);
+            label.className = "customer-product-row__label";
+            label.dataset.productId = record.id;
+            const name = document.createElement("strong");
+            name.textContent = record.name;
+            name.title = record.name;
+            const code = document.createElement("small");
+            code.textContent = `CN ${record.cnCode}${record.variant ? ` · ${record.variant}` : ""}`;
+            label.append(name, code);
+          } else label.textContent = descriptions[kind](record);
           item.append(label);
           if (canEdit) {
             const edit = document.createElement("button");
             edit.type = "button";
-            edit.className = "link-button";
-            edit.textContent = "修改";
+            edit.className = kind === "product" ? "icon-button" : "link-button";
+            if (kind === "product") {
+              edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5l4 4L9 19H5v-4L16.5 3.5Z"/></svg>';
+              edit.title = "修改资料";
+            } else edit.textContent = "修改";
             edit.setAttribute("aria-label", `修改${descriptions[kind](record)}`);
             edit.addEventListener("click", () => {
-              const form = document.querySelector(`[data-customer-record="${kind}"]`);
+              const form = kind === "product" ? $("#customerProductEditForm") : document.querySelector('[data-customer-record="facility"]');
+              resetCustomerRecordForm(form);
               for (const [key, value] of Object.entries(record)) {
                 const input = form.elements.namedItem(key);
                 if (input) input.value = value;
               }
               form.dataset.recordId = record.id;
-              if (kind === "product") $("#customerProductManual").open = true;
-              form.querySelector('button[type="submit"]').textContent = "保存修改";
-              form.querySelector("[data-customer-cancel]").hidden = false;
-              form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              if (kind === "product") {
+                form.querySelector("[data-precursor-rows]").innerHTML = (record.precursors || []).map(customerPrecursorRow).join("");
+                $("#customerProductPrecursors").open = Boolean(record.precursors?.length);
+                $("#customerProductEditTitle").textContent = `修改产品资料 · ${record.cnCode}`;
+                $("#customerProductEditDialog").showModal();
+              } else {
+                form.querySelector('button[type="submit"]').textContent = "保存修改";
+                form.querySelector("[data-customer-cancel]").hidden = false;
+                form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              }
             });
-            item.append(edit);
+            if (kind === "product") {
+              const actions = document.createElement("div");
+              actions.className = "customer-product-row__actions";
+              actions.append(edit);
+              const remove = document.createElement("button");
+              remove.type = "button";
+              remove.className = "icon-button";
+              remove.dataset.customerRemoveProduct = record.id;
+              remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 3h4M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>';
+              remove.title = "删除本年度产品";
+              remove.setAttribute("aria-label", `删除本年度产品：${record.name}，CN ${record.cnCode}`);
+              remove.addEventListener("click", async () => {
+                const confirmed = await confirmPortalAction({
+                  title: "从本年度产品清单删除？",
+                  object: `${record.name} · CN ${record.cnCode}`,
+                  impact: `将从 ${project.year} 年度清单移出。企业产品主档与审计历史会保留；已有当前年度业务引用时无法删除。`,
+                  confirmLabel: "删除本年度产品",
+                  trigger: remove,
+                });
+                if (!confirmed) return;
+                remove.disabled = true;
+                try {
+                  const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+                  const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+                    body: { operation: "remove_product", recordId: record.id } });
+                  if (!result.removed) { toast(result.reason || "该产品暂时不能删除。"); return; }
+                  showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+                  $("#customerSetupSavedTitle").focus({ preventScroll: true });
+                  toast("已从本年度产品清单删除。企业产品主档仍保留。");
+                } catch (error) { toast(error.message || "删除失败，请稍后重试。"); }
+                finally { if (remove.isConnected) remove.disabled = false; }
+              });
+              actions.append(remove);
+              item.append(actions);
+            } else item.append(edit);
           }
           list.append(item);
         }
@@ -1009,22 +1166,28 @@
       }
       // Products the Agent read and nobody has adopted yet: counted here so the wizard does not look empty.
       const waitingProducts = (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW" && item.kind === "PRODUCT").length;
-      const waitingAll = (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW").length;
-      if (waitingAll) $("#customerProductCount").innerHTML = `已保存 ${counts.product} 项 · <button class="text-button" type="button" data-customer-view="products">Agent 读出 ${waitingAll} 条候选，去采用 →</button>`;
+      $("#customerProductCandidateNotice").hidden = !waitingProducts;
+      $("#customerProductCandidateCount").textContent = String(waitingProducts);
+      $("#customerProductEmpty").hidden = Boolean(counts.product);
+      $("#customerProductEmpty").textContent = waitingProducts
+        ? "候选尚未成为已登记产品。请先逐条核对采用，也可稍后再处理。"
+        : "尚未登记产品。可以先进入项目草稿，之后继续补充。";
       customerCnExisting = new Set((data.records || []).filter((record) => record.projectId === project.id && record.kind === "product").map((record) => record.cnCode));
       for (const code of customerCnExisting) customerCnSelected.delete(code);
       if (canEdit) void loadCustomerCnCatalog().catch(() => {});
       renderCustomerCnPicker();
       renderCustomerProductSectors();
+      renderCustomerPreviousProducts(data, project, canEdit);
       $("#customerOverviewProducts").textContent = String(counts.product);
       $("#customerOverviewFacilities").textContent = String(counts.facility);
       // Agent product candidates count: the wizard may end, and they are adopted on the products page.
       const productsReady = counts.product || waitingProducts;
-      $("#customerOverviewHint").textContent = !productsReady || (!counts.facility && !defaultsOnly)
-        ? "请先保存产品 CN 码；成品实测还需一座生产设施，全默认值请逐产品补充原产国和申报数量。"
-        : counts.product ? defaultsOnly ? "产品已选择全默认值，核对原产国与申报数量后进入项目；无需生产设施。" : "产品与生产设施已保存。核对后进入项目，查看范围与材料准备状态。"
-          : `Agent 已读出 ${waitingProducts} 项产品候选。完成引导后，在“产品与设施”页逐条采用。`;
-      $("#customerCompleteSetup").disabled = !productsReady || (!counts.facility && !defaultsOnly);
+      const scopeReady = productsReady && (counts.facility || defaultsOnly);
+      $("#customerOverviewHint").textContent = !scopeReady
+        ? "年度项目已保存为草稿。可以先进入项目上传报关单或产品清单，再补全 CN 编码与生产设施；正式确认范围和测算仍需通过各自的核对。"
+        : counts.product ? defaultsOnly ? "产品已选择全默认值。进入项目后继续核对原产国与申报数量；无需登记生产设施。" : "产品与生产设施已保存。进入项目后还需核对并正式确认年度范围。"
+          : `Agent 已读出 ${waitingProducts} 项产品候选。进入项目后，在“产品与设施”页逐条核对采用。`;
+      $("#customerCompleteSetup").textContent = scopeReady ? "进入项目总览 →" : "进入已保存的项目草稿 →";
     }
     document.querySelectorAll("[data-usage-form]").forEach((usageForm) => syncCustomerUsageForm(usageForm));
     const precursorForm = $("#customerPrecursorForm");
@@ -1039,17 +1202,18 @@
   async function restorePortalCustomerSession({ focus = false } = {}) {
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     if (!token) return false;
+    let data;
     try {
-      const data = await portalCustomerApi("/api/portal-workspace", { token });
-      // Every enterprise, a demo one included, sees the product (docs/pitfalls.md #1).
-      showCustomerWorkspace(data);
-      if (focus) setCustomerPortalView(customerPortalView || "home", true);
-      return true;
+      data = await portalCustomerApi("/api/portal-workspace", { token });
     } catch (_) {
       clearPortalCustomerSession();
       LuminoAuthStore.removeItem("lumino-portal-session-mode");
       return false;
     }
+    // A rendering error must remain visible; it is not an invalid session.
+    showCustomerWorkspace(data);
+    if (focus) setCustomerPortalView(customerPortalView || "home", true);
+    return true;
   }
 
   // An account in several enterprises chooses one after the password is checked.
@@ -1289,7 +1453,13 @@
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-customer-plan-upload]");
     if (!button) return;
-    setCustomerPortalView("cbam");
+    customerDataTab = "data";
+    const project = customerProject();
+    const records = (customerPortalData.records || []).filter((record) => record.projectId === project?.id);
+    const counts = Object.fromEntries(["product", "facility", "material_request", "production_link"].map((kind) => [kind, records.filter((record) => record.kind === kind).length]));
+    renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
+    placeCustomerSections();
+    setCustomerPortalView(customerScopedContributor(customerPortalData) ? "assigned" : "data-calculation");
     const form = $("#customerEvidenceForm");
     if (!form || form.hidden) { toast("现在不能上传文件，请稍后再试或联系企业管理员。"); return; }
     form.elements.materialRequestId.value = button.dataset.customerPlanUpload;
@@ -1490,6 +1660,7 @@
       stashCustomerSections();
       renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
       placeCustomerSections();
+      placeCustomerEvidence(customerPortalView);
       if ($("#customerPrecursorForm")) syncCustomerPrecursorForm($("#customerPrecursorForm"));
       if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
       document.querySelector(`[data-customer-tab="${view}:${section}"]`)?.focus();
@@ -1499,6 +1670,7 @@
     if (!button) return;
     if (button.dataset.customerSetupStep) setCustomerWorkspaceStep(button.dataset.customerSetupStep);
     setCustomerPortalView(button.dataset.customerView, true);
+    if (button.dataset.focus) ensureCustomerTaskTab(button.dataset.customerView);
   });
   $("#portal")?.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-annual-correction]");
@@ -1627,6 +1799,9 @@
         targetId: form.dataset.target, dueDate: form.elements.dueDate.value || null,
       } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      const updated = [...document.querySelectorAll("[data-customer-deadline]")].find((item) => item.dataset.customerDeadline === form.dataset.customerDeadline && item.dataset.kind === form.dataset.kind && item.dataset.target === form.dataset.target);
+      const status = updated?.querySelector('[role="status"]');
+      if (status) { status.textContent = "已保存。"; window.setTimeout(() => { if (status.textContent === "已保存。") status.textContent = ""; }, 4000); }
     } catch (error) {
       feedback.textContent = error.message || "保存期限失败，请重试。";
       button.disabled = false;
@@ -1680,7 +1855,9 @@
         assigneeUserId: form.elements.assigneeUserId.value || null,
       } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      toast("材料负责人已更新。");
+      const updated = [...document.querySelectorAll("[data-material-assignment]")].find((item) => item.dataset.materialAssignment === form.dataset.materialAssignment);
+      const status = updated?.querySelector('[role="status"]');
+      if (status) { status.textContent = "已保存。"; window.setTimeout(() => { if (status.textContent === "已保存。") status.textContent = ""; }, 4000); }
     } catch (error) {
       feedback.textContent = error.message || "分配失败，请重试。";
       button.disabled = false;
@@ -1839,7 +2016,7 @@
     for (const part of [form.querySelector("[data-precursor-rows]"), form.querySelector("[data-precursor-add]")]) part.hidden = skip;
     form.querySelector("[data-precursor-rows]").toggleAttribute("inert", skip);
     form.querySelectorAll("[data-precursor-rows] :is(input, select)").forEach((field) => { field.disabled = skip; });
-    form.elements.country.required = Boolean(form.elements.cbamMethod.value);
+    form.elements.productCountry.required = Boolean(form.elements.cbamMethod.value);
     form.elements.quantityTonnes.required = Boolean(form.elements.cbamMethod.value);
     form.elements.cbamMethod.disabled = form.elements.origin.value === "RESALE";
   }
@@ -1853,7 +2030,7 @@
     form.elements.origin.value = isNew ? "OWN" : record?.origin || "OWN";
     form.elements.cbamMethod.disabled = false;
     form.elements.cbamMethod.value = isNew ? "" : record?.cbamMethod || "";
-    form.elements.country.value = isNew ? "" : record?.country || "";
+    form.elements.productCountry.value = isNew ? "" : record?.country || "";
     form.elements.quantityTonnes.value = isNew ? "" : record?.quantityTonnes || "";
     const rows = isNew ? [{}] : record?.precursors || [];
     form.querySelector("[data-precursor-suggestions]")?.replaceChildren();
@@ -1902,7 +2079,7 @@
     const precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
       ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
     const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value,
-      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.country.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
+      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.productCountry.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
       precursors: form.elements.origin.value === "RESALE" || form.elements.cbamMethod.value === "EU_DEFAULT" ? [] : precursors };
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
@@ -1918,7 +2095,7 @@
       return;
     }
     try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
-    $("#customerPrecursorFeedback").textContent = isNew ? "已新增产品。请在“当前工作”关联生产设施。" : "已保存。";
+    $("#customerPrecursorFeedback").textContent = isNew ? "已新增产品。请在“产品与设施”关联生产设施。" : "已保存。";
   });
 
   function limitCustomerUsageDates(event) {
@@ -2081,7 +2258,8 @@
   };
   document.addEventListener("click", (event) => {
     const opener = event.target.closest("[data-ledger-open]");
-    if (opener) { window.openLedgerPanel({ key: opener.dataset.ledgerOpen, month: opener.dataset.month ? Number(opener.dataset.month) : null, mode: opener.dataset.ledgerMode || null }); return; }
+    if (opener) { window.openLedgerPanel({ key: opener.dataset.ledgerOpen, month: opener.dataset.month ? Number(opener.dataset.month) : null,
+      evidenceId: opener.dataset.ledgerEvidenceId || null, mode: opener.dataset.ledgerMode || null }); return; }
     const tab = event.target.closest("[data-ledger-file]");
     if (tab) { Object.assign(ledgerState, { evidenceId: tab.dataset.ledgerFile, month: null, mode: null }); renderLedgerPanel(); return; }
     if (event.target.closest("[data-ledger-close]")) { closeLedgerPanel(); return; }
@@ -2325,7 +2503,53 @@
       } catch { /* reported below */ }
     }
     showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-    toast(`已退回 ${done} 条读数，可对照原件重新填写。`);
+    toast(`已退回 ${done} 条待确认值，可对照原件重新填写。`);
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-fact-correction]");
+    if (!form) return;
+    event.preventDefault();
+    const status = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    status.textContent = "正在保存更正…";
+    try {
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "correct_confirmed_fact", projectId: form.dataset.projectId, factId: form.dataset.factId,
+        versionId: form.dataset.versionId, value: form.elements.value.value, unit: form.elements.unit.value,
+        periodStart: form.elements.periodStart.value, periodEnd: form.elements.periodEnd.value,
+        reason: form.elements.reason.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast(`已保存第 ${result.revision} 版${result.bound ? "，本年度已改用新版本" : ""}。如对应监测控制有异常，请在抽屉中登记处理结论。`);
+    } catch (error) {
+      status.textContent = error.message || "更正失败，请重试。";
+      button.disabled = false;
+    }
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-fact-void]");
+    if (!button) return;
+    const form = button.closest("[data-fact-correction]");
+    const status = form.querySelector('[role="status"]');
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 2) { status.textContent = "请先写明作废原因，至少 2 个字。"; form.elements.reason.focus(); return; }
+    if (!window.confirm("确认作废这条已确认数据？旧版本和原因会保留，当前年度将不再使用。")) return;
+    button.disabled = true;
+    status.textContent = "正在作废…";
+    try {
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "void_confirmed_fact", projectId: form.dataset.projectId, factId: form.dataset.factId,
+        versionId: form.dataset.versionId, reason,
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("已作废，本年度不再使用这条数值；原记录和原因可在总账查看。");
+    } catch (error) {
+      status.textContent = error.message || "作废失败，请重试。";
+      button.disabled = false;
+    }
   });
 
   // "修改数值" opens the correction fields in the row or card; closing them confirms as read.
@@ -2587,12 +2811,20 @@
     event.preventDefault();
     const feedback = form.querySelector('[role="status"]');
     const button = form.querySelector('button[type="submit"]');
+    if (!["UNCHANGED", "VOIDED"].includes(form.elements.outcome.value) && !form.elements.factVersionId.value) {
+      feedback.textContent = "请先选择更正或确认后的数值版本；若尚无新版本，请先更正数值。";
+      return;
+    }
+    if (form.dataset.samePerson === "1" && form.elements.samePersonReason.value.trim().length < 8) {
+      feedback.textContent = "由登记人自行核对时，请说明无法由另一人复核的原因（至少 8 字）。";
+      return;
+    }
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
         operation: "resolve_control_finding", projectId: form.dataset.controlFindingResolve,
         findingId: form.dataset.findingId, outcome: form.elements.outcome.value,
-        factVersionId: form.elements.outcome.value === "UNCHANGED" ? null : form.elements.factVersionId.value,
+        factVersionId: ["UNCHANGED", "VOIDED"].includes(form.elements.outcome.value) ? null : form.elements.factVersionId.value,
         actionTaken: form.elements.actionTaken.value.trim(), verificationNote: form.elements.verificationNote.value.trim(),
         samePersonReason: form.elements.samePersonReason.value.trim() || null,
       } });
@@ -2619,13 +2851,13 @@
     const note = form.elements.note.value.trim();
     const feedback = form.querySelector(".scope-candidate__feedback");
     if (decision === "request_changes" && note.length < 2) { feedback.textContent = "要求修改时请写明原因。"; return; }
-    if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
+    if (!window.confirm(decision === "sign" ? "以你的名义签收这一版监测计划？签收后系统会按计划建立或沿用材料计划。" : "以你的名义要求 Lumino 修改监测计划？")) return;
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       form.querySelectorAll("button").forEach((item) => { item.disabled = true; });
       const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: { operation: "decide_plan", projectId: form.dataset.planDecide, decision, expectedSha256: form.dataset.sha, note: note || null } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      if (decision === "sign") toast(`已签收；新建 ${result.createdRequests} 项材料计划`);
+      if (decision === "sign") toast(`已签收；材料计划已就绪，本次新建 ${result.createdRequests} 项`);
     } catch (error) { feedback.textContent = error.code === "CONFLICT" ? error.message : error.message || "操作失败"; form.querySelectorAll("button").forEach((item) => { item.disabled = false; }); }
   });
 
@@ -2679,7 +2911,9 @@
     selectCustomerProject(button.dataset.customerSwitchProject);
     // From a task in another year: switch, then open where it is done.
     if (button.dataset.thenView) {
+      if (button.dataset.thenStep) setCustomerWorkspaceStep(button.dataset.thenStep);
       setCustomerPortalView(button.dataset.thenView, true);
+      if (button.dataset.thenFocus) ensureCustomerTaskTab(button.dataset.thenView);
       if (button.dataset.thenFocus) focusCustomerSection(button.dataset.thenFocus);
     }
   });
@@ -2726,11 +2960,17 @@
     if (node) node.textContent = `已处理 ${done} 项${failed.length ? `；${failed.length} 项未完成（${[...new Set(failed)].slice(0, 2).join("；")}），请逐条处理` : ""}。`;
   });
 
-  // "去处理": after the page switch, bring the place where the task is done into view.
+  // "去处理": restore the action tab before focusing its form.
+  function ensureCustomerTaskTab(view) {
+    const tab = view === "products" ? "products:products" : view === "data-calculation" ? "data-calculation:data" : null;
+    if (tab) document.querySelector(`[data-customer-tab="${tab}"]`)?.click();
+  }
+
+  // After the page switch, bring the place where the task is done into view.
   function focusCustomerSection(selector) {
     window.setTimeout(() => {
       const target = [...document.querySelectorAll(selector)].find((node) => node.offsetParent);
-      if (!target) return;
+      if (!target) { toast("此待办的处理位置已变化，请查看本页状态或返回任务列表。"); return; }
       const details = target.closest("details") || (target.matches("form") && target.closest("details"));
       if (details) details.open = true;
       target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
@@ -3238,7 +3478,7 @@
       const setup = Boolean(form.closest("#customerProductStep"));
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       const after = setup ? form.querySelector("[role=status]") : $("#customerScopeUploadFeedback");
-      if (after) after.textContent = setup ? "已保存。Agent 读出的产品与 CN 候选会出现在“产品与设施”页，由你逐条采用；也可以继续用下面的搜索登记。"
+      if (after) after.textContent = setup ? "原文件已保存。安全检查和解析完成后，如生成产品与 CN 候选，请到“产品与设施”逐条核对采用；也可在本页搜索目录登记。"
         : "原文件已保存。安全检查和解析完成后，Agent 会读出候选；采用前不会写入范围。";
       if (setup) form.reset();
     } catch (error) {
@@ -3372,6 +3612,46 @@
     } finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);
+  $("#customerPreviousYear")?.addEventListener("change", () => {
+    const project = customerProject();
+    if (project) renderCustomerPreviousProducts(customerPortalData, project, true);
+    $("#customerPreviousProductFeedback").textContent = "";
+  });
+  $("#customerPreviousProductList")?.addEventListener("change", (event) => {
+    if (event.target.type !== "checkbox") return;
+    const selected = $("#customerPreviousProductList").querySelectorAll('input[type="checkbox"]:checked');
+    if (selected.length > 50) {
+      event.target.checked = false;
+      $("#customerPreviousProductFeedback").textContent = "每次最多选择 50 项产品，请先加入当前选择。";
+    } else $("#customerPreviousProductFeedback").textContent = "";
+    $("#customerPreviousProductAdd").disabled = !$("#customerPreviousProductList").querySelector('input[type="checkbox"]:checked');
+  });
+  $("#customerPreviousProductAdd")?.addEventListener("click", async () => {
+    const button = $("#customerPreviousProductAdd");
+    const feedback = $("#customerPreviousProductFeedback");
+    const project = customerProject();
+    const masterIds = [...$("#customerPreviousProductList").querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value);
+    if (!project || !masterIds.length) return;
+    try {
+      button.disabled = true;
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token,
+        body: { operation: "reuse_masters", projectId: project.id, masterIds } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      $("#customerPreviousProductOption").open = true;
+      const message = `已加入 ${result.created.length} 项产品${result.skipped?.length ? `，${result.skipped.length} 项已在本年度` : ""}${result.conflicts?.length ? `；${result.conflicts.length} 项与现有产品无法区分，请在项目中核对` : ""}。`;
+      feedback.textContent = message;
+      if (result.created.length && !result.conflicts?.length) {
+        $("#customerProductAddDialog").dataset.returnFocus = "list";
+        $("#customerProductAddDialog").close();
+        toast(message);
+      }
+    } catch (error) {
+      feedback.textContent = error.message || "往年产品加入失败，请重试。";
+      button.disabled = false;
+      if (error.code === "AUTH_REQUIRED") { await revokePortalCustomerSession(); $("#portal").hidden = true; $("#loginScreen").hidden = false; setLoginStep("email"); }
+    }
+  });
   $("#customerCnPasteAdd")?.addEventListener("click", () => {
     const raw = $("#customerCnPaste").value.trim();
     const tokens = [...new Set(raw.split(/[\s,，;；、]+/).filter(Boolean))];
@@ -3401,9 +3681,16 @@
       const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "add_products", projectId, cnCodes } });
       customerCnSelected.clear();
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      feedback.textContent = `已保存 ${result.created.length} 个产品${result.skippedCodes.length ? `，${result.skippedCodes.length} 个已在项目中` : ""}。可在上方逐项修改企业内部名称。`;
-      feedback.tabIndex = -1;
-      feedback.focus({ preventScroll: true });
+      const message = `已保存 ${result.created.length} 个产品${result.skippedCodes.length ? `，${result.skippedCodes.length} 个已在项目中` : ""}。可从年度清单逐项修改名称和资料。`;
+      feedback.textContent = message;
+      if (result.created.length) {
+        $("#customerProductAddDialog").dataset.returnFocus = "list";
+        $("#customerProductAddDialog").close();
+        toast(message);
+      } else {
+        feedback.tabIndex = -1;
+        feedback.focus({ preventScroll: true });
+      }
     } catch (error) {
       feedback.textContent = error.message || "保存失败，请重试。";
       if (error.code === "AUTH_REQUIRED") { await revokePortalCustomerSession(); $("#portal").hidden = true; $("#loginScreen").hidden = false; setLoginStep("email"); }
@@ -3411,8 +3698,75 @@
       button.disabled = customerCnSelected.size === 0;
     }
   });
+  $("#customerProductEditClose")?.addEventListener("click", () => $("#customerProductEditDialog").close());
+  $("#customerProductEditDialog")?.addEventListener("close", () => resetCustomerRecordForm($("#customerProductEditForm")));
+  $("#customerAddProductButton")?.addEventListener("click", () => {
+    delete $("#customerProductAddDialog").dataset.returnFocus;
+    $("#customerProductSplitNotice").hidden = true;
+    resetCustomerRecordForm($("#customerProductAddForm"));
+    $("#customerProductAddDialog").showModal();
+    $("#customerCnSearch").focus();
+  });
+  $("#customerProductAddClose")?.addEventListener("click", () => $("#customerProductAddDialog").close());
+  $("#customerProductAddDialog")?.addEventListener("close", () => {
+    $("#customerProductSplitNotice").hidden = true;
+    $("#customerProductAddForm").elements.variant.required = false;
+    if ($("#customerProductAddForm").dataset.splitFrom) resetCustomerRecordForm($("#customerProductAddForm"));
+    const openId = $("#customerProductAddDialog").dataset.openRecord;
+    delete $("#customerProductAddDialog").dataset.openRecord;
+    const target = $("#customerProductAddDialog").dataset.returnFocus === "list" ? $("#customerSetupSavedTitle") : $("#customerAddProductButton");
+    delete $("#customerProductAddDialog").dataset.returnFocus;
+    if (openId) {
+      const edit = $("#customerProductList").querySelector('[data-product-id="' + openId + '"]')?.closest("li")?.querySelector("button");
+      if (edit) {
+        edit.click();
+        $("#customerProductPrecursors").open = true;
+        return;
+      }
+    }
+    target.focus({ preventScroll: true });
+  });
+  $("#customerProductSplit")?.addEventListener("click", () => {
+    const record = customerPortalData?.records?.find((item) => item.id === $("#customerProductEditForm").dataset.recordId);
+    if (!record) return;
+    $("#customerProductEditDialog").close();
+    const form = $("#customerProductAddForm");
+    resetCustomerRecordForm(form);
+    form.elements.name.value = record.name;
+    form.elements.cnCode.value = record.cnCode;
+    form.elements.cnCode.readOnly = true;
+    form.elements.variant.required = true;
+    form.dataset.splitFrom = record.id;
+    $("#customerProductSplitFields").hidden = false;
+    form.elements.precursorCnCode.required = true;
+    $("#customerProductSplitNotice").hidden = false;
+    $("#customerProductManual").open = true;
+    $("#customerProductAddDialog").showModal();
+    form.elements.variant.focus();
+  });
+  $("#customerProductAddForm")?.addEventListener("change", (event) => {
+    if (event.target.name !== "precursorSourcing") return;
+    const purchased = event.target.value === "PURCHASED";
+    $("#customerProductSplitFields").querySelector("[data-split-purchased]").hidden = !purchased;
+    $("#customerProductAddForm").elements.precursorSupplier.required = purchased;
+  });
+  $("#customerProductEditForm")?.addEventListener("click", (event) => {
+    const rows = $("#customerProductEditForm").querySelector("[data-precursor-rows]");
+    if (event.target.closest("[data-precursor-add]") && rows.children.length < 10) {
+      rows.insertAdjacentHTML("beforeend", customerPrecursorRow({ sourcing: "OWN" }));
+      rows.lastElementChild.querySelector('[name="cnCode"]').focus();
+    }
+    event.target.closest("[data-precursor-remove]")?.closest("[data-precursor-row]")?.remove();
+  });
+  $("#customerProductEditForm")?.addEventListener("change", (event) => {
+    if (event.target.name !== "sourcing") return;
+    const row = event.target.closest("[data-precursor-row]");
+    const purchased = event.target.value === "PURCHASED";
+    row.querySelectorAll("[data-precursor-purchased]").forEach((label) => { label.hidden = !purchased; });
+    row.querySelector('[name="supplier"]').required = purchased;
+  });
   document.querySelectorAll("[data-customer-record]").forEach((form) => {
-    form.querySelector("[data-customer-cancel]").addEventListener("click", () => resetCustomerRecordForm(form));
+    form.querySelector("[data-customer-cancel]")?.addEventListener("click", () => resetCustomerRecordForm(form));
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const errorNode = form.querySelector('[role="alert"]');
@@ -3422,17 +3776,50 @@
       const projectId = $("#customerProjectSummary").dataset.projectId;
       const kind = form.dataset.customerRecord;
       const recordId = form.dataset.recordId;
+      const splitFrom = form.dataset.splitFrom;
       try {
         submit.disabled = true;
-        const record = Object.fromEntries(new FormData(form));
+        const existingProduct = recordId && kind === "product" ? customerPortalData.records?.find((item) => item.id === recordId) : null;
+        const mainFields = form.id === "customerProductEditForm"
+          ? [...form.querySelectorAll(".drawer-fields > .drawer-field > :is(input, select)")].map((field) => [field.name, field.value])
+          : [...new FormData(form)];
+        const record = {
+          ...(existingProduct?.origin ? { origin: existingProduct.origin } : {}),
+          ...(existingProduct?.variant ? { variant: existingProduct.variant } : {}),
+          ...(existingProduct?.precursors ? { precursors: existingProduct.precursors } : {}),
+          ...Object.fromEntries(mainFields),
+        };
+        if (kind === "product" && splitFrom) {
+          record.precursors = [{ cnCode: form.elements.precursorCnCode.value.trim(), sourcing: form.elements.precursorSourcing.value,
+            supplier: form.elements.precursorSupplier.value.trim(), country: "", producer: "", consumption: "" }];
+        }
+        if (form.id === "customerProductAddForm") {
+          delete record.precursorCnCode;
+          delete record.precursorSourcing;
+          delete record.precursorSupplier;
+        }
+        if (form.id === "customerProductEditForm") record.precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
+          ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
         if (kind === "product" && !(await loadCustomerCnCatalog()).some((item) => item.cnCode === record.cnCode)) throw new Error("该 CN 码不在当前目录中，请先搜索并核对完整编码。");
-        await portalCustomerApi("/api/portal-workspace", {
+        if (kind === "facility" && !recordId && customerPortalData.records?.some((item) => item.projectId === projectId && item.kind === "facility"
+          && item.name.trim().toLocaleLowerCase() === record.name.trim().toLocaleLowerCase()
+          && item.location.trim().toLocaleLowerCase() === record.location.trim().toLocaleLowerCase())) throw new Error("本年度已登记同名、同所在地的设施，请从清单修改。");
+        const saved = await portalCustomerApi("/api/portal-workspace", {
           method: recordId ? "PATCH" : "PUT", token,
           body: { ...(recordId ? { operation: "update_record", recordId } : { projectId }), kind, record },
         });
         resetCustomerRecordForm(form);
         showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-        if (kind === "product") $("#customerProductManual summary").focus();
+        if (kind === "product") {
+          if (!recordId && $("#customerProductAddDialog").open) {
+            $("#customerProductAddDialog").dataset.returnFocus = "list";
+            if (splitFrom && saved.record?.id) $("#customerProductAddDialog").dataset.openRecord = saved.record.id;
+            $("#customerProductAddDialog").close();
+          } else $("#customerSetupSavedTitle").focus({ preventScroll: true });
+        } else {
+          form.querySelector("[role=status]").textContent = recordId ? "设施已更新。" : "设施已加入清单。可继续输入下一处设施。";
+          form.elements.name.focus({ preventScroll: true });
+        }
       } catch (error) {
         errorNode.textContent = error.message || "保存失败，请重试";
         errorNode.hidden = false;
