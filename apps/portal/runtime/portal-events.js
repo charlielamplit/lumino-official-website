@@ -498,7 +498,7 @@
       const record = customerPortalData.records?.find((item) => item.id === label.dataset.productId);
       const code = record?.cnCode;
       const catalog = customerCnCatalog.find((item) => item.cnCode === code);
-      if (record && catalog) label.querySelector("small").textContent = `CN ${code} · ${customerSectorLabels[catalog.sector] || catalog.sector}`;
+      if (record && catalog) label.querySelector("small").textContent = `CN ${code}${record.variant ? ` · ${record.variant}` : ""} · ${customerSectorLabels[catalog.sector] || catalog.sector}`;
     }
   }
 
@@ -1053,7 +1053,7 @@
             const name = document.createElement("strong");
             name.textContent = record.name;
             const code = document.createElement("small");
-            code.textContent = `CN ${record.cnCode}`;
+            code.textContent = `CN ${record.cnCode}${record.variant ? ` · ${record.variant}` : ""}`;
             label.append(name, code);
           } else label.textContent = descriptions[kind](record);
           item.append(label);

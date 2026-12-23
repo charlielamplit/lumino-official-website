@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02e">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02f">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -259,10 +259,11 @@
                 <p id="customerCnSaveFeedback" role="status"></p>
               </div>
               <details id="customerProductManual" class="customer-cn__manual"><summary>单项登记完整 CN 编码和内部名称</summary>
-                <p>先登记产品名称与目录内的完整编码；其他资料可在上方产品清单中点击“修改资料”补充。</p>
+                <p>先登记产品名称与目录内的完整编码；同一编码对应多项产品时填写区分名称。其他资料可在上方清单中点击“修改资料”补充。</p>
                 <form id="customerProductAddForm" data-customer-record="product">
                   <label>企业内部产品名称<input name="name" required maxlength="120" placeholder="例如：热轧钢板 A 型"></label>
                   <label>CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions" placeholder="8 位或目录中的 10 位编码"></label>
+                  <label>同一 CN 码下的区分名称（选填）<input name="variant" maxlength="60" placeholder="例如：A 型 / 不同生产工艺"></label>
                   <datalist id="customerCnOptions"></datalist>
                   <button class="button button--primary" type="submit">保存产品</button>
                   <p role="alert" hidden></p>
@@ -414,6 +415,7 @@
         <div class="drawer-fields">
           <label class="drawer-field">企业内部产品名称<input name="name" required maxlength="120"></label>
           <label class="drawer-field">CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions"></label>
+          <label class="drawer-field">同一 CN 码下的区分名称<input name="variant" maxlength="60" placeholder="例如：A 型 / 不同生产工艺"><small>同一编码下登记多项产品时，用不同名称区分。</small></label>
           <label class="drawer-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品欧盟默认值</option><option value="MIXED">混合：成品实测、前体默认</option><option value="ACTUAL">全实际值</option></select><small>选择核算方法后，还需填写原产国和申报数量。</small></label>
           <label class="drawer-field">产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
           <label class="drawer-field">申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
@@ -457,7 +459,7 @@
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02e" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02f" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>
