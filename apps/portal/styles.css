@@ -7638,8 +7638,24 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .plan-comment, .plan-decide { display: grid; gap: 8px; margin-top: 12px; }
 .plan-comment label, .plan-decide label { display: grid; gap: 4px; font-size: .8125rem; }
 .plan-comment textarea, .plan-comment select, .plan-decide input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--white); }
-.customer-setup-upload { margin: 0 0 16px; }
-.customer-setup-upload p { margin: 0; grid-column: 1 / -1; font-size: .875rem; }
+.customer-setup-method, .customer-setup-saved { display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+.customer-setup-method__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+.customer-setup-method__head span { color: var(--green); font: 600 12px/1.4 var(--font-label); }
+.customer-setup-method__head h4 { margin: 0; color: var(--ink); font-size: 16px; line-height: 1.4; }
+.customer-setup-method > p, .customer-setup-saved > p { max-width: 70ch; font-size: 14px; }
+.customer-setup-method .customer-setup-upload { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; margin: 2px 0 0; padding: 0; border: 0; border-radius: 0; }
+.customer-setup-upload input[type="file"] { width: 100%; min-width: 0; }
+.customer-setup-upload .customer-portal__form-actions, .customer-setup-upload [role="status"] { grid-column: 1 / -1; }
+.customer-setup-upload .customer-portal__form-actions { justify-content: flex-start; }
+.customer-setup-upload p { margin: 0; font-size: 13px; }
+.customer-setup-candidates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.customer-setup-candidates[hidden] { display: none; }
+.customer-setup-candidates p { flex: 1 1 220px; }
+.customer-setup-candidates strong { color: var(--ink); }
+.customer-setup-candidates .button { flex: none; }
+.customer-setup-saved .customer-workspace__records { margin-bottom: 0; }
+.customer-setup-draft-note { padding: 10px 12px; border-left: 2px solid var(--line-strong); background: var(--surface-subtle); font-size: 14px; }
+@media (max-width: 700px) { .customer-setup-method .customer-setup-upload { grid-template-columns: minmax(0, 1fr); } .customer-setup-candidates .button { flex: 1 1 100%; } }
 .manual-plans { margin-top: 16px; }
 .manual-plans > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .annual-overview { display: grid; gap: 16px; }

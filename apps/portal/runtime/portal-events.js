@@ -160,6 +160,9 @@
     $("#customerProductList").replaceChildren();
     $("#customerFacilityList").replaceChildren();
     $("#customerProductCount").textContent = "";
+    $("#customerProductCandidateNotice").hidden = true;
+    $("#customerProductCandidateCount").textContent = "0";
+    $("#customerProductEmpty").hidden = false;
     $("#customerFacilityCount").textContent = "";
     document.querySelectorAll("[data-customer-record]").forEach(resetCustomerRecordForm);
     $("#customerCnSelected").replaceChildren();
@@ -968,16 +971,16 @@
     const defaultsOnly = madeProducts.length > 0 && madeProducts.every((record) => record.cbamMethod === "EU_DEFAULT");
     for (const [step, label] of Object.entries({
       identity: project ? "已确认" : "待确认",
-      product: counts.product ? `已保存 ${counts.product}` : "待设置",
-      facility: counts.facility ? `已保存 ${counts.facility}` : defaultsOnly ? "默认值无需登记" : "待设置",
-      review: counts.product && (counts.facility || defaultsOnly) ? "可进入" : "待核对",
+      product: counts.product ? `已保存 ${counts.product}` : "可后补",
+      facility: counts.facility ? `已保存 ${counts.facility}` : defaultsOnly ? "默认值无需登记" : "可后补",
+      review: counts.product && (counts.facility || defaultsOnly) ? "可进入" : "可进入草稿",
     })) $(`[data-customer-step-status="${step}"]`).textContent = label;
     if (!customerWorkspaceStep || (!project && customerWorkspaceStep !== "identity")) customerWorkspaceStep = restoredCustomerWorkspaceStep(data, project, counts, defaultsOnly);
     renderCustomerPortalPages(data, project, counts);
     if (project) {
       $("#customerProjectDetail").textContent = `${data.tenant.name} · CBAM ${project.year} 年度项目 · ${counts.product && (counts.facility || defaultsOnly) ? "基础范围已建立" : "范围待完善"}`;
       $("#customerProductNext").dataset.customerStepTarget = defaultsOnly ? "review" : "facility";
-      $("#customerProductNext").textContent = defaultsOnly ? "默认值无需设施，核对范围 →" : "继续登记生产设施 →";
+      $("#customerProductNext").textContent = !counts.product ? "先跳过产品，继续登记设施 →" : defaultsOnly ? "默认值无需设施，核对范围 →" : "继续登记生产设施 →";
       $("#customerFacilityGuide").textContent = defaultsOnly ? "全部产品采用成品欧盟默认值，无需登记生产设施。可直接核对范围并进入项目。" : "填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。";
       $("#customerProjectSummary").dataset.projectId = project.id;
       const canEdit = !project.sealedAt && project.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
@@ -1032,8 +1035,12 @@
       }
       // Products the Agent read and nobody has adopted yet: counted here so the wizard does not look empty.
       const waitingProducts = (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW" && item.kind === "PRODUCT").length;
-      const waitingAll = (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW").length;
-      if (waitingAll) $("#customerProductCount").innerHTML = `已保存 ${counts.product} 项 · <button class="text-button" type="button" data-customer-view="products">Agent 读出 ${waitingAll} 条候选，去采用 →</button>`;
+      $("#customerProductCandidateNotice").hidden = !waitingProducts;
+      $("#customerProductCandidateCount").textContent = String(waitingProducts);
+      $("#customerProductEmpty").hidden = Boolean(counts.product);
+      $("#customerProductEmpty").textContent = waitingProducts
+        ? "候选尚未成为已登记产品。请先逐条核对采用，也可稍后再处理。"
+        : "尚未登记产品。可以先进入项目草稿，之后继续补充。";
       customerCnExisting = new Set((data.records || []).filter((record) => record.projectId === project.id && record.kind === "product").map((record) => record.cnCode));
       for (const code of customerCnExisting) customerCnSelected.delete(code);
       if (canEdit) void loadCustomerCnCatalog().catch(() => {});
@@ -3339,7 +3346,7 @@
       const setup = Boolean(form.closest("#customerProductStep"));
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       const after = setup ? form.querySelector("[role=status]") : $("#customerScopeUploadFeedback");
-      if (after) after.textContent = setup ? "已保存。Agent 读出的产品与 CN 候选会出现在“产品与设施”页，由你逐条采用；也可以继续用下面的搜索登记。"
+      if (after) after.textContent = setup ? "原文件已保存。安全检查和解析完成后，如生成产品与 CN 候选，请到“产品与设施”逐条核对采用；也可在本页搜索目录登记。"
         : "原文件已保存。安全检查和解析完成后，Agent 会读出候选；采用前不会写入范围。";
       if (setup) form.reset();
     } catch (error) {

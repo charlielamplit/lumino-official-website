@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261222-ia02a">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02b">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -231,42 +231,58 @@
             <div class="customer-workspace__step-actions"><button type="button" class="button button--primary" data-customer-step-target="product">继续选择产品 →</button></div>
           </section>
           <section class="customer-workspace__step" id="customerProductStep" data-customer-step-panel="product" aria-labelledby="customerProductTitle">
-            <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span id="customerProductCount"></span></h3><p>产品范围决定后续收集什么。选码保存后，可点每项产品的“修改”填写原产国、申报数量并选择核算方法；全部采用成品默认值时无需登记生产设施。</p></div>
-            <form class="scope-upload customer-setup-upload" data-scope-upload>
-              <p><strong>有出口报关单、发运台账或产品清单？</strong>上传后由 Agent 读出出口欧盟的产品和 CN 编码候选，在“产品与设施”页逐条采用，不用从零查找。</p>
-              <label>资料种类<select name="declaredDocumentType"><option value="CUSTOMS_EXPORT">出口报关单</option><option value="SHIPMENT_LEDGER">发运台账</option><option value="PRODUCT_LIST">产品清单</option><option value="BILL_OF_MATERIALS">物料清单（BOM）</option></select></label>
-              <label>原文件（PDF、XLSX、TXT、CSV，最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
-              <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">上传，由 Agent 识别</button></div>
-              <p role="status"></p>
-            </form>
-            <p class="customer-cn__guide">也可以直接搜索并连续选择多个 CN 码，或批量粘贴已有清单。最终归类请按企业报关资料核对。</p>
-            <div id="customerCnPicker" class="customer-cn">
-              <label class="customer-cn__search">搜索 CN 目录<input id="customerCnSearch" type="search" autocomplete="off" placeholder="输入 CN 码、中文或英文品名" aria-controls="customerCnResults"></label>
-              <p id="customerCnSearchStatus" role="status">正在加载 CN 目录…</p>
-              <ul id="customerCnResults" class="customer-cn__results" aria-label="CN 码候选"></ul>
-              <details class="customer-cn__paste"><summary>已有 CN 码清单？批量粘贴</summary>
-                <label>每行一个完整编码，也可用逗号分隔<textarea id="customerCnPaste" rows="3" placeholder="例如：72085120, 72189980"></textarea></label>
-                <button id="customerCnPasteAdd" class="button button--secondary" type="button">加入待保存清单</button>
-                <p id="customerCnPasteFeedback" role="status"></p>
-              </details>
-              <div class="customer-cn__selection" id="customerCnSelection" hidden><strong>待保存 <span id="customerCnSelectedCount">0</span> 个 CN 码</strong><ul id="customerCnSelected" aria-label="待保存 CN 码"></ul><button id="customerCnSave" class="button button--primary" type="button" disabled>保存所选产品</button></div>
-              <p id="customerCnSaveFeedback" role="status"></p>
+            <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span id="customerProductCount"></span></h3><p>先找出出口欧盟的产品。上传资料可生成待核对候选，也可从目录选择完整 CN 编码；暂时没有编码时，可以继续保存项目草稿。</p></div>
+            <div id="customerProductCandidateNotice" class="customer-setup-candidates" hidden>
+              <span class="status-chip warn">待核对</span>
+              <p><strong>Agent 已读出 <span id="customerProductCandidateCount">0</span> 条候选</strong><br>候选需要逐条核对采用，才会成为已登记产品。</p>
+              <button class="button button--secondary" type="button" data-customer-view="products">去产品与设施核对 →</button>
             </div>
-            <ul id="customerProductList" class="customer-workspace__records"></ul>
-            <details id="customerProductManual" class="customer-cn__manual"><summary>补充产品名称、核算方法、原产国与申报数量</summary>
-              <p>从目录选码后会先使用目录名称。点已保存产品的“修改”，逐项选择核算方法并核对原产国、申报数量。</p>
-              <form data-customer-record="product">
-                <label>企业内部产品名称<input name="name" required maxlength="120" placeholder="例如：热轧钢板 A 型"></label>
-                <label>CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions" placeholder="8 位或目录中的 10 位编码"></label>
-                <label>本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品欧盟默认值</option><option value="MIXED">混合：成品实测、前体默认</option><option value="ACTUAL">全实际值</option></select></label>
-                <label>产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
-                <label>申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
-                <datalist id="customerCnOptions"></datalist>
-                <button class="button button--primary" type="submit">保存产品</button>
-                <button class="button button--secondary" type="button" data-customer-cancel hidden>取消修改</button>
-                <p role="alert" hidden></p>
+            <section class="customer-setup-method" aria-labelledby="customerSetupUploadTitle">
+              <div class="customer-setup-method__head"><span>方式 1</span><h4 id="customerSetupUploadTitle">有出口资料：上传提取候选</h4></div>
+              <p>可用报关单、发运台账、产品清单或 BOM。文件会先保存并解析；候选在“产品与设施”页核对，不会自动确认年度范围。</p>
+              <form class="scope-upload customer-setup-upload" data-scope-upload>
+                <label>资料种类<select name="declaredDocumentType"><option value="CUSTOMS_EXPORT">出口报关单</option><option value="SHIPMENT_LEDGER">发运台账</option><option value="PRODUCT_LIST">产品清单</option><option value="BILL_OF_MATERIALS">物料清单（BOM）</option></select></label>
+                <label>原文件（PDF、XLSX、图片、TXT、CSV；最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
+                <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">上传资料并提取候选</button></div>
+                <p role="status"></p>
               </form>
-            </details>
+            </section>
+            <section class="customer-setup-method" aria-labelledby="customerSetupCatalogTitle">
+              <div class="customer-setup-method__head"><span>方式 2</span><h4 id="customerSetupCatalogTitle">知道品名或编码：查目录登记</h4></div>
+              <p>可用 4 位编码查找候选；保存产品时仍需核对完整 CN 编码。已有完整编码清单可在下方批量粘贴。</p>
+              <div id="customerCnPicker" class="customer-cn">
+                <label class="customer-cn__search">搜索 CN 目录<input id="customerCnSearch" type="search" autocomplete="off" placeholder="输入编码、中文或英文品名" aria-controls="customerCnResults"></label>
+                <p id="customerCnSearchStatus" role="status">正在加载 CN 目录…</p>
+                <ul id="customerCnResults" class="customer-cn__results" aria-label="CN 码候选"></ul>
+                <details class="customer-cn__paste"><summary>已有 CN 码清单？批量粘贴</summary>
+                  <label>每行一个完整编码，也可用逗号分隔<textarea id="customerCnPaste" rows="3" placeholder="例如：72085120, 72189980"></textarea></label>
+                  <button id="customerCnPasteAdd" class="button button--secondary" type="button">加入待保存清单</button>
+                  <p id="customerCnPasteFeedback" role="status"></p>
+                </details>
+                <div class="customer-cn__selection" id="customerCnSelection" hidden><strong>待保存 <span id="customerCnSelectedCount">0</span> 个 CN 码</strong><ul id="customerCnSelected" aria-label="待保存 CN 码"></ul><button id="customerCnSave" class="button button--primary" type="button" disabled>保存所选产品</button></div>
+                <p id="customerCnSaveFeedback" role="status"></p>
+              </div>
+              <details id="customerProductManual" class="customer-cn__manual"><summary>手动登记完整 CN 产品，或补充产品资料</summary>
+                <p>产品名称与完整 CN 编码用于登记；核算方法、原产国和数量可在产品资料中逐项核对并补充。</p>
+                <form data-customer-record="product">
+                  <label>企业内部产品名称<input name="name" required maxlength="120" placeholder="例如：热轧钢板 A 型"></label>
+                  <label>CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions" placeholder="8 位或目录中的 10 位编码"></label>
+                  <label>本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品欧盟默认值</option><option value="MIXED">混合：成品实测、前体默认</option><option value="ACTUAL">全实际值</option></select></label>
+                  <label>产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
+                  <label>申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
+                  <datalist id="customerCnOptions"></datalist>
+                  <button class="button button--primary" type="submit">保存产品</button>
+                  <button class="button button--secondary" type="button" data-customer-cancel hidden>取消修改</button>
+                  <p role="alert" hidden></p>
+                </form>
+              </details>
+            </section>
+            <section class="customer-setup-saved" aria-labelledby="customerSetupSavedTitle">
+              <div class="customer-setup-method__head"><h4 id="customerSetupSavedTitle">已保存的产品</h4></div>
+              <p id="customerProductEmpty">尚未登记产品。可以先进入项目草稿，之后继续补充。</p>
+              <ul id="customerProductList" class="customer-workspace__records"></ul>
+            </section>
+            <p class="customer-setup-draft-note">没有资料或完整 CN 编码？可先继续登记设施并进入项目草稿；正式范围确认和测算仍需完成核对。</p>
             <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="identity">← 返回企业信息</button><button type="button" class="button button--primary" id="customerProductNext" data-customer-step-target="facility">继续登记生产设施 →</button></div>
           </section>
           <section class="customer-workspace__step" id="customerFacilityStep" data-customer-step-panel="facility" aria-labelledby="customerFacilityTitle">
@@ -419,7 +435,7 @@
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261222-ia02a" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02b" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>
