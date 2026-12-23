@@ -8150,6 +8150,37 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .prod-detail-section > summary:hover { background: var(--surface-canvas); }
 .prod-detail-section > summary:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; }
 .prod-detail-section > .panel, .prod-detail-section > .customer-portal__panel { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.customer-portal__page[data-customer-view-panel="products"] > .page-head { margin-bottom: 0; }
+.customer-portal__page[data-customer-view-panel="products"] > .prod-page { margin: 0; }
+.prod-row { display: block; padding: 0; }
+.prod-row > summary { display: grid; grid-template-columns: minmax(0, 1.3fr) 88px minmax(0, 1.3fr) 144px; gap: 14px; align-items: center; padding: 14px 18px; cursor: pointer; list-style: none; }
+.prod-row > summary::-webkit-details-marker, .prod-detail-section > summary::-webkit-details-marker { display: none; }
+.prod-row > summary:hover, .prod-row[open] > summary { background: var(--surface-canvas); }
+.prod-row > summary:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; }
+.prod-row__name strong { font-size: 14px; line-height: 1.45; }
+.prod-row__cfg { overflow-wrap: anywhere; }
+.prod-row__more { color: var(--green); font-size: 12px; white-space: nowrap; }
+.prod-row[open] .prod-row__more [aria-hidden] { display: inline-block; transform: rotate(180deg); }
+.prod-row__detail { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; padding: 16px 18px; border-top: 1px solid var(--line-soft); background: var(--surface-canvas); }
+.prod-row__detail dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; margin: 0; min-width: 0; }
+.prod-row__detail dt { color: var(--muted); font-size: 12px; }
+.prod-row__detail dd { margin: 4px 0 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.prod-row__detail .button { flex: none; }
+.prod-detail-section > summary { justify-content: space-between; gap: 20px; list-style: none; }
+.prod-detail-section > summary > span:first-child { display: grid; gap: 2px; }
+.prod-detail-section > summary small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.prod-detail-section__toggle { color: var(--green); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.prod-detail-section[open] .prod-detail-section__toggle { font-size: 0; }
+.prod-detail-section[open] .prod-detail-section__toggle::after { content: "收起 ⌃"; font-size: 12px; }
+.prod-fac__actions { display: flex !important; flex-direction: row; align-items: center; gap: 12px !important; }
+.customer-facility-dialog form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.customer-facility-dialog .drawer-body { gap: 16px; overflow-y: auto; padding: 20px 24px; }
+.customer-facility-dialog .drawer-intro { margin: 0; color: var(--ink-secondary); font-size: 14px; line-height: 1.6; }
+.customer-facility-dialog label { display: grid; gap: 8px; font-size: 14px; font-weight: 600; }
+.customer-facility-dialog label input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.customer-facility-dialog .drawer-actions { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line); }
+@media (max-width: 900px) { .prod-row > summary { grid-template-columns: minmax(0, 1fr) auto; } .prod-row__cn, .prod-row__cfg { grid-column: 1; } .prod-row__scope { grid-column: 2; grid-row: 1 / 4; } .prod-row__detail { display: grid; } }
+@media (max-width: 600px) { .prod-row__detail dl { grid-template-columns: 1fr; } .prod-row__scope { align-items: flex-end; } }
 .prod-history-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .prod-history-list li { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; gap: 20px; align-items: start; padding: 15px 20px; border-top: 1px solid var(--line-soft); }
 .prod-history-list time { color: var(--muted); font: 12px/1.5 var(--font-label); white-space: nowrap; }

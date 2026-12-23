@@ -1665,6 +1665,29 @@
       $("#customerProductAddDialog").dataset.returnFocus = "products";
       return;
     }
+    const facilityAdd = event.target.closest("[data-scope-facility-add]");
+    const facilityEdit = event.target.closest("[data-scope-facility-edit]");
+    if (facilityAdd || facilityEdit) {
+      const form = $("#customerFacilityDialogForm");
+      const project = customerProject();
+      const canEdit = project && !project.sealedAt && project.status === "SETUP_DRAFT"
+        && customerPortalData.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+      if (!canEdit) { toast("当前年度范围不能直接登记或修改设施。"); return; }
+      resetCustomerRecordForm(form);
+      if (facilityEdit) {
+        const record = customerPortalData.records?.find((item) => item.id === facilityEdit.dataset.scopeFacilityEdit && item.projectId === project.id && item.kind === "facility");
+        if (!record) { toast("设施记录未找到，请刷新后重试。"); return; }
+        form.dataset.recordId = record.id;
+        form.elements.name.value = record.name;
+        form.elements.location.value = record.location;
+      }
+      $("#customerFacilityDialogTitle").textContent = facilityEdit ? "修改设施" : "登记设施";
+      form.querySelector('button[type="submit"]').textContent = facilityEdit ? "保存修改" : "保存设施";
+      $("#customerFacilityDialog").dataset.returnFocus = facilityEdit?.dataset.scopeFacilityEdit || "add";
+      $("#customerFacilityDialog").showModal();
+      form.elements.name.focus();
+      return;
+    }
     const tab = event.target.closest("[data-customer-tab]");
     if (tab && customerPortalData) {
       const [view, section] = tab.dataset.customerTab.split(":");
@@ -3720,7 +3743,16 @@
     }
   });
   // Keep the existing editors available from the project object page as well as the setup wizard.
-  $("#portal").append($("#customerProductAddDialog"), $("#customerProductEditDialog"));
+  $("#portal").append($("#customerProductAddDialog"), $("#customerProductEditDialog"), $("#customerFacilityDialog"));
+  $("#customerFacilityDialogClose")?.addEventListener("click", () => $("#customerFacilityDialog").close());
+  $("#customerFacilityDialogCancel")?.addEventListener("click", () => $("#customerFacilityDialog").close());
+  $("#customerFacilityDialog")?.addEventListener("close", () => {
+    const target = $("#customerFacilityDialog").dataset.returnFocus;
+    delete $("#customerFacilityDialog").dataset.returnFocus;
+    resetCustomerRecordForm($("#customerFacilityDialogForm"));
+    (target === "add" ? document.querySelector("[data-scope-facility-add]")
+      : document.querySelector(`[data-scope-facility-edit="${target}"]`))?.focus({ preventScroll: true });
+  });
   $("#customerProductEditClose")?.addEventListener("click", () => $("#customerProductEditDialog").close());
   $("#customerProductEditDialog")?.addEventListener("close", () => {
     resetCustomerRecordForm($("#customerProductEditForm"));
@@ -3847,6 +3879,9 @@
             if (splitFrom && saved.record?.id) $("#customerProductAddDialog").dataset.openRecord = saved.record.id;
             $("#customerProductAddDialog").close();
           } else $("#customerSetupSavedTitle").focus({ preventScroll: true });
+        } else if (form.id === "customerFacilityDialogForm") {
+          $("#customerFacilityDialog").close();
+          toast(recordId ? "设施已更新，生产路线会按当前关系显示。" : "设施已加入本年度清单。请继续核对生产关系。");
         } else {
           form.querySelector("[role=status]").textContent = recordId ? "设施已更新。" : "设施已加入清单。可继续输入下一处设施。";
           form.elements.name.focus({ preventScroll: true });
