@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02d">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02e">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -242,25 +242,15 @@
               <p><strong>Agent 已读出 <span id="customerProductCandidateCount">0</span> 条候选</strong><br>候选需要逐条核对采用，才会成为已登记产品。</p>
               <button class="button button--secondary" type="button" data-customer-view="products">去产品与设施核对 →</button>
             </div>
-            <div class="customer-setup-add-head"><h4>添加产品</h4><p>选择适合手头资料的方式。新增后会显示在上方清单中，产品资料可从清单修改。</p></div>
-            <section class="customer-setup-method" aria-labelledby="customerSetupUploadTitle">
-              <div class="customer-setup-method__head"><span>方式 1</span><h4 id="customerSetupUploadTitle">有出口资料：上传提取候选</h4></div>
-              <p>可用报关单、发运台账、产品清单或 BOM。文件会先保存并解析；候选在“产品与设施”页核对，不会自动确认年度范围。</p>
-              <form class="scope-upload customer-setup-upload" data-scope-upload>
-                <label>资料种类<select name="declaredDocumentType"><option value="CUSTOMS_EXPORT">出口报关单</option><option value="SHIPMENT_LEDGER">发运台账</option><option value="PRODUCT_LIST">产品清单</option><option value="BILL_OF_MATERIALS">物料清单（BOM）</option></select></label>
-                <label>原文件（PDF、XLSX、图片、TXT、CSV；最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
-                <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">上传资料并提取候选</button></div>
-                <p role="status"></p>
-              </form>
-            </section>
+            <div class="customer-setup-add-head"><h4>添加产品</h4><p>直接搜索目录，或按需展开批量粘贴、资料上传和往年产品。新增后可从上方清单修改详情。</p></div>
             <section class="customer-setup-method" aria-labelledby="customerSetupCatalogTitle">
-              <div class="customer-setup-method__head"><span>方式 2</span><h4 id="customerSetupCatalogTitle">知道品名或编码：查目录登记</h4></div>
-              <p>可用 4 位编码查找候选；保存产品时仍需核对完整 CN 编码。已有完整编码清单可在下方批量粘贴。</p>
+              <div class="customer-setup-method__head"><h4 id="customerSetupCatalogTitle">搜索品名或 CN 编码</h4></div>
+              <p>输入时显示目录候选，可连续选择；4 位编码只用于查找，保存时仍需核对完整 CN 编码。</p>
               <div id="customerCnPicker" class="customer-cn">
                 <label class="customer-cn__search">搜索 CN 目录<input id="customerCnSearch" type="search" autocomplete="off" placeholder="输入编码、中文或英文品名" aria-controls="customerCnResults"></label>
                 <p id="customerCnSearchStatus" role="status">正在加载 CN 目录…</p>
                 <ul id="customerCnResults" class="customer-cn__results" aria-label="CN 码候选"></ul>
-                <details class="customer-cn__paste"><summary>已有 CN 码清单？批量粘贴</summary>
+                <details class="customer-cn__paste"><summary>批量粘贴完整 CN 编码</summary>
                   <label>每行一个完整编码，也可用逗号分隔<textarea id="customerCnPaste" rows="3" placeholder="例如：72085120, 72189980"></textarea></label>
                   <button id="customerCnPasteAdd" class="button button--secondary" type="button">加入待保存清单</button>
                   <p id="customerCnPasteFeedback" role="status"></p>
@@ -268,7 +258,7 @@
                 <div class="customer-cn__selection" id="customerCnSelection" hidden><strong>待保存 <span id="customerCnSelectedCount">0</span> 个 CN 码</strong><ul id="customerCnSelected" aria-label="待保存 CN 码"></ul><button id="customerCnSave" class="button button--primary" type="button" disabled>保存所选产品</button></div>
                 <p id="customerCnSaveFeedback" role="status"></p>
               </div>
-              <details id="customerProductManual" class="customer-cn__manual"><summary>单项登记：输入完整 CN 编码</summary>
+              <details id="customerProductManual" class="customer-cn__manual"><summary>单项登记完整 CN 编码和内部名称</summary>
                 <p>先登记产品名称与目录内的完整编码；其他资料可在上方产品清单中点击“修改资料”补充。</p>
                 <form id="customerProductAddForm" data-customer-record="product">
                   <label>企业内部产品名称<input name="name" required maxlength="120" placeholder="例如：热轧钢板 A 型"></label>
@@ -279,6 +269,23 @@
                 </form>
               </details>
             </section>
+            <details class="customer-setup-option" id="customerSetupUploadOption"><summary>上传资料，提取产品候选</summary>
+              <p>可用报关单、发运台账、产品清单或 BOM。文件先保存并解析；提取结果需到“产品与设施”页逐条核对采用。</p>
+              <form class="scope-upload customer-setup-upload" data-scope-upload>
+                <label>资料种类<select name="declaredDocumentType"><option value="CUSTOMS_EXPORT">出口报关单</option><option value="SHIPMENT_LEDGER">发运台账</option><option value="PRODUCT_LIST">产品清单</option><option value="BILL_OF_MATERIALS">物料清单（BOM）</option></select></label>
+                <label>原文件（PDF、XLSX、图片、TXT、CSV；最多 3 MiB）<input name="scopeFile" type="file" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" required></label>
+                <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">上传资料并提取候选</button></div>
+                <p role="status"></p>
+              </form>
+            </details>
+            <details class="customer-setup-option" id="customerPreviousProductOption"><summary>从过往年度选择产品</summary>
+              <p>按曾使用的年度筛选产品，加入时采用主档最新版本；用量、材料和确认状态不会复制，带入后请核对。</p>
+              <label class="customer-setup-previous__year">来源年度<select id="customerPreviousYear"></select></label>
+              <p id="customerPreviousProductEmpty" class="muted"></p>
+              <ul id="customerPreviousProductList" class="customer-setup-previous__list" aria-label="可从往年带入的产品"></ul>
+              <button id="customerPreviousProductAdd" class="button button--secondary" type="button" disabled>加入本年度产品清单</button>
+              <p id="customerPreviousProductFeedback" role="status"></p>
+            </details>
             <p class="customer-setup-draft-note">没有资料或完整 CN 编码？可先继续登记设施并进入项目草稿；正式范围确认和测算仍需完成核对。</p>
             <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="identity">← 返回企业信息</button><button type="button" class="button button--primary" id="customerProductNext" data-customer-step-target="facility">继续登记生产设施 →</button></div>
           </section>
@@ -450,7 +457,7 @@
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02d" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02e" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>

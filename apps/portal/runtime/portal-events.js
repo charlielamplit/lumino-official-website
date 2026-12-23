@@ -502,6 +502,45 @@
     }
   }
 
+  function renderCustomerPreviousProducts(data, project, canEdit) {
+    const option = $("#customerPreviousProductOption");
+    option.hidden = !canEdit;
+    if (!canEdit) return;
+    const available = (data.masters || []).filter((item) => item.kind === "product"
+      && item.uses?.some((use) => use.year < project.year)
+      && !item.uses.some((use) => use.projectId === project.id));
+    const years = [...new Set(available.flatMap((item) => item.uses.filter((use) => use.year < project.year).map((use) => use.year)))].sort((a, b) => b - a);
+    const yearSelect = $("#customerPreviousYear");
+    const selectedYear = Number(yearSelect.value);
+    yearSelect.replaceChildren(...years.map((year) => new Option(`${year} 年度`, String(year))));
+    const year = years.includes(selectedYear) ? selectedYear : years[0];
+    if (year) yearSelect.value = String(year);
+    yearSelect.closest("label").hidden = !years.length;
+    const list = $("#customerPreviousProductList");
+    list.replaceChildren();
+    for (const item of available.filter((master) => master.uses.some((use) => use.year === year))) {
+      const row = document.createElement("li");
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = item.id;
+      const text = document.createElement("span");
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const meta = document.createElement("small");
+      meta.textContent = `CN ${item.cnCode}${item.variant ? ` · ${item.variant}` : ""} · 主档第 ${item.revision} 版`;
+      text.append(name, meta);
+      label.append(checkbox, text);
+      row.append(label);
+      list.append(row);
+    }
+    $("#customerPreviousProductEmpty").textContent = years.length
+      ? "选择要加入本年度的产品；每次最多 50 项，带入后请核对详情。"
+      : "暂无可从往年带入的产品，或往年产品已全部加入本年度。";
+    $("#customerPreviousProductAdd").hidden = !years.length;
+    $("#customerPreviousProductAdd").disabled = true;
+  }
+
   async function portalCustomerApi(path, { method = "GET", body, token } = {}) {
     const response = await fetch(path, {
       method,
@@ -1060,6 +1099,7 @@
       if (canEdit) void loadCustomerCnCatalog().catch(() => {});
       renderCustomerCnPicker();
       renderCustomerProductSectors();
+      renderCustomerPreviousProducts(data, project, canEdit);
       $("#customerOverviewProducts").textContent = String(counts.product);
       $("#customerOverviewFacilities").textContent = String(counts.facility);
       // Agent product candidates count: the wizard may end, and they are adopted on the products page.
@@ -3494,6 +3534,40 @@
     } finally { button.disabled = false; }
   });
   $("#customerCnSearch")?.addEventListener("input", renderCustomerCnPicker);
+  $("#customerPreviousYear")?.addEventListener("change", () => {
+    const project = customerProject();
+    if (project) renderCustomerPreviousProducts(customerPortalData, project, true);
+    $("#customerPreviousProductFeedback").textContent = "";
+  });
+  $("#customerPreviousProductList")?.addEventListener("change", (event) => {
+    if (event.target.type !== "checkbox") return;
+    const selected = $("#customerPreviousProductList").querySelectorAll('input[type="checkbox"]:checked');
+    if (selected.length > 50) {
+      event.target.checked = false;
+      $("#customerPreviousProductFeedback").textContent = "每次最多选择 50 项产品，请先加入当前选择。";
+    } else $("#customerPreviousProductFeedback").textContent = "";
+    $("#customerPreviousProductAdd").disabled = !$("#customerPreviousProductList").querySelector('input[type="checkbox"]:checked');
+  });
+  $("#customerPreviousProductAdd")?.addEventListener("click", async () => {
+    const button = $("#customerPreviousProductAdd");
+    const feedback = $("#customerPreviousProductFeedback");
+    const project = customerProject();
+    const masterIds = [...$("#customerPreviousProductList").querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value);
+    if (!project || !masterIds.length) return;
+    try {
+      button.disabled = true;
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token,
+        body: { operation: "reuse_masters", projectId: project.id, masterIds } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      $("#customerPreviousProductOption").open = true;
+      feedback.textContent = `已加入 ${result.created.length} 项产品${result.skipped?.length ? `，${result.skipped.length} 项已在本年度` : ""}${result.conflicts?.length ? `；${result.conflicts.length} 项与现有产品无法区分，请在项目中核对` : ""}。请检查上方清单和产品详情。`;
+    } catch (error) {
+      feedback.textContent = error.message || "往年产品加入失败，请重试。";
+      button.disabled = false;
+      if (error.code === "AUTH_REQUIRED") { await revokePortalCustomerSession(); $("#portal").hidden = true; $("#loginScreen").hidden = false; setLoginStep("email"); }
+    }
+  });
   $("#customerCnPasteAdd")?.addEventListener("click", () => {
     const raw = $("#customerCnPaste").value.trim();
     const tokens = [...new Set(raw.split(/[\s,，;；、]+/).filter(Boolean))];
