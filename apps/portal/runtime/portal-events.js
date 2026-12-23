@@ -494,11 +494,11 @@
 
   function renderCustomerProductSectors() {
     if (!customerPortalData || !customerCnCatalog.length) return;
-    for (const label of document.querySelectorAll("[data-product-id]")) {
+    for (const label of document.querySelectorAll("#customerProductList [data-product-id]")) {
       const record = customerPortalData.records?.find((item) => item.id === label.dataset.productId);
       const code = record?.cnCode;
       const catalog = customerCnCatalog.find((item) => item.cnCode === code);
-      if (record && catalog) label.textContent = `CN ${code} · ${customerSectorLabels[catalog.sector] || catalog.sector} · ${record.name}`;
+      if (record && catalog) label.querySelector("small").textContent = `CN ${code} · ${customerSectorLabels[catalog.sector] || catalog.sector}`;
     }
   }
 
@@ -574,11 +574,13 @@
   function resetCustomerRecordForm(form) {
     form.reset();
     delete form.dataset.recordId;
-    form.querySelector('button[type="submit"]').textContent = {
+    form.querySelector('button[type="submit"]').textContent = form.id === "customerProductEditForm" ? "保存修改" : {
       product: "保存产品", facility: "保存设施",
     }[form.dataset.customerRecord];
-    form.querySelector("[data-customer-cancel]").hidden = true;
-    if (form.dataset.customerRecord === "product") $("#customerProductManual").open = false;
+    const cancel = form.querySelector("[data-customer-cancel]");
+    if (cancel && form.id !== "customerProductEditForm") cancel.hidden = true;
+    if (form.id === "customerProductAddForm") $("#customerProductManual").open = false;
+    if (form.id === "customerProductEditForm" && $("#customerProductEditDialog").open) $("#customerProductEditDialog").close();
   }
 
   function setCustomerPortalView(view, focus = false) {
@@ -1006,26 +1008,38 @@
         for (const record of records) {
           const item = document.createElement("li");
           const label = document.createElement("span");
-          label.textContent = descriptions[kind](record);
-          if (kind === "product") label.dataset.productId = record.id;
+          if (kind === "product") {
+            label.className = "customer-product-row__label";
+            label.dataset.productId = record.id;
+            const name = document.createElement("strong");
+            name.textContent = record.name;
+            const code = document.createElement("small");
+            code.textContent = `CN ${record.cnCode}`;
+            label.append(name, code);
+          } else label.textContent = descriptions[kind](record);
           item.append(label);
           if (canEdit) {
             const edit = document.createElement("button");
             edit.type = "button";
             edit.className = "link-button";
-            edit.textContent = "修改";
+            edit.textContent = kind === "product" ? "修改资料" : "修改";
             edit.setAttribute("aria-label", `修改${descriptions[kind](record)}`);
             edit.addEventListener("click", () => {
-              const form = document.querySelector(`[data-customer-record="${kind}"]`);
+              const form = kind === "product" ? $("#customerProductEditForm") : document.querySelector('[data-customer-record="facility"]');
+              resetCustomerRecordForm(form);
               for (const [key, value] of Object.entries(record)) {
                 const input = form.elements.namedItem(key);
                 if (input) input.value = value;
               }
               form.dataset.recordId = record.id;
-              if (kind === "product") $("#customerProductManual").open = true;
-              form.querySelector('button[type="submit"]').textContent = "保存修改";
-              form.querySelector("[data-customer-cancel]").hidden = false;
-              form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              if (kind === "product") {
+                $("#customerProductEditTitle").textContent = `修改产品资料 · ${record.cnCode}`;
+                $("#customerProductEditDialog").showModal();
+              } else {
+                form.querySelector('button[type="submit"]').textContent = "保存修改";
+                form.querySelector("[data-customer-cancel]").hidden = false;
+                form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              }
             });
             item.append(edit);
           }
@@ -3519,8 +3533,10 @@
       button.disabled = customerCnSelected.size === 0;
     }
   });
+  $("#customerProductEditClose")?.addEventListener("click", () => $("#customerProductEditDialog").close());
+  $("#customerProductEditDialog")?.addEventListener("close", () => resetCustomerRecordForm($("#customerProductEditForm")));
   document.querySelectorAll("[data-customer-record]").forEach((form) => {
-    form.querySelector("[data-customer-cancel]").addEventListener("click", () => resetCustomerRecordForm(form));
+    form.querySelector("[data-customer-cancel]")?.addEventListener("click", () => resetCustomerRecordForm(form));
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const errorNode = form.querySelector('[role="alert"]');
@@ -3532,7 +3548,13 @@
       const recordId = form.dataset.recordId;
       try {
         submit.disabled = true;
-        const record = Object.fromEntries(new FormData(form));
+        const existingProduct = recordId && kind === "product" ? customerPortalData.records?.find((item) => item.id === recordId) : null;
+        const record = {
+          ...(existingProduct?.origin ? { origin: existingProduct.origin } : {}),
+          ...(existingProduct?.variant ? { variant: existingProduct.variant } : {}),
+          ...(existingProduct?.precursors ? { precursors: existingProduct.precursors } : {}),
+          ...Object.fromEntries(new FormData(form)),
+        };
         if (kind === "product" && !(await loadCustomerCnCatalog()).some((item) => item.cnCode === record.cnCode)) throw new Error("该 CN 码不在当前目录中，请先搜索并核对完整编码。");
         await portalCustomerApi("/api/portal-workspace", {
           method: recordId ? "PATCH" : "PUT", token,
@@ -3540,7 +3562,7 @@
         });
         resetCustomerRecordForm(form);
         showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-        if (kind === "product") $("#customerProductManual summary").focus();
+        if (kind === "product") (recordId ? $("#customerSetupSavedTitle") : $("#customerProductManual summary")).focus();
       } catch (error) {
         errorNode.textContent = error.message || "保存失败，请重试";
         errorNode.hidden = false;
