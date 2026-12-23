@@ -7643,8 +7643,10 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .customer-setup-method__head span { color: var(--green); font: 600 12px/1.4 var(--font-label); }
 .customer-setup-method__head h4 { margin: 0; color: var(--ink); font-size: 16px; line-height: 1.4; }
 .customer-setup-method > p, .customer-setup-saved > p { max-width: 70ch; font-size: 14px; }
+#customerProductStep .customer-workspace__step-head p, #customerProductStep .customer-setup-method > p { max-width: none; }
 .customer-setup-method .customer-setup-upload { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; margin: 2px 0 0; padding: 0; border: 0; border-radius: 0; }
-.customer-setup-upload input[type="file"] { width: 100%; min-width: 0; }
+.customer-setup-upload input[type="file"] { width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 10px; line-height: 32px; }
+.customer-setup-upload input[type="file"]::file-selector-button { height: 32px; margin-right: 12px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--ink); font: inherit; vertical-align: middle; cursor: pointer; }
 .customer-setup-upload .customer-portal__form-actions, .customer-setup-upload [role="status"] { grid-column: 1 / -1; }
 .customer-setup-upload .customer-portal__form-actions { justify-content: flex-start; }
 .customer-setup-upload p { margin: 0; font-size: 13px; }
