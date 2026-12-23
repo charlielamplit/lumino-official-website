@@ -121,6 +121,8 @@ button:active, a:active { transform: translateY(1px); }
 .button--large span, .primary span { margin-inline-start: auto; }
 .button--primary, .action.primary-action, .primary { color: var(--text-on-brand); background: var(--green); border: 1px solid var(--green); }
 .button--primary:hover, .action.primary-action:hover, .primary:hover { background: color-mix(in oklch, var(--green) 84%, var(--forest)); border-color: color-mix(in oklch, var(--green) 84%, var(--forest)); }
+.button--danger { color: var(--white); background: var(--danger); border: 1px solid var(--danger); }
+.button--danger:hover { background: color-mix(in oklch, var(--danger) 82%, var(--ink)); border-color: color-mix(in oklch, var(--danger) 82%, var(--ink)); }
 .button--secondary, .action.secondary-action { color: var(--forest); background: var(--surface-raised); border: 1px solid var(--line); }
 .button--secondary:hover, .action.secondary-action:hover { border-color: color-mix(in oklch, var(--green) 48%, var(--line)); background: var(--surface-subtle); }
 .button:disabled, .action:disabled, .primary:disabled { cursor: not-allowed; opacity: .48; transform: none; }
@@ -7685,6 +7687,16 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .customer-product-row__actions .icon-button:hover, .customer-product-row__actions .icon-button:focus-visible { color: var(--green); background: var(--surface-subtle); }
 .customer-product-row__actions .icon-button[data-customer-remove-product]:hover, .customer-product-row__actions .icon-button[data-customer-remove-product]:focus-visible { color: var(--danger); }
 .customer-product-row__actions .icon-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.portal-confirm-dialog { position: fixed; inset: 0; width: min(440px, calc(100vw - 32px)); height: fit-content; max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--line-strong); border-radius: var(--radius-card); color: var(--ink); background: var(--white); box-shadow: 0 20px 56px rgba(7, 38, 28, .16); }
+.portal-confirm-dialog::backdrop { background: rgba(6, 30, 22, .38); }
+.portal-confirm-dialog__body { display: grid; gap: 12px; padding: 24px; }
+.portal-confirm-dialog__body h2 { margin: 0; font-size: 20px; line-height: 28px; }
+.portal-confirm-dialog__body p { margin: 0; overflow-wrap: anywhere; }
+.portal-confirm-dialog__object { font-weight: 600; }
+.portal-confirm-dialog__impact { color: var(--muted); font-size: 14px; line-height: 22px; }
+.portal-confirm-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--line); }
+.portal-confirm-dialog__actions .button { min-height: 40px; }
+@media (max-width: 540px) { .portal-confirm-dialog__body { padding: 20px; } .portal-confirm-dialog__actions { padding: 16px 20px; } .portal-confirm-dialog__actions .button { min-height: 44px; } }
 #customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) { padding: 0 14px; }
 #customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) > summary { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0; list-style: none; font-size: 14px; line-height: 22px; }
 #customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) > summary::-webkit-details-marker { display: none; }

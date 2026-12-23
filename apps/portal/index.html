@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02i">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02j">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -438,6 +438,20 @@
     </div>
   </dialog>
 
+  <dialog class="portal-confirm-dialog" id="portalConfirmDialog" role="alertdialog" aria-labelledby="portalConfirmTitle" aria-describedby="portalConfirmObject portalConfirmImpact">
+    <form method="dialog">
+      <div class="portal-confirm-dialog__body">
+        <h2 id="portalConfirmTitle">确认操作</h2>
+        <p class="portal-confirm-dialog__object" id="portalConfirmObject"></p>
+        <p class="portal-confirm-dialog__impact" id="portalConfirmImpact"></p>
+      </div>
+      <div class="portal-confirm-dialog__actions">
+        <button class="button button--secondary" type="submit" value="cancel" autofocus>取消</button>
+        <button class="button button--danger" id="portalConfirmSubmit" type="submit" value="confirm">确认</button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="cmdk-layer" id="cmdkLayer" hidden>
     <button class="cmdk-backdrop" id="cmdkBackdrop" type="button" aria-label="关闭搜索"></button>
     <div class="cmdk-dialog" id="cmdkDialog" role="dialog" aria-modal="true" aria-label="搜索对象或跳转">
@@ -471,7 +485,7 @@
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02i" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02j" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>

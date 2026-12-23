@@ -8,6 +8,23 @@
     toast.timer = window.setTimeout(() => element.classList.remove("show"), 2800);
   }
 
+  function confirmPortalAction({ title, object, impact, confirmLabel, trigger }) {
+    const dialog = $("#portalConfirmDialog");
+    if (dialog.open) return Promise.resolve(false);
+    $("#portalConfirmTitle").textContent = title;
+    $("#portalConfirmObject").textContent = object;
+    $("#portalConfirmImpact").textContent = impact;
+    $("#portalConfirmSubmit").textContent = confirmLabel;
+    dialog.returnValue = "cancel";
+    dialog.showModal();
+    dialog.querySelector('[value="cancel"]').focus();
+    return new Promise((resolve) => dialog.addEventListener("close", () => {
+      const confirmed = dialog.returnValue === "confirm";
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      resolve(confirmed);
+    }, { once: true }));
+  }
+
 
 
 
@@ -1119,7 +1136,14 @@
               remove.title = "删除本年度产品";
               remove.setAttribute("aria-label", `删除本年度产品：${record.name}，CN ${record.cnCode}`);
               remove.addEventListener("click", async () => {
-                if (!window.confirm(`从 ${project.year} 年度产品清单删除“${record.name}”？企业产品主档及审计历史会保留。`)) return;
+                const confirmed = await confirmPortalAction({
+                  title: "从本年度产品清单删除？",
+                  object: `${record.name} · CN ${record.cnCode}`,
+                  impact: `将从 ${project.year} 年度清单移出。企业产品主档与审计历史会保留；已有当前年度业务引用时无法删除。`,
+                  confirmLabel: "删除本年度产品",
+                  trigger: remove,
+                });
+                if (!confirmed) return;
                 remove.disabled = true;
                 try {
                   const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
