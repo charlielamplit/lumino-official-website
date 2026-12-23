@@ -465,6 +465,17 @@
     </form>
   </dialog>
 
+  <dialog class="portal-confirm-dialog" id="portalScopeChangeDialog" aria-labelledby="portalScopeChangeTitle" aria-describedby="portalScopeChangeImpact">
+    <form id="portalScopeChangeForm">
+      <div class="portal-confirm-dialog__body">
+        <h2 id="portalScopeChangeTitle">说明年度范围修订</h2>
+        <p id="portalScopeChangeImpact">保存后生产路线会按最新记录显示。范围确认及相关监测计划、输入快照、测算、审批和核查可能需要重新核对；旧版本保留。</p>
+        <label>修订原因<textarea name="reason" rows="3" minlength="10" maxlength="500" required placeholder="例如：核对原始工艺记录后，发现该产品使用另一前体方案"></textarea></label>
+      </div>
+      <div class="portal-confirm-dialog__actions"><button class="button button--secondary" id="portalScopeChangeCancel" type="button">取消</button><button class="button button--primary" type="submit">确认并保存</button></div>
+    </form>
+  </dialog>
+
   <div class="cmdk-layer" id="cmdkLayer" hidden>
     <button class="cmdk-backdrop" id="cmdkBackdrop" type="button" aria-label="关闭搜索"></button>
     <div class="cmdk-dialog" id="cmdkDialog" role="dialog" aria-modal="true" aria-label="搜索对象或跳转">

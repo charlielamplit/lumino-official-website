@@ -857,28 +857,36 @@ async function validateProductionLinkReferences(client, session, projectId, payl
   if (rows.some((row) => row.id === payload.productId && row.payload.origin === "RESALE")) throw portalError("VALIDATION_FAILED", 400, "外购转售品不在本厂生产");
 }
 
-async function createPortalProjectRecord(session, { projectId, kind, record, requestId = null } = {}, options = {}) {
+async function createPortalProjectRecord(session, { projectId, kind, record, changeReason = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw portalError("VALIDATION_FAILED", 400, "项目标识不正确");
   const payload = validatedRecord(kind, record);
-  return withTransaction((client) => createRecordWith(client, session, { projectId, kind, payload, requestId }), options);
+  return withTransaction((client) => createRecordWith(client, session, { projectId, kind, payload, changeReason, requestId }), options);
+}
+
+function scopeChangeReason(status, reason) {
+  const note = String(reason || "").replace(/\s+/g, " ").trim();
+  if (status === "ACTIVE" && (note.length < 10 || note.length > 500)) throw portalError("VALIDATION_FAILED", 400, "请说明年度范围修订原因（10–500 字）");
+  return note || null;
 }
 
 // Shared by the form and by accepted Agent candidates, inside the caller's transaction.
-async function createRecordWith(client, session, { projectId, kind, payload, requestId = null }) {
+async function createRecordWith(client, session, { projectId, kind, payload, changeReason = null, requestId = null }) {
   {
     const allowed = (await client.query(
-      `SELECT 1 FROM portal_annual_projects p
+      `SELECT p.status FROM portal_annual_projects p
        JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
        JOIN tenants t ON t.id = p.tenant_id
        JOIN users u ON u.id = m.user_id
-       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT'
+       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
+         AND (to_jsonb(p)->>'sealed_at') IS NULL
          AND NOT t.is_demo AND t.archived_at IS NULL
          AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
          AND m.roles && $4::text[] FOR UPDATE OF p`,
       [projectId, session.tenantId, session.userId, ["customer_admin", "customer_owner"]],
     )).rows[0];
     if (!allowed) throw portalError("FORBIDDEN_ROLE", 403, "当前账号不能编辑此项目");
+    changeReason = scopeChangeReason(allowed.status, changeReason);
     if (kind === "production_link") await validateProductionLinkReferences(client, session, projectId, payload);
     if (kind === "product") await checkProductVariant(client, session, projectId, payload);
     const row = (await client.query(
@@ -892,7 +900,7 @@ async function createRecordWith(client, session, { projectId, kind, payload, req
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.project.record.create', 'portal_project_record', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId, kind, requestId })],
+      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId, kind, changeReason, after: payload, requestId })],
     );
     return { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at };
   }
@@ -1080,7 +1088,7 @@ async function inboxRequestWith(client, session, { projectId, dataItemCode = "UN
   return { record: { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at }, created: !existing };
 }
 
-async function createPortalProductBatch(session, { projectId, cnCodes, requestId = null } = {}, options = {}) {
+async function createPortalProductBatch(session, { projectId, cnCodes, changeReason = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(projectId || ""))) throw portalError("VALIDATION_FAILED", 400, "项目标识不正确");
   if (!Array.isArray(cnCodes) || cnCodes.length < 1 || cnCodes.length > 50) throw portalError("VALIDATION_FAILED", 400, "每次请选择 1 至 50 个 CN 码");
@@ -1088,16 +1096,18 @@ async function createPortalProductBatch(session, { projectId, cnCodes, requestId
   if (codes.some((code) => !cnCatalogByCode.has(code))) throw portalError("VALIDATION_FAILED", 400, "包含目录中不存在的 CN 码");
   return withTransaction(async (client) => {
     const allowed = (await client.query(
-      `SELECT 1 FROM portal_annual_projects p
+      `SELECT p.status FROM portal_annual_projects p
        JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
        JOIN tenants t ON t.id = p.tenant_id JOIN users u ON u.id = m.user_id
-       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT'
+       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
+         AND (to_jsonb(p)->>'sealed_at') IS NULL
          AND NOT t.is_demo AND t.archived_at IS NULL
          AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
          AND m.roles && $4::text[] FOR UPDATE OF p`,
       [projectId, session.tenantId, session.userId, ["customer_admin", "customer_owner"]],
     )).rows[0];
     if (!allowed) throw portalError("FORBIDDEN_ROLE", 403, "当前账号不能编辑此项目");
+    changeReason = scopeChangeReason(allowed.status, changeReason);
     const existing = new Set((await client.query(
       `SELECT payload->>'cnCode' AS cn_code FROM portal_project_records
        WHERE tenant_id = $1 AND project_id = $2 AND kind = 'product'`,
@@ -1119,7 +1129,7 @@ async function createPortalProductBatch(session, { projectId, cnCodes, requestId
     if (created.length) await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.project.products.add', 'portal_annual_project', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, projectId, JSON.stringify({ cnCodes: created.map((record) => record.cnCode), requestId })],
+      [session.tenantId, session.userId, session.email, projectId, JSON.stringify({ cnCodes: created.map((record) => record.cnCode), changeReason, requestId })],
     );
     return { created, skippedCodes: codes.filter((code) => existing.has(code)) };
   }, options);
@@ -1151,11 +1161,11 @@ async function renamePortalTenant(session, { tenantName, requestId = null } = {}
   }, options);
 }
 
-async function updatePortalProjectRecord(session, { recordId, kind, record, requestId = null } = {}, options = {}) {
+async function updatePortalProjectRecord(session, { recordId, kind, record, changeReason = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!/^[0-9a-f-]{36}$/i.test(String(recordId || ""))) throw portalError("VALIDATION_FAILED", 400, "记录标识不正确");
   validatedRecord(kind, record);
-  return withTransaction((client) => updateRecordWith(client, session, { recordId, kind, record, requestId }), options);
+  return withTransaction((client) => updateRecordWith(client, session, { recordId, kind, record, changeReason, requestId }), options);
 }
 
 async function removePortalProductRecord(session, { recordId, requestId = null } = {}, options = {}) {
@@ -1221,7 +1231,7 @@ async function removePortalProductRecord(session, { recordId, requestId = null }
   }
 }
 
-async function updateRecordWith(client, session, { recordId, kind, record, requestId = null }) {
+async function updateRecordWith(client, session, { recordId, kind, record, changeReason = null, requestId = null }) {
   let payload = validatedRecord(kind, record);
   {
     const found = (await client.query(
@@ -1231,7 +1241,11 @@ async function updateRecordWith(client, session, { recordId, kind, record, reque
     if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
     // Lock the project before the record, matching adoption and the annual seal.
     // The seal trigger also reads this row, so the reverse order can deadlock.
-    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id]);
+    const project = (await client.query("SELECT status, to_jsonb(portal_annual_projects)->>'sealed_at' AS sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id])).rows[0];
+    if (!project || !["SETUP_DRAFT", "ACTIVE"].includes(project.status) || project.sealed_at) throw portalError("FORBIDDEN_ROLE", 403, "当前年度已封存或不能修改");
+    changeReason = scopeChangeReason(project.status, changeReason);
+    const before = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0]?.payload;
+    if (!before) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
     if (kind === "product") {
       // Serialises sibling checks with product creation, which locks the same row.
       const current = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0].payload;
@@ -1278,7 +1292,8 @@ async function updateRecordWith(client, session, { recordId, kind, record, reque
       `UPDATE portal_project_records r SET payload = $4::jsonb
        FROM portal_annual_projects p, tenant_memberships m, tenants t, users u
        WHERE r.id = $1 AND r.tenant_id = $2 AND r.project_id = p.id
-         AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT'
+         AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
+         AND (to_jsonb(p)->>'sealed_at') IS NULL
          AND r.kind = $3 AND m.tenant_id = $2 AND m.user_id = $5
          AND t.id = $2 AND NOT t.is_demo AND t.archived_at IS NULL
          AND u.id = $5 AND u.is_active AND u.archived_at IS NULL
@@ -1291,35 +1306,37 @@ async function updateRecordWith(client, session, { recordId, kind, record, reque
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.project.record.update', 'portal_project_record', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId: row.project_id, kind, requestId })],
+      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId: row.project_id, kind, changeReason, before, after: payload, requestId })],
     );
     return { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at };
   }
 }
 
-async function assertProjectEditor(client, session, projectId) {
+async function assertProjectEditor(client, session, projectId, allowActive = false) {
   const allowed = (await client.query(
-    `SELECT 1 FROM portal_annual_projects p
+    `SELECT p.status FROM portal_annual_projects p
      JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
      JOIN tenants t ON t.id = p.tenant_id JOIN users u ON u.id = m.user_id
-     WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT'
+     WHERE p.id = $1 AND p.tenant_id = $2 AND p.status ${allowActive ? "IN ('SETUP_DRAFT', 'ACTIVE')" : "= 'SETUP_DRAFT'"}
+       AND (to_jsonb(p)->>'sealed_at') IS NULL
        AND NOT t.is_demo AND t.archived_at IS NULL
        AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
        AND m.roles && $4::text[] FOR UPDATE OF p`,
     [projectId, session.tenantId, session.userId, ["customer_admin", "customer_owner"]],
   )).rows[0];
   if (!allowed) throw portalError("FORBIDDEN_ROLE", 403, "当前账号不能编辑此项目");
+  return allowed.status;
 }
 
 // Brings existing products and facilities into another annual project. Only the
 // master data is reused: no materials, evidence, usage or production links.
-async function reusePortalMasters(session, { projectId, masterIds, requestId = null } = {}, options = {}) {
+async function reusePortalMasters(session, { projectId, masterIds, changeReason = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   const ids = Array.isArray(masterIds) ? [...new Set(masterIds.map((id) => String(id).toLowerCase()))] : [];
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(projectId || "")) || !ids.length || ids.length > 50
     || ids.some((id) => !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id))) throw portalError("VALIDATION_FAILED", 400, "请选择要加入的主档");
   return withTransaction(async (client) => {
-    await assertProjectEditor(client, session, projectId);
+    changeReason = scopeChangeReason(await assertProjectEditor(client, session, projectId, true), changeReason);
     const masters = await latestMasterVersions(client, session.tenantId, ids);
     if (masters.length !== ids.length) throw portalError("RESOURCE_NOT_FOUND", 404, "主档不存在");
     const linked = new Set((await client.query(
@@ -1345,7 +1362,7 @@ async function reusePortalMasters(session, { projectId, masterIds, requestId = n
     if (created.length) await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.project.masters.reuse', 'portal_annual_project', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, projectId, JSON.stringify({ created, requestId })],
+      [session.tenantId, session.userId, session.email, projectId, JSON.stringify({ created, changeReason, requestId })],
     );
     return { created, skipped: ids.filter((id) => linked.has(id)), conflicts };
   }, options);
@@ -1396,7 +1413,7 @@ async function carryOverScope(session, { projectId, requestId = null } = {}, opt
   }, options);
 }
 
-async function adoptPortalMasterVersion(session, { recordId, versionId, requestId = null } = {}, options = {}) {
+async function adoptPortalMasterVersion(session, { recordId, versionId, changeReason = null, requestId = null } = {}, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (![recordId, versionId].every((id) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(id || "")))) throw portalError("VALIDATION_FAILED", 400, "主档版本不正确");
   return withTransaction(async (client) => {
@@ -1405,7 +1422,7 @@ async function adoptPortalMasterVersion(session, { recordId, versionId, requestI
       [recordId, session.tenantId],
     )).rows[0];
     if (!link) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在");
-    await assertProjectEditor(client, session, link.project_id);
+    changeReason = scopeChangeReason(await assertProjectEditor(client, session, link.project_id, true), changeReason);
     // Same lock order as updatePortalProjectRecord: record, then master.
     await client.query("SELECT 1 FROM portal_project_records WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [recordId, session.tenantId]);
     const [latest] = await latestMasterVersions(client, session.tenantId, [link.master_id]);
@@ -1419,7 +1436,7 @@ async function adoptPortalMasterVersion(session, { recordId, versionId, requestI
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.project.master.adopt', 'portal_project_record', $4, $5::jsonb)`,
       [session.tenantId, session.userId, session.email, recordId,
-        JSON.stringify({ masterId: link.master_id, from: link.version_id, to: latest.version_id, requestId })],
+        JSON.stringify({ masterId: link.master_id, from: link.version_id, to: latest.version_id, changeReason, requestId })],
     );
     return { recordId, versionId: latest.version_id, revision: latest.revision };
   }, options);
@@ -1444,7 +1461,7 @@ async function reservePrecursorSuggestion(session, { recordId, allowedTenants, r
       [recordId, session.tenantId],
     )).rows[0];
     if (!product) throw portalError("RESOURCE_NOT_FOUND", 404, "产品不存在");
-    await assertProjectEditor(client, session, product.project_id);
+    await assertProjectEditor(client, session, product.project_id, true);
     const { rows: [{ used }] } = await client.query(
       `SELECT count(*)::int AS used FROM audit_events WHERE tenant_id = $1 AND action = 'portal.precursor.suggest' AND created_at > now() - interval '1 hour'`,
       [session.tenantId],

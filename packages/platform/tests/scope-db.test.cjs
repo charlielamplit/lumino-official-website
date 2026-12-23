@@ -515,6 +515,37 @@ test("default-only project locks a named method without a facility, then invalid
   assert.notEqual(second.snapshotId, first.snapshotId);
 });
 
+test("an active unsealed project can amend its production route with a reason and stale the confirmed scope", async () => {
+  const who = await tenant("active-route");
+  const product = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product",
+    record: { name: "钢板", cnCode: "72085120", precursors: [{ cnCode: "72072080", sourcing: "OWN" }] } });
+  const link = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link",
+    record: { productId: product.id, facilityId: who.facility.id, processSummary: "本厂轧制", outsourced: [] } });
+  const initial = (await db.portalScope(who.session)).find((item) => item.projectId === who.project.id);
+  await db.confirmScope(who.session, { projectId: who.project.id, expectedSha256: initial.sha256 });
+  await query("UPDATE portal_annual_projects SET status = 'ACTIVE' WHERE id = $1", [who.project.id]);
+  await assert.rejects(db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link",
+    record: { productId: product.id, facilityId: who.facility.id, processSummary: "本厂热轧", outsourced: [] } }), { code: "VALIDATION_FAILED" });
+  await db.updatePortalProjectRecord(who.session, { recordId: link.id, kind: "production_link",
+    record: { productId: product.id, facilityId: who.facility.id, processSummary: "本厂热轧", outsourced: [] }, changeReason: "核对工艺记录后更正轧制工序" });
+  const revised = (await db.portalScope(who.session)).find((item) => item.projectId === who.project.id);
+  assert.equal(revised.confirmation.current, false);
+  assert.notEqual(revised.sha256, initial.sha256);
+  const event = (await query("SELECT payload FROM audit_events WHERE entity_id = $1 AND action = 'portal.project.record.update' ORDER BY id DESC LIMIT 1", [link.id]))[0].payload;
+  assert.equal(event.changeReason, "核对工艺记录后更正轧制工序");
+  assert.equal(event.before.processSummary, "本厂轧制");
+  assert.equal(event.after.processSummary, "本厂热轧");
+  const changes = await db.portalScopeChangeLog(who.session);
+  assert.equal(changes[0].projectId, who.project.id);
+  assert.equal(changes[0].kind, "production_link");
+  assert.equal(changes[0].reason, "核对工艺记录后更正轧制工序");
+  assert.equal("before" in changes[0], false, "the history response does not expose full record snapshots");
+  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "facility",
+    record: { name: "二厂", location: "佛山" } }), { code: "VALIDATION_FAILED" });
+  await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "facility",
+    record: { name: "二厂", location: "佛山" }, changeReason: "核对生产资料后补充遗漏的设施" });
+});
+
 test("a new year starts from last year's scope as a draft to confirm again", async () => {
   const account = await db.provisionPortalAccount({ email: `carry-${suffix}@example.com`, password, name: "协调人", tenantSlug: `carry-${suffix}`, tenantName: "沿用企业" });
   const session = await db.resolvePortalSession((await db.authenticatePortal({ email: account.user.email, password })).token);

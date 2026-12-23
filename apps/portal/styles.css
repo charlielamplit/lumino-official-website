@@ -7696,6 +7696,8 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .portal-confirm-dialog__impact { color: var(--muted); font-size: 14px; line-height: 22px; }
 .portal-confirm-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--line); }
 .portal-confirm-dialog__actions .button { min-height: 40px; }
+#portalScopeChangeDialog label { display: grid; gap: 8px; font-weight: 600; }
+#portalScopeChangeDialog textarea { box-sizing: border-box; width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 6px; font: inherit; resize: vertical; }
 @media (max-width: 540px) { .portal-confirm-dialog__body { padding: 20px; } .portal-confirm-dialog__actions { padding: 16px 20px; } .portal-confirm-dialog__actions .button { min-height: 44px; } }
 #customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) { padding: 0 14px; }
 #customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) > summary { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0; list-style: none; font-size: 14px; line-height: 22px; }

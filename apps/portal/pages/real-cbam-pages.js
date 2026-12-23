@@ -700,6 +700,14 @@ function realScopeHistory(data, project) {
   const candidates = (data.scope?.candidates || []).filter((item) => item.projectId === project.id);
   const scopeRequests = new Set((data.records || []).filter((item) => item.projectId === project.id && item.kind === "material_request" && item.dataItemCode === "SCOPE_DOCUMENTS").map((item) => item.id));
   const files = (data.evidence || []).filter((item) => scopeRequests.has(item.materialRequestId));
+  const changeLabels = {
+    "portal.project.record.create": "新增范围记录",
+    "portal.project.record.update": "修改范围记录",
+    "portal.project.products.add": "批量加入产品",
+    "portal.project.masters.reuse": "带入企业主档",
+    "portal.project.master.adopt": "采用主档新版本",
+  };
+  const kindLabels = { product: "产品", facility: "生产设施", production_link: "生产关系" };
   const extractions = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
   const fileState = (item) => {
     if (item.scanStatus === "FAILED") return "安全检查失败";
@@ -710,12 +718,16 @@ function realScopeHistory(data, project) {
     return ({ SUCCEEDED: "已提取候选", NEEDS_MANUAL_REVIEW: "需人工核对", FAILED: "识别失败", QUEUED: "识别中", RUNNING: "识别中" })[extractions.get(item.id)?.status] || "等待识别";
   };
   const rows = [
+    ...(data.scopeChanges || []).filter((item) => item.projectId === project.id).map((item) => ({
+      at: item.at, title: `${changeLabels[item.action] || "范围修订"}${item.kind ? ` · ${kindLabels[item.kind] || ""}` : ""}`,
+      detail: `${item.actor} 修订 · 原因：${item.reason}`, state: "已记录",
+    })),
     ...confirmations.map((item) => ({ at: item.confirmedAt, title: `年度范围第 ${item.revision} 版确认`, detail: `${item.confirmedBy} 具名确认${item.note ? ` · ${item.note}` : ""}`, state: item.current === false ? "历史版本" : "当前版本" })),
     ...candidates.map((item) => ({ at: item.decidedAt || item.updatedAt || item.createdAt, title: `${({ PRODUCT: "产品", PRECURSOR: "前体", OUTSOURCED_STEP: "外协工序" })[item.kind] || "范围"}候选 · ${item.proposal?.name || "待核对"}`,
       detail: `${item.filename ? `来自 ${item.filename}` : "来源文件待核对"}${item.decidedBy ? ` · ${item.decidedBy} 处理` : ""}`, state: ({ READY_FOR_REVIEW: "待核对", ACCEPTED: "已采用", REJECTED: "未采用" })[item.status] || "处理中", action: item.status === "READY_FOR_REVIEW" })),
     ...files.map((item) => ({ at: item.createdAt, title: `原件 · ${item.filename}`, detail: "上传资料只作为候选来源；采用后才改变年度范围。", state: fileState(item) })),
   ].filter((item) => item.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!rows.length) return "";
-  return `<section class="panel prod-history"><div class="panel-head"><div><h2>资料与范围版本</h2><small>按时间查看原件处理、候选决定和具名范围确认；这里保留历史，不把上传视为已采用。</small></div></div>
+  return `<section class="panel prod-history"><div class="panel-head"><div><h2>资料与范围版本</h2><small>按时间查看修订原因、原件处理、候选决定和具名范围确认；这里保留历史，不把上传视为已采用。</small></div></div>
     <ol class="prod-history-list">${rows.map((item) => `<li><time datetime="${safe(item.at)}">${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</time><div><strong>${safe(item.title)}</strong><small>${safe(item.detail)}</small></div><div>${statusChip(item.state, ["当前版本", "已采用"].includes(item.state) ? "" : "warn")}${item.action ? '<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">去核对 →</button>' : ""}</div></li>`).join("")}</ol></section>`;
 }

@@ -272,7 +272,7 @@
     const blockedCards = blocked.map((item) => `<div class="scope-candidate"><div class="scope-candidate__head"><span class="status-chip warn">已拦截</span><strong>${safe(item.filename)}</strong>
       <small>安全检查未通过，文件不会被读取或归类。</small></div>${customerCanVoid(data, item) ? `<div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="button" data-evidence-void="${safe(item.id)}" data-filename="${safe(item.filename)}">作为误传作废</button></div>` : ""}</div>`).join("");
     if (!files.length) return blockedCards ? `<section class="customer-filing"><h3>未通过安全检查 · ${blocked.length} 份</h3>${blockedCards}</section>` : "";
-    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
+    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
     const facilities = records.filter((record) => record.kind === "facility");
     const extraction = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
     const agentOn = Boolean(data.capabilities?.agentExtraction);
@@ -392,7 +392,7 @@
 
   function customerScopeSection(data, project, records) {
     if (!project) return "";
-    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project.status === "SETUP_DRAFT";
+    const canEdit = !project.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
     const facilities = records.filter((record) => record.kind === "facility");
     const requests = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "SCOPE_DOCUMENTS").map((record) => record.id));
     const files = (data.evidence || []).filter((item) => requests.has(item.materialRequestId));
@@ -514,7 +514,7 @@
 
   // 03: the outsourcing statement belongs to the scope, on the products page.
   function customerScopeOutsourced(data, project, records) {
-    const canEdit = !project?.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && project?.status === "SETUP_DRAFT";
+    const canEdit = !project?.sealedAt && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role)) && ["SETUP_DRAFT", "ACTIVE"].includes(project?.status);
     const links = records.filter((record) => record.kind === "production_link");
     if (!canEdit || !links.length) return "";
     const facilities = new Map(records.filter((record) => record.kind === "facility").map((record) => [record.id, record.name]));
@@ -994,7 +994,7 @@
     const fuelRows = records.filter((record) => record.kind === "facility" && links.some((link) => link.facilityId === record.id)).map((record) => {
       const none = record.noFuelYear === project.year;
       const recorded = facts.some((fact) => fact.facilityRecordId === record.id && customerDataItems[fact.dataItemCode]?.fuel);
-      const action = !canEdit || project.status !== "SETUP_DRAFT" || (recorded && !none) ? "" : `<button class="text-button" type="button" data-cbam-nofuel="${safe(record.id)}" data-state="${none ? "withdraw" : "declare"}">${none ? "撤回声明" : "声明厂内无燃料燃烧"}</button>`;
+      const action = !canEdit || (recorded && !none) ? "" : `<button class="text-button" type="button" data-cbam-nofuel="${safe(record.id)}" data-state="${none ? "withdraw" : "declare"}">${none ? "撤回声明" : "声明厂内无燃料燃烧"}</button>`;
       return `<li>${safe(record.name)}：${none ? "已声明本年度厂内无燃料燃烧" : recorded ? "已有燃料数据" : "未说明"} ${action}</li>`;
     }).join("");
     const estimateView = customerEstimate(state, current, canEdit, facilities, fuelRows);
@@ -1026,7 +1026,7 @@
     const links = records.filter((record) => record.kind === "production_link");
     const contributorOnly = (data.user?.roles || []).includes("customer_contrib")
       && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
-    const canEditScope = project && !project.sealedAt && project.status === "SETUP_DRAFT"
+    const canEditScope = project && !project.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project.status)
       && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     // What the scope confirmation says about the page as a whole.
     const scopeConfirmation = (data.scope?.states || []).find((item) => item.projectId === project?.id)?.confirmation;
@@ -1062,7 +1062,7 @@
         <span>${contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${safe(scopeConfirmation.revision)} 版由 ${safe(scopeConfirmation.confirmedBy)} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${safe(scope.blockers.length)} 项需要处理。` : "可在产品清单核对后具名确认。"}</span></div>${statusChip(contributorOnly ? "只读 · 我的范围" : scopeLabel[0], contributorOnly ? "locked" : scopeLabel[1])}</div>
       <dl class="prod-scope-summary__counts"><div><dt>${contributorOnly ? "相关产品" : "年度产品"}</dt><dd>${products.length}</dd></div><div><dt>不同 CN 编码</dt><dd>${new Set(products.map((item) => item.cnCode)).size}</dd></div><div><dt>${contributorOnly ? "相关设施" : "生产设施"}</dt><dd>${facilities.length}</dd></div><div><dt>生产关系</dt><dd>${links.length}</dd></div></dl>
       ${!contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : ""}
-      ${!contributorOnly && project?.status === "ACTIVE" ? `<p class="prod-scope-summary__impact">已启动的年度不能直接新增或移出产品、设施和生产关系；${realIsEditor(data) ? "现有产品的核算方法与前体可按版本门禁维护。" : "审批人可查看范围与版本，变更由项目协调人处理。"}</p>` : ""}
+      ${!contributorOnly && project?.status === "ACTIVE" && !project.sealedAt ? `<p class="prod-scope-summary__impact">已启动年度如需纠正产品、设施或生产路线，${realIsEditor(data) ? "请从清单修改并说明原因；保存后按影响重新确认范围及下游版本。" : "由企业管理员或项目负责人修订并重新确认受影响版本。"}有业务引用的产品不能直接删除。</p>` : ""}
       ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}</section>`;
     const productRows = products.map((record, index) => { const last12 = (data.export12m || []).find((item) => item.productId === record.id && item.projectId === project.id);
       const reason = (data.productScope || []).find((item) => item.projectId === project.id && item.productId === record.id && item.decision === "INCLUDED");
@@ -1623,7 +1623,7 @@
     if (!project) return "";
     const masters = data.masters || [];
     const canEdit = data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
-    const editable = canEdit && !project.sealedAt && project.status === "SETUP_DRAFT";
+    const editable = canEdit && !project.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project.status);
     const facts = data.usage?.facts || [];
     const years = (data.projects || []).map((item) => item.year);
     const nextYear = [2026, 2027].find((year) => !years.includes(year));

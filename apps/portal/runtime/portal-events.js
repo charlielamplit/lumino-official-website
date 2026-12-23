@@ -559,7 +559,40 @@
     $("#customerPreviousProductAdd").disabled = true;
   }
 
+  async function scopeRevisionBody(body) {
+    const mutation = ["update_record", "add_products", "reuse_masters", "adopt_master"].includes(body?.operation)
+      || (body?.operation === "decide_scope_candidate" && body.decision === "accept")
+      || (!body?.operation && ["product", "facility", "production_link"].includes(body?.kind));
+    if (!mutation) return body;
+    const record = (customerPortalData?.records || []).find((item) => item.id === body.recordId);
+    const candidate = (customerPortalData?.scope?.candidates || []).find((item) => item.id === body.candidateId);
+    const projectId = body.projectId || record?.projectId || candidate?.projectId;
+    const project = (customerPortalData?.projects || []).find((item) => item.id === projectId);
+    if (project?.status !== "ACTIVE" || project.sealedAt) return body;
+    const dialog = $("#portalScopeChangeDialog");
+    const form = $("#portalScopeChangeForm");
+    form.reset();
+    form.elements.reason.value = body.note || "";
+    const reason = await new Promise((resolve, reject) => {
+      let confirmed = false;
+      const submit = (event) => { event.preventDefault(); if (form.reportValidity()) { confirmed = true; dialog.close(); } };
+      const cancel = () => dialog.close();
+      const close = () => {
+        form.removeEventListener("submit", submit);
+        $("#portalScopeChangeCancel").removeEventListener("click", cancel);
+        confirmed ? resolve(form.elements.reason.value.trim()) : reject(Object.assign(new Error("已取消修订。"), { code: "ACTION_CANCELLED" }));
+      };
+      form.addEventListener("submit", submit);
+      $("#portalScopeChangeCancel").addEventListener("click", cancel);
+      dialog.addEventListener("close", close, { once: true });
+      dialog.showModal();
+      form.elements.reason.focus();
+    });
+    return body.operation === "decide_scope_candidate" ? { ...body, note: reason } : { ...body, changeReason: reason };
+  }
+
   async function portalCustomerApi(path, { method = "GET", body, token } = {}) {
+    if (path === "/api/portal-workspace" && body) body = await scopeRevisionBody(body);
     const response = await fetch(path, {
       method,
       headers: {
@@ -703,7 +736,7 @@
     const allDefault = products.length > 0 && products.every((record) => record.cbamMethod === "EU_DEFAULT");
     stashedSections.customerProductionLinksSection.hidden = allDefault;
     const linkForm = $("#customerProductionLinkForm");
-    const canEditLinks = !project?.sealedAt && project?.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canEditLinks = !project?.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project?.status) && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canLink = canEditLinks && !allDefault && products.length > 0 && facilities.length > 0;
     linkForm.hidden = !canLink;
     $("#customerProductionLinksSetup").hidden = !canEditLinks || allDefault || canLink;
@@ -1055,7 +1088,7 @@
       $("#customerProductNext").textContent = !counts.product ? "先跳过产品，继续登记设施 →" : defaultsOnly ? "默认值无需设施，核对范围 →" : "继续登记生产设施 →";
       $("#customerFacilityGuide").textContent = defaultsOnly ? "全部产品采用成品欧盟默认值，无需登记生产设施。可直接核对范围并进入项目。" : "填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。";
       $("#customerProjectSummary").dataset.projectId = project.id;
-      const canEdit = !project.sealedAt && project.status === "SETUP_DRAFT" && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+      const canEdit = !project.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project.status) && data.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
       document.querySelectorAll("[data-customer-record]").forEach((form) => { form.hidden = !canEdit; });
       $("#customerCnPicker").hidden = !canEdit;
       $("#customerProductManual").hidden = !canEdit;
@@ -1129,35 +1162,37 @@
               const actions = document.createElement("div");
               actions.className = "customer-product-row__actions";
               actions.append(edit);
-              const remove = document.createElement("button");
-              remove.type = "button";
-              remove.className = "icon-button";
-              remove.dataset.customerRemoveProduct = record.id;
-              remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 3h4M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>';
-              remove.title = "删除本年度产品";
-              remove.setAttribute("aria-label", `删除本年度产品：${record.name}，CN ${record.cnCode}`);
-              remove.addEventListener("click", async () => {
-                const confirmed = await confirmPortalAction({
-                  title: "从本年度产品清单删除？",
-                  object: `${record.name} · CN ${record.cnCode}`,
-                  impact: `将从 ${project.year} 年度清单移出。企业产品主档与审计历史会保留；已有当前年度业务引用时无法删除。`,
-                  confirmLabel: "删除本年度产品",
-                  trigger: remove,
+              if (project.status === "SETUP_DRAFT") {
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "icon-button";
+                remove.dataset.customerRemoveProduct = record.id;
+                remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 3h4M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>';
+                remove.title = "删除本年度产品";
+                remove.setAttribute("aria-label", `删除本年度产品：${record.name}，CN ${record.cnCode}`);
+                remove.addEventListener("click", async () => {
+                  const confirmed = await confirmPortalAction({
+                    title: "从本年度产品清单删除？",
+                    object: `${record.name} · CN ${record.cnCode}`,
+                    impact: `将从 ${project.year} 年度清单移出。企业产品主档与审计历史会保留；已有当前年度业务引用时无法删除。`,
+                    confirmLabel: "删除本年度产品",
+                    trigger: remove,
+                  });
+                  if (!confirmed) return;
+                  remove.disabled = true;
+                  try {
+                    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+                    const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+                      body: { operation: "remove_product", recordId: record.id } });
+                    if (!result.removed) { toast(result.reason || "该产品暂时不能删除。"); return; }
+                    showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+                    $("#customerSetupSavedTitle").focus({ preventScroll: true });
+                    toast("已从本年度产品清单删除。企业产品主档仍保留。");
+                  } catch (error) { toast(error.message || "删除失败，请稍后重试。"); }
+                  finally { if (remove.isConnected) remove.disabled = false; }
                 });
-                if (!confirmed) return;
-                remove.disabled = true;
-                try {
-                  const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
-                  const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
-                    body: { operation: "remove_product", recordId: record.id } });
-                  if (!result.removed) { toast(result.reason || "该产品暂时不能删除。"); return; }
-                  showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-                  $("#customerSetupSavedTitle").focus({ preventScroll: true });
-                  toast("已从本年度产品清单删除。企业产品主档仍保留。");
-                } catch (error) { toast(error.message || "删除失败，请稍后重试。"); }
-                finally { if (remove.isConnected) remove.disabled = false; }
-              });
-              actions.append(remove);
+                actions.append(remove);
+              }
               item.append(actions);
             } else item.append(edit);
           }
@@ -1670,7 +1705,7 @@
     if (facilityAdd || facilityEdit) {
       const form = $("#customerFacilityDialogForm");
       const project = customerProject();
-      const canEdit = project && !project.sealedAt && project.status === "SETUP_DRAFT"
+      const canEdit = project && !project.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project.status)
         && customerPortalData.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
       if (!canEdit) { toast("当前年度范围不能直接登记或修改设施。"); return; }
       resetCustomerRecordForm(form);
