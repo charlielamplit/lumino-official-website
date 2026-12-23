@@ -1192,10 +1192,12 @@ async function removePortalProductRecord(session, { recordId, requestId = null }
       )).rowCount > 0;
       if (linked) return { removed: false, reason: "该产品已关联生产设施，请先处理生产关系。" };
       const used = (await client.query(
-        `SELECT 1 FROM activity_facts f WHERE f.tenant_id = $1
-           AND (f.product_record_id = $2 OR f.product_master_id =
-             (SELECT master_id FROM project_master_links WHERE record_id = $2 AND tenant_id = $1)) LIMIT 1`,
-        [session.tenantId, recordId],
+        `SELECT 1 FROM activity_facts f
+         JOIN portal_project_records facility ON facility.id = f.facility_record_id
+         WHERE f.tenant_id = $1 AND facility.project_id = $2
+           AND (f.product_record_id = $3 OR f.product_master_id =
+             (SELECT master_id FROM project_master_links WHERE record_id = $3 AND tenant_id = $1)) LIMIT 1`,
+        [session.tenantId, found.project_id, recordId],
       )).rowCount > 0;
       if (used) return { removed: false, reason: "该产品已有生产或排放数据，暂不能删除。" };
       const confirmed = (await client.query(`SELECT 1 FROM scope_confirmations WHERE project_id = $1 LIMIT 1`,
