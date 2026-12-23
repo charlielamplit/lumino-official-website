@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02h">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02i">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -251,6 +251,7 @@
               <div class="customer-setup-method__head"><h4 id="customerSetupCatalogTitle">搜索品名或 CN 编码</h4></div>
               <p>输入时显示目录候选，可连续选择；4 位编码只用于查找，保存时仍需核对完整 CN 编码。</p>
               <div id="customerCnPicker" class="customer-cn">
+                <div class="customer-cn__selection" id="customerCnSelection" hidden><strong>已选待保存 <span id="customerCnSelectedCount">0</span> 个 CN 码</strong><ul id="customerCnSelected" aria-label="待保存 CN 码"></ul><button id="customerCnSave" class="button button--primary" type="button" disabled>保存所选产品</button></div>
                 <label class="customer-cn__search">搜索 CN 目录<input id="customerCnSearch" type="search" autocomplete="off" placeholder="输入编码、中文或英文品名" aria-controls="customerCnResults"></label>
                 <p id="customerCnSearchStatus" role="status">正在加载 CN 目录…</p>
                 <ul id="customerCnResults" class="customer-cn__results" aria-label="CN 码候选"></ul>
@@ -259,7 +260,6 @@
                   <button id="customerCnPasteAdd" class="button button--secondary" type="button">加入待保存清单</button>
                   <p id="customerCnPasteFeedback" role="status"></p>
                 </details>
-                <div class="customer-cn__selection" id="customerCnSelection" hidden><strong>待保存 <span id="customerCnSelectedCount">0</span> 个 CN 码</strong><ul id="customerCnSelected" aria-label="待保存 CN 码"></ul><button id="customerCnSave" class="button button--primary" type="button" disabled>保存所选产品</button></div>
                 <p id="customerCnSaveFeedback" role="status"></p>
               </div>
               <details id="customerProductManual" class="customer-cn__manual"><summary>单项登记完整 CN 编码和内部名称</summary>
@@ -471,7 +471,7 @@
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02h" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02i" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>

@@ -1063,6 +1063,7 @@
           const item = document.createElement("li");
           const label = document.createElement("span");
           if (kind === "product") {
+            item.className = "customer-product-row";
             const number = document.createElement("span");
             number.className = "customer-product-row__number";
             number.textContent = `P-${String(index + 1).padStart(2, "0")}`;
@@ -1081,8 +1082,11 @@
           if (canEdit) {
             const edit = document.createElement("button");
             edit.type = "button";
-            edit.className = "link-button";
-            edit.textContent = kind === "product" ? "修改资料" : "修改";
+            edit.className = kind === "product" ? "icon-button" : "link-button";
+            if (kind === "product") {
+              edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5l4 4L9 19H5v-4L16.5 3.5Z"/></svg>';
+              edit.title = "修改资料";
+            } else edit.textContent = "修改";
             edit.setAttribute("aria-label", `修改${descriptions[kind](record)}`);
             edit.addEventListener("click", () => {
               const form = kind === "product" ? $("#customerProductEditForm") : document.querySelector('[data-customer-record="facility"]');
@@ -1103,7 +1107,34 @@
                 form.scrollIntoView({ block: "nearest", behavior: "smooth" });
               }
             });
-            item.append(edit);
+            if (kind === "product") {
+              const actions = document.createElement("div");
+              actions.className = "customer-product-row__actions";
+              actions.append(edit);
+              const remove = document.createElement("button");
+              remove.type = "button";
+              remove.className = "icon-button";
+              remove.dataset.customerRemoveProduct = record.id;
+              remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 3h4M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>';
+              remove.title = "删除本年度产品";
+              remove.setAttribute("aria-label", `删除本年度产品：${record.name}，CN ${record.cnCode}`);
+              remove.addEventListener("click", async () => {
+                if (!window.confirm(`从 ${project.year} 年度产品清单删除“${record.name}”？企业产品主档及审计历史会保留。`)) return;
+                remove.disabled = true;
+                try {
+                  const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+                  const result = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+                    body: { operation: "remove_product", recordId: record.id } });
+                  if (!result.removed) { toast(result.reason || "该产品暂时不能删除。"); return; }
+                  showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+                  $("#customerSetupSavedTitle").focus({ preventScroll: true });
+                  toast("已从本年度产品清单删除。企业产品主档仍保留。");
+                } catch (error) { toast(error.message || "删除失败，请稍后重试。"); }
+                finally { if (remove.isConnected) remove.disabled = false; }
+              });
+              actions.append(remove);
+              item.append(actions);
+            } else item.append(edit);
           }
           list.append(item);
         }

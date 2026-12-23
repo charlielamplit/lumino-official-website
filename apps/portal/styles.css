@@ -7674,10 +7674,23 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .customer-setup-saved .customer-workspace__records li { align-items: flex-start; margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .customer-setup-saved .customer-workspace__records li:last-child { border-bottom: 0; }
 .customer-setup-add-button { justify-self: start; min-height: 44px; }
+.customer-setup-saved #customerProductList li.customer-product-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: start; gap: 12px; min-height: 68px; }
 .customer-product-row__label { display: grid; gap: 3px; }
 .customer-product-row__label strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 14px; font-weight: 600; }
 .customer-product-row__label small { color: var(--muted); font-size: 12px; }
 .customer-product-row__number { flex: none; min-width: 42px; color: var(--muted); font: 600 12px/1.4 var(--font-label); }
+.customer-product-row__actions { display: flex; align-items: center; gap: 4px; }
+.customer-product-row__actions .icon-button { flex: none; width: 36px; height: 36px; min-width: 36px; padding: 0; cursor: pointer; }
+.customer-product-row__actions .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.customer-product-row__actions .icon-button:hover, .customer-product-row__actions .icon-button:focus-visible { color: var(--green); background: var(--surface-subtle); }
+.customer-product-row__actions .icon-button[data-customer-remove-product]:hover, .customer-product-row__actions .icon-button[data-customer-remove-product]:focus-visible { color: var(--danger); }
+.customer-product-row__actions .icon-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) { padding: 0 14px; }
+#customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) > summary { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0; list-style: none; font-size: 14px; line-height: 22px; }
+#customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) > summary::-webkit-details-marker { display: none; }
+#customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option) > summary::before { content: "▸"; flex: none; width: 14px; text-align: center; }
+#customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option)[open] > summary::before { content: "▾"; }
+#customerProductAddDialog :is(.customer-cn__paste, .customer-cn__manual, .customer-setup-option)[open] { padding-bottom: 14px; }
 .customer-setup-add-head { display: grid; gap: 4px; padding-top: 18px; border-top: 1px solid var(--line); }
 .customer-setup-add-head h4 { margin: 0; font-size: 16px; }
 .customer-setup-add-head p { color: var(--muted); font-size: 14px; }
@@ -7720,6 +7733,7 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .customer-facility-form-hint { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .customer-setup-draft-note { padding: 10px 12px; border-left: 2px solid var(--line-strong); background: var(--surface-subtle); font-size: 14px; }
 @media (max-width: 700px) { .customer-setup-option .customer-setup-upload { grid-template-columns: minmax(0, 1fr); } .customer-setup-candidates .button { flex: 1 1 100%; } .customer-product-editor .drawer-actions .button { min-height: 44px; } .customer-product-editor .customer-precursor-row { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 540px) { .customer-setup-saved #customerProductList li.customer-product-row { grid-template-columns: 48px minmax(0, 1fr); } .customer-product-row__actions { grid-column: 2; justify-self: end; } .customer-product-row__actions .icon-button { width: 44px; height: 44px; min-width: 44px; } }
 .manual-plans { margin-top: 16px; }
 .manual-plans > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .annual-overview { display: grid; gap: 16px; }

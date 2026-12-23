@@ -391,6 +391,11 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, { record }, { requestId });
       }
+      if (request.body?.operation === "remove_product") {
+        return sendSuccess(response, await platformDb.removePortalProductRecord(session, {
+          recordId: request.body?.recordId, requestId,
+        }), { requestId });
+      }
       if (request.body?.operation === "withdraw_cbam_binding") {
         const result = await platformDb.withdrawCbamBinding(session, { bindingId: request.body?.bindingId, requestId });
         return sendSuccess(response, result, { requestId });
