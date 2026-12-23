@@ -10,6 +10,7 @@ import { askExpertAgent, cleanChecks, EXPERT_TASKS, rulesAnswer } from "./_lib/e
 import { handleImporterPacket } from "./_lib/importer-packet-handler.js";
 import { handleExternalVerifier } from "./_lib/verifier-handler.js";
 import progressDomain from "../packages/agent/domain/cbam-progress.js";
+import { demoWizardResetAvailable, resetDemoWizard } from "./_lib/demo-wizard-reset.js";
 
 // Each estimate next to the EU default value for the same goods (the cost scenarios).
 async function withScenarios(states) {
@@ -62,7 +63,7 @@ async function customerWorkspace(session) {
       verification: scoped ? [] : await platformDb.portalVerification(session),
       deadlineNotifications: await platformDb.portalDeadlineNotifications(session),
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
-      capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentReads: agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
+      capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentReads: agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)), demoWizardReset: await demoWizardResetAvailable(session) },
   };
   if (scoped) {
     // Read the full tenant state only inside the server so the same progress
@@ -228,6 +229,9 @@ export default async function handler(request, response) {
     }
     const session = await platformDb.resolvePortalSession(token);
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });
+    if (request.method === "PATCH" && request.body?.operation === "reset_demo_wizard") {
+      return sendSuccess(response, await resetDemoWizard(session, { projectId: request.body?.projectId, requestId }), { requestId });
+    }
     if (request.method === "GET" && request.query?.export === "annual_seal") {
       return sendFile(response, await platformDb.annualSealedPackage(session, { sealId: request.query?.sealId, requestId }));
     }

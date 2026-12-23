@@ -1036,6 +1036,7 @@
       : "先建立年度项目草稿，再逐步核对产品、CN 编码与生产设施。";
     $("#customerSetupForm").hidden = Boolean(project);
     $("#customerProjectSummary").hidden = !project;
+    $("#customerProjectSummary [data-demo-wizard-reset]").hidden = !(project?.status === "SETUP_DRAFT" && data.capabilities?.demoWizardReset);
     const projectRecords = project ? (data.records || []).filter((record) => record.projectId === project.id) : [];
     const counts = Object.fromEntries(["product", "facility", "material_request", "production_link"].map((kind) => [kind, projectRecords.filter((record) => record.kind === kind).length]));
     const madeProducts = projectRecords.filter((record) => record.kind === "product" && record.origin !== "RESALE");
@@ -1198,6 +1199,34 @@
     LuminoAuthStore.setItem("lumino-portal-session-mode", "customer");
     LuminoAuthStore.removeItem("lumino-portal-session-role");
   }
+
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-demo-wizard-reset]");
+    if (!button || button.hidden || !customerPortalData?.capabilities?.demoWizardReset) return;
+    const project = customerProject();
+    if (!project || project.status !== "SETUP_DRAFT") return;
+    const confirmed = await confirmPortalAction({
+      title: "重新开始陈静的演示引导？",
+      object: `${project.year} 年度项目草稿`,
+      impact: "当前草稿中的产品、设施与项目设置会移除，账号、企业及历史主档版本保留。有资料或已确认的业务数据时系统会阻止重置。",
+      confirmLabel: "重置并返回第一步",
+      trigger: button,
+    });
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+        body: { operation: "reset_demo_wizard", projectId: project.id } });
+      try { window.sessionStorage.removeItem(customerSetupStepKey(customerPortalData, project)); } catch { /* optional */ }
+      customerWorkspaceStep = "identity";
+      customerPortalView = "setup";
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      setCustomerPortalView("setup", true);
+      toast("演示引导已重置，可以从第一步重新开始。");
+    } catch (error) { toast(error.message || "重置失败，请稍后重试。"); }
+    finally { if (button.isConnected) button.disabled = false; }
+  });
 
   async function restorePortalCustomerSession({ focus = false } = {}) {
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
