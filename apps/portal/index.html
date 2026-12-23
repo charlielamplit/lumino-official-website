@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02f">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02h">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -231,18 +231,22 @@
             <div class="customer-workspace__step-actions"><button type="button" class="button button--primary" data-customer-step-target="product">继续选择产品 →</button></div>
           </section>
           <section class="customer-workspace__step" id="customerProductStep" data-customer-step-panel="product" aria-labelledby="customerProductTitle">
-            <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span id="customerProductCount"></span></h3><p>先找出出口欧盟的产品。上传资料可生成待核对候选，也可从目录选择完整 CN 编码；暂时没有编码时，可以继续保存项目草稿。</p></div>
+            <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span class="customer-field-help"><button class="customer-field-help__trigger" type="button" aria-label="如何区分同一 CN 码下的产品？" aria-describedby="customerProductDefinition">?</button><span class="customer-field-help__text" id="customerProductDefinition" role="tooltip">CN 码是商品分类，不等于企业内部产品编号。同一编码下若有需要分别追踪产量、前体和证据的产品，可另建内部产品并填写区分名称；同时使用多种前体不自动拆分。正式核算的生产过程边界仍需核对。</span></span><span id="customerProductCount"></span></h3><p>先找出出口欧盟的产品。上传资料可生成待核对候选，也可从目录选择完整 CN 编码；暂时没有编码时，可以继续保存项目草稿。</p></div>
             <section class="customer-setup-saved" aria-labelledby="customerSetupSavedTitle">
               <div class="customer-setup-method__head"><h4 id="customerSetupSavedTitle" tabindex="-1">本年度产品清单</h4></div>
               <p id="customerProductEmpty">尚未登记产品。可以先进入项目草稿，之后继续补充。</p>
               <ul id="customerProductList" class="customer-workspace__records" aria-labelledby="customerSetupSavedTitle"></ul>
+              <button id="customerAddProductButton" class="button button--primary customer-setup-add-button" type="button" aria-haspopup="dialog" aria-controls="customerProductAddDialog">＋ 添加产品</button>
             </section>
             <div id="customerProductCandidateNotice" class="customer-setup-candidates" hidden>
               <span class="status-chip warn">待核对</span>
               <p><strong>Agent 已读出 <span id="customerProductCandidateCount">0</span> 条候选</strong><br>候选需要逐条核对采用，才会成为已登记产品。</p>
               <button class="button button--secondary" type="button" data-customer-view="products">去产品与设施核对 →</button>
             </div>
-            <div class="customer-setup-add-head"><h4>添加产品</h4><p>直接搜索目录，或按需展开批量粘贴、资料上传和往年产品。新增后可从上方清单修改详情。</p></div>
+            <dialog class="customer-product-editor customer-product-add-dialog" id="customerProductAddDialog" aria-labelledby="customerProductAddTitle" aria-describedby="customerProductAddIntro">
+              <div class="drawer-head"><div><p>年度产品清单</p><h2 id="customerProductAddTitle">添加产品</h2></div><button class="drawer-close" id="customerProductAddClose" type="button" aria-label="关闭添加产品">×</button></div>
+              <div class="drawer-body">
+                <p class="drawer-intro" id="customerProductAddIntro">选择适合的添加方式。保存后产品会出现在年度清单中，详细资料可从清单编辑；上传识别的候选仍需核对采用。</p>
             <section class="customer-setup-method" aria-labelledby="customerSetupCatalogTitle">
               <div class="customer-setup-method__head"><h4 id="customerSetupCatalogTitle">搜索品名或 CN 编码</h4></div>
               <p>输入时显示目录候选，可连续选择；4 位编码只用于查找，保存时仍需核对完整 CN 编码。</p>
@@ -260,10 +264,12 @@
               </div>
               <details id="customerProductManual" class="customer-cn__manual"><summary>单项登记完整 CN 编码和内部名称</summary>
                 <p>先登记产品名称与目录内的完整编码；同一编码对应多项产品时填写区分名称。其他资料可在上方清单中点击“修改资料”补充。</p>
+                <p id="customerProductSplitNotice" class="customer-product-split-notice" hidden>正在按另一前体方案新建内部产品。请填写区分名称和至少一项能区分方案的前体；原产品及已有数据会保留。</p>
                 <form id="customerProductAddForm" data-customer-record="product">
                   <label>企业内部产品名称<input name="name" required maxlength="120" placeholder="例如：热轧钢板 A 型"></label>
                   <label>CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions" placeholder="8 位或目录中的 10 位编码"></label>
                   <label>同一 CN 码下的区分名称（选填）<input name="variant" maxlength="60" placeholder="例如：A 型 / 不同生产工艺"></label>
+                  <fieldset id="customerProductSplitFields" class="customer-product-split-fields" hidden><legend>另一方案使用的前体</legend><label>前体 CN 码<input name="precursorCnCode" inputmode="numeric" maxlength="10" list="customerCnOptions" placeholder="完整 CN 编码"></label><label>来源<select name="precursorSourcing"><option value="OWN">自产</option><option value="PURCHASED">外购</option></select></label><label data-split-purchased hidden>供应商<input name="precursorSupplier" maxlength="120"></label><p>先登记一项能区分该方案的前体；保存后可继续补充其余前体和详细资料。</p></fieldset>
                   <datalist id="customerCnOptions"></datalist>
                   <button class="button button--primary" type="submit">保存产品</button>
                   <p role="alert" hidden></p>
@@ -287,18 +293,22 @@
               <button id="customerPreviousProductAdd" class="button button--secondary" type="button" disabled>加入本年度产品清单</button>
               <p id="customerPreviousProductFeedback" role="status"></p>
             </details>
+              </div>
+            </dialog>
             <p class="customer-setup-draft-note">没有资料或完整 CN 编码？可先继续登记设施并进入项目草稿；正式范围确认和测算仍需完成核对。</p>
             <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="identity">← 返回企业信息</button><button type="button" class="button button--primary" id="customerProductNext" data-customer-step-target="facility">继续登记生产设施 →</button></div>
           </section>
           <section class="customer-workspace__step" id="customerFacilityStep" data-customer-step-panel="facility" aria-labelledby="customerFacilityTitle">
-            <div class="customer-workspace__step-head"><small>第三步 · 生产地点</small><h3 id="customerFacilityTitle">生产设施 <span id="customerFacilityCount"></span></h3><p id="customerFacilityGuide">填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。</p></div>
+            <div class="customer-workspace__step-head"><small>第三步 · 生产地点</small><h3 id="customerFacilityTitle">生产设施 <span class="customer-field-help"><button class="customer-field-help__trigger" type="button" aria-label="什么算一处生产设施？" aria-describedby="customerFacilityDefinition">?</button><span class="customer-field-help__text" id="customerFacilityDefinition" role="tooltip">生产设施是进行生产的固定技术单元。同一厂区内不同产线不一定是两个设施；先按实际生产地点和可区分的生产、能源与排放边界登记，边界不确定时可先记主要设施，进入项目后再核对。</span></span><span id="customerFacilityCount"></span></h3><p id="customerFacilityGuide">填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。</p></div>
             <ul id="customerFacilityList" class="customer-workspace__records"></ul>
             <form data-customer-record="facility">
               <label>设施名称<input name="name" required maxlength="120" placeholder="例如：上海一厂"></label>
               <label>所在地<input name="location" required maxlength="120" placeholder="例如：中国上海"></label>
               <button class="button button--primary" type="submit">保存设施</button>
               <button class="button button--secondary" type="button" data-customer-cancel hidden>取消修改</button>
+              <small class="customer-facility-form-hint">填完名称和所在地后可按 Enter 保存；保存成功会回到名称输入框，便于连续登记。</small>
               <p role="alert" hidden></p>
+              <p role="status" class="customer-record-feedback"></p>
             </form>
             <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="product">← 返回产品范围</button><button type="button" class="button button--primary" data-customer-step-target="review">核对范围并进入项目 →</button></div>
           </section>
@@ -416,9 +426,11 @@
           <label class="drawer-field">企业内部产品名称<input name="name" required maxlength="120"></label>
           <label class="drawer-field">CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions"></label>
           <label class="drawer-field">同一 CN 码下的区分名称<input name="variant" maxlength="60" placeholder="例如：A 型 / 不同生产工艺"><small>同一编码下登记多项产品时，用不同名称区分。</small></label>
+          <div class="customer-product-route-note"><strong>前体与产品拆分</strong><p>同一路线可同时使用多种前体。若另一前体方案需要分别追踪产量、排放和证据，可另建同 CN 编码的内部产品；前体明细可在下方编辑。</p><button class="text-button" id="customerProductSplit" type="button">按另一前体方案新建产品 →</button></div>
           <label class="drawer-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品欧盟默认值</option><option value="MIXED">混合：成品实测、前体默认</option><option value="ACTUAL">全实际值</option></select><small>选择核算方法后，还需填写原产国和申报数量。</small></label>
           <label class="drawer-field">产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
           <label class="drawer-field">申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
+          <details class="customer-product-precursors" id="customerProductPrecursors"><summary>前体原材料（选填）</summary><p>填写实际使用的 CBAM 前体。同一条生产路线可同时使用多种前体；不同路线如需分别追踪，请使用上方“另建产品”。</p><div data-precursor-rows></div><button class="button button--secondary" type="button" data-precursor-add>＋ 添加前体</button></details>
         </div>
         <p role="alert" hidden></p>
         <div class="drawer-actions"><button class="button button--secondary" type="button" data-customer-cancel>取消</button><button class="button button--primary" type="submit">保存修改</button></div>
@@ -455,11 +467,11 @@
   <script src="/apps/portal/runtime/portal-config.js?v=20261207-one3" defer></script>
   <script src="/apps/portal/runtime/portal-core.js?v=20261207-one3" defer></script>
   <script src="/apps/portal/pages/multi-service-pages.js?v=20261207-one3" defer></script>
-  <script src="/apps/portal/pages/customer-pages.js?v=20261222-ia02a" defer></script>
+  <script src="/apps/portal/pages/customer-pages.js?v=20261223-ia02b" defer></script>
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02f" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02h" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>

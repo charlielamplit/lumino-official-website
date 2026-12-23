@@ -454,7 +454,7 @@
   function customerPrecursorRow(item = {}) {
     const purchased = item.sourcing !== "OWN";
     return `<fieldset class="customer-precursor-row" data-precursor-row><legend>前体</legend>
-      <label>前体 CN 码<input name="cnCode" inputmode="numeric" maxlength="10" required value="${safe(item.cnCode || "")}"></label>
+      <label>前体 CN 码<input name="cnCode" inputmode="numeric" maxlength="10" list="customerCnOptions" required value="${safe(item.cnCode || "")}"></label>
       <label>来源<select name="sourcing"><option value="PURCHASED" ${purchased ? "selected" : ""}>外购</option><option value="OWN" ${purchased ? "" : "selected"}>自产</option></select></label>
       <label data-precursor-purchased ${purchased ? "" : "hidden"}>供应商<input name="supplier" maxlength="120" value="${safe(item.supplier || "")}" ${purchased ? "required" : ""}></label>
       <label data-precursor-purchased ${purchased ? "" : "hidden"}>原产国（可稍后补充）<input name="country" maxlength="60" value="${safe(item.country || "")}"></label>

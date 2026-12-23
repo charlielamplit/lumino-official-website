@@ -613,6 +613,19 @@
   function resetCustomerRecordForm(form) {
     form.reset();
     delete form.dataset.recordId;
+    if (form.id === "customerProductEditForm") {
+      form.querySelector("[data-precursor-rows]").replaceChildren();
+      $("#customerProductPrecursors").open = false;
+    }
+    if (form.id === "customerProductAddForm") {
+      delete form.dataset.splitFrom;
+      $("#customerProductSplitFields").hidden = true;
+      $("#customerProductSplitFields").querySelector("[data-split-purchased]").hidden = true;
+      form.elements.variant.required = false;
+      form.elements.cnCode.readOnly = false;
+      form.elements.precursorCnCode.required = false;
+      form.elements.precursorSupplier.required = false;
+    }
     form.querySelector('button[type="submit"]').textContent = form.id === "customerProductEditForm" ? "保存修改" : {
       product: "保存产品", facility: "保存设施",
     }[form.dataset.customerRecord];
@@ -1028,6 +1041,7 @@
       document.querySelectorAll("[data-customer-record]").forEach((form) => { form.hidden = !canEdit; });
       $("#customerCnPicker").hidden = !canEdit;
       $("#customerProductManual").hidden = !canEdit;
+      $("#customerAddProductButton").hidden = !canEdit;
       $("#customerTenantDisplay").hidden = false;
       $("#customerTenantDisplayName").textContent = data.tenant.name;
       $("#customerTenantEditButton").hidden = !canEdit;
@@ -1041,17 +1055,24 @@
         ["product", "customerProductList", "customerProductCount"],
         ["facility", "customerFacilityList", "customerFacilityCount"],
       ]) {
-        const records = (data.records || []).filter((record) => record.projectId === project.id && record.kind === kind);
+        const records = (data.records || []).filter((record) => record.projectId === project.id && record.kind === kind)
+          .sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.id).localeCompare(String(b.id)));
         const list = $(`#${listId}`);
         list.replaceChildren();
-        for (const record of records) {
+        for (const [index, record] of records.entries()) {
           const item = document.createElement("li");
           const label = document.createElement("span");
           if (kind === "product") {
+            const number = document.createElement("span");
+            number.className = "customer-product-row__number";
+            number.textContent = `P-${String(index + 1).padStart(2, "0")}`;
+            number.setAttribute("aria-label", `年度清单序号 ${index + 1}`);
+            item.append(number);
             label.className = "customer-product-row__label";
             label.dataset.productId = record.id;
             const name = document.createElement("strong");
             name.textContent = record.name;
+            name.title = record.name;
             const code = document.createElement("small");
             code.textContent = `CN ${record.cnCode}${record.variant ? ` · ${record.variant}` : ""}`;
             label.append(name, code);
@@ -1072,6 +1093,8 @@
               }
               form.dataset.recordId = record.id;
               if (kind === "product") {
+                form.querySelector("[data-precursor-rows]").innerHTML = (record.precursors || []).map(customerPrecursorRow).join("");
+                $("#customerProductPrecursors").open = Boolean(record.precursors?.length);
                 $("#customerProductEditTitle").textContent = `修改产品资料 · ${record.cnCode}`;
                 $("#customerProductEditDialog").showModal();
               } else {
@@ -3561,7 +3584,13 @@
         body: { operation: "reuse_masters", projectId: project.id, masterIds } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       $("#customerPreviousProductOption").open = true;
-      feedback.textContent = `已加入 ${result.created.length} 项产品${result.skipped?.length ? `，${result.skipped.length} 项已在本年度` : ""}${result.conflicts?.length ? `；${result.conflicts.length} 项与现有产品无法区分，请在项目中核对` : ""}。请检查上方清单和产品详情。`;
+      const message = `已加入 ${result.created.length} 项产品${result.skipped?.length ? `，${result.skipped.length} 项已在本年度` : ""}${result.conflicts?.length ? `；${result.conflicts.length} 项与现有产品无法区分，请在项目中核对` : ""}。`;
+      feedback.textContent = message;
+      if (result.created.length && !result.conflicts?.length) {
+        $("#customerProductAddDialog").dataset.returnFocus = "list";
+        $("#customerProductAddDialog").close();
+        toast(message);
+      }
     } catch (error) {
       feedback.textContent = error.message || "往年产品加入失败，请重试。";
       button.disabled = false;
@@ -3597,9 +3626,16 @@
       const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token, body: { operation: "add_products", projectId, cnCodes } });
       customerCnSelected.clear();
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-      feedback.textContent = `已保存 ${result.created.length} 个产品${result.skippedCodes.length ? `，${result.skippedCodes.length} 个已在项目中` : ""}。可在上方逐项修改企业内部名称。`;
-      feedback.tabIndex = -1;
-      feedback.focus({ preventScroll: true });
+      const message = `已保存 ${result.created.length} 个产品${result.skippedCodes.length ? `，${result.skippedCodes.length} 个已在项目中` : ""}。可从年度清单逐项修改名称和资料。`;
+      feedback.textContent = message;
+      if (result.created.length) {
+        $("#customerProductAddDialog").dataset.returnFocus = "list";
+        $("#customerProductAddDialog").close();
+        toast(message);
+      } else {
+        feedback.tabIndex = -1;
+        feedback.focus({ preventScroll: true });
+      }
     } catch (error) {
       feedback.textContent = error.message || "保存失败，请重试。";
       if (error.code === "AUTH_REQUIRED") { await revokePortalCustomerSession(); $("#portal").hidden = true; $("#loginScreen").hidden = false; setLoginStep("email"); }
@@ -3609,6 +3645,71 @@
   });
   $("#customerProductEditClose")?.addEventListener("click", () => $("#customerProductEditDialog").close());
   $("#customerProductEditDialog")?.addEventListener("close", () => resetCustomerRecordForm($("#customerProductEditForm")));
+  $("#customerAddProductButton")?.addEventListener("click", () => {
+    delete $("#customerProductAddDialog").dataset.returnFocus;
+    $("#customerProductSplitNotice").hidden = true;
+    resetCustomerRecordForm($("#customerProductAddForm"));
+    $("#customerProductAddDialog").showModal();
+    $("#customerCnSearch").focus();
+  });
+  $("#customerProductAddClose")?.addEventListener("click", () => $("#customerProductAddDialog").close());
+  $("#customerProductAddDialog")?.addEventListener("close", () => {
+    $("#customerProductSplitNotice").hidden = true;
+    $("#customerProductAddForm").elements.variant.required = false;
+    if ($("#customerProductAddForm").dataset.splitFrom) resetCustomerRecordForm($("#customerProductAddForm"));
+    const openId = $("#customerProductAddDialog").dataset.openRecord;
+    delete $("#customerProductAddDialog").dataset.openRecord;
+    const target = $("#customerProductAddDialog").dataset.returnFocus === "list" ? $("#customerSetupSavedTitle") : $("#customerAddProductButton");
+    delete $("#customerProductAddDialog").dataset.returnFocus;
+    if (openId) {
+      const edit = $("#customerProductList").querySelector('[data-product-id="' + openId + '"]')?.closest("li")?.querySelector("button");
+      if (edit) {
+        edit.click();
+        $("#customerProductPrecursors").open = true;
+        return;
+      }
+    }
+    target.focus({ preventScroll: true });
+  });
+  $("#customerProductSplit")?.addEventListener("click", () => {
+    const record = customerPortalData?.records?.find((item) => item.id === $("#customerProductEditForm").dataset.recordId);
+    if (!record) return;
+    $("#customerProductEditDialog").close();
+    const form = $("#customerProductAddForm");
+    resetCustomerRecordForm(form);
+    form.elements.name.value = record.name;
+    form.elements.cnCode.value = record.cnCode;
+    form.elements.cnCode.readOnly = true;
+    form.elements.variant.required = true;
+    form.dataset.splitFrom = record.id;
+    $("#customerProductSplitFields").hidden = false;
+    form.elements.precursorCnCode.required = true;
+    $("#customerProductSplitNotice").hidden = false;
+    $("#customerProductManual").open = true;
+    $("#customerProductAddDialog").showModal();
+    form.elements.variant.focus();
+  });
+  $("#customerProductAddForm")?.addEventListener("change", (event) => {
+    if (event.target.name !== "precursorSourcing") return;
+    const purchased = event.target.value === "PURCHASED";
+    $("#customerProductSplitFields").querySelector("[data-split-purchased]").hidden = !purchased;
+    $("#customerProductAddForm").elements.precursorSupplier.required = purchased;
+  });
+  $("#customerProductEditForm")?.addEventListener("click", (event) => {
+    const rows = $("#customerProductEditForm").querySelector("[data-precursor-rows]");
+    if (event.target.closest("[data-precursor-add]") && rows.children.length < 10) {
+      rows.insertAdjacentHTML("beforeend", customerPrecursorRow({ sourcing: "OWN" }));
+      rows.lastElementChild.querySelector('[name="cnCode"]').focus();
+    }
+    event.target.closest("[data-precursor-remove]")?.closest("[data-precursor-row]")?.remove();
+  });
+  $("#customerProductEditForm")?.addEventListener("change", (event) => {
+    if (event.target.name !== "sourcing") return;
+    const row = event.target.closest("[data-precursor-row]");
+    const purchased = event.target.value === "PURCHASED";
+    row.querySelectorAll("[data-precursor-purchased]").forEach((label) => { label.hidden = !purchased; });
+    row.querySelector('[name="supplier"]').required = purchased;
+  });
   document.querySelectorAll("[data-customer-record]").forEach((form) => {
     form.querySelector("[data-customer-cancel]")?.addEventListener("click", () => resetCustomerRecordForm(form));
     form.addEventListener("submit", async (event) => {
@@ -3620,23 +3721,50 @@
       const projectId = $("#customerProjectSummary").dataset.projectId;
       const kind = form.dataset.customerRecord;
       const recordId = form.dataset.recordId;
+      const splitFrom = form.dataset.splitFrom;
       try {
         submit.disabled = true;
         const existingProduct = recordId && kind === "product" ? customerPortalData.records?.find((item) => item.id === recordId) : null;
+        const mainFields = form.id === "customerProductEditForm"
+          ? [...form.querySelectorAll(".drawer-fields > .drawer-field > :is(input, select)")].map((field) => [field.name, field.value])
+          : [...new FormData(form)];
         const record = {
           ...(existingProduct?.origin ? { origin: existingProduct.origin } : {}),
           ...(existingProduct?.variant ? { variant: existingProduct.variant } : {}),
           ...(existingProduct?.precursors ? { precursors: existingProduct.precursors } : {}),
-          ...Object.fromEntries(new FormData(form)),
+          ...Object.fromEntries(mainFields),
         };
+        if (kind === "product" && splitFrom) {
+          record.precursors = [{ cnCode: form.elements.precursorCnCode.value.trim(), sourcing: form.elements.precursorSourcing.value,
+            supplier: form.elements.precursorSupplier.value.trim(), country: "", producer: "", consumption: "" }];
+        }
+        if (form.id === "customerProductAddForm") {
+          delete record.precursorCnCode;
+          delete record.precursorSourcing;
+          delete record.precursorSupplier;
+        }
+        if (form.id === "customerProductEditForm") record.precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
+          ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
         if (kind === "product" && !(await loadCustomerCnCatalog()).some((item) => item.cnCode === record.cnCode)) throw new Error("该 CN 码不在当前目录中，请先搜索并核对完整编码。");
-        await portalCustomerApi("/api/portal-workspace", {
+        if (kind === "facility" && !recordId && customerPortalData.records?.some((item) => item.projectId === projectId && item.kind === "facility"
+          && item.name.trim().toLocaleLowerCase() === record.name.trim().toLocaleLowerCase()
+          && item.location.trim().toLocaleLowerCase() === record.location.trim().toLocaleLowerCase())) throw new Error("本年度已登记同名、同所在地的设施，请从清单修改。");
+        const saved = await portalCustomerApi("/api/portal-workspace", {
           method: recordId ? "PATCH" : "PUT", token,
           body: { ...(recordId ? { operation: "update_record", recordId } : { projectId }), kind, record },
         });
         resetCustomerRecordForm(form);
         showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
-        if (kind === "product") (recordId ? $("#customerSetupSavedTitle") : $("#customerProductManual summary")).focus();
+        if (kind === "product") {
+          if (!recordId && $("#customerProductAddDialog").open) {
+            $("#customerProductAddDialog").dataset.returnFocus = "list";
+            if (splitFrom && saved.record?.id) $("#customerProductAddDialog").dataset.openRecord = saved.record.id;
+            $("#customerProductAddDialog").close();
+          } else $("#customerSetupSavedTitle").focus({ preventScroll: true });
+        } else {
+          form.querySelector("[role=status]").textContent = recordId ? "设施已更新。" : "设施已加入清单。可继续输入下一处设施。";
+          form.elements.name.focus({ preventScroll: true });
+        }
       } catch (error) {
         errorNode.textContent = error.message || "保存失败，请重试";
         errorNode.hidden = false;
