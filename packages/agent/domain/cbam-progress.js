@@ -30,23 +30,27 @@
 
   // One open item: what to do, why, where, and whether this user can do it.
   // Where on the page a task is done, so "去处理" lands there and not just on the page.
-  const FOCUS = [[/关联生产设施/, "#customerProductionLinkForm"], [/外协工序/, "#customerOutsourcedForm"], [/项产品的前体/, ".scope-agent"], [/归类/, "#customerFilingPanel"], [/补录/, "[data-ledger]"], [/确认 \d+ 条/, "[data-ledger]"], [/上传/, ".customer-evidence"],
+  const FOCUS = [[/关联生产设施/, "#customerProductionLinkForm"], [/外协工序/, "#customerOutsourcedForm"], [/项产品的前体/, "#customerPrecursorForm"], [/报关单或产品清单/, "#customerScopeUploadForm"], [/归类/, "#customerFilingPanel"], [/补录/, "[data-ledger]"], [/确认 \d+ 条/, "[data-ledger]"], [/上传/, ".customer-evidence"],
     [/燃料/, "#customerFuelTitle, .customer-cbam-snapshot"], [/选择|改用|选用/, ".customer-usage"], [/前体与产量/, ".period-mismatch"], [/锁定|测算/, "#customerCbamSnapshotTitle, .customer-cbam-snapshot"],
     [/签收/, ".monitoring-plan, .plan-section"], [/封存/, ".annual-archive"], [/核查/, ".verification-panel"], [/批准/, ".deliverable-approval"], [/候选|采用/, ".scope-agent"], [/确认 \d{4} 年度范围|重新确认/, ".scope-confirmation, [data-scope-confirm]"]];
   const task = (title, detail, view, roles = null) => ({ title, detail, view, focus: (FOCUS.find(([pattern]) => pattern.test(title)) || [null, null])[1], ...(roles ? { roles } : {}) });
 
-  function scopeTasks(records, candidates) {
+  function scopeTasks(records, candidates, canUpload = true) {
     const products = records.filter((record) => record.kind === "product");
     const links = records.filter((record) => record.kind === "production_link");
     const review = candidates.length ? [task(`处理 ${candidates.length} 条 Agent 候选`, "Agent 从上传的资料中读出了产品、前体或外协工序，采用后才写入年度范围。", "products")] : [];
-    if (!products.length) return review.length ? review : [task("上传报关单或产品清单", "Agent 会读出出口欧盟的产品和 CN 编码候选；也可以直接登记。", "products")];
+    if (!products.length) return review.length ? review : canUpload
+      ? [task("上传报关单或产品清单", "Agent 会读出出口欧盟的产品和 CN 编码候选；也可以直接登记。", "products")]
+      : [{ ...task("登记产品 CN 编码", "当前工作区未开启资料上传，先从完整 CN 目录登记产品。", "setup"), setupStep: "product" }];
     // Resold goods are not made here and have no facility.
     const unlinked = products.filter((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT" && !links.some((link) => link.productId === product.id));
+    const hasFacility = records.some((record) => record.kind === "facility");
     const noPrecursors = products.filter((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT" && !(product.precursors || []).length);
     const undeclared = links.filter((link) => products.some((product) => product.id === link.productId && product.cbamMethod !== "EU_DEFAULT") && !Array.isArray(link.outsourced));
     return [
       ...review,
-      ...(unlinked.length ? [task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "products")] : []),
+      ...(unlinked.length ? [hasFacility ? task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "products")
+        : { ...task("先登记生产设施", "登记实际生产这些产品的设施后，再建立产品与设施的关系。", "setup"), setupStep: "facility" }] : []),
       ...(noPrecursors.length ? [task(`说明 ${noPrecursors.length} 项产品的前体`, "自产产品要列出外购前体；外购转售的产品不列前体。", "products")] : []),
       ...(undeclared.length ? [task(`说明 ${undeclared.length} 条生产关系有无外协工序`, "没有外协也要声明；用天然气的外协工序要收集用气资料。", "products")] : []),
     ];
@@ -55,7 +59,7 @@
   // Answered is not confirmed: a named editor confirms the whole scope, and any later
   // change asks for a new confirmation.
   function scopeStage(data, project, records) {
-    const tasks = scopeTasks(records, (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW"));
+    const tasks = scopeTasks(records, (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW"), data.capabilities?.evidenceUpload !== false);
     if (tasks.length) return { state: "OPEN", summary: tasks[0].title, tasks };
     const scope = (data.scope?.states || []).find((item) => item.projectId === project.id);
     if (!scope) return { state: "DONE", summary: "产品、设施、前体与外协已说明", tasks: [] };
@@ -75,8 +79,8 @@
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id);
     // A file blocked by the security check is never filed; it can only be voided.
     const unfiled = evidence.filter((item) => inbox.has(item.materialRequestId) && item.scanStatus !== "REJECTED");
-    const filing = unfiled.length ? [task(`归类 ${unfiled.length} 份待归类资料`, "Agent 会判断资料类型、设施和季度；确认归类后才识别用量。", "cbam")] : [];
-    if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "cbam", UPLOADERS)];
+    const filing = unfiled.length ? [task(`归类 ${unfiled.length} 份待归类资料`, "Agent 会判断资料类型、设施和季度；确认归类后才识别用量。", "data-calculation")] : [];
+    if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "data-calculation", EDITORS)];
     const facilities = new Set(records.filter((record) => record.kind === "facility").map((record) => record.id));
     const candidates = (data.usage?.candidates || []).filter((item) => item.projectId === project.id);
     const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
@@ -303,7 +307,7 @@
       : { state: "OPEN", summary: tasks[0].title, tasks });
 
     const byStage = {
-      "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([task("登记生产设施", "法定主体之外，至少要有一个生产设施。", "setup")]),
+      "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([{ ...task("登记生产设施", "请登记实际生产设施；如果尚未确定，可先保存年度项目草稿并上传范围资料。", "setup"), setupStep: project ? "facility" : "identity" }]),
       "01": { state: "DONE", summary: "CBAM 服务已开通", tasks: [] },
       "02": project ? { state: "DONE", summary: `${project.year} 年度项目已建立`, tasks: [] } : open([task("建立 CBAM 年度项目", "确认年度、产品和生产设施后开始收集材料。", "setup")]),
       "03": project ? scopeStage(data, project, records) : { state: "WAITING", summary: "等待年度项目", tasks: [] },

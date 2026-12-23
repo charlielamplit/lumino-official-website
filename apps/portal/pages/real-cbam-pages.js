@@ -84,6 +84,8 @@ function realCbamOverviewBoard(data, project, progress) {
   const facilities = records.filter((item) => item.kind === "facility");
   const cnCodes = new Set(products.map((item) => item.cnCode).filter(Boolean));
   const scope = (data.scope?.states || []).find((item) => item.projectId === project.id)?.confirmation;
+  const draftNotice = project.status === "SETUP_DRAFT" && !scope?.current && realIsEditor(data)
+    ? `<section class="ds-card cbam-overview__draft" aria-label="年度范围草稿"><div>${statusChip("已保存草稿", "warn")}<strong>年度范围尚未确认</strong><span>可以先上传报关单或产品清单、继续补充产品与设施。正式确认范围和测算仍需完成核对。</span></div><button class="button button--secondary" type="button" data-customer-view="setup">继续完善启动信息 →</button></section>` : "";
   const plan = realPlanState(data, project);
   const quarters = realQuarters(data, project);
   const priority = realCurrentQuarter(quarters);
@@ -95,7 +97,7 @@ function realCbamOverviewBoard(data, project, progress) {
     ? `优先补齐 ${priority.q}；这里是收资期间，不是欧盟法定季度申报。`
     : quarters.some((item) => item.total) ? "已建立的季度材料均已确认；这里是收资期间，不是欧盟法定季度申报。" : "按监测计划建立材料任务后，显示每季的覆盖状态。";
   const step = (view, title, state, body) => `<article class="cbam-overview__stream"><div><h3>${title}</h3>${statusChip(state, state.includes("已") ? "" : "warn")}</div><p>${body}</p>${realIsEditor(data) ? `<button class="text-button" type="button" data-customer-view="${view}">查看${title} →</button>` : ""}</article>`;
-  return `${phaseRail}<section class="ds-card cbam-overview__context" aria-label="年度项目概况">
+  return `${phaseRail}${draftNotice}<section class="ds-card cbam-overview__context" aria-label="年度项目概况">
       <div><small>申报数据年度 · ${safe(project.year)}</small><strong>${safe(progressText)}</strong><span>${safe(progress.phases.done)}/5 阶段已完成。范围、监测计划与季度收资同步推进；数据在次年汇总并交付。</span></div>
       <dl><div><dt>产品档案</dt><dd>${products.length}</dd><small>按产品逐项统计</small></div><div><dt>不同 CN 编码</dt><dd>${cnCodes.size}</dd><small>按编码去重</small></div><div><dt>生产设施</dt><dd>${facilities.length}</dd></div></dl>
       <div class="cbam-overview__links">${realIsEditor(data) ? `<div class="cbam-overview__archive-entry"><div><strong>年度项目档案</strong><span>版本记录、项目团队、封存与更正</span></div><button class="button button--secondary" type="button" data-customer-view="annual">查看项目档案 →</button></div>` : ""}<button class="text-button" type="button" data-customer-view="roadmap">了解全年流程 →</button></div>

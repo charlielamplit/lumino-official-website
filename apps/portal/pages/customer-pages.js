@@ -48,7 +48,7 @@
       const summary = customerEnterpriseProgress(data, project);
       const company = summary ? `企业整体：${summary.phaseTitle} · ${summary.nextTitle}${summary.nextWho ? `，由${summary.nextWho}处理` : ""}。` : "";
       const mine = window.LuminoCbamProgress.cbamProgress(data, project.id).mine?.[0];
-      if (mine) return { title: mine.title, detail: `${mine.phaseTitle} · ${mine.detail.replace(/。+$/, "")}。${company}`, view: mine.view, label: "去处理", focus: mine.focus };
+      if (mine) return { title: mine.title, detail: `${mine.phaseTitle} · ${mine.detail.replace(/。+$/, "")}。${company}`, view: mine.view, label: "去处理", focus: mine.focus, setupStep: mine.setupStep };
       if (!customerPlanFiles(data, project).length) return { title: "等待项目协调人分配材料", detail: `当前没有分配给你的材料。${company}`, view: "tasks", label: "查看任务" };
       return { title: "当前没有需要你处理的材料", detail: company || "分配给你的材料会显示在任务页。", view: "tasks", label: "查看任务" };
     }
@@ -57,10 +57,10 @@
     if (!task && !company) return project.sealedAt
       ? { title: `${project.year} 年度已封存`, detail: "数据只读，封存包可随时下载；需要修改时在年度项目中开启更正版本。", view: "cbam-deliverables", label: "查看封存包" }
       : { title: "系统内的步骤已完成", detail: "后续阶段由 Lumino 在线下推进，完成后会在 CBAM 项目总览中更新。", view: "cbam", label: "查看进度" };
-    if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus };
+    if (task) return { title: task.title, detail: `${task.phaseTitle} · ${task.detail}`, view: task.view, label: "去处理", focus: task.focus, setupStep: task.setupStep };
     // Nothing of theirs in this year: their work in another year comes first.
     const elsewhere = customerMineAll(data, project).find((item) => item.other);
-    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.phaseTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, switchTo: elsewhere.projectId };
+    if (elsewhere) return { title: `${elsewhere.year} 年度：${elsewhere.title}`, detail: `${elsewhere.phaseTitle} · ${elsewhere.detail}`, view: elsewhere.view, label: `去 ${elsewhere.year} 年度处理`, focus: elsewhere.focus, setupStep: elsewhere.setupStep, switchTo: elsewhere.projectId };
     return { title: `${company.phaseTitle}：${company.title}`, detail: `由${company.who}处理，现在没有需要你做的事。`, view: "cbam", label: "查看进度" };
   }
 
@@ -150,8 +150,8 @@
       .sort((a, b) => rank(a) - rank(b) || a.order - b.order);
   }
   const customerTaskAttrs = (item) => item.other
-    ? `data-customer-switch-project="${safe(item.projectId)}" data-then-view="${safe(item.view)}" data-then-focus="${safe(item.focus || "")}"`
-    : `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"`;
+    ? `data-customer-switch-project="${safe(item.projectId)}" data-then-view="${safe(item.view)}" data-then-focus="${safe(item.focus || "")}"${item.setupStep ? ` data-then-step="${safe(item.setupStep)}"` : ""}`
+    : `data-customer-view="${safe(item.view)}" data-focus="${safe(item.focus || "")}"${item.setupStep ? ` data-customer-setup-step="${safe(item.setupStep)}"` : ""}`;
   function customerMineList(items, limit = 6) {
     const shown = (items || []).slice(0, limit);
     const years = new Set(shown.map((item) => item.year)).size > 1 || shown.some((item) => item.other);
@@ -454,7 +454,7 @@
   function customerPrecursorRow(item = {}) {
     const purchased = item.sourcing !== "OWN";
     return `<fieldset class="customer-precursor-row" data-precursor-row><legend>前体</legend>
-      <label>前体 CN 码<input name="cnCode" inputmode="numeric" maxlength="10" required value="${safe(item.cnCode || "")}"></label>
+      <label>前体 CN 码<input name="cnCode" inputmode="numeric" maxlength="10" list="customerCnOptions" required value="${safe(item.cnCode || "")}"></label>
       <label>来源<select name="sourcing"><option value="PURCHASED" ${purchased ? "selected" : ""}>外购</option><option value="OWN" ${purchased ? "" : "selected"}>自产</option></select></label>
       <label data-precursor-purchased ${purchased ? "" : "hidden"}>供应商<input name="supplier" maxlength="120" value="${safe(item.supplier || "")}" ${purchased ? "required" : ""}></label>
       <label data-precursor-purchased ${purchased ? "" : "hidden"}>原产国（可稍后补充）<input name="country" maxlength="60" value="${safe(item.country || "")}"></label>
@@ -1518,14 +1518,14 @@
     const progress = window.LuminoCbamProgress.cbamProgress(data, project?.id);
     const next = progress.next;
     const labels = { DONE: ["已完成", "pass"], OPEN: ["待处理", "fail"], WAITING: ["等待前一步", "blocked"], OFFLINE: ["线下进行", "blocked"] };
-    const go = (view, label, focus = "") => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}" data-focus="${safe(focus || "")}">${safe(label)} <span aria-hidden="true">→</span></button>`;
+    const go = (view, label, focus = "", setupStep = "") => `<button class="button button--primary" type="button" data-customer-view="${safe(view)}" data-focus="${safe(focus || "")}"${setupStep ? ` data-customer-setup-step="${safe(setupStep)}"` : ""}>${safe(label)} <span aria-hidden="true">→</span></button>`;
     const personal = customerPersonalNext(progress);
     const shown = personal.task || personal.company;
     const companyLine = personal.task && personal.company ? `<small class="next-action__company">企业整体：${safe(personal.company.title)}，由${safe(personal.company.who)}处理。</small>` : "";
     const cbamNext = shown ? `<section class="next-action" aria-labelledby="customerCbamNextTitle">
       <div class="next-action__copy"><small class="next-action__kicker">${personal.task && personal.company ? "你的下一步" : "下一步"} · ${safe(shown.phaseTitle || shown.stageTitle)}</small>
         <strong id="customerCbamNextTitle">${safe(shown.title)}</strong><span>${safe(shown.detail)}${personal.task ? "" : ` 由${safe(shown.who)}处理。`}</span>${companyLine}</div>
-      ${personal.task ? go(shown.view, "去处理", shown.focus) : ""}
+      ${personal.task ? go(shown.view, "去处理", shown.focus, shown.setupStep) : ""}
     </section>` : `<section class="next-action" aria-labelledby="customerCbamNextTitle"><div class="next-action__copy"><small class="next-action__kicker">下一步</small>
         <strong id="customerCbamNextTitle">${progress.phases.done === progress.phases.list.length ? `${safe(project?.year || "")} 年度已全部完成` : "系统内的步骤已完成"}</strong><span>${progress.phases.done === progress.phases.list.length ? "已经专家签字、第三方核查并发给进口商。第二年沿用今年的产品、设施和前体，只需确认变化。" : "后续阶段由 Lumino 在线下推进，完成后会在这里更新。"}</span></div>
         ${progress.phases.done === progress.phases.list.length && realIsEditor(data) && typeof customerNextYear === "function" && customerNextYear() === Number(project?.year) + 1 ? `<button class="button button--primary" type="button" data-customer-view="new-year">准备 ${Number(project.year) + 1} 年度 <span aria-hidden="true">→</span></button>` : ""}</section>`;

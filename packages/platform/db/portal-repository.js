@@ -1158,6 +1158,69 @@ async function updatePortalProjectRecord(session, { recordId, kind, record, requ
   return withTransaction((client) => updateRecordWith(client, session, { recordId, kind, record, requestId }), options);
 }
 
+async function removePortalProductRecord(session, { recordId, requestId = null } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
+  if (!/^[0-9a-f-]{36}$/i.test(String(recordId || ""))) throw portalError("VALIDATION_FAILED", 400, "产品标识不正确");
+  try {
+    return await withTransaction(async (client) => {
+      const found = (await client.query(
+        `SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = 'product'`,
+        [recordId, session.tenantId],
+      )).rows[0];
+      if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "产品不存在");
+      const allowed = (await client.query(
+        `SELECT 1 FROM portal_annual_projects p
+         JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
+         JOIN tenants t ON t.id = p.tenant_id
+         JOIN users u ON u.id = m.user_id
+         WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT'
+           AND NOT t.is_demo AND t.archived_at IS NULL
+           AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
+           AND m.roles && ARRAY['customer_admin','customer_owner']::text[] FOR UPDATE OF p`,
+        [found.project_id, session.tenantId, session.userId],
+      )).rows[0];
+      if (!allowed) throw portalError("FORBIDDEN_ROLE", 403, "只有可编辑的年度草稿能删除产品");
+      const record = (await client.query(
+        `SELECT payload FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND project_id = $3 AND kind = 'product' FOR UPDATE`,
+        [recordId, session.tenantId, found.project_id],
+      )).rows[0];
+      if (!record) throw portalError("RESOURCE_NOT_FOUND", 404, "产品不存在");
+      const linked = (await client.query(
+        `SELECT 1 FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2
+         AND kind = 'production_link' AND payload->>'productId' = $3 LIMIT 1`,
+        [session.tenantId, found.project_id, recordId],
+      )).rowCount > 0;
+      if (linked) return { removed: false, reason: "该产品已关联生产设施，请先处理生产关系。" };
+      const used = (await client.query(
+        `SELECT 1 FROM activity_facts f
+         JOIN portal_project_records facility ON facility.id = f.facility_record_id
+         WHERE f.tenant_id = $1 AND facility.project_id = $2
+           AND (f.product_record_id = $3 OR f.product_master_id =
+             (SELECT master_id FROM project_master_links WHERE record_id = $3 AND tenant_id = $1)) LIMIT 1`,
+        [session.tenantId, found.project_id, recordId],
+      )).rowCount > 0;
+      if (used) return { removed: false, reason: "该产品已有生产或排放数据，暂不能删除。" };
+      const confirmed = (await client.query(`SELECT 1 FROM scope_confirmations WHERE project_id = $1 LIMIT 1`,
+        [found.project_id])).rowCount > 0;
+      if (confirmed) return { removed: false, reason: "年度范围已确认，暂不能直接删除产品。" };
+      await client.query(`DELETE FROM project_master_links WHERE record_id = $1 AND tenant_id = $2 AND project_id = $3`,
+        [recordId, session.tenantId, found.project_id]);
+      await client.query(`DELETE FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND project_id = $3 AND kind = 'product'`,
+        [recordId, session.tenantId, found.project_id]);
+      await client.query(
+        `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+         VALUES ($1, $2, $3, 'portal.project.record.remove', 'portal_project_record', $4, $5::jsonb)`,
+        [session.tenantId, session.userId, session.email, recordId,
+          JSON.stringify({ projectId: found.project_id, kind: "product", name: record.payload.name, cnCode: record.payload.cnCode, requestId })],
+      );
+      return { removed: true, recordId };
+    }, options);
+  } catch (error) {
+    if (error?.code === "23503") return { removed: false, reason: "该产品已有收资、核算或其他业务记录，暂不能删除。" };
+    throw error;
+  }
+}
+
 async function updateRecordWith(client, session, { recordId, kind, record, requestId = null }) {
   let payload = validatedRecord(kind, record);
   {
@@ -1396,4 +1459,4 @@ async function reservePrecursorSuggestion(session, { recordId, allowedTenants, r
   }, options);
 }
 
-module.exports = { yearRequestWith, YEAR_SPAN_ITEMS, carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, isScopedContributor, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, assignPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, getPortalEvidencePreview, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };
+module.exports = { yearRequestWith, YEAR_SPAN_ITEMS, carryOverScope, voidPortalEvidence, materialRequestWith, createRecordWith, updateRecordWith, validatedRecord, reservePrecursorSuggestion, reusePortalMasters, adoptPortalMasterVersion, CUSTOMER_ROLES, isScopedContributor, provisionPortalAccount, authenticatePortal, resolvePortalSession, revokePortalSession, portalWorkspace, createPortalAnnualProject, createPortalProjectRecord, createPortalMaterialRequest, assignPortalMaterialRequest, createPortalProductBatch, renamePortalTenant, updatePortalProjectRecord, removePortalProductRecord, reservePortalEvidence, setPortalEvidenceStatus, getPortalEvidence, getPortalEvidencePreview, claimEvidenceScanJob, finishEvidenceScanJob, requeueEvidenceScanJob };

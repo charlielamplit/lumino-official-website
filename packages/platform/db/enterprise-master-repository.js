@@ -71,7 +71,10 @@ async function portalMasters(session, options = {}) {
        FROM enterprise_masters m
        JOIN LATERAL (SELECT id, revision, payload FROM enterprise_master_versions
                      WHERE master_id = m.id ORDER BY revision DESC LIMIT 1) v ON true
-       WHERE m.tenant_id = $1 ORDER BY m.kind DESC, m.created_at, m.id`,
+       WHERE m.tenant_id = $1
+         AND EXISTS (SELECT 1 FROM project_master_links active_link
+                     WHERE active_link.master_id = m.id AND active_link.tenant_id = m.tenant_id)
+       ORDER BY m.kind DESC, m.created_at, m.id`,
       [session.tenantId],
     )).rows;
     return rows.map((row) => ({ id: row.id, kind: row.kind, versionId: row.version_id, revision: row.revision,

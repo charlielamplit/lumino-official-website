@@ -49,6 +49,24 @@ test("scope is open until every product has a facility, precursors and an outsou
   assert.deepEqual(titles([product("a", { origin: "RESALE", precursors: [] }), link("a", { outsourced: undefined })]), ["说明 1 条生产关系有无外协工序"]);
 });
 
+test("open tasks lead to a visible action for the current role and missing setup records", () => {
+  assert.equal(stage(base({ records: [] }), "03").tasks[0].focus, "#customerScopeUploadForm");
+  assert.equal(stage(base({ records: [], capabilities: { evidenceUpload: false } }), "03").tasks[0].setupStep, "product");
+  const missingFacility = stage(base({ records: [product("a")] }), "03").tasks[0];
+  assert.equal(missingFacility.view, "setup");
+  assert.equal(missingFacility.setupStep, "facility");
+  assert.equal(stage(base({ records: [facility, product("a", { precursors: [] }), link("a")] }), "03").tasks[0].focus, "#customerPrecursorForm");
+  const noPlan = base({ records: [facility, product("a"), link("a")] });
+  assert.equal(stage(noPlan, "06").tasks[0].view, "data-calculation");
+  assert.equal(stage(noPlan, "06").tasks[0].focus, ".customer-evidence");
+  const contributor = base({ ...noPlan, user: { roles: ["customer_contrib"] } });
+  assert.equal(stage(contributor, "06").state, "WAITING");
+  const filing = stage(base({ records: [facility, product("a"), link("a"), { id: "inbox", projectId: P, kind: "material_request", dataItemCode: "UNFILED_DOCUMENTS" }],
+    evidence: [{ id: "unfiled", projectId: P, materialRequestId: "inbox", scanStatus: "CLEAN" }] }), "06").tasks[0];
+  assert.equal(filing.view, "data-calculation");
+  assert.equal(filing.focus, "#customerFilingPanel");
+});
+
 test("data collection points at the most urgent open item first", () => {
   const data = base({ usage: { candidates: [{ id: "c1", projectId: P, evidenceId: "e1" }], facts: [] } });
   assert.equal(cbamProgress(data, P).next.title, "确认 1 条待确认数据");
