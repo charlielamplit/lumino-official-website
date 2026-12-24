@@ -287,6 +287,13 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const firstPublishedId = plan.id;
   assert.deepEqual([plan.reviewedBy, plan.independentReview], ["复核员", true]);
   await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [plan.id]), /immutable/);
+  const publicState = await customerView();
+  assert.deepEqual(publicState.revisions.map((row) => row.revision), [1]);
+  const itemEdit = publicState.events.find((event) => event.action === "portal.monitoring_plan.edit" && event.after?.owner);
+  assert.deepEqual([itemEdit.before.owner, itemEdit.after.owner], ["", "生产部 · 王工"]);
+  const workbook = await db.monitoringPlanFile(who.session, { projectId });
+  assert.match(workbook.filename, /监测计划-2026-第1版\.xlsx/);
+  assert.equal(workbook.bytes.subarray(0, 4).toString("hex"), "504b0304");
 
   // Both sides comment; asking for changes needs a reason; the next draft keeps edits.
   await db.commentMonitoringPlan(who.session, { projectId, section: "4 · 供应商与前体", text: "贸易商甲可能不提供排放数据，有没有备选？" });

@@ -8267,8 +8267,42 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .task-done > summary { cursor: pointer; list-style: none; }
 .task-done > summary h2 { display: inline; }
 
-.plan-chain__steps { margin: 0 20px 20px; }
+.plan-chain__steps { margin: 0; padding: 16px 20px 20px; }
 .plan-table th { white-space: nowrap; }
+.monitoring-plan-layout { display: grid; gap: 16px; }
+.monitoring-plan-layout > .page-head { margin: 0; }
+.monitoring-plan-layout > :is(.plan-chain, .monitoring-plan-page) { margin: 0; }
+.monitoring-plan-page { display: grid; gap: 0; }
+.monitoring-plan-page > :not(.panel-head) { margin: 0 20px; }
+.monitoring-plan-page > :last-child { margin-bottom: 20px; }
+.monitoring-plan-page__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.monitoring-plan-page .plan-revision-note { padding: 12px 14px; background: var(--paper); color: var(--muted); }
+.plan-source { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 20px 0; }
+.plan-source > div { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); }
+.plan-source strong { display: block; margin-bottom: 8px; }
+.plan-source p, .plan-worklist p { margin: 0 0 10px; color: var(--muted); line-height: 1.6; }
+.plan-source .text-button { padding: 0; }
+.plan-worklist { border-top: 1px solid var(--line); padding: 20px 0; }
+.plan-worklist__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.plan-worklist h3, .monitoring-plan-page .plan-comment h3 { margin: 0; }
+.plan-worklist__head span { color: var(--muted); }
+.plan-worklist .data-table { width: 100%; }
+.plan-worklist .data-table td small { display: block; color: var(--muted); }
+.plan-worklist > p { margin: 12px 0 0; }
+.monitoring-plan-page .plan-comment, .monitoring-plan-page .plan-decide { padding: 20px 0; border-top: 1px solid var(--line); }
+.monitoring-plan-page .plan-comment { display: grid; gap: 12px; }
+.monitoring-plan-page .plan-comment label, .monitoring-plan-page .plan-decide label { display: grid; gap: 6px; max-width: 740px; }
+.monitoring-plan-page .plan-comment :is(select, textarea), .monitoring-plan-page .plan-decide input { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.monitoring-plan-page .customer-portal__form-actions { margin-top: 10px; }
+.plan-document { border-top: 1px solid var(--line); }
+.plan-document > summary { cursor: pointer; padding: 17px 0; font-weight: 600; list-style-position: inside; }
+.plan-document[open] > summary { border-bottom: 1px solid var(--line); }
+.plan-document > .plan-head, .plan-document > .plan-section, .plan-document > h3, .plan-document > ul, .plan-document > ol, .plan-document > p { margin: 16px 0; }
+.plan-history { display: grid; gap: 12px; padding-left: 24px; }
+.plan-history > li { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.plan-history small { display: block; color: var(--muted); }
+.plan-history ul { margin: 8px 0 0; padding-left: 20px; }
+@media (max-width: 900px) { .plan-source { grid-template-columns: 1fr; } .plan-worklist__head { align-items: start; flex-direction: column; } }
 .portal--real-customer .privacy-band { width: 100%; margin: 0 0 16px; box-sizing: border-box; }
 .portal--real-customer .privacy-band strong { font-size: 14px; }
 .portal--real-customer .privacy-band span { font-size: 14px; }

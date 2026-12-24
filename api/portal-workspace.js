@@ -96,6 +96,9 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.export === "deliverable") {
         return sendFile(response, await platformDb.cbamDeliverable(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
+      if (request.method === "GET" && request.query?.export === "monitoring_plan") {
+        return sendFile(response, await platformDb.monitoringPlanFile(staff, { projectId: request.query?.projectId, asExpert: true }));
+      }
       if (request.method === "GET" && request.query?.export === "verification") {
         return sendFile(response, await platformDb.verificationPackage(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
@@ -263,6 +266,9 @@ export default async function handler(request, response) {
     }
     if (request.method === "GET" && request.query?.export === "deliverable") {
       return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
+    }
+    if (request.method === "GET" && request.query?.export === "monitoring_plan") {
+      return sendFile(response, await platformDb.monitoringPlanFile(session, { projectId: request.query?.projectId }));
     }
     if (request.method === "GET" && request.query?.export === "quarter_export_pack") {
       return sendFile(response, await platformDb.quarterExportPackFile(session, { versionId: request.query?.versionId, requestId }));

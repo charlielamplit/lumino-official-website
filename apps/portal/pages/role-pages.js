@@ -32,10 +32,18 @@
     const canPrepare = d.assignmentRole === "EXPERT";
     const canDraft = canPrepare && scopeReady && (!latest || latest.status === "CHANGES_REQUESTED" || (latest.status !== "DRAFT" && !latest.current));
     const draftButton = canDraft ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-draft="${safe(d.projectId)}">${latest ? "起草新版本" : "起草监测计划"}</button></div>` : "";
-    if (!latest) return `<div class="evidence-box expert-plan"><h3>监测计划</h3><p>${scopeReady ? "根据已确认的年度范围起草；起草后可逐项修改，再发布给客户签收。" : "客户确认年度范围后才能起草。"}</p>${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
+    if (!latest) return `<div class="evidence-box expert-plan"><h3>监测计划</h3><p>${scopeReady ? "客户已确认的产品、设施、前体和生产关系将带入初稿。请向企业核实实际单据、方法、频次、责任岗位与逐设施控制做法，再逐项填写并提交独立复核。" : "客户确认年度范围后才能起草；此前客户仍可维护源资料和上传原件。"}</p>${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
     const editable = canPrepare && latest.status === "DRAFT";
     const shown = editable || latest.status === "IN_REVIEW" ? latest : state.published || latest;
-    return `<div class="evidence-box expert-plan"><h3>监测计划</h3>${monitoringPlanHtml(shown, { editable, projectId: d.projectId })}
+    const actionNames = { draft: "起草版本", edit: "修改数据项", "control.edit": "修改质量控制", submit_review: "提交复核", "review.approve": "复核通过并发布",
+      "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订" };
+    const changes = (state.events || []).filter((event) => event.planId === shown.id && actionNames[event.action.replace("portal.monitoring_plan.", "")]).slice(0, 20).map((event) => {
+      const label = actionNames[event.action.replace("portal.monitoring_plan.", "")];
+      const fields = event.after && event.before ? Object.keys(event.after).filter((key) => event.after[key] !== event.before[key]).join("、") : "";
+      return `<li>${safe(label)}${event.key ? ` · ${safe(event.key)}` : ""}<small>${safe(event.actor)} · ${safe(new Date(event.at).toLocaleString("zh-CN", { hour12: false }))}${fields ? ` · 变更字段：${safe(fields)}` : ""}</small></li>`;
+    }).join("");
+    return `<div class="evidence-box expert-plan"><h3>监测计划</h3><p class="workbench-quiet">系统按已确认范围带入数据项和建议单据；企业负责源事实及执行记录，编制专家维护方法、频次、责任岗位和控制程序，复核人审核后客户批注或签收。Agent 候选须经人工采用。</p>${monitoringPlanHtml(shown, { editable, projectId: d.projectId })}
+      <details class="plan-document"><summary>本版操作记录</summary>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</details>
       ${editable ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}">提交复核</button></div>` : ""}
       ${latest.status === "IN_REVIEW" && d.assignmentRole === "REVIEWER" ? `<form class="expert-plan-review" data-project="${safe(d.projectId)}" data-plan="${safe(latest.id)}" data-sha="${safe(latest.contentSha256)}">
         <label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000"></textarea></label>

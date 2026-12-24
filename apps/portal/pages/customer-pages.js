@@ -1197,19 +1197,48 @@
   function customerMonitoringPlanSection(data, project) {
     const state = (data.monitoringPlan || []).find((item) => item.projectId === project?.id);
     const plan = state?.published;
-    if (!plan) return `<section class="panel verification-panel"><div class="panel-head"><h2>监测计划</h2></div><p class="workbench-quiet">${state?.drafting ? "Lumino 正在起草监测计划，发布后在这里审阅、批注和签收。" : "年度范围确认后，Lumino 会起草监测计划。"}</p></section>`;
     const roles = data.user?.roles || [];
-    const canSign = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
-    const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
-    return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
-        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立或沿用材料计划。</small></div></div>
-      ${monitoringPlanHtml(plan, { projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [],
-        canLink: !project.sealedAt && plan.status === "SIGNED" && plan.current && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) })}
-      ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
-        <label>批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交批注</button></div></form>` : ""}
-      ${canSign ? `<form class="plan-decide" data-plan-decide="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><label>说明（要求修改时必填）<input name="note" maxlength="1000"></label>
-        <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-plan-decision="sign">以我的名义签收第 ${safe(plan.revision)} 版</button><button class="button button--secondary" type="button" data-plan-decision="request_changes">要求修改</button></div>
+    const canEdit = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canSign = canEdit && plan?.status === "PUBLISHED" && plan.current;
+    const source = `<section class="plan-source" aria-label="计划内容来源与分工"><div><strong>从哪里来</strong><p>年度产品、CN 编码、生产设施、前体和生产关系取自企业已确认的年度范围；系统据此生成数据项初稿。源信息有误，请先到“产品与设施”修正。</p><button class="text-button" type="button" data-customer-view="products">查看产品与设施 →</button></div>
+      <div><strong>企业需要补充</strong><p>核对实际数据来源、单据、负责岗位、收集频次及逐设施控制做法。计划发布后可按具体数据项批注；签收后，到“数据与核算”上传原件并确认数值。</p><button class="text-button" type="button" data-customer-view="data-calculation">查看数据与核算 →</button></div>
+      <div><strong>谁修改正式计划</strong><p>Lumino 编制专家根据企业事实填写方法、责任岗位和控制程序；复核人审核。企业管理员或项目负责人可以要求修订并签收，Agent 建议须经人确认。</p></div></section>`;
+    if (!plan) return `<section class="panel monitoring-plan-page" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">计划准备</h2><small>${state?.drafting ? "Lumino 正在起草；正式版本发布后可逐项核对。" : "年度范围确认后，由 Lumino 编制专家起草。"}</small></div></div>${source}</section>`;
+    const items = plan.content.sections.find((section) => section.id === "data")?.items || [];
+    const controls = plan.content.sections.find((section) => section.id === "controls")?.items || [];
+    const revisions = state?.revisions?.length ? state.revisions : [{ revision: plan.revision, status: plan.status,
+      preparedBy: plan.preparedBy, reviewedBy: plan.reviewedBy, decidedBy: plan.decidedBy }];
+    const sectionOptions = [...plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`),
+      ...items.map((item) => `<option>${safe(`数据项：${item.facilityName} · ${item.title}`)}</option>`),
+      ...controls.map((item) => `<option>${safe(`控制项：${item.facilityName} · ${item.title}`)}</option>`)].join("");
+    const status = planStatus[plan.status] || ["待处理", "warn"];
+    const itemRows = items.map((item) => `<tr><td><strong>${safe(item.title)}</strong><small>${safe(item.facilityName)}</small></td><td>${safe((item.documents || []).join("、") || "需核对实际来源")}</td>
+      <td>${safe(item.owner || "待企业与专家确认")}</td><td>${safe(planFrequency[item.frequency] || item.frequency)}</td></tr>`).join("");
+    const actionNames = { "portal.monitoring_plan.draft": "起草版本", "portal.monitoring_plan.edit": "修改数据收集项", "portal.monitoring_plan.control.edit": "修改质量控制项",
+      "portal.monitoring_plan.submit_review": "提交复核", "portal.monitoring_plan.review.approve": "复核通过并发布", "portal.monitoring_plan.review.return": "复核退回",
+      "portal.monitoring_plan.comment": "提交批注", "portal.monitoring_plan.sign": "企业签收", "portal.monitoring_plan.request_changes": "企业要求修订" };
+    const fieldNames = { method: "收集方法", owner: "责任岗位", frequency: "频次", note: "备注", applicability: "适用性", procedure: "实际执行程序", ownerRole: "责任岗位", record: "形成的记录", reason: "不适用原因" };
+    const itemNames = new Map([...items, ...controls].map((item) => [item.key, `${item.facilityName} · ${item.title}`]));
+    const history = (state?.events || []).filter((event) => actionNames[event.action]).slice(0, 30).map((event) => {
+      const changes = event.after && event.before ? Object.entries(event.after).filter(([key, value]) => value !== event.before[key]).map(([key, value]) =>
+        `<li>${safe(fieldNames[key] || key)}：${safe(event.before[key] || "未填写")} → ${safe(value || "未填写")}</li>`).join("") : "";
+      return `<li><strong>${safe(actionNames[event.action])}</strong>${event.key ? ` · ${safe(itemNames.get(event.key) || event.key)}` : ""}<small>${safe(event.actor)} · ${safe(when(event.at))}</small>${changes ? `<ul>${changes}</ul>` : event.after ? "" : `<small>${event.action.includes(".edit") ? "早期记录未保存字段差异" : ""}</small>`}</li>`;
+    }).join("");
+    const versions = revisions.map((row) => `<li>第 ${safe(row.revision)} 版 · ${safe(planStatus[row.status]?.[0] || row.status)} · 编制 ${safe(row.preparedBy || "待记录")}${row.reviewedBy ? ` · 复核 ${safe(row.reviewedBy)}` : ""}${row.decidedBy ? ` · 企业 ${safe(row.decidedBy)}` : ""}</li>`).join("");
+    return `<section class="panel monitoring-plan-page" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">本年度监测计划</h2><small>先核对需要提供的资料与实际做法，再审阅完整计划和版本记录。</small></div>
+      <div class="monitoring-plan-page__actions">${statusChip(`第 ${plan.revision} 版 · ${status[0]}`, status[1])}<button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}">下载计划文件</button></div></div>
+      ${state?.drafting || state?.reviewing ? `<p class="plan-revision-note">${state.drafting ? "新版正在由 Lumino 编制" : "新版正在复核"}；下方仍为第 ${safe(plan.revision)} 版已发布内容。</p>` : ""}
+      ${source}<section class="plan-worklist"><div class="plan-worklist__head"><h3>需要企业核对与准备</h3><span>${items.length} 项数据收集 · ${controls.length ? `${controls.length} 项质量控制` : "本版未登记逐设施质量控制"}</span></div>
+        <div class="plan-table"><table class="data-table"><thead><tr><th>数据项 · 设施</th><th>建议准备的材料</th><th>责任岗位</th><th>频次</th></tr></thead><tbody>${itemRows}</tbody></table></div>
+        <p>上表由已确认范围生成，方法和责任岗位由 Lumino 专家核对后写入。企业如有实际做法、单据或岗位差异，请在下方选择具体数据项批注。</p>${controls.length ? "" : '<p class="plan-revision-note">这一版尚无逐设施质量控制项；请联系 Lumino 编制专家在新版本中补齐后重新复核和签收。</p>'}</section>
+      ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><h3>补充实际做法或提出修改</h3><label>对应内容<select name="section"><option>全文</option>${sectionOptions}</select></label>
+        <label>实际做法、来源或问题<textarea name="text" rows="2" maxlength="2000" placeholder="例如：一厂天然气由能源管理员按月从仪表读数汇总，并与账单核对" required></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交给 Lumino 专家</button></div></form>` : ""}
+      ${canSign ? `<form class="plan-decide" data-plan-decide="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><label>要求修改时填写原因<input name="note" maxlength="1000"></label>
+        <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-plan-decision="sign">签收第 ${safe(plan.revision)} 版</button><button class="button button--secondary" type="button" data-plan-decision="request_changes">要求修订</button></div>
         <p class="scope-candidate__feedback" role="status"></p></form>` : ""}
+      <details class="plan-document"><summary>查看完整计划与质量控制程序</summary>${monitoringPlanHtml(plan, { projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [],
+        canLink: canEdit && plan.status === "SIGNED" && plan.current })}</details>
+      <details class="plan-document"><summary>版本与修改记录 · ${revisions.length} 版</summary><h3>版本</h3><ul>${versions}</ul><h3>操作记录</h3>${history ? `<ol class="plan-history">${history}</ol>` : "<p>此版本没有可用的逐项操作记录；旧版记录不补写或推断。</p>"}</details>
     </section>`;
   }
 

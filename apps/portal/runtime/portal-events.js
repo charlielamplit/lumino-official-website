@@ -2853,6 +2853,15 @@
   }
   window.LuminoDownloadFile = downloadFile;
   $("#portal")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-monitoring-plan-download]");
+    if (!button) return;
+    try {
+      button.disabled = true;
+      await downloadFile(`/api/portal-workspace?export=monitoring_plan&projectId=${encodeURIComponent(button.dataset.monitoringPlanDownload)}`,
+        LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM监测计划.xlsx");
+    } catch (error) { toast(error.message || "计划文件下载失败"); } finally { button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-cbam-deliverable]");
     if (!button) return;
     try {
