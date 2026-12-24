@@ -1960,7 +1960,7 @@ test("verification: invited verifier alone raises and closes findings for the au
   assert.ok(index.slice(1).every((row) => row[0] && row[3] && row[5]), "every value has its item, period and file name");
   const download = await db.annualSealedPackage(who.session, { sealId: sealed.id });
   assert.match(download.asciiName, /^cbam-annual-seal-\d{4}-r1\.xlsx$/);
-  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId, kind: "facility", record: { name: "新厂", location: "上海" } }), { code: "P2370" });
+  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId, kind: "facility", record: { name: "新厂", location: "上海" } }), { code: "FORBIDDEN_ROLE" });
   await assert.rejects(query("UPDATE portal_project_records SET payload = payload WHERE id = $1", [who.site.id]), { code: "P2370" });
   await assert.rejects(db.beginAnnualCorrection(who.session, { projectId, reason: "太短" }), { code: "VALIDATION_FAILED" });
   await db.beginAnnualCorrection(who.session, { projectId, reason: "核查后发现原始单据需要补充与重新测算" });

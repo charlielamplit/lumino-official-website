@@ -57,6 +57,7 @@ async function customerWorkspace(session) {
       masters: scoped ? [] : await platformDb.portalMasters(session),
       cbam: scoped ? [] : await withScenarios(await platformDb.portalCbam(session)),
       scope: scoped ? { candidates: [], states: [] } : { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
+      scopeChanges: scoped ? [] : await platformDb.portalScopeChangeLog(session),
       filing: { candidates: scoped ? [] : await platformDb.listFilingCandidates(session) },
       agentLog: scoped ? [] : await platformDb.portalAgentLog(session),
       verification: scoped ? [] : await platformDb.portalVerification(session),
@@ -333,6 +334,7 @@ export default async function handler(request, response) {
         const result = await platformDb.reusePortalMasters(session, {
           projectId: request.body?.projectId,
           masterIds: request.body?.masterIds,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: result.created.length ? 201 : 200 });
@@ -361,6 +363,7 @@ export default async function handler(request, response) {
         const result = await platformDb.createPortalProductBatch(session, {
           projectId: request.body?.projectId,
           cnCodes: request.body?.cnCodes,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
@@ -369,6 +372,7 @@ export default async function handler(request, response) {
         projectId: request.body?.projectId,
         kind: request.body?.kind,
         record: request.body?.record,
+        changeReason: request.body?.changeReason,
         requestId,
       });
       return sendSuccess(response, { record }, { requestId, httpStatus: 201 });
@@ -387,6 +391,7 @@ export default async function handler(request, response) {
           recordId: request.body?.recordId,
           kind: request.body?.kind,
           record: request.body?.record,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, { record }, { requestId });
@@ -404,6 +409,7 @@ export default async function handler(request, response) {
         const result = await platformDb.adoptPortalMasterVersion(session, {
           recordId: request.body?.recordId,
           versionId: request.body?.versionId,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, result, { requestId });
@@ -526,7 +532,8 @@ export default async function handler(request, response) {
       if (request.body?.operation === "save_product_scope") {
         return sendSuccess(response, await platformDb.saveProductScopeStatement(session, { projectId: request.body?.projectId,
           decision: request.body?.decision, productId: request.body?.productId, name: request.body?.name,
-          cnCode: request.body?.cnCode, reason: request.body?.reason, requestId }), { requestId, httpStatus: 201 });
+          cnCode: request.body?.cnCode, reason: request.body?.reason,
+          statementId: request.body?.statementId, requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "void_product_scope") {
         return sendSuccess(response, await platformDb.voidProductScopeStatement(session, { statementId: request.body?.statementId,

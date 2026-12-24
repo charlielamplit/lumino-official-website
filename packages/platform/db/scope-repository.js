@@ -40,11 +40,11 @@ async function listScopeCandidates(session, options = {}) {
 }
 
 // What the confirmer chose, applied with the same rules as the forms.
-async function applyCandidate(client, session, candidate, choice, requestId) {
+async function applyCandidate(client, session, candidate, choice, requestId, changeReason) {
   const project = candidate.project_id;
   if (candidate.kind === "PRODUCT") {
     const payload = validatedRecord("product", { name: choice?.name || candidate.proposal.name, cnCode: choice?.cnCode, variant: choice?.variant, origin: choice?.origin || "OWN" });
-    return createRecordWith(client, session, { projectId: project, kind: "product", payload, requestId });
+    return createRecordWith(client, session, { projectId: project, kind: "product", payload, changeReason, requestId });
   }
   const recordId = candidate.kind === "PRECURSOR" ? choice?.productRecordId : choice?.linkId;
   if (!UUID.test(String(recordId || ""))) throw fail("VALIDATION_FAILED", 400, candidate.kind === "PRECURSOR" ? "请选择使用该前体的产品" : "请选择外协所属的产品与设施");
@@ -57,11 +57,11 @@ async function applyCandidate(client, session, candidate, choice, requestId) {
     const precursor = { cnCode: text(choice.cnCode, 10), sourcing: "PURCHASED", supplier: text(choice.supplier ?? candidate.proposal.supplier, 120),
       country: text(choice.country, 60), producer: text(choice.producer, 120), consumption: "" };
     return updateRecordWith(client, session, { recordId, kind: "product",
-      record: { ...current, precursors: [...(current.precursors || []), precursor] }, requestId });
+      record: { ...current, precursors: [...(current.precursors || []), precursor] }, changeReason, requestId });
   }
   const step = { step: choice.step || candidate.proposal.step, contractor: text(choice.contractor ?? candidate.proposal.contractor, 120), energy: choice.energy || "UNKNOWN" };
   return updateRecordWith(client, session, { recordId, kind: "production_link",
-    record: { ...current, outsourced: [...(current.outsourced || []), step] }, requestId });
+    record: { ...current, outsourced: [...(current.outsourced || []), step] }, changeReason, requestId });
 }
 
 async function decideScopeCandidate(session, { candidateId, expectedRevision, decision, note = null, choice = null, requestId = null } = {}, options = {}) {
@@ -73,7 +73,8 @@ async function decideScopeCandidate(session, { candidateId, expectedRevision, de
   return withTransaction(async (client) => {
     const candidate = (await client.query(
       `SELECT c.* FROM scope_candidates c
-       JOIN portal_annual_projects p ON p.id = c.project_id AND p.tenant_id = c.tenant_id AND p.status = 'SETUP_DRAFT'
+       JOIN portal_annual_projects p ON p.id = c.project_id AND p.tenant_id = c.tenant_id AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
+         AND (to_jsonb(p)->>'sealed_at') IS NULL
        JOIN tenants t ON t.id = c.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
        JOIN tenant_memberships m ON m.tenant_id = c.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
        JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
@@ -82,7 +83,7 @@ async function decideScopeCandidate(session, { candidateId, expectedRevision, de
     )).rows[0];
     if (!candidate) throw fail("RESOURCE_NOT_FOUND", 404, "候选不存在或当前账号不能处理");
     if (candidate.status !== "READY_FOR_REVIEW" || candidate.revision !== expectedRevision) throw fail("CONFLICT", 409, "候选已被处理或已更新，请刷新");
-    const record = decision === "accept" ? await applyCandidate(client, session, candidate, choice || {}, requestId) : null;
+    const record = decision === "accept" ? await applyCandidate(client, session, candidate, choice || {}, requestId, reason) : null;
     await client.query(
       `UPDATE scope_candidates SET status = $2, revision = revision + 1, decided_by = $3, decided_at = now(), decision_note = $4, applied_record_id = $5
        WHERE id = $1`,
@@ -116,7 +117,8 @@ async function scopeContent(client, tenantId, projectId) {
     products: of("product").map(({ id, payload }) => ({ id, name: payload.name, cnCode: payload.cnCode, variant: payload.variant || "", origin: payload.origin || "OWN", precursors: payload.precursors || [],
       ...(payload.cbamMethod ? { cbamMethod: payload.cbamMethod } : {}), ...(payload.country ? { country: payload.country } : {}), ...(payload.quantityTonnes ? { quantityTonnes: payload.quantityTonnes } : {}) })),
     facilities: of("facility").map(({ id, payload }) => ({ id, name: payload.name, location: payload.location })),
-    links: of("production_link").map(({ id, payload }) => ({ id, productId: payload.productId, facilityId: payload.facilityId, outsourced: payload.outsourced ?? null })),
+    links: of("production_link").map(({ id, payload }) => ({ id, productId: payload.productId, facilityId: payload.facilityId,
+      ...(payload.processSummary ? { processSummary: payload.processSummary } : {}), outsourced: payload.outsourced ?? null })),
     ...(statements.length ? { productStatements: statements.map((row) => ({ id: row.id, decision: row.decision,
       productId: row.product_record_id, name: row.excluded_name, cnCode: row.excluded_cn_code, reason: row.reason })) } : {}),
   };
@@ -174,7 +176,8 @@ async function confirmScope(session, { projectId, expectedSha256, note = null, r
        JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
        JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
        JOIN users u ON u.id = m.user_id AND u.is_active AND u.archived_at IS NULL
-       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE') FOR UPDATE OF p`,
+       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
+         AND (to_jsonb(p)->>'sealed_at') IS NULL FOR UPDATE OF p`,
       [projectId, session.tenantId, session.userId, EDIT_ROLES],
     )).rows[0];
     if (!project) throw fail("RESOURCE_NOT_FOUND", 404, "项目不存在或当前账号不能确认范围");

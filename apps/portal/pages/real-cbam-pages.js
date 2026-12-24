@@ -676,33 +676,79 @@ function realDataOverview(data, project) {
 }
 
 // 设施与生产路线: per facility, precursor → process (and outsourced steps) → product.
-function realFacilityRoutes(records) {
+function realCurrentProductResults(cbam, productId, facilityId = null) {
+  if (!cbam?.snapshots?.[0]?.current || !cbam.estimate) return [];
+  return (cbam.estimate.products || []).filter((row) => row.productRecordId === productId
+    && (facilityId === null || row.facilityRecordId === facilityId));
+}
+
+function realFacilityOutcome(cbam, links, facilityId) {
+  const related = links.filter((link) => link.facilityId === facilityId);
+  const measured = related.map((link) => realCurrentProductResults(cbam, link.productId, facilityId)[0])
+    .filter((row) => row && Number.isFinite(row.see) && Number.isFinite(row.output) && Number.isFinite(row.ownDirect));
+  return { count: measured.length, total: related.length,
+    output: measured.reduce((sum, row) => sum + row.output, 0),
+    direct: measured.reduce((sum, row) => sum + row.ownDirect * row.output, 0) };
+}
+
+function realFacilityRoutes(records, cbam = null, canEdit = false) {
   const products = records.filter((record) => record.kind === "product");
   const links = records.filter((record) => record.kind === "production_link");
   return records.filter((record) => record.kind === "facility").map((facility) => {
+    const canAdd = canEdit && products.some((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT"
+      && !links.some((link) => link.facilityId === facility.id && link.productId === product.id));
     const routes = links.filter((link) => link.facilityId === facility.id).map((link) => {
       const product = products.find((item) => item.id === link.productId);
+      const result = realCurrentProductResults(cbam, link.productId, facility.id)[0];
+      const attributed = result?.see !== null && Number.isFinite(result?.ownDirect) && Number.isFinite(result?.output)
+        ? realNumber(result.ownDirect * result.output) : null;
       const precursors = (product?.precursors || []).map((item) => `${item.sourcing === "OWN" ? "自产" : item.supplier || "外购"} · CN ${item.cnCode}`).join("、") || (product?.origin === "RESALE" ? "外购转售" : "前体待补充");
       const outsourced = Array.isArray(link.outsourced) ? (link.outsourced.length ? link.outsourced.map(customerStepLabel).join("、") : "无外协") : "外协未说明";
       return `<li class="route-row"><span class="route-node">${safe(precursors)}</span><span class="route-arrow" aria-hidden="true">→</span>
-        <span class="route-node is-proc">${safe(link.processSummary || "本厂加工")}<small>外协：${safe(outsourced)}</small></span><span class="route-arrow" aria-hidden="true">→</span>
-        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small></span></li>`;
+        <span class="route-node is-proc">${safe(link.processSummary || "工序未登记")}<small>外协：${safe(outsourced)}</small></span><span class="route-arrow" aria-hidden="true">→</span>
+        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small>${attributed === null ? "" : `<small>本关系已计入直接排放 ${attributed} tCO₂e</small>`}
+          ${canEdit ? `<button class="text-button route-row__edit" type="button" data-route-link-edit="${safe(link.id)}" aria-label="修改${safe(product?.name || "产品")}在${safe(facility.name)}的生产路线">修改这条路线 →</button>` : ""}</span></li>`;
     }).join("");
-    return `<article class="route-facility"><header><strong>${safe(facility.name)}</strong><small>${safe(facility.location || "")}</small>${statusChip(routes ? "在本年度范围内" : "未关联产品", routes ? "" : "locked")}</header>
+    return `<article class="route-facility"><header><strong>${safe(facility.name)}</strong><small>${safe(facility.location || "")}</small>${statusChip(routes ? "在本年度范围内" : "未关联产品", routes ? "" : "locked")}${canAdd ? `<button class="text-button route-facility__add" type="button" data-route-add="${safe(facility.id)}" aria-label="为${safe(facility.name)}新增生产关系">＋ 新增生产关系</button>` : ""}</header>
       <ul class="route-list">${routes || '<li><p class="workbench-quiet">这座设施还没有关联产品，不在本年度范围内。</p></li>'}</ul></article>`;
   }).join("");
 }
 
-// 导入与变更记录: every named confirmation of the year's scope.
+// 导入与变更记录: source files, candidate decisions and named scope versions.
 function realScopeHistory(data, project) {
   const scope = (data.scope?.states || []).find((item) => item.projectId === project.id);
   const confirmations = scope?.history || (scope?.confirmation ? [scope.confirmation] : []);
-  const accepted = (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status !== "READY_FOR_REVIEW");
+  const candidates = (data.scope?.candidates || []).filter((item) => item.projectId === project.id);
+  const scopeRequests = new Set((data.records || []).filter((item) => item.projectId === project.id && item.kind === "material_request" && item.dataItemCode === "SCOPE_DOCUMENTS").map((item) => item.id));
+  const files = (data.evidence || []).filter((item) => scopeRequests.has(item.materialRequestId));
+  const changeLabels = {
+    "portal.project.record.create": "新增范围记录",
+    "portal.project.record.update": "修改范围记录",
+    "portal.project.products.add": "批量加入产品",
+    "portal.project.masters.reuse": "带入企业主档",
+    "portal.project.master.adopt": "采用主档新版本",
+  };
+  const kindLabels = { product: "产品", facility: "生产设施", production_link: "生产关系" };
+  const extractions = new Map((data.usage?.extractions || []).map((item) => [item.evidenceId, item]));
+  const fileState = (item) => {
+    if (item.scanStatus === "FAILED") return "安全检查失败";
+    if (item.scanStatus !== "CLEAN") return "安全检查中";
+    if (item.parseStatus === "FAILED") return "文件解析失败";
+    if (item.parseStatus !== "SUCCEEDED") return "文件解析中";
+    if (!data.capabilities?.agentExtraction) return "已保存，识别未开启";
+    return ({ SUCCEEDED: "已提取候选", NEEDS_MANUAL_REVIEW: "需人工核对", FAILED: "识别失败", QUEUED: "识别中", RUNNING: "识别中" })[extractions.get(item.id)?.status] || "等待识别";
+  };
   const rows = [
-    ...confirmations.map((item) => [item.confirmedAt, `年度范围第 ${item.revision} 版由 ${item.confirmedBy} 确认`, item.current === false ? "已被新版本替代" : "当前版本"]),
-    ...accepted.map((item) => [item.decidedAt || item.updatedAt || item.createdAt, `Agent 候选「${item.proposal?.name || ""}」${item.status === "ACCEPTED" ? "已采用" : "不采用"}${item.filename ? ` · 来自 ${item.filename}` : ""}`, item.status === "ACCEPTED" ? "已采用" : "不采用"]),
-  ].filter(([at]) => at).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+    ...(data.scopeChanges || []).filter((item) => item.projectId === project.id).map((item) => ({
+      at: item.at, title: `${changeLabels[item.action] || "范围修订"}${item.kind ? ` · ${kindLabels[item.kind] || ""}` : ""}`,
+      detail: `${item.actor} 修订 · 原因：${item.reason}`, state: "已记录",
+    })),
+    ...confirmations.map((item) => ({ at: item.confirmedAt, title: `年度范围第 ${item.revision} 版确认`, detail: `${item.confirmedBy} 具名确认${item.note ? ` · ${item.note}` : ""}`, state: item.current === false ? "历史版本" : "当前版本" })),
+    ...candidates.map((item) => ({ at: item.decidedAt || item.updatedAt || item.createdAt, title: `${({ PRODUCT: "产品", PRECURSOR: "前体", OUTSOURCED_STEP: "外协工序" })[item.kind] || "范围"}候选 · ${item.proposal?.name || "待核对"}`,
+      detail: `${item.filename ? `来自 ${item.filename}` : "来源文件待核对"}${item.decidedBy ? ` · ${item.decidedBy} 处理` : ""}`, state: ({ READY_FOR_REVIEW: "待核对", ACCEPTED: "已采用", REJECTED: "未采用" })[item.status] || "处理中", action: item.status === "READY_FOR_REVIEW" })),
+    ...files.map((item) => ({ at: item.createdAt, title: `原件 · ${item.filename}`, detail: "上传资料只作为候选来源；采用后才改变年度范围。", state: fileState(item) })),
+  ].filter((item) => item.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!rows.length) return "";
-  return `<section class="panel"><div class="panel-head"><div><h2>导入与变更记录</h2><small>年度范围的每次确认和 Agent 候选的处理，按时间倒序</small></div></div>
-    <table class="data-table"><tbody>${rows.map(([at, text, state]) => `<tr><td><small>${safe(new Date(at).toLocaleString("zh-CN", { hour12: false }))}</small></td><td>${safe(text)}</td><td>${statusChip(state, state === "当前版本" || state === "已采用" ? "" : "locked")}</td></tr>`).join("")}</tbody></table></section>`;
+  return `<section class="panel prod-history"><div class="panel-head"><div><h2>资料与范围版本</h2><small>按时间查看修订原因、原件处理、候选决定和具名范围确认；这里保留历史，不把上传视为已采用。</small></div></div>
+    <ol class="prod-history-list">${rows.map((item) => `<li><time datetime="${safe(item.at)}">${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</time><div><strong>${safe(item.title)}</strong><small>${safe(item.detail)}</small></div><div>${statusChip(item.state, ["当前版本", "已采用"].includes(item.state) ? "" : "warn")}${item.action ? '<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">去核对 →</button>' : ""}</div></li>`).join("")}</ol></section>`;
 }

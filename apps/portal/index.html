@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia02j">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261223-ia05a2">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -158,12 +158,12 @@
             </section>
           <div id="customerSectionHolder" hidden>
           <section class="customer-portal__panel customer-portal__next" id="customerProductionLinksSection" aria-labelledby="customerProductionLinksTitle">
-            <div><small>03 年度范围 · 生产关系</small><h2 id="customerProductionLinksTitle">哪些设施生产哪些产品？</h2><p>先把已选产品与实际生产设施对应起来，并补充主要工艺或外购前体。后续材料准备才能指向正确对象。</p></div>
+            <div><small>03 年度范围 · 生产关系</small><h2 id="customerProductionLinksTitle">哪些设施生产哪些产品？</h2><p>核对产品与实际生产设施的对应关系，填写本厂主要工序。前体在产品资料中维护，外协工序在下方单独声明。</p></div>
             <p id="customerProductionLinksHint"></p>
             <form id="customerProductionLinkForm" hidden>
               <label>产品 / CN 码<select name="productId" required></select></label>
               <label>实际生产设施<select name="facilityId" required></select></label>
-              <label class="customer-portal__wide-field">主要工艺或外购前体（可稍后补充）<textarea name="processSummary" rows="3" maxlength="500" placeholder="例如：本厂轧制；上游钢坯外购，供应商资料待确认"></textarea></label>
+              <label class="customer-portal__wide-field">本厂主要工序（可稍后补充）<textarea name="processSummary" rows="3" maxlength="500" placeholder="例如：本厂冷轧；外协热浸镀锌请在下方声明"></textarea></label>
               <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">保存生产关系</button><button class="button button--secondary" type="button" id="customerProductionLinkCancel" hidden>取消修改</button></div>
             </form>
             <p id="customerProductionLinkFeedback" role="status"></p>
@@ -324,6 +324,19 @@
         </section>
   </div>
 
+  <dialog class="customer-product-editor customer-facility-dialog" id="customerFacilityDialog" aria-labelledby="customerFacilityDialogTitle">
+    <div class="drawer-head"><div><p>年度生产设施</p><h2 id="customerFacilityDialogTitle">登记设施</h2></div><button class="drawer-close" id="customerFacilityDialogClose" type="button" aria-label="关闭设施登记">×</button></div>
+    <form id="customerFacilityDialogForm" data-customer-record="facility">
+      <div class="drawer-body">
+        <p class="drawer-intro">按实际生产地点和可区分的生产、能源与排放边界登记。同一厂区的不同产线不一定是两座设施。</p>
+        <label>设施名称<input name="name" required maxlength="120" placeholder="例如：佛山一厂"></label>
+        <label>所在地<input name="location" required maxlength="120" placeholder="例如：中国广东佛山"></label>
+        <p role="alert" hidden></p><p role="status" class="customer-record-feedback"></p>
+      </div>
+      <div class="drawer-actions"><button class="button button--secondary" id="customerFacilityDialogCancel" type="button">取消</button><button class="button button--primary" type="submit">保存设施</button></div>
+    </form>
+  </dialog>
+
   <div class="portal" id="portal" hidden>
     <header class="topbar">
       <button class="mobile-menu" id="mobileMenu" type="button" aria-label="打开导航" aria-expanded="false">☰</button>
@@ -426,16 +439,22 @@
           <label class="drawer-field">企业内部产品名称<input name="name" required maxlength="120"></label>
           <label class="drawer-field">CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions"></label>
           <label class="drawer-field">同一 CN 码下的区分名称<input name="variant" maxlength="60" placeholder="例如：A 型 / 不同生产工艺"><small>同一编码下登记多项产品时，用不同名称区分。</small></label>
+          <label class="drawer-field">产品性质<select name="origin"><option value="OWN">本厂生产</option><option value="RESALE">外购转售（不计入本厂排放）</option></select></label>
           <div class="customer-product-route-note"><strong>前体与产品拆分</strong><p>同一路线可同时使用多种前体。若另一前体方案需要分别追踪产量、排放和证据，可另建同 CN 编码的内部产品；前体明细可在下方编辑。</p><button class="text-button" id="customerProductSplit" type="button">按另一前体方案新建产品 →</button></div>
           <label class="drawer-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品欧盟默认值</option><option value="MIXED">混合：成品实测、前体默认</option><option value="ACTUAL">全实际值</option></select><small>选择核算方法后，还需填写原产国和申报数量。</small></label>
           <label class="drawer-field">产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
           <label class="drawer-field">申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
-          <details class="customer-product-precursors" id="customerProductPrecursors"><summary>前体原材料（选填）</summary><p>填写实际使用的 CBAM 前体。同一条生产路线可同时使用多种前体；不同路线如需分别追踪，请使用上方“另建产品”。</p><div data-precursor-rows></div><button class="button button--secondary" type="button" data-precursor-add>＋ 添加前体</button></details>
+          <details class="customer-product-precursors" id="customerProductPrecursors"><summary>前体原材料（选填）</summary><p>填写实际使用的 CBAM 前体。同一条生产路线可同时使用多种前体；不同路线如需分别追踪，请使用上方“另建产品”。</p><details id="customerProductPrecursorSuggest" hidden><summary>不清楚前体？先推算</summary><label class="drawer-field">工艺说明（可选）<textarea name="productionRoute" rows="2" maxlength="400" placeholder="例如：外购方坯，加热后热轧"></textarea></label><p>系统会把 CN 码、商品目录描述和工艺说明发送给模型服务。请勿填写企业、供应商名称或联系方式；结果须由企业核对。</p><button class="button button--secondary button--sm" type="button" data-precursor-suggest>推算前体</button><div data-precursor-suggestions role="status"></div></details><div data-precursor-rows></div><button class="button button--secondary" type="button" data-precursor-add>＋ 添加前体</button></details>
         </div>
         <p role="alert" hidden></p>
         <div class="drawer-actions"><button class="button button--secondary" type="button" data-customer-cancel>取消</button><button class="button button--primary" type="submit">保存修改</button></div>
       </form>
     </div>
+  </dialog>
+
+  <dialog class="customer-product-editor" id="customerProductScopeDialog" aria-labelledby="customerProductScopeDialogTitle">
+    <div class="drawer-head"><div><p>年度产品清单</p><h2 id="customerProductScopeDialogTitle">本年产品记录</h2></div><button class="drawer-close" id="customerProductScopeDialogClose" type="button" aria-label="关闭本年产品记录">×</button></div>
+    <div class="drawer-body" id="customerProductScopeDialogBody"></div>
   </dialog>
 
   <dialog class="portal-confirm-dialog" id="portalConfirmDialog" role="alertdialog" aria-labelledby="portalConfirmTitle" aria-describedby="portalConfirmObject portalConfirmImpact">
@@ -449,6 +468,17 @@
         <button class="button button--secondary" type="submit" value="cancel" autofocus>取消</button>
         <button class="button button--danger" id="portalConfirmSubmit" type="submit" value="confirm">确认</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog class="portal-confirm-dialog" id="portalScopeChangeDialog" aria-labelledby="portalScopeChangeTitle" aria-describedby="portalScopeChangeImpact">
+    <form id="portalScopeChangeForm">
+      <div class="portal-confirm-dialog__body">
+        <h2 id="portalScopeChangeTitle">说明年度范围修订</h2>
+        <p id="portalScopeChangeImpact">保存后生产路线会按最新记录显示。范围确认及相关监测计划、输入快照、测算、审批和核查可能需要重新核对；旧版本保留。</p>
+        <label>修订原因<textarea name="reason" rows="3" minlength="10" maxlength="500" required placeholder="例如：核对原始工艺记录后，发现该产品使用另一前体方案"></textarea></label>
+      </div>
+      <div class="portal-confirm-dialog__actions"><button class="button button--secondary" id="portalScopeChangeCancel" type="button">取消</button><button class="button button--primary" type="submit">确认并保存</button></div>
     </form>
   </dialog>
 
@@ -481,11 +511,11 @@
   <script src="/apps/portal/runtime/portal-config.js?v=20261207-one3" defer></script>
   <script src="/apps/portal/runtime/portal-core.js?v=20261207-one3" defer></script>
   <script src="/apps/portal/pages/multi-service-pages.js?v=20261207-one3" defer></script>
-  <script src="/apps/portal/pages/customer-pages.js?v=20261223-ia02b" defer></script>
-  <script src="/apps/portal/pages/real-cbam-pages.js?v=20261222-ia02a" defer></script>
+  <script src="/apps/portal/pages/customer-pages.js?v=20261223-ia05a2" defer></script>
+  <script src="/apps/portal/pages/real-cbam-pages.js?v=20261223-ia05a2" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
   <script src="/apps/portal/pages/role-pages.js?v=20261211-plan309b" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia02j" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261223-ia05a2" defer></script>
   <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>

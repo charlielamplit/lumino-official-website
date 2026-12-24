@@ -57,9 +57,17 @@ test("annual reasons enter the scope hash while 12-month exports follow a reused
     reason: "报关单和出口台账均显示发往欧盟" });
   workspace = await db.portalWorkspace(session);
   assert.equal(workspace.productScope.filter((row) => row.productId === product.id).length, 1, "新理由取代旧理由");
+  const beforeExcludedEdit = (await db.portalScope(session)).find((row) => row.projectId === first.id).sha256;
   await assert.rejects(db.saveProductScopeStatement(session, { projectId: first.id, decision: "INCLUDED", productId: excluded.id,
     reason: "不应引用范围说明对象" }), { code: "RESOURCE_NOT_FOUND" });
-  await db.voidProductScopeStatement(session, { statementId: excluded.id, reason: "出口目的地更正" });
+  const corrected = await db.saveProductScopeStatement(session, { projectId: first.id, decision: "EXCLUDED", statementId: excluded.id,
+    name: "钢结构件 B 型（更正）", cnCode: "73089098", reason: "本年度仅发往东南亚，也未用于欧盟进口产品" });
+  workspace = await db.portalWorkspace(session);
+  assert.equal(workspace.productScope.find((row) => row.id === corrected.id)?.name, "钢结构件 B 型（更正）");
+  assert.equal(workspace.productScope.some((row) => row.id === excluded.id), false, "旧筛查记录保留历史但不再显示为当前项");
+  assert.notEqual((await db.portalScope(session)).find((row) => row.projectId === first.id).sha256, beforeExcludedEdit,
+    "未列入记录更正后年度范围须重新确认");
+  await db.voidProductScopeStatement(session, { statementId: corrected.id, reason: "出口目的地更正" });
   assert.equal((await db.portalWorkspace(session)).productScope.filter((row) => row.projectId === first.id).length, 1);
   await assert.rejects(db.voidProductScopeStatement(session, { statementId: included.id, reason: "旧版" }), { code: "RESOURCE_NOT_FOUND" });
 

@@ -38,4 +38,29 @@ async function portalAgentLog(session, { limit = 40 } = {}, options = {}) {
   }, options);
 }
 
-module.exports = { portalAgentLog };
+// A compact project change trail for the scope history tab. The full before/after
+// payload stays in audit_events; the workspace receives only the action and reason.
+async function portalScopeChangeLog(session, { limit = 80 } = {}, options = {}) {
+  if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
+  if (!(session.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role))) return [];
+  return withClient(async (client) => {
+    const member = (await client.query(
+      "SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND is_active AND archived_at IS NULL", [session.tenantId, session.userId],
+    )).rowCount;
+    if (!member) return [];
+    const rows = (await client.query(
+      `SELECT a.action, a.created_at, a.payload, u.name
+       FROM audit_events a
+       JOIN portal_annual_projects p ON p.id::text = a.payload->>'projectId' AND p.tenant_id = a.tenant_id
+       LEFT JOIN users u ON u.id = a.actor_user_id
+       WHERE a.tenant_id = $1 AND a.action = ANY($2::text[]) AND a.payload->>'changeReason' IS NOT NULL
+       ORDER BY a.created_at DESC LIMIT $3`,
+      [session.tenantId, ["portal.project.record.create", "portal.project.record.update", "portal.project.products.add", "portal.project.masters.reuse", "portal.project.master.adopt"], Math.min(Math.max(Number(limit) || 80, 1), 100)],
+    )).rows;
+    return rows.map((row) => ({ projectId: row.payload.projectId, at: row.created_at,
+      actor: row.name || "已停用账号", action: row.action,
+      kind: row.payload.kind || null, reason: row.payload.changeReason }));
+  }, options);
+}
+
+module.exports = { portalAgentLog, portalScopeChangeLog };
