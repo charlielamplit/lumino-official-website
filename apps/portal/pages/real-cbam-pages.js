@@ -691,10 +691,12 @@ function realFacilityOutcome(cbam, links, facilityId) {
     direct: measured.reduce((sum, row) => sum + row.ownDirect * row.output, 0) };
 }
 
-function realFacilityRoutes(records, cbam = null) {
+function realFacilityRoutes(records, cbam = null, canEdit = false) {
   const products = records.filter((record) => record.kind === "product");
   const links = records.filter((record) => record.kind === "production_link");
   return records.filter((record) => record.kind === "facility").map((facility) => {
+    const canAdd = canEdit && products.some((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT"
+      && !links.some((link) => link.facilityId === facility.id && link.productId === product.id));
     const routes = links.filter((link) => link.facilityId === facility.id).map((link) => {
       const product = products.find((item) => item.id === link.productId);
       const result = realCurrentProductResults(cbam, link.productId, facility.id)[0];
@@ -704,9 +706,10 @@ function realFacilityRoutes(records, cbam = null) {
       const outsourced = Array.isArray(link.outsourced) ? (link.outsourced.length ? link.outsourced.map(customerStepLabel).join("、") : "无外协") : "外协未说明";
       return `<li class="route-row"><span class="route-node">${safe(precursors)}</span><span class="route-arrow" aria-hidden="true">→</span>
         <span class="route-node is-proc">${safe(link.processSummary || "工序未登记")}<small>外协：${safe(outsourced)}</small></span><span class="route-arrow" aria-hidden="true">→</span>
-        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small>${attributed === null ? "" : `<small>本关系已计入直接排放 ${attributed} tCO₂e</small>`}</span></li>`;
+        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small>${attributed === null ? "" : `<small>本关系已计入直接排放 ${attributed} tCO₂e</small>`}
+          ${canEdit ? `<button class="text-button route-row__edit" type="button" data-route-link-edit="${safe(link.id)}" aria-label="修改${safe(product?.name || "产品")}在${safe(facility.name)}的生产路线">修改这条路线 →</button>` : ""}</span></li>`;
     }).join("");
-    return `<article class="route-facility"><header><strong>${safe(facility.name)}</strong><small>${safe(facility.location || "")}</small>${statusChip(routes ? "在本年度范围内" : "未关联产品", routes ? "" : "locked")}</header>
+    return `<article class="route-facility"><header><strong>${safe(facility.name)}</strong><small>${safe(facility.location || "")}</small>${statusChip(routes ? "在本年度范围内" : "未关联产品", routes ? "" : "locked")}${canAdd ? `<button class="text-button route-facility__add" type="button" data-route-add="${safe(facility.id)}" aria-label="为${safe(facility.name)}新增生产关系">＋ 新增生产关系</button>` : ""}</header>
       <ul class="route-list">${routes || '<li><p class="workbench-quiet">这座设施还没有关联产品，不在本年度范围内。</p></li>'}</ul></article>`;
   }).join("");
 }

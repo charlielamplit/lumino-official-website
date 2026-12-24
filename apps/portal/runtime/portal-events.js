@@ -569,6 +569,7 @@
     const projectId = body.projectId || record?.projectId || candidate?.projectId;
     const project = (customerPortalData?.projects || []).find((item) => item.id === projectId);
     if (project?.status !== "ACTIVE" || project.sealedAt) return body;
+    if (typeof body.changeReason === "string" && body.changeReason.trim()) return { ...body, changeReason: body.changeReason.trim() };
     const dialog = $("#portalScopeChangeDialog");
     const form = $("#portalScopeChangeForm");
     form.reset();
@@ -589,6 +590,16 @@
       form.elements.reason.focus();
     });
     return body.operation === "decide_scope_candidate" ? { ...body, note: reason } : { ...body, changeReason: reason };
+  }
+
+  function syncCustomerRouteSteps(form) {
+    const visible = form.elements.outsourcedStatus.value === "YES";
+    const section = form.querySelector("[data-route-step-fields]");
+    section.hidden = !visible;
+    if (visible && !form.querySelector("[data-route-step-rows] [data-step-row]")) {
+      form.querySelector("[data-route-step-rows]").insertAdjacentHTML("beforeend", customerStepRow());
+    }
+    section.querySelectorAll("input, select").forEach((control) => { control.disabled = !visible; });
   }
 
   async function portalCustomerApi(path, { method = "GET", body, token } = {}) {
@@ -1745,19 +1756,83 @@
       $("#customerProductAddDialog").dataset.returnFocus = "products";
       return;
     }
-    if (event.target.closest("[data-route-edit]")) {
+    const routeEdit = event.target.closest("[data-route-link-edit]");
+    const routeAdd = event.target.closest("[data-route-add]");
+    if (routeEdit || routeAdd) {
       const dialog = $("#customerRouteDialog");
-      if (dialog && !dialog.open) {
-        dialog.showModal();
-        const title = $("#customerRouteDialogTitle");
-        title.tabIndex = -1;
-        title.focus({ preventScroll: true });
-      }
+      const form = $("#customerRouteForm");
+      const project = customerProject();
+      const canEdit = project && !project.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project.status)
+        && customerPortalData.user.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+      if (!dialog || !form || !canEdit) { toast("当前账号不能修改生产路线。"); return; }
+      const records = (customerPortalData.records || []).filter((item) => item.projectId === project.id);
+      const link = routeEdit && records.find((item) => item.id === routeEdit.dataset.routeLinkEdit && item.kind === "production_link");
+      if (routeEdit && !link) { toast("生产关系已变化，请刷新后重试。"); return; }
+      const product = link && records.find((item) => item.id === link.productId && item.kind === "product");
+      const facility = link && records.find((item) => item.id === link.facilityId && item.kind === "facility");
+      const addFacility = routeAdd && records.find((item) => item.id === routeAdd.dataset.routeAdd && item.kind === "facility");
+      form.reset();
+      form.dataset.recordId = link?.id || "";
+      form.dataset.productId = link?.productId || "";
+      form.querySelector('[role="alert"]').hidden = true;
+      form.querySelector("[data-route-step-rows]").innerHTML = (link?.outsourced || []).map(customerStepRow).join("");
+      form.elements.productId.value = link?.productId || "";
+      form.elements.facilityId.value = link?.facilityId || routeAdd?.dataset.routeAdd || "";
+      [...form.elements.productId.options].forEach((option) => {
+        option.disabled = !link && Boolean(option.value) && records.some((item) => item.kind === "production_link"
+          && item.facilityId === addFacility?.id && item.productId === option.value);
+      });
+      form.elements.processSummary.value = link?.processSummary || "";
+      form.elements.outsourcedStatus.value = !link?.outsourced ? "UNKNOWN" : link.outsourced.length ? "YES" : "NONE";
+      form.querySelectorAll("[data-route-add-only]").forEach((label) => { label.hidden = Boolean(link); label.querySelector("select").disabled = Boolean(link); });
+      form.elements.facilityId.closest("label").hidden = true;
+      form.elements.facilityId.disabled = true;
+      form.querySelector("[data-route-context]").hidden = false;
+      form.querySelector("[data-route-context]").textContent = link ? `${facility?.name || "设施待核对"} → ${product ? customerProductLabel(product) : "产品待核对"}` : `为 ${addFacility?.name || "设施"} 关联一项尚未关联的产品`;
+      form.querySelector("[data-route-precursor-link]").hidden = !link;
+      form.querySelector("[data-route-reason]").hidden = project.status !== "ACTIVE";
+      form.elements.changeReason.required = project.status === "ACTIVE";
+      form.querySelector('button[type="submit"]').textContent = link ? "保存这条路线" : "新增生产关系";
+      $("#customerRouteDialogTitle").textContent = link ? `修改生产路线 · ${product?.name || "产品"}` : "新增生产关系";
+      dialog.dataset.returnFocus = link ? `link:${link.id}` : `facility:${form.elements.facilityId.value}`;
+      syncCustomerRouteSteps(form);
+      dialog.showModal();
+      (link ? form.elements.processSummary : form.elements.productId).focus();
       return;
     }
     if (event.target.closest("[data-route-dialog-close]")) {
-      $("#customerRouteDialog")?.close();
-      document.querySelector("[data-route-edit]")?.focus({ preventScroll: true });
+      const dialog = $("#customerRouteDialog");
+      const focus = dialog?.dataset.returnFocus || "";
+      dialog?.close();
+      (focus.startsWith("link:") ? document.querySelector(`[data-route-link-edit="${focus.slice(5)}"]`)
+        : document.querySelector(`[data-route-add="${focus.slice(9)}"]`))?.focus({ preventScroll: true });
+      return;
+    }
+    if (event.target.closest("[data-route-product-edit]")) {
+      const dialog = $("#customerRouteDialog");
+      const form = $("#customerRouteForm");
+      const linkId = form?.dataset.recordId;
+      const productId = form?.dataset.productId;
+      dialog?.close();
+      const edit = [...document.querySelectorAll("#customerProductList [data-product-id]")]
+        .find((item) => item.dataset.productId === productId)?.closest("li")?.querySelector("button");
+      if (!edit) { toast("产品资料无法打开，请刷新后重试。"); return; }
+      edit.click();
+      $("#customerProductPrecursors").open = true;
+      $("#customerProductEditDialog").dataset.returnRouteLink = linkId;
+      return;
+    }
+    const routeForm = event.target.closest("#customerRouteForm");
+    if (routeForm && event.target.closest("[data-route-step-add]")) {
+      const rows = routeForm.querySelector("[data-route-step-rows]");
+      if (rows.children.length < 10) {
+        rows.insertAdjacentHTML("beforeend", customerStepRow());
+        rows.lastElementChild.querySelector('[name="contractor"]').focus();
+      }
+      return;
+    }
+    if (routeForm && event.target.closest("[data-step-remove]")) {
+      event.target.closest("[data-step-row]")?.remove();
       return;
     }
     const facilityAdd = event.target.closest("[data-scope-facility-add]");
@@ -1851,6 +1926,54 @@
     } catch (error) {
       errorNode.textContent = error.message || "修改失败，请重试";
       errorNode.hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  $("#portal")?.addEventListener("change", (event) => {
+    const form = event.target.closest("#customerRouteForm");
+    if (form && event.target.name === "outsourcedStatus") syncCustomerRouteSteps(form);
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("#customerRouteForm");
+    if (!form) return;
+    event.preventDefault();
+    const alert = form.querySelector('[role="alert"]');
+    const submit = form.querySelector('button[type="submit"]');
+    const project = customerProject();
+    const link = (customerPortalData?.records || []).find((item) => item.id === form.dataset.recordId && item.projectId === project?.id && item.kind === "production_link");
+    const productId = link?.productId || form.elements.productId.value;
+    const facilityId = link?.facilityId || form.elements.facilityId.value;
+    const outsourcedStatus = form.elements.outsourcedStatus.value;
+    const outsourced = outsourcedStatus === "YES" ? [...form.querySelectorAll("[data-step-row]")].map((row) => Object.fromEntries(
+      ["step", "contractor", "energy"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()]))) : outsourcedStatus === "NONE" ? [] : null;
+    if (outsourcedStatus === "YES" && !outsourced.length) {
+      alert.textContent = "请选择外协工序，或改为‘没有外协工序’。";
+      alert.hidden = false;
+      return;
+    }
+    if (!project || !productId || !facilityId) {
+      alert.textContent = "请先选择当前项目的产品与设施。";
+      alert.hidden = false;
+      return;
+    }
+    const body = { ...(link ? { operation: "update_record", recordId: link.id } : { projectId: project.id }), kind: "production_link",
+      record: { productId, facilityId, processSummary: form.elements.processSummary.value.trim(), outsourced },
+      ...(project.status === "ACTIVE" ? { changeReason: form.elements.changeReason.value.trim() } : {}) };
+    try {
+      submit.disabled = true;
+      alert.hidden = true;
+      const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+      await portalCustomerApi("/api/portal-workspace", { method: link ? "PATCH" : "PUT", token, body });
+      $("#customerRouteDialog").close();
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      (link ? document.querySelector(`[data-route-link-edit="${link.id}"]`)
+        : document.querySelector(`[data-route-add="${facilityId}"]`))?.focus({ preventScroll: true });
+      toast(link ? "这条生产路线已更新，请复核受影响的范围与计算版本。" : "生产关系已新增，请继续核对本厂工序和外协。");
+    } catch (error) {
+      alert.textContent = error.message || "保存失败，请重试。";
+      alert.hidden = false;
+      if (error.code === "AUTH_REQUIRED") { await revokePortalCustomerSession(); $("#portal").hidden = true; $("#loginScreen").hidden = false; setLoginStep("email"); }
     } finally {
       submit.disabled = false;
     }
@@ -3806,6 +3929,9 @@
   $("#customerProductEditClose")?.addEventListener("click", () => $("#customerProductEditDialog").close());
   $("#customerProductEditDialog")?.addEventListener("close", () => {
     resetCustomerRecordForm($("#customerProductEditForm"));
+    const routeLinkId = $("#customerProductEditDialog").dataset.returnRouteLink;
+    delete $("#customerProductEditDialog").dataset.returnRouteLink;
+    if (routeLinkId) { document.querySelector(`[data-route-link-edit="${routeLinkId}"]`)?.focus({ preventScroll: true }); return; }
     const recordId = $("#customerProductEditDialog").dataset.returnScopeRecord;
     delete $("#customerProductEditDialog").dataset.returnScopeRecord;
     if (recordId) [...document.querySelectorAll("[data-scope-product-edit]")]
