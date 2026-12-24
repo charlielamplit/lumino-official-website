@@ -214,7 +214,7 @@
   function customerCbamNav(roles = []) {
     if (roles.some((role) => ["customer_admin", "customer_owner"].includes(role))) return [
       ["cbam", "◉", "项目总览"], ["products", "◇", "产品与设施"],
-      ["data-calculation", "▦", "数据与核算"], ["plan", "✓", "监测计划"], ["cbam-deliverables", "□", "报告与交付"],
+      ["plan", "✓", "监测计划"], ["data-calculation", "▦", "数据与核算"], ["cbam-deliverables", "□", "报告与交付"],
       ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
     ];
     return [
@@ -222,6 +222,7 @@
       ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
       ["cbam", "○", "项目总览"],
       ["products", "◇", roles.includes("customer_contrib") ? "相关产品与设施" : "产品与设施"],
+      ...(roles.includes("customer_approver") ? [["plan", "✓", "监测计划"]] : []),
       ...(roles.some((role) => ["customer_contrib", "customer_approver"].includes(role)) ? [["data-calculation", "▦", roles.includes("customer_approver") ? "数据与核算" : "我的材料"]] : []),
       ...(roles.includes("customer_approver") ? [["cbam-deliverables", "□", "合规交付"]] : []),
     ];
