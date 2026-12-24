@@ -158,12 +158,12 @@
             </section>
           <div id="customerSectionHolder" hidden>
           <section class="customer-portal__panel customer-portal__next" id="customerProductionLinksSection" aria-labelledby="customerProductionLinksTitle">
-            <div><small>03 年度范围 · 生产关系</small><h2 id="customerProductionLinksTitle">哪些设施生产哪些产品？</h2><p>先把已选产品与实际生产设施对应起来，并补充主要工艺或外购前体。后续材料准备才能指向正确对象。</p></div>
+            <div><small>03 年度范围 · 生产关系</small><h2 id="customerProductionLinksTitle">哪些设施生产哪些产品？</h2><p>核对产品与实际生产设施的对应关系，填写本厂主要工序。前体在产品资料中维护，外协工序在下方单独声明。</p></div>
             <p id="customerProductionLinksHint"></p>
             <form id="customerProductionLinkForm" hidden>
               <label>产品 / CN 码<select name="productId" required></select></label>
               <label>实际生产设施<select name="facilityId" required></select></label>
-              <label class="customer-portal__wide-field">主要工艺或外购前体（可稍后补充）<textarea name="processSummary" rows="3" maxlength="500" placeholder="例如：本厂轧制；上游钢坯外购，供应商资料待确认"></textarea></label>
+              <label class="customer-portal__wide-field">本厂主要工序（可稍后补充）<textarea name="processSummary" rows="3" maxlength="500" placeholder="例如：本厂冷轧；外协热浸镀锌请在下方声明"></textarea></label>
               <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">保存生产关系</button><button class="button button--secondary" type="button" id="customerProductionLinkCancel" hidden>取消修改</button></div>
             </form>
             <p id="customerProductionLinkFeedback" role="status"></p>

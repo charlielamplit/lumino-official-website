@@ -1745,6 +1745,21 @@
       $("#customerProductAddDialog").dataset.returnFocus = "products";
       return;
     }
+    if (event.target.closest("[data-route-edit]")) {
+      const dialog = $("#customerRouteDialog");
+      if (dialog && !dialog.open) {
+        dialog.showModal();
+        const title = $("#customerRouteDialogTitle");
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (event.target.closest("[data-route-dialog-close]")) {
+      $("#customerRouteDialog")?.close();
+      document.querySelector("[data-route-edit]")?.focus({ preventScroll: true });
+      return;
+    }
     const facilityAdd = event.target.closest("[data-scope-facility-add]");
     const facilityEdit = event.target.closest("[data-scope-facility-edit]");
     if (facilityAdd || facilityEdit) {
