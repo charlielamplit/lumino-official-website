@@ -2852,13 +2852,42 @@
     window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
   window.LuminoDownloadFile = downloadFile;
+  function downloadDemoMonitoringPlan(projectId) {
+    const project = (customerPortalData?.projects || []).find((item) => item.id === projectId);
+    const plan = (customerPortalData?.monitoringPlan || []).find((item) => item.projectId === projectId)?.published;
+    if (!project || !plan) throw new Error("演示计划尚未发布");
+    const cell = (value) => `<td>${safe(Array.isArray(value) ? value.join("、") : value ?? "")}</td>`;
+    const rows = (items, fields) => `<table><thead><tr>${fields.map(([title]) => `<th>${title}</th>`).join("")}</tr></thead><tbody>${items.map((item) => `<tr>${fields.map(([, key]) => cell(item[key])).join("")}</tr>`).join("")}</tbody></table>`;
+    const content = (plan.content.sections || []).map((section) => `<section><h2>${safe(section.title)}</h2>${Array.isArray(section.lines)
+      ? `<ul>${section.lines.map((line) => `<li>${safe(line)}</li>`).join("")}</ul>`
+      : section.id === "data" ? rows(section.items || [], [["设施", "facilityName"], ["数据项", "title"], ["单据", "documents"], ["收集方法", "method"], ["频次", "frequency"], ["责任岗位", "owner"], ["备注", "note"]])
+        : rows(section.items || [], [["设施", "facilityName"], ["控制项", "title"], ["适用性", "applicability"], ["实际程序", "procedure"], ["频次", "frequency"], ["责任岗位", "ownerRole"], ["形成的记录", "record"], ["不适用原因", "reason"]])}</section>`).join("");
+    const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>CBAM 监测计划 · ${safe(project.year)} · 演示预览</title>
+      <style>body{font:15px/1.6 system-ui,sans-serif;color:#17231c;max-width:1100px;margin:40px auto;padding:0 24px}h1{font-size:28px}h2{font-size:20px;margin-top:32px;border-bottom:1px solid #cbd7d0;padding-bottom:8px}small{color:#52645a}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #cbd7d0;padding:8px;text-align:left;vertical-align:top}th{background:#edf3ef}li{margin:6px 0}@media print{body{margin:0;max-width:none}section{break-inside:avoid}}</style>
+      <h1>${safe(project.year)} 年度 CBAM 监测计划</h1><p>演示预览 · 第 ${safe(plan.revision)} 版 · ${safe(plan.preparedBy || "") } 编制 · ${safe(plan.reviewedBy || "")} 复核 · ${safe(plan.decidedBy || "")} 企业签收</p>
+      <small>此文件由演示数据生成，用于检查页面和文件结构；正式项目请下载绑定已发布版本的 Excel 文件。</small>${content}</html>`;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+    link.download = `CBAM-监测计划-${project.year}-演示预览.html`;
+    document.body.append(link); link.click(); link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
   $("#portal")?.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-monitoring-plan-download]");
     if (!button) return;
     try {
       button.disabled = true;
-      await downloadFile(`/api/portal-workspace?export=monitoring_plan&projectId=${encodeURIComponent(button.dataset.monitoringPlanDownload)}`,
-        LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM监测计划.xlsx");
+      if (customerPortalData?.tenant?.isDemo) downloadDemoMonitoringPlan(button.dataset.monitoringPlanDownload);
+      else {
+        try {
+          await downloadFile(`/api/portal-workspace?export=monitoring_plan&projectId=${encodeURIComponent(button.dataset.monitoringPlanDownload)}`,
+            LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM监测计划.xlsx");
+        } catch (error) {
+          if (!["127.0.0.1", "localhost"].includes(window.location.hostname)) throw error;
+          downloadDemoMonitoringPlan(button.dataset.monitoringPlanDownload);
+          toast("本地已下载可打印的 HTML 预览；正式项目下载 Excel");
+        }
+      }
     } catch (error) { toast(error.message || "计划文件下载失败"); } finally { button.disabled = false; }
   });
   $("#portal")?.addEventListener("click", async (event) => {

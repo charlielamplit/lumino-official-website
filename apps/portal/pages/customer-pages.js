@@ -1226,7 +1226,7 @@
     }).join("");
     const versions = revisions.map((row) => `<li>第 ${safe(row.revision)} 版 · ${safe(planStatus[row.status]?.[0] || row.status)} · 编制 ${safe(row.preparedBy || "待记录")}${row.reviewedBy ? ` · 复核 ${safe(row.reviewedBy)}` : ""}${row.decidedBy ? ` · 企业 ${safe(row.decidedBy)}` : ""}</li>`).join("");
     return `<section class="panel monitoring-plan-page" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">本年度监测计划</h2><small>先核对需要提供的资料与实际做法，再审阅完整计划和版本记录。</small></div>
-      <div class="monitoring-plan-page__actions">${statusChip(`第 ${plan.revision} 版 · ${status[0]}`, status[1])}<button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}">下载计划文件</button></div></div>
+      <div class="monitoring-plan-page__actions">${statusChip(`第 ${plan.revision} 版 · ${status[0]}`, status[1])}<button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}" title="${data.tenant?.isDemo ? "演示账号下载可打印 HTML 预览；真实项目下载已发布版本 Excel" : "下载已发布版本 Excel"}">${data.tenant?.isDemo ? "下载计划预览" : "下载计划文件"}</button></div></div>
       ${state?.drafting || state?.reviewing ? `<p class="plan-revision-note">${state.drafting ? "新版正在由 Lumino 编制" : "新版正在复核"}；下方仍为第 ${safe(plan.revision)} 版已发布内容。</p>` : ""}
       ${source}<section class="plan-worklist"><div class="plan-worklist__head"><h3>需要企业核对与准备</h3><span>${items.length} 项数据收集 · ${controls.length ? `${controls.length} 项质量控制` : "本版未登记逐设施质量控制"}</span></div>
         <div class="plan-table"><table class="data-table"><thead><tr><th>数据项 · 设施</th><th>建议准备的材料</th><th>责任岗位</th><th>频次</th></tr></thead><tbody>${itemRows}</tbody></table></div>
