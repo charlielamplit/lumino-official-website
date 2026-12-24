@@ -676,17 +676,35 @@ function realDataOverview(data, project) {
 }
 
 // 设施与生产路线: per facility, precursor → process (and outsourced steps) → product.
-function realFacilityRoutes(records) {
+function realCurrentProductResults(cbam, productId, facilityId = null) {
+  if (!cbam?.snapshots?.[0]?.current || !cbam.estimate) return [];
+  return (cbam.estimate.products || []).filter((row) => row.productRecordId === productId
+    && (facilityId === null || row.facilityRecordId === facilityId));
+}
+
+function realFacilityOutcome(cbam, links, facilityId) {
+  const related = links.filter((link) => link.facilityId === facilityId);
+  const measured = related.map((link) => realCurrentProductResults(cbam, link.productId, facilityId)[0])
+    .filter((row) => row && Number.isFinite(row.see) && Number.isFinite(row.output) && Number.isFinite(row.ownDirect));
+  return { count: measured.length, total: related.length,
+    output: measured.reduce((sum, row) => sum + row.output, 0),
+    direct: measured.reduce((sum, row) => sum + row.ownDirect * row.output, 0) };
+}
+
+function realFacilityRoutes(records, cbam = null) {
   const products = records.filter((record) => record.kind === "product");
   const links = records.filter((record) => record.kind === "production_link");
   return records.filter((record) => record.kind === "facility").map((facility) => {
     const routes = links.filter((link) => link.facilityId === facility.id).map((link) => {
       const product = products.find((item) => item.id === link.productId);
+      const result = realCurrentProductResults(cbam, link.productId, facility.id)[0];
+      const attributed = result?.see !== null && Number.isFinite(result?.ownDirect) && Number.isFinite(result?.output)
+        ? realNumber(result.ownDirect * result.output) : null;
       const precursors = (product?.precursors || []).map((item) => `${item.sourcing === "OWN" ? "自产" : item.supplier || "外购"} · CN ${item.cnCode}`).join("、") || (product?.origin === "RESALE" ? "外购转售" : "前体待补充");
       const outsourced = Array.isArray(link.outsourced) ? (link.outsourced.length ? link.outsourced.map(customerStepLabel).join("、") : "无外协") : "外协未说明";
       return `<li class="route-row"><span class="route-node">${safe(precursors)}</span><span class="route-arrow" aria-hidden="true">→</span>
         <span class="route-node is-proc">${safe(link.processSummary || "工序未登记")}<small>外协：${safe(outsourced)}</small></span><span class="route-arrow" aria-hidden="true">→</span>
-        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small></span></li>`;
+        <span class="route-node is-prod">${safe(product?.name || "产品")}<small>CN ${safe(product?.cnCode || "")}</small>${attributed === null ? "" : `<small>本关系已计入直接排放 ${attributed} tCO₂e</small>`}</span></li>`;
     }).join("");
     return `<article class="route-facility"><header><strong>${safe(facility.name)}</strong><small>${safe(facility.location || "")}</small>${statusChip(routes ? "在本年度范围内" : "未关联产品", routes ? "" : "locked")}</header>
       <ul class="route-list">${routes || '<li><p class="workbench-quiet">这座设施还没有关联产品，不在本年度范围内。</p></li>'}</ul></article>`;

@@ -222,7 +222,7 @@
       ...(roles.includes("customer_approver") ? [["approvals", "✓", "待我审批"]] : []),
       ["cbam", "○", "项目总览"],
       ["products", "◇", roles.includes("customer_contrib") ? "相关产品与设施" : "产品与设施"],
-      ...(roles.includes("customer_contrib") ? [["data-calculation", "▦", "我的材料"]] : []),
+      ...(roles.some((role) => ["customer_contrib", "customer_approver"].includes(role)) ? [["data-calculation", "▦", roles.includes("customer_approver") ? "数据与核算" : "我的材料"]] : []),
       ...(roles.includes("customer_approver") ? [["cbam-deliverables", "□", "合规交付"]] : []),
     ];
   }
@@ -1766,6 +1766,12 @@
       $("#customerFacilityDialog").dataset.returnFocus = facilityEdit?.dataset.scopeFacilityEdit || "add";
       $("#customerFacilityDialog").showModal();
       form.elements.name.focus();
+      return;
+    }
+    if (event.target.closest("[data-customer-results]")) {
+      customerDataTab = "results";
+      setCustomerPortalView("data-calculation", true);
+      document.querySelector('[data-customer-tab="data-calculation:results"]')?.click();
       return;
     }
     const tab = event.target.closest("[data-customer-tab]");
