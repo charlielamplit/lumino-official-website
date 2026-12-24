@@ -463,28 +463,6 @@
       <button class="text-button" type="button" data-precursor-remove>移除</button></fieldset>`;
   }
 
-  function customerPrecursorForm(data, project, products) {
-    const canEdit = !project?.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project?.status) && data.user?.roles?.some((role) => ["customer_admin", "customer_owner"].includes(role));
-    if (!canEdit || !products.length) return "";
-    return `<section class="customer-portal__panel customer-portal__next" aria-labelledby="customerPrecursorTitle"><div><h2 id="customerPrecursorTitle">前体与同 CN 产品</h2>
-      <p>逐产品确认本年度的核算方法。全默认值只需产品原产国与申报数量即可先测算；采用成品实际值时，须核对设施、产量、能源和前体数据。同一 CN 码的不同产品仍分别确认。</p></div>
-      <form id="customerPrecursorForm">
-        <label class="customer-portal__wide-field">操作<select name="target">${products.map((item) => `<option value="${safe(item.id)}">编辑：${safe(customerProductLabel(item))}</option>`).join("")}${products.map((item) => `<option value="new:${safe(item.id)}">新增同 CN 产品：${safe(item.name)} · CN ${safe(item.cnCode)}</option>`).join("")}</select></label>
-        <label class="customer-portal__wide-field">区分名称<input name="variant" maxlength="60" placeholder="例如：外购甲厂方坯"></label>
-        <label class="customer-portal__wide-field">产品性质<select name="origin"><option value="OWN">本厂生产</option><option value="RESALE">外购转售（不计入本厂排放）</option></select></label>
-        <label class="customer-portal__wide-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品采用欧盟默认值</option><option value="MIXED">混合：成品实测，前体默认值</option><option value="ACTUAL">全实际值：成品与前体均有核查数据</option></select></label>
-        <label>产品原产国<input name="productCountry" maxlength="60" placeholder="例如：China"></label>
-        <label>申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
-        <p class="customer-portal__wide-field">全默认值的数量为企业具名声明的申报数量，成本仅为内部估算；正式交付还要核对报关和数量凭证。方法或数量变化会使旧快照与签字失效。</p>
-        ${data.capabilities?.precursorSuggest ? `<details class="customer-portal__wide-field"><summary>不清楚前体？先推算</summary>
-          <label>工艺说明（可选）<textarea name="productionRoute" rows="2" maxlength="400" placeholder="例如：外购方坯，加热后热轧"></textarea></label>
-          <p>系统会把 CN 码、商品目录描述和上面的说明发送给模型服务。请勿填写企业、供应商名称或联系方式。结果是典型工艺的推算，须由企业核对；单耗仅供参考，不会自动填入。</p>
-          <button class="button button--secondary" type="button" data-precursor-suggest>推算前体</button><div data-precursor-suggestions role="status"></div></details>` : ""}
-        <div class="customer-portal__wide-field" data-precursor-rows></div>
-        <div class="customer-portal__form-actions"><button class="button button--secondary" type="button" data-precursor-add>添加前体</button><button class="button button--primary" type="submit">保存</button></div>
-      </form><p id="customerPrecursorFeedback" role="status"></p></section>`;
-  }
-
   const customerEstimateIssues = { RESALE_PRODUCT: "外购转售品", SECTOR_NOT_SUPPORTED: "目前只支持钢铁和铝", OUTPUT_MISSING: "缺少产量", OUTPUT_NOT_QUALIFIED: "产量不是合格品产量", FUEL_STATUS_UNKNOWN: "未说明厂内是否有燃料燃烧",
     FUEL_CONTRADICTION: "已声明无燃料，但有燃料数据", FUEL_FACTOR_NOT_APPROVED: "有燃料数据，但排放因子尚未由 Lumino 专家确定", PRECURSORS_NOT_LISTED: "未列出前体", OWN_PRECURSOR_NOT_SUPPORTED: "自产前体暂不支持",
     QUANTITY_MISSING: "缺少申报数量", SUPPLIER_DECLARATION_MISSING: "全实际值要求该前体有本年度经核查的供应商声明",
@@ -1070,18 +1048,18 @@
       const productState = record.cbamMethod === "EU_DEFAULT" ? "默认值路径" : connected ? "已关联设施" : "待关联设施";
       return `<details class="prod-row"><summary><span class="prod-row__name"><small class="prod-row__index">P-${String(index + 1).padStart(2, "0")}</small><strong>${safe(record.name)}</strong>${record.variant ? `<small>${safe(record.variant)}</small>` : ""}</span>
         <span class="prod-row__cn">${safe(record.cnCode)}</span><span class="prod-row__cfg">${record.cbamMethod === "EU_DEFAULT" ? "无需生产设施" : links.filter((link) => link.productId === record.id).map((link) => facilities.find((facility) => facility.id === link.facilityId)?.name || "设施待核对").map(safe).join("、") || "设施待关联"}</span>
-        <span class="prod-row__scope">${statusChip(productState, connected ? "" : "warn")}<span class="prod-row__more">查看详情 <span aria-hidden="true">⌄</span></span></span></summary>
-        <div class="prod-row__detail"><dl><div><dt>本年度核算方法</dt><dd>${safe({ EU_DEFAULT: "全默认值", MIXED: "混合：成品实测＋前体默认", ACTUAL: "全实际值" }[record.cbamMethod] || "现有实际数据路径")}</dd></div><div><dt>原产国 / 申报数量</dt><dd>${safe(record.country || "待补充")}${record.quantityTonnes ? ` · ${safe(record.quantityTonnes)} 吨` : ""}</dd></div><div><dt>前体</dt><dd>${(record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier || "外购"} · CN ${item.cnCode}`)).join("；") : record.cbamMethod === "EU_DEFAULT" ? "本路径不要求登记前体" : "待补充"}</dd></div>${contributorOnly ? "" : `<div><dt>纳入本年度的理由</dt><dd>${safe(reason?.reason || "待说明")}</dd></div><div><dt>近 12 个月已登记出口欧盟量</dt><dd>${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</dd></div>`}</dl>${canEditScope ? `<button class="button button--secondary button--sm" type="button" data-scope-product-edit="${safe(record.id)}" aria-label="修改产品资料：${safe(record.name)}">修改资料</button>` : ""}</div></details>`;
+        <span class="prod-row__scope">${statusChip(productState, connected ? "" : "warn")}<span class="prod-row__more">详情 <span aria-hidden="true">⌄</span></span></span></summary>
+        <div class="prod-row__detail"><dl><div><dt>产品性质 / 同码区分</dt><dd>${record.origin === "RESALE" ? "外购转售" : "本厂生产"}${record.variant ? ` · ${safe(record.variant)}` : " · 未设置区分名称"}</dd></div><div><dt>本年度核算方法</dt><dd>${safe({ EU_DEFAULT: "全默认值", MIXED: "混合：成品实测＋前体默认", ACTUAL: "全实际值" }[record.cbamMethod] || "现有实际数据路径")}</dd></div><div><dt>原产国 / 申报数量</dt><dd>${safe(record.country || "待补充")}${record.quantityTonnes ? ` · ${safe(record.quantityTonnes)} 吨` : ""}</dd></div><div><dt>前体原材料</dt><dd>${(record.precursors || []).length ? record.precursors.map((item) => safe(`${item.sourcing === "OWN" ? "自产" : item.supplier || "外购"} · CN ${item.cnCode}`)).join("；") : record.cbamMethod === "EU_DEFAULT" || record.origin === "RESALE" ? "当前路径不要求登记前体" : "待补充"}</dd></div>${contributorOnly ? "" : `<div><dt>纳入本年度的理由</dt><dd>${safe(reason?.reason || "待说明")}</dd></div><div><dt>近 12 个月已登记出口欧盟量</dt><dd>${last12?.shipmentCount ? `${safe(last12.quantityT)} 吨` : "暂无发运记录"}</dd></div>`}</dl>${canEditScope ? `<div class="prod-row__detail-actions"><button class="button button--secondary button--sm" type="button" data-product-scope-open="${safe(record.id)}">范围说明</button><button class="button button--secondary button--sm" type="button" data-scope-product-edit="${safe(record.id)}" aria-label="修改产品资料：${safe(record.name)}">修改</button></div>` : ""}</div></details>`;
     }).join("");
     const facilityRows = facilities.map((record, index) => { const related = links.filter((link) => link.facilityId === record.id); return `<div class="prod-fac"><div class="prod-fac__top"><div><small class="prod-row__index">F-${String(index + 1).padStart(2, "0")}</small><strong>${safe(record.name)}</strong></div><div class="prod-fac__actions">${statusChip(related.length ? "已关联产品" : "待关联产品", related.length ? "" : "warn")}${canEditScope ? `<button class="text-button" type="button" data-scope-facility-edit="${safe(record.id)}" aria-label="修改设施：${safe(record.name)}">修改设施</button>` : ""}</div></div><small class="prod-fac__code">${safe(record.location || "地点待补充")}</small><span class="prod-fac__proc">${related.length ? `关联 ${related.length} 项产品：${related.map((link) => safe(products.find((item) => item.id === link.productId)?.name || "产品待核对")).join("、")}` : "尚未纳入本年度生产关系"}</span></div>`; }).join("");
     const productContent = productTab === "products"
-      ? `<section class="panel prod-table"><div class="panel-head"><div><h2>本年度产品清单</h2><small>产品是本页的主对象；完整 CN、同码区分、前体与设施配置在清单中逐项核对。</small></div>${canEditScope ? '<button class="button button--primary button--sm" type="button" data-scope-product-add>添加产品</button>' : ""}</div>
+      ? `<section class="panel prod-table"><div class="panel-head"><div><h2>本年度产品清单</h2><small>在每项“详情”查看纳入理由、前体和同码区分；需要更改时点击“修改”。</small></div>${canEditScope ? '<button class="button button--primary button--sm" type="button" data-scope-product-add>添加产品</button>' : ""}</div>
+          ${!contributorOnly ? '<p class="prod-table__hint">新增产品请点击“添加产品”；同一 CN 码若有不同前体或供应商方案需要分别追踪，可打开现有产品的“修改”抽屉，选择“按另一前体方案新建产品”。</p>' : ""}
           <div class="prod-table__head" aria-hidden="true"><span>产品</span><span>CN 编码</span><span>生产设施</span><span>状态 / 详情</span></div>
-          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">本年度还没有产品。可以先保存草稿；正式范围确认前需核对完整 CN 编码。</p>'}</div></section>
+          <div class="prod-table__body">${productRows || '<p class="workbench-quiet">本年度还没有产品。点击“添加产品”建立清单；正式范围确认前需核对完整 CN 编码。</p>'}</div>
+          ${!contributorOnly ? customerProductScope(data, project, products) : ""}</section>
           ${contributorOnly ? "" : `${!scopeConfirmation?.current ? customerScopeConfirmation(data, project, records) : ""}
-          <details class="panel prod-detail-section" ${pendingScope.length ? "open" : ""}><summary><span>资料提取与待核对候选<small>${pendingScope.length ? `${pendingScope.length} 条待处理` : "查看上传资料与候选"}</small></span><span class="prod-detail-section__toggle" aria-hidden="true">展开 ⌄</span></summary>${customerScopeSection(data, project, records)}</details>
-          <details class="panel prod-detail-section"><summary><span>逐产品纳入理由与排除记录<small>查看范围判断依据</small></span><span class="prod-detail-section__toggle" aria-hidden="true">展开 ⌄</span></summary>${customerProductScope(data, project, products)}</details>
-          ${customerPrecursorForm(data, project, products) ? `<details class="panel prod-detail-section"><summary><span>前体与同 CN 产品的维护<small>查看前体配置与同码区分</small></span><span class="prod-detail-section__toggle" aria-hidden="true">展开 ⌄</span></summary>${customerPrecursorForm(data, project, products)}</details>` : ""}`}`
+          <details class="panel prod-detail-section" ${pendingScope.length ? "open" : ""}><summary><span>资料提取与待核对候选<small>${pendingScope.length ? `${pendingScope.length} 条待处理` : "查看上传资料与候选"}</small></span><span class="prod-detail-section__toggle" aria-hidden="true">展开 ⌄</span></summary>${customerScopeSection(data, project, records)}</details>`}`
       : productTab === "facilities"
         ? `<section class="panel prod-facilities"><div class="panel-head"><div><h2>本年度生产设施</h2><small>逐座核对设施边界、生产产品与关联状态。</small></div>${canEditScope ? '<button class="button button--secondary button--sm" type="button" data-scope-facility-add>登记设施</button>' : ""}</div>${facilityRows || '<p class="workbench-quiet">尚未登记生产设施。全默认值产品无需设施；其他产品请先登记实际生产设施。</p>'}</section>
           <section class="panel prod-facilities"><div class="panel-head"><div><h2>逐设施生产路线</h2><small>由已登记的前体、产品与设施关系、工序说明和外协声明生成。修改来源记录后，路线会更新；Agent 识别结果须经人工核对采用。</small></div></div>${realFacilityRoutes(records) || '<p class="workbench-quiet">建立产品与设施关系后，这里会显示生产路线。</p>'}</section>
@@ -1092,6 +1070,7 @@
       <section class="prod-page" aria-label="产品与设施">${scopeSummary}</section>
       ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(!contributorOnly ? [["changes", "导入与变更记录"]] : [])], productTab, "产品与设施内部页面", "products")}
       <section class="prod-page" aria-label="${productTab === "products" ? "年度产品" : productTab === "facilities" ? "生产设施与路线" : "导入与变更"}">${productContent}</section>`;
+    $("#customerProductScopeDialogBody").innerHTML = contributorOnly ? "" : customerProductScopeEditor(data, project, products);
 
     const dataReason = products.length && products.every((item) => item.cbamMethod === "EU_DEFAULT") ? "这些产品采用欧盟默认值。核对原产国和申报数量后，在下方锁定快照并测算；报关和数量凭证仍须留档。"
       : !links.length ? "先在“产品与设施”页建立产品与实际生产设施的关系，再准备季度活动数据。"
@@ -1240,21 +1219,32 @@
 
   function customerProductScope(data, project, products) {
     if (!project) return "";
-    const statements = (data.productScope || []).filter((item) => item.projectId === project.id);
-    const canEdit = !project.sealedAt && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const statements = (data.productScope || []).filter((item) => item.projectId === project.id && item.decision === "EXCLUDED");
+    const canEdit = !project.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project.status)
+      && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
     const period = (data.export12m || []).find((item) => item.projectId === project.id);
-    return `<section class="panel scope-confirm"><div class="panel-head"><div><h2>逐产品范围说明</h2><small>纳入和排除的理由属于本年度项目，不会自动沿用到下一年。</small></div></div>
-      <p>上方已登记的产品纳入本年度范围；不纳入的产品在这里单独说明，不进入本厂排放核算。近 12 个月数量只统计 ${period ? `${safe(period.periodStart)} 至 ${safe(period.periodEnd)}` : "当前期间"} 已登记且未作废的发运；跨年只关联明确沿用的同一产品主档。缺少单据时不能视为全部出口量。</p>
-      ${statements.length ? `<ul class="deliverable-dispatch__list">${statements.map((row) => `<li><strong>${safe(row.name)} · CN ${safe(row.cnCode)}</strong> · ${row.decision === "INCLUDED" ? "纳入" : "不纳入"}：${safe(row.reason)} · ${safe(row.recordedBy)} 说明${canEdit ? ` <button class="text-button" type="button" data-product-scope-void="${safe(row.id)}" aria-label="撤回${safe(row.name)}的范围说明">撤回</button>` : ""}</li>`).join("")}</ul>` : '<p class="workbench-quiet">尚未记录逐产品理由。</p>'}
-      ${canEdit && products.length ? `<form class="account-form" data-product-scope-save="INCLUDED" data-project-id="${safe(project.id)}">
+    return `<div class="prod-table__scope"><div class="prod-table__scope-head"><div><h3>未纳入的产品记录</h3><small>已登记产品的纳入理由和前体在各行“详情”中查看。此处只列未加入清单的产品。</small></div>${canEdit ? '<button class="button button--secondary button--sm" type="button" data-product-scope-open>管理范围说明</button>' : ""}</div>
+      ${statements.length ? `<ul class="prod-table__excluded">${statements.map((row) => `<li><strong>${safe(row.name)}</strong><span>CN ${safe(row.cnCode)}</span><span>${safe(row.reason)}</span><small>${safe(row.recordedBy)} 说明</small></li>`).join("")}</ul>` : '<p class="workbench-quiet">暂无未纳入记录。若有不纳入的产品，可在这里登记原因。</p>'}
+      <p class="prod-table__scope-note">近 12 个月数量只统计 ${period ? `${safe(period.periodStart)} 至 ${safe(period.periodEnd)}` : "当前期间"} 已登记且未作废的发运；缺少单据时不能视为全部出口量。</p></div>`;
+  }
+
+  function customerProductScopeEditor(data, project, products) {
+    if (!project) return "";
+    const canEdit = !project.sealedAt && ["SETUP_DRAFT", "ACTIVE"].includes(project.status)
+      && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+    if (!canEdit) return "";
+    const statements = (data.productScope || []).filter((item) => item.projectId === project.id);
+    return `<p class="drawer-intro">纳入和排除理由仅用于本年度。修改后，已确认的年度范围需要重新确认。</p>
+      ${statements.length ? `<ul class="scope-editor__records">${statements.map((row) => `<li><strong>${safe(row.name)} · CN ${safe(row.cnCode)}</strong><span>${row.decision === "INCLUDED" ? "纳入" : "不纳入"}：${safe(row.reason)} · ${safe(row.recordedBy)} 说明</span><button class="text-button" type="button" data-product-scope-reveal="${safe(row.id)}">撤回说明</button><form data-product-scope-void="${safe(row.id)}" hidden><label>撤回原因<input name="reason" minlength="2" maxlength="500" required></label><button class="button button--secondary button--sm" type="submit">确认撤回</button><p role="status"></p></form></li>`).join("")}</ul>` : ""}
+      ${products.length ? `<form class="account-form" data-product-scope-save="INCLUDED" data-project-id="${safe(project.id)}">
         <label>纳入产品<select name="productId" required>${products.map((row) => `<option value="${safe(row.id)}">${safe(row.name)} · ${safe(row.cnCode)}</option>`).join("")}</select></label>
         <label>纳入理由<input name="reason" minlength="5" maxlength="500" required placeholder="例如：本年度报关单显示发往欧盟"></label>
         <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">保存纳入理由</button></div><p role="status"></p></form>` : ""}
-      ${canEdit ? `<form class="account-form" data-product-scope-save="EXCLUDED" data-project-id="${safe(project.id)}">
+      <form class="account-form" data-product-scope-save="EXCLUDED" data-project-id="${safe(project.id)}">
         <label>不纳入的产品名称<input name="name" minlength="2" maxlength="120" required placeholder="例如：钢结构件 B 型"></label>
         <label>CN 码<input name="cnCode" inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" required placeholder="8 或 10 位 CN 码"></label>
         <label>不纳入理由<input name="reason" minlength="5" maxlength="500" required placeholder="例如：本年度全部发往东南亚，未出口欧盟"></label>
-        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">记录不纳入理由</button></div><p role="status"></p></form>` : ""}</section>`;
+        <div class="customer-portal__form-actions"><button class="button button--secondary" type="submit">记录不纳入理由</button></div><p role="status"></p></form>`;
   }
 
   // 08: a named approver releases the signed version to the importer; sending is still done outside.

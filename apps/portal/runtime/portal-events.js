@@ -1150,6 +1150,9 @@
               if (kind === "product") {
                 form.querySelector("[data-precursor-rows]").innerHTML = (record.precursors || []).map(customerPrecursorRow).join("");
                 $("#customerProductPrecursors").open = Boolean(record.precursors?.length);
+                $("#customerProductPrecursorSuggest").hidden = !customerPortalData?.capabilities?.precursorSuggest;
+                form.querySelector("[data-precursor-suggestions]").replaceChildren();
+                syncCustomerProductOrigin(form);
                 $("#customerProductEditTitle").textContent = `修改产品资料 · ${record.cnCode}`;
                 $("#customerProductEditDialog").showModal();
               } else {
@@ -1226,8 +1229,6 @@
       $("#customerCompleteSetup").textContent = scopeReady ? "进入项目总览 →" : "进入已保存的项目草稿 →";
     }
     document.querySelectorAll("[data-usage-form]").forEach((usageForm) => syncCustomerUsageForm(usageForm));
-    const precursorForm = $("#customerPrecursorForm");
-    if (precursorForm) syncCustomerPrecursorForm(precursorForm);
     if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
     setCustomerWorkspaceStep(customerWorkspaceStep);
     setCustomerPortalView(customerPortalView);
@@ -1674,6 +1675,15 @@
       return;
     }
     if (handleCustomerMasterClick(event) || handleCustomerCbamClick(event)) return;
+    const scopeOpen = event.target.closest("[data-product-scope-open]");
+    if (scopeOpen) {
+      const form = $("#customerProductScopeDialogBody").querySelector('[data-product-scope-save="INCLUDED"]');
+      if (form && scopeOpen.dataset.productScopeOpen) form.elements.productId.value = scopeOpen.dataset.productScopeOpen;
+      $("#customerProductScopeDialog").dataset.returnFocus = scopeOpen.dataset.productScopeOpen || "manage";
+      $("#customerProductScopeDialog").showModal();
+      $("#customerProductScopeDialogClose").focus();
+      return;
+    }
     const candidateAction = event.target.closest("[data-candidate-decision]");
     if (candidateAction) {
       decideCustomerCandidate(candidateAction);
@@ -1736,7 +1746,6 @@
       renderTenantCbamDetails(customerPortalData, project, records, counts, customerProductTab, customerDataTab);
       placeCustomerSections();
       placeCustomerEvidence(customerPortalView);
-      if ($("#customerPrecursorForm")) syncCustomerPrecursorForm($("#customerPrecursorForm"));
       if ($("#customerOutsourcedForm")) syncCustomerOutsourcedForm($("#customerOutsourcedForm"));
       document.querySelector(`[data-customer-tab="${view}:${section}"]`)?.focus();
       if (tab.dataset.focus) {
@@ -2073,14 +2082,14 @@
   });
 
   async function suggestCustomerPrecursors(form, button) {
-    const target = form.elements.target.value;
+    const target = form.dataset.recordId;
     const output = form.querySelector("[data-precursor-suggestions]");
     button.disabled = true;
     output.textContent = "推算中，通常需要几十秒。";
     try {
       const result = await portalCustomerApi("/api/portal-workspace", { method: "PUT", token: LuminoAuthStore.getItem(portalCustomerTokenKey),
-        body: { operation: "suggest_precursors", recordId: target.replace("new:", ""), productionRoute: form.elements.productionRoute.value } });
-      if (form.elements.target.value !== target) return;
+        body: { operation: "suggest_precursors", recordId: target, productionRoute: form.elements.productionRoute.value } });
+      if (form.dataset.recordId !== target) return;
       const reasons = { NOT_IN_TABLE: "该 CN 码不在计算器数据表中，请人工填写。", UPSTREAM: "该产品没有需要列出的 CBAM 前体。", NOT_VERIFIABLE: "推算结果无法与数据表核对，请人工填写。" };
       output.innerHTML = result.precursors.length
         ? `<p>推算结果，请核对后填入：</p><ul>${result.precursors.map((item) => `<li><strong>${safe(item.name)} · CN ${safe(item.cnCode)}</strong><br><small>${safe(item.reason)} 典型单耗约 ${safe(item.consumption)} 吨/吨。</small><br><button class="text-button" type="button" data-precursor-use="${safe(item.cnCode)}">填入 CN 码</button></li>`).join("")}</ul>`
@@ -2091,91 +2100,13 @@
   }
 
   function syncCustomerProductOrigin(form) {
+    if (form.elements.origin.value === "RESALE") form.elements.cbamMethod.value = "";
     const skip = form.elements.origin.value === "RESALE" || form.elements.cbamMethod.value === "EU_DEFAULT";
-    for (const part of [form.querySelector("[data-precursor-rows]"), form.querySelector("[data-precursor-add]")]) part.hidden = skip;
-    form.querySelector("[data-precursor-rows]").toggleAttribute("inert", skip);
-    form.querySelectorAll("[data-precursor-rows] :is(input, select)").forEach((field) => { field.disabled = skip; });
-    form.elements.productCountry.required = Boolean(form.elements.cbamMethod.value);
+    $("#customerProductPrecursors").hidden = skip;
+    form.elements.country.required = Boolean(form.elements.cbamMethod.value);
     form.elements.quantityTonnes.required = Boolean(form.elements.cbamMethod.value);
     form.elements.cbamMethod.disabled = form.elements.origin.value === "RESALE";
   }
-
-  function syncCustomerPrecursorForm(form) {
-    const value = form.elements.target.value;
-    const isNew = value.startsWith("new:");
-    const record = (customerPortalData?.records || []).find((item) => item.id === value.replace("new:", ""));
-    form.elements.variant.value = isNew ? "" : record?.variant || "";
-    form.elements.variant.required = isNew;
-    form.elements.origin.value = isNew ? "OWN" : record?.origin || "OWN";
-    form.elements.cbamMethod.disabled = false;
-    form.elements.cbamMethod.value = isNew ? "" : record?.cbamMethod || "";
-    form.elements.productCountry.value = isNew ? "" : record?.country || "";
-    form.elements.quantityTonnes.value = isNew ? "" : record?.quantityTonnes || "";
-    const rows = isNew ? [{}] : record?.precursors || [];
-    form.querySelector("[data-precursor-suggestions]")?.replaceChildren();
-    form.querySelector("[data-precursor-rows]").innerHTML = rows.map(customerPrecursorRow).join("");
-    syncCustomerProductOrigin(form);
-  }
-  $("#portal")?.addEventListener("change", (event) => {
-    const form = event.target.closest("#customerPrecursorForm");
-    if (!form) return;
-    if (event.target.name === "target") syncCustomerPrecursorForm(form);
-    if (["origin", "cbamMethod"].includes(event.target.name)) syncCustomerProductOrigin(form);
-    if (event.target.name === "sourcing") {
-      const row = event.target.closest("[data-precursor-row]");
-      const own = event.target.value === "OWN";
-      row.querySelectorAll("[data-precursor-purchased]").forEach((label) => { label.hidden = own; });
-      row.querySelector('[name="supplier"]').required = !own;
-    }
-  });
-  $("#portal")?.addEventListener("click", (event) => {
-    const form = event.target.closest("#customerPrecursorForm");
-    if (!form) return;
-    const list = form.querySelector("[data-precursor-rows]");
-    if (event.target.closest("[data-precursor-add]") && list.children.length < 10) {
-      list.insertAdjacentHTML("beforeend", customerPrecursorRow());
-      list.lastElementChild.querySelector("input").focus();
-    }
-    const suggest = event.target.closest("[data-precursor-suggest]");
-    if (suggest) void suggestCustomerPrecursors(form, suggest);
-    const use = event.target.closest("[data-precursor-use]");
-    if (use && list.children.length < 10) {
-      const empty = [...list.children].find((row) => !row.querySelector('[name="cnCode"]').value);
-      if (empty) empty.querySelector('[name="cnCode"]').value = use.dataset.precursorUse;
-      else list.insertAdjacentHTML("beforeend", customerPrecursorRow({ cnCode: use.dataset.precursorUse }));
-      use.disabled = true;
-      use.textContent = "已填入，请补充供应商";
-    }
-    event.target.closest("[data-precursor-remove]")?.closest("[data-precursor-row]").remove();
-  });
-  $("#portal")?.addEventListener("submit", async (event) => {
-    const form = event.target.closest("#customerPrecursorForm");
-    if (!form) return;
-    event.preventDefault();
-    const target = form.elements.target.value;
-    const isNew = target.startsWith("new:");
-    const base = (customerPortalData?.records || []).find((item) => item.id === target.replace("new:", ""));
-    const precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
-      ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
-    const record = { name: base.name, cnCode: base.cnCode, variant: form.elements.variant.value.trim(), origin: form.elements.origin.value,
-      cbamMethod: form.elements.origin.value === "RESALE" ? "" : form.elements.cbamMethod.value, country: form.elements.productCountry.value.trim(), quantityTonnes: form.elements.quantityTonnes.value,
-      precursors: form.elements.origin.value === "RESALE" || form.elements.cbamMethod.value === "EU_DEFAULT" ? [] : precursors };
-    const button = form.querySelector('[type="submit"]');
-    button.disabled = true;
-    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
-    try {
-      await portalCustomerApi("/api/portal-workspace", isNew
-        ? { method: "PUT", token, body: { projectId: base.projectId, kind: "product", record } }
-        : { method: "PATCH", token, body: { operation: "update_record", recordId: base.id, kind: "product", record } });
-    } catch (error) {
-      $("#customerPrecursorFeedback").textContent = error.code === "VALIDATION_FAILED"
-        ? "未保存。请检查：前体 CN 码有效；外购已填供应商；同 CN 产品的区分名称和前体不能重复。" : error.message || "保存失败，请稍后再试。";
-      button.disabled = false;
-      return;
-    }
-    try { showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token })); } catch { button.disabled = false; }
-    $("#customerPrecursorFeedback").textContent = isNew ? "已新增产品。请在“产品与设施”关联生产设施。" : "已保存。";
-  });
 
   function limitCustomerUsageDates(event) {
     const form = event.target.closest("[data-usage-form]");
@@ -3428,6 +3359,7 @@
           cnCode: decision === "EXCLUDED" ? form.elements.cnCode.value.trim() : null,
           reason: form.elements.reason.value.trim() } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      $("#customerProductScopeDialog").close();
       toast("逐产品范围理由已保存；如已确认年度范围，请重新确认。");
     } catch (error) {
       feedback.textContent = error.message || "保存失败，请重试。";
@@ -3435,21 +3367,28 @@
     }
   });
 
-  $("#portal")?.addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-product-scope-void]");
+  $("#portal")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-product-scope-reveal]");
     if (!button) return;
-    const reason = window.prompt("撤回这条范围说明？历史会保留，已确认的年度范围需要重新确认。请填写原因。");
-    if (reason === null) return;
-    if (reason.trim().length < 2) { toast("请填写至少两个字的撤回原因。"); return; }
+    const form = button.nextElementSibling;
+    form.hidden = !form.hidden;
+    if (!form.hidden) form.elements.reason.focus();
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-product-scope-void]");
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
     const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
     try {
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
-        body: { operation: "void_product_scope", statementId: button.dataset.productScopeVoid, reason: reason.trim() } });
+        body: { operation: "void_product_scope", statementId: form.dataset.productScopeVoid, reason: form.elements.reason.value.trim() } });
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      $("#customerProductScopeDialog").close();
       toast("已撤回范围说明。");
     } catch (error) {
-      toast(error.message || "撤回失败，请重试。");
+      form.querySelector("[role=status]").textContent = error.message || "撤回失败，请重试。";
       button.disabled = false;
     }
   });
@@ -3778,7 +3717,14 @@
     }
   });
   // Keep the existing editors available from the project object page as well as the setup wizard.
-  $("#portal").append($("#customerProductAddDialog"), $("#customerProductEditDialog"), $("#customerFacilityDialog"));
+  $("#portal").append($("#customerProductAddDialog"), $("#customerProductEditDialog"), $("#customerProductScopeDialog"), $("#customerFacilityDialog"));
+  $("#customerProductScopeDialogClose")?.addEventListener("click", () => $("#customerProductScopeDialog").close());
+  $("#customerProductScopeDialog")?.addEventListener("close", () => {
+    const target = $("#customerProductScopeDialog").dataset.returnFocus;
+    delete $("#customerProductScopeDialog").dataset.returnFocus;
+    (target === "manage" ? document.querySelector('[data-product-scope-open=""]')
+      : [...document.querySelectorAll("[data-product-scope-open]")].find((button) => button.dataset.productScopeOpen === target))?.focus({ preventScroll: true });
+  });
   $("#customerFacilityDialogClose")?.addEventListener("click", () => $("#customerFacilityDialog").close());
   $("#customerFacilityDialogCancel")?.addEventListener("click", () => $("#customerFacilityDialog").close());
   $("#customerFacilityDialog")?.addEventListener("close", () => {
@@ -3849,14 +3795,26 @@
     $("#customerProductAddForm").elements.precursorSupplier.required = purchased;
   });
   $("#customerProductEditForm")?.addEventListener("click", (event) => {
-    const rows = $("#customerProductEditForm").querySelector("[data-precursor-rows]");
+    const form = $("#customerProductEditForm");
+    const rows = form.querySelector("[data-precursor-rows]");
     if (event.target.closest("[data-precursor-add]") && rows.children.length < 10) {
       rows.insertAdjacentHTML("beforeend", customerPrecursorRow({ sourcing: "OWN" }));
       rows.lastElementChild.querySelector('[name="cnCode"]').focus();
     }
+    const suggest = event.target.closest("[data-precursor-suggest]");
+    if (suggest) void suggestCustomerPrecursors(form, suggest);
+    const use = event.target.closest("[data-precursor-use]");
+    if (use && rows.children.length < 10) {
+      const empty = [...rows.children].find((row) => !row.querySelector('[name="cnCode"]').value);
+      if (empty) empty.querySelector('[name="cnCode"]').value = use.dataset.precursorUse;
+      else rows.insertAdjacentHTML("beforeend", customerPrecursorRow({ cnCode: use.dataset.precursorUse }));
+      use.disabled = true;
+      use.textContent = "已填入，请补充来源";
+    }
     event.target.closest("[data-precursor-remove]")?.closest("[data-precursor-row]")?.remove();
   });
   $("#customerProductEditForm")?.addEventListener("change", (event) => {
+    if (["origin", "cbamMethod"].includes(event.target.name)) syncCustomerProductOrigin($("#customerProductEditForm"));
     if (event.target.name !== "sourcing") return;
     const row = event.target.closest("[data-precursor-row]");
     const purchased = event.target.value === "PURCHASED";
@@ -3896,8 +3854,9 @@
           delete record.precursorSourcing;
           delete record.precursorSupplier;
         }
-        if (form.id === "customerProductEditForm") record.precursors = [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
-          ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
+        if (form.id === "customerProductEditForm") record.precursors = record.origin === "RESALE" || record.cbamMethod === "EU_DEFAULT" ? []
+          : [...form.querySelectorAll("[data-precursor-row]")].map((row) => Object.fromEntries(
+            ["cnCode", "sourcing", "supplier", "country", "producer", "consumption"].map((name) => [name, row.querySelector(`[name="${name}"]`).value.trim()])));
         if (kind === "product" && !(await loadCustomerCnCatalog()).some((item) => item.cnCode === record.cnCode)) throw new Error("该 CN 码不在当前目录中，请先搜索并核对完整编码。");
         if (kind === "facility" && !recordId && customerPortalData.records?.some((item) => item.projectId === projectId && item.kind === "facility"
           && item.name.trim().toLocaleLowerCase() === record.name.trim().toLocaleLowerCase()

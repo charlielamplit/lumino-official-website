@@ -439,16 +439,22 @@
           <label class="drawer-field">企业内部产品名称<input name="name" required maxlength="120"></label>
           <label class="drawer-field">CN 码<input name="cnCode" required inputmode="numeric" pattern="[0-9]{8}([0-9]{2})?" maxlength="10" list="customerCnOptions"></label>
           <label class="drawer-field">同一 CN 码下的区分名称<input name="variant" maxlength="60" placeholder="例如：A 型 / 不同生产工艺"><small>同一编码下登记多项产品时，用不同名称区分。</small></label>
+          <label class="drawer-field">产品性质<select name="origin"><option value="OWN">本厂生产</option><option value="RESALE">外购转售（不计入本厂排放）</option></select></label>
           <div class="customer-product-route-note"><strong>前体与产品拆分</strong><p>同一路线可同时使用多种前体。若另一前体方案需要分别追踪产量、排放和证据，可另建同 CN 编码的内部产品；前体明细可在下方编辑。</p><button class="text-button" id="customerProductSplit" type="button">按另一前体方案新建产品 →</button></div>
           <label class="drawer-field">本年度核算方法<select name="cbamMethod"><option value="">沿用现有实际数据路径</option><option value="EU_DEFAULT">全默认值：成品欧盟默认值</option><option value="MIXED">混合：成品实测、前体默认</option><option value="ACTUAL">全实际值</option></select><small>选择核算方法后，还需填写原产国和申报数量。</small></label>
           <label class="drawer-field">产品原产国<input name="country" maxlength="60" placeholder="例如：China"></label>
           <label class="drawer-field">申报数量（吨）<input name="quantityTonnes" type="number" min="0.000001" max="1000000000000" step="any" placeholder="例如：100"></label>
-          <details class="customer-product-precursors" id="customerProductPrecursors"><summary>前体原材料（选填）</summary><p>填写实际使用的 CBAM 前体。同一条生产路线可同时使用多种前体；不同路线如需分别追踪，请使用上方“另建产品”。</p><div data-precursor-rows></div><button class="button button--secondary" type="button" data-precursor-add>＋ 添加前体</button></details>
+          <details class="customer-product-precursors" id="customerProductPrecursors"><summary>前体原材料（选填）</summary><p>填写实际使用的 CBAM 前体。同一条生产路线可同时使用多种前体；不同路线如需分别追踪，请使用上方“另建产品”。</p><details id="customerProductPrecursorSuggest" hidden><summary>不清楚前体？先推算</summary><label class="drawer-field">工艺说明（可选）<textarea name="productionRoute" rows="2" maxlength="400" placeholder="例如：外购方坯，加热后热轧"></textarea></label><p>系统会把 CN 码、商品目录描述和工艺说明发送给模型服务。请勿填写企业、供应商名称或联系方式；结果须由企业核对。</p><button class="button button--secondary button--sm" type="button" data-precursor-suggest>推算前体</button><div data-precursor-suggestions role="status"></div></details><div data-precursor-rows></div><button class="button button--secondary" type="button" data-precursor-add>＋ 添加前体</button></details>
         </div>
         <p role="alert" hidden></p>
         <div class="drawer-actions"><button class="button button--secondary" type="button" data-customer-cancel>取消</button><button class="button button--primary" type="submit">保存修改</button></div>
       </form>
     </div>
+  </dialog>
+
+  <dialog class="customer-product-editor" id="customerProductScopeDialog" aria-labelledby="customerProductScopeDialogTitle">
+    <div class="drawer-head"><div><p>年度产品清单</p><h2 id="customerProductScopeDialogTitle">管理范围说明</h2></div><button class="drawer-close" id="customerProductScopeDialogClose" type="button" aria-label="关闭范围说明编辑">×</button></div>
+    <div class="drawer-body" id="customerProductScopeDialogBody"></div>
   </dialog>
 
   <dialog class="portal-confirm-dialog" id="portalConfirmDialog" role="alertdialog" aria-labelledby="portalConfirmTitle" aria-describedby="portalConfirmObject portalConfirmImpact">
