@@ -290,7 +290,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [plan.id]), /immutable/);
   const publicState = await customerView();
   assert.deepEqual(publicState.revisions.map((row) => row.revision), [1]);
-  const itemEdit = publicState.events.find((event) => event.action === "portal.monitoring_plan.edit" && event.after?.owner);
+  const itemEdit = publicState.events.find((event) => event.action === "portal.monitoring_plan.edit" && event.before?.owner !== event.after?.owner);
   assert.deepEqual([itemEdit.before.owner, itemEdit.after.owner], [originalOwner, "生产部 · 李工"]);
   const workbook = await db.monitoringPlanFile(who.session, { projectId });
   assert.match(workbook.filename, /监测计划-2026-第1版\.xlsx/);
