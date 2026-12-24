@@ -1675,13 +1675,48 @@
       return;
     }
     if (handleCustomerMasterClick(event) || handleCustomerCbamClick(event)) return;
-    const scopeOpen = event.target.closest("[data-product-scope-open]");
+    const scopeOpen = event.target.closest("[data-product-scope-open], [data-product-scope-edit]");
     if (scopeOpen) {
-      const form = $("#customerProductScopeDialogBody").querySelector('[data-product-scope-save="INCLUDED"]');
-      if (form && scopeOpen.dataset.productScopeOpen) form.elements.productId.value = scopeOpen.dataset.productScopeOpen;
-      $("#customerProductScopeDialog").dataset.returnFocus = scopeOpen.dataset.productScopeOpen || "manage";
-      $("#customerProductScopeDialog").showModal();
-      $("#customerProductScopeDialogClose").focus();
+      const dialog = $("#customerProductScopeDialog");
+      const included = dialog.querySelector('[data-product-scope-mode="INCLUDED"]');
+      const excluded = dialog.querySelector('[data-product-scope-mode="EXCLUDED"]');
+      const productId = scopeOpen.dataset.productScopeOpen;
+      const statementId = scopeOpen.dataset.productScopeEdit;
+      if (included) included.hidden = !productId;
+      excluded.hidden = Boolean(productId);
+      if (productId) {
+        const form = included.querySelector("form");
+        const statement = customerPortalData.productScope?.find((item) => item.projectId === customerProject()?.id && item.productId === productId && item.decision === "INCLUDED");
+        form.elements.productId.value = productId;
+        form.elements.reason.value = statement?.reason || "";
+        $("#customerProductScopeDialogTitle").textContent = "列入本年清单的业务依据";
+        dialog.dataset.returnFocus = `product:${productId}`;
+      } else {
+        const form = excluded.querySelector('[data-product-scope-save="EXCLUDED"]');
+        form.reset();
+        delete form.dataset.statementId;
+        form.querySelector('button[type="submit"]').textContent = "登记未列入记录";
+        const statement = statementId && customerPortalData.productScope?.find((item) => item.id === statementId && item.decision === "EXCLUDED");
+        if (statementId && !statement) { toast("记录已变化，请刷新后重试。"); return; }
+        if (statement) {
+          form.dataset.statementId = statement.id;
+          form.elements.name.value = statement.name;
+          form.elements.cnCode.value = statement.cnCode;
+          form.elements.reason.value = statement.reason;
+          form.querySelector('button[type="submit"]').textContent = "保存修改";
+        }
+        const reveal = excluded.querySelector("[data-product-scope-reveal]");
+        reveal.hidden = !statement;
+        const voidForm = excluded.querySelector("[data-product-scope-void]");
+        form.hidden = false;
+        voidForm.hidden = true;
+        voidForm.reset();
+        if (statement) voidForm.dataset.productScopeVoid = statement.id;
+        $("#customerProductScopeDialogTitle").textContent = statement ? "修改未列入记录" : "登记未列入记录";
+        dialog.dataset.returnFocus = statement ? `excluded:${statement.id}` : "new-excluded";
+      }
+      dialog.showModal();
+      (productId ? included.querySelector('[name="reason"]') : excluded.querySelector('[name="name"]')).focus();
       return;
     }
     const candidateAction = event.target.closest("[data-candidate-decision]");
@@ -3352,15 +3387,16 @@
     const decision = form.dataset.productScopeSave;
     try {
       button.disabled = true;
-      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
+      const saved = await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
         body: { operation: "save_product_scope", projectId: form.dataset.projectId, decision,
           productId: decision === "INCLUDED" ? form.elements.productId.value : null,
           name: decision === "EXCLUDED" ? form.elements.name.value.trim() : null,
           cnCode: decision === "EXCLUDED" ? form.elements.cnCode.value.trim() : null,
-          reason: form.elements.reason.value.trim() } });
+          reason: form.elements.reason.value.trim(), statementId: form.dataset.statementId || null } });
+      if (decision === "EXCLUDED" && saved?.id) $("#customerProductScopeDialog").dataset.returnFocus = `excluded:${saved.id}`;
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       $("#customerProductScopeDialog").close();
-      toast("逐产品范围理由已保存；如已确认年度范围，请重新确认。");
+      toast("本年产品记录已保存；如已确认年度范围，请重新确认。");
     } catch (error) {
       feedback.textContent = error.message || "保存失败，请重试。";
       button.disabled = false;
@@ -3370,9 +3406,18 @@
   $("#portal")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-product-scope-reveal]");
     if (!button) return;
-    const form = button.nextElementSibling;
-    form.hidden = !form.hidden;
-    if (!form.hidden) form.elements.reason.focus();
+    const mode = button.closest('[data-product-scope-mode="EXCLUDED"]');
+    mode.querySelector('[data-product-scope-save="EXCLUDED"]').hidden = true;
+    const form = mode.querySelector("[data-product-scope-void]");
+    form.hidden = false;
+    form.elements.reason.focus();
+  });
+  $("#portal")?.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-product-scope-void-cancel]")) return;
+    const mode = event.target.closest('[data-product-scope-mode="EXCLUDED"]');
+    mode.querySelector("[data-product-scope-void]").hidden = true;
+    mode.querySelector('[data-product-scope-save="EXCLUDED"]').hidden = false;
+    mode.querySelector('[name="reason"]').focus();
   });
   $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-product-scope-void]");
@@ -3384,9 +3429,10 @@
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token,
         body: { operation: "void_product_scope", statementId: form.dataset.productScopeVoid, reason: form.elements.reason.value.trim() } });
+      $("#customerProductScopeDialog").dataset.returnFocus = "new-excluded";
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
       $("#customerProductScopeDialog").close();
-      toast("已撤回范围说明。");
+      toast("已撤回未列入记录。");
     } catch (error) {
       form.querySelector("[role=status]").textContent = error.message || "撤回失败，请重试。";
       button.disabled = false;
@@ -3722,8 +3768,10 @@
   $("#customerProductScopeDialog")?.addEventListener("close", () => {
     const target = $("#customerProductScopeDialog").dataset.returnFocus;
     delete $("#customerProductScopeDialog").dataset.returnFocus;
-    (target === "manage" ? document.querySelector('[data-product-scope-open=""]')
-      : [...document.querySelectorAll("[data-product-scope-open]")].find((button) => button.dataset.productScopeOpen === target))?.focus({ preventScroll: true });
+    (target === "new-excluded" ? document.querySelector('[data-product-scope-open=""]')
+      : target?.startsWith("product:") ? [...document.querySelectorAll("[data-product-scope-open]")].find((button) => button.dataset.productScopeOpen === target.slice(8))
+        : target?.startsWith("excluded:") ? [...document.querySelectorAll("[data-product-scope-edit]")].find((button) => button.dataset.productScopeEdit === target.slice(9))
+          : null)?.focus({ preventScroll: true });
   });
   $("#customerFacilityDialogClose")?.addEventListener("click", () => $("#customerFacilityDialog").close());
   $("#customerFacilityDialogCancel")?.addEventListener("click", () => $("#customerFacilityDialog").close());

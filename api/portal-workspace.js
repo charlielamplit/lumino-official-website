@@ -532,7 +532,8 @@ export default async function handler(request, response) {
       if (request.body?.operation === "save_product_scope") {
         return sendSuccess(response, await platformDb.saveProductScopeStatement(session, { projectId: request.body?.projectId,
           decision: request.body?.decision, productId: request.body?.productId, name: request.body?.name,
-          cnCode: request.body?.cnCode, reason: request.body?.reason, requestId }), { requestId, httpStatus: 201 });
+          cnCode: request.body?.cnCode, reason: request.body?.reason,
+          statementId: request.body?.statementId, requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "void_product_scope") {
         return sendSuccess(response, await platformDb.voidProductScopeStatement(session, { statementId: request.body?.statementId,
