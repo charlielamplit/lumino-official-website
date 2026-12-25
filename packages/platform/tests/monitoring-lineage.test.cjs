@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { itemLineage } = require("../monitoring-lineage.js");
+const { itemLineage, businessBalances } = require("../monitoring-lineage.js");
 
 const project = { id: "p", year: 2026 };
 const plan = { id: "plan-1", revision: 2, contentSha256: "plan-sha", status: "SIGNED", current: true };
@@ -11,6 +11,32 @@ const request = (id, facilityId) => ({ id, projectId: "p", kind: "material_reque
 const file = (id, requestId) => ({ id, projectId: "p", materialRequestId: requestId, filename: `${id}.pdf`, version: 1, sha256: `${id}-sha` });
 const fact = (id, evidenceId, facilityRecordId = "f-1") => ({ id, versionId: `${id}-v1`, evidenceId, facilityRecordId,
   dataItemCode: "PRECURSOR_T", outputBasis: "ISSUED_QUANTITY", rawValue: "10", rawUnit: "t", confirmedBy: "张数据员" });
+
+test("raw and finished ledgers preserve separate event meanings and never treat missing as zero", () => {
+  const value = (recordType, quantityT, extra = {}) => ({ id: recordType, projectId: "p", planId: "plan-1",
+    facilityRecordId: "f-1", recordType, values: [{ id: `${recordType}-value`, subjectKey: "precursor-1",
+      batchRef: "B-01", occurredOn: "2026-01-31", quantityT }], ...extra });
+  const opening = value("OPENING_STOCK", "10.000000");
+  const receipt = value("RECEIPT", "5.000000");
+  const issue = value("ISSUE", "12.000000");
+  const partial = businessBalances([opening, receipt, issue], { projectId: "p", planId: "plan-1" });
+  assert.equal(partial[0].status, "INCOMPLETE");
+  assert.equal(partial[0].differenceT, null);
+  assert.deepEqual(partial[0].missing, ["RETURN", "SCRAP", "CLOSING_STOCK"]);
+  const complete = [opening, receipt, issue, value("RETURN", "0"), value("SCRAP", "0"), value("CLOSING_STOCK", "3")];
+  assert.equal(businessBalances(complete)[0].status, "READY_FOR_REVIEW");
+  const splitReceipts = [opening, { ...receipt, id: "second-receipt", values: [{ ...receipt.values[0], id: "second-value", quantityT: "2" }] },
+    { ...receipt, values: [{ ...receipt.values[0], quantityT: "3" }] }, issue,
+    value("RETURN", "0"), value("SCRAP", "0"), value("CLOSING_STOCK", "3")];
+  assert.equal(businessBalances(splitReceipts)[0].status, "READY_FOR_REVIEW", "several receipts in one batch are summed");
+  assert.equal(businessBalances(splitReceipts)[0].events.RECEIPT.sources.length, 2);
+  assert.equal(businessBalances([...complete.slice(0, -1), value("CLOSING_STOCK", "2.5")])[0].differenceT, "0.500000");
+  assert.equal(businessBalances([...complete.slice(0, -1), value("CLOSING_STOCK", "3", { replaced: true })])[0].status, "INCOMPLETE");
+  const finished = [value("FINISHED_OPENING_STOCK", "0"), value("FINISHED_RECEIPT", "10"),
+    value("FINISHED_DISPATCH", "8"), value("FINISHED_CLOSING_STOCK", "2"), value("CUSTOMS_EXPORT", "6")];
+  assert.equal(businessBalances(finished)[0].status, "READY_FOR_REVIEW");
+  assert.equal(businessBalances([...finished.slice(0, -1), value("CUSTOMS_EXPORT", "9")])[0].exportOverDispatch, true);
+});
 
 test("lineage distinguishes original, candidate, confirmed fact, binding, pinned snapshot and reviewed estimate", () => {
   const row = fact("fact-1", "file-1");
@@ -74,6 +100,8 @@ test("one facility outsourcing pack cannot prove every outsourced route", () => 
   const linked = { ...data, monitoringDataEvidence: [{ id: "link-1", projectId: "p", planId: plan.id,
     itemKey: outsourcing.key, evidenceId: "movement-file", recordType: "OUTSOURCE_SEND" }] };
   assert.equal(itemLineage(linked, project, plan, outsourcing).status, "SUPPORTING_FILES");
+  const stale = itemLineage(linked, project, { ...plan, current: false }, outsourcing);
+  assert.equal(stale.counts.supportingFiles, 0, "a stale plan keeps original history but cannot call it current support");
 });
 
 test("an unrelated snapshot cannot make a missing supplier declaration look stale", () => {

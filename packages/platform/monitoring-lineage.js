@@ -47,7 +47,8 @@
     const files = (data.evidence || []).filter((row) => row.projectId === project.id && requestIds.has(row.materialRequestId));
     const supportingLinks = (data.monitoringDataEvidence || []).filter((row) => row.projectId === project.id
       && row.planId === plan.id && row.itemKey === item.key);
-    const currentSupporting = supportingLinks.filter((row) => !row.voidedAt && !row.replaced && !row.evidenceVoided && !row.versionChanged);
+    const currentSupporting = supportingLinks.filter((row) => plan.status === "SIGNED" && plan.current !== false
+      && !row.voidedAt && !row.replaced && !row.evidenceVoided && !row.versionChanged);
     const fileIds = new Set(files.map((row) => row.id));
     const replacedIds = new Set(files.map((row) => row.supersedesEvidenceId).filter(Boolean));
     const voidedIds = new Set((data.voidedEvidence || []).filter((row) => row.projectId === project.id).map((row) => row.id));
@@ -119,5 +120,51 @@
       status };
   }
 
-  return { itemLineage };
+  // Ledger values are independent from emissions facts. A missing movement is
+  // unknown, never zero; an invalidated original removes the current value.
+  function businessBalances(links, { projectId, planId } = {}) {
+    const raw = new Set(["RECEIPT", "OPENING_STOCK", "ISSUE", "CLOSING_STOCK", "RETURN", "SCRAP"]);
+    const finished = new Set(["FINISHED_OPENING_STOCK", "FINISHED_RECEIPT", "FINISHED_DISPATCH", "FINISHED_CLOSING_STOCK", "CUSTOMS_EXPORT"]);
+    const groups = new Map();
+    const tonnes = (value) => {
+      const [whole, fraction = ""] = String(value).split(".");
+      return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, "0"));
+    };
+    const format = (value) => `${value < 0n ? "-" : ""}${(value < 0n ? -value : value) / 1000000n}.${String((value < 0n ? -value : value) % 1000000n).padStart(6, "0")}`;
+    for (const link of links || []) {
+      if ((projectId && link.projectId !== projectId) || (planId && link.planId !== planId)
+        || link.voidedAt || link.replaced || link.evidenceVoided || link.versionChanged || !link.values?.length) continue;
+      const kind = raw.has(link.recordType) ? "RAW" : finished.has(link.recordType) ? "FINISHED" : null;
+      if (!kind) continue;
+      const value = link.values[0];
+      const month = String(value.occurredOn).slice(0, 7);
+      const key = JSON.stringify([link.facilityRecordId, kind, value.subjectKey, value.batchRef, month]);
+      const group = groups.get(key) || { facilityRecordId: link.facilityRecordId, kind, subjectKey: value.subjectKey,
+        batchRef: value.batchRef, month, events: {} };
+      const event = group.events[link.recordType] || { quantityT: "0.000000", sources: [] };
+      event.quantityT = format(tonnes(event.quantityT) + tonnes(value.quantityT));
+      event.sources.push({ valueId: value.id, linkId: link.id });
+      group.events[link.recordType] = event;
+      groups.set(key, group);
+    }
+    return [...groups.values()].map((group) => {
+      const required = group.kind === "RAW" ? ["OPENING_STOCK", "RECEIPT", "RETURN", "ISSUE", "SCRAP", "CLOSING_STOCK"]
+        : ["FINISHED_OPENING_STOCK", "FINISHED_RECEIPT", "FINISHED_DISPATCH", "FINISHED_CLOSING_STOCK"];
+      const missing = required.filter((type) => !group.events[type]);
+      let differenceT = null;
+      if (!missing.length) {
+        const q = (type) => tonnes(group.events[type].quantityT);
+        differenceT = group.kind === "RAW"
+          ? format(q("OPENING_STOCK") + q("RECEIPT") + q("RETURN") - q("ISSUE") - q("SCRAP") - q("CLOSING_STOCK"))
+          : format(q("FINISHED_OPENING_STOCK") + q("FINISHED_RECEIPT") - q("FINISHED_DISPATCH") - q("FINISHED_CLOSING_STOCK"));
+      }
+      const exportOverDispatch = group.kind === "FINISHED" && group.events.CUSTOMS_EXPORT && group.events.FINISHED_DISPATCH
+        && tonnes(group.events.CUSTOMS_EXPORT.quantityT) > tonnes(group.events.FINISHED_DISPATCH.quantityT);
+      return { ...group, missing, differenceT, exportOverDispatch,
+        status: exportOverDispatch || (differenceT !== null && differenceT !== "0.000000")
+          ? "DIFFERENCE" : missing.length ? "INCOMPLETE" : "READY_FOR_REVIEW" };
+    }).sort((a, b) => a.month.localeCompare(b.month) || a.batchRef.localeCompare(b.batchRef));
+  }
+
+  return { itemLineage, businessBalances };
 });

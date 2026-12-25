@@ -2,15 +2,18 @@
 
 const { withClient, withTransaction } = require("./pool");
 const { scopeContent } = require("./scope-repository");
+const { declaredPrecursors } = require("../product-variants");
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const RECORD_TYPES = Object.freeze({
   RAW_RECEIPT: ["PURCHASE", "RECEIPT"],
   RAW_BALANCE: ["OPENING_STOCK", "ISSUE", "CLOSING_STOCK", "RETURN", "SCRAP", "RECONCILIATION"],
-  FINISHED_MOVEMENT: ["FINISHED_RECEIPT", "FINISHED_DISPATCH", "CUSTOMS_EXPORT", "FINISHED_STOCK", "RECONCILIATION"],
+  FINISHED_MOVEMENT: ["FINISHED_OPENING_STOCK", "FINISHED_RECEIPT", "FINISHED_DISPATCH", "CUSTOMS_EXPORT", "FINISHED_CLOSING_STOCK", "FINISHED_STOCK", "RECONCILIATION"],
   OUTSOURCED_MOVEMENT: ["OUTSOURCE_SEND", "OUTSOURCE_RETURN", "OUTSOURCE_LOSS", "RECONCILIATION"],
   ELECTRICITY_FLOW: ["METER_READING", "ENERGY_INVOICE", "SELF_GENERATION", "GRID_EXPORT", "RECONCILIATION"],
 });
+const QUANTITY_TYPES = new Set(["RECEIPT", "OPENING_STOCK", "ISSUE", "CLOSING_STOCK", "RETURN", "SCRAP",
+  "FINISHED_OPENING_STOCK", "FINISHED_RECEIPT", "FINISHED_DISPATCH", "CUSTOMS_EXPORT", "FINISHED_CLOSING_STOCK"]);
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
@@ -127,6 +130,83 @@ async function voidMonitoringDataEvidence(session, { projectId, linkId, reason, 
   }, options);
 }
 
+async function recordMonitoringBusinessValue(session, { projectId, linkId, subjectKey, batchRef, occurredOn,
+  quantityT, expectedValueId = null, correctionReason = null, requestId = null } = {}, options = {}) {
+  if (!UUID.test(String(linkId || "")) || (expectedValueId && !UUID.test(String(expectedValueId))))
+    throw fail("VALIDATION_FAILED", 400, "原件关联或更正版本不正确");
+  const subject = String(subjectKey || "").trim();
+  const batch = String(batchRef || "").replace(/\s+/g, " ").trim();
+  const date = String(occurredOn || "");
+  const amount = String(quantityT ?? "").trim();
+  const reason = String(correctionReason || "").replace(/\s+/g, " ").trim();
+  if (subject.length < 2 || subject.length > 500 || batch.length < 2 || batch.length > 120 || !validDate(date)
+    || !/^(?:0|[1-9]\d{0,12})(?:\.\d{1,6})?$/.test(amount)
+    || (expectedValueId ? reason.length < 10 || reason.length > 500 : Boolean(reason)))
+    throw fail("VALIDATION_FAILED", 400, "请核对对象、批次、发生日期、吨数；更正须说明原因");
+  return withTransaction(async (client) => {
+    const project = await access(client, session, projectId);
+    const link = (await client.query(
+      `SELECT link.id, link.plan_id, link.item_key, link.facility_record_id, link.asset_id, link.asset_version_id,
+              link.record_type, link.period_start::text, link.period_end::text, link.evidence_sha256,
+              plan.scope_sha256, plan.status, a.source_evidence_id AS evidence_id,
+              e.sha256, e.status AS evidence_status, scan.status AS scan_status,
+              gone.link_id AS void_id,
+              EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = link.tenant_id
+                AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS replaced,
+              EXISTS (SELECT 1 FROM evidence_voids ev WHERE ev.tenant_id = link.tenant_id AND ev.evidence_id = e.id) AS evidence_voided,
+              EXISTS (SELECT 1 FROM enterprise_asset_versions newer_version
+                JOIN enterprise_asset_versions bound_version ON bound_version.id = link.asset_version_id
+                WHERE newer_version.tenant_id = link.tenant_id AND newer_version.asset_id = link.asset_id
+                  AND newer_version.revision > bound_version.revision) AS version_changed
+       FROM monitoring_data_evidence link
+       JOIN monitoring_plans plan ON plan.id = link.plan_id
+       JOIN enterprise_assets a ON a.id = link.asset_id
+       JOIN portal_evidence e ON e.id = a.source_evidence_id
+       LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
+       LEFT JOIN monitoring_data_evidence_voids gone ON gone.link_id = link.id
+       WHERE link.id = $1 AND link.tenant_id = $2 AND link.project_id = $3 FOR UPDATE OF link`,
+      [linkId, session.tenantId, projectId],
+    )).rows[0];
+    if (!link) throw fail("RESOURCE_NOT_FOUND", 404, "原件关联不存在");
+    if (!QUANTITY_TYPES.has(link.record_type)) throw fail("VALIDATION_FAILED", 400, "此原件类别不能直接确认吨数");
+    const latestPlan = (await client.query(
+      "SELECT id FROM monitoring_plans WHERE tenant_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1",
+      [session.tenantId, projectId],
+    )).rows[0];
+    const scope = await scopeContent(client, session.tenantId, projectId);
+    if (link.status !== "SIGNED" || latestPlan?.id !== link.plan_id || link.scope_sha256 !== scope.sha256
+      || link.void_id || link.replaced || link.evidence_voided || link.version_changed
+      || link.evidence_status !== "STORED" || link.scan_status !== "CLEAN" || link.sha256 !== link.evidence_sha256)
+      throw fail("CONFLICT", 409, "计划、范围或原件版本已变化，请重新关联现行原件");
+    if (date < link.period_start || date > link.period_end || date.slice(0, 4) !== String(project.service_year))
+      throw fail("VALIDATION_FAILED", 400, "发生日期须在原件覆盖期间及项目年度内");
+    const facilityProducts = new Set(scope.content.links.filter((row) => row.facilityId === link.facility_record_id).map((row) => row.productId));
+    if (link.record_type.startsWith("FINISHED_") || link.record_type === "CUSTOMS_EXPORT") {
+      if (!facilityProducts.has(subject)) throw fail("VALIDATION_FAILED", 400, "请选择本设施的产品");
+    } else {
+      const productRows = scope.content.products.filter((row) => facilityProducts.has(row.id));
+      if (!declaredPrecursors(productRows).some((row) => row.key === subject))
+        throw fail("VALIDATION_FAILED", 400, "请选择本设施产品已登记的前体");
+    }
+    const previous = (await client.query(
+      "SELECT id, revision FROM monitoring_business_values WHERE link_id = $1 ORDER BY revision DESC LIMIT 1",
+      [linkId],
+    )).rows[0];
+    if ((previous?.id || null) !== expectedValueId) throw fail("REVISION_CONFLICT", 409, "业务数量已有更新，请刷新后再更正");
+    const row = (await client.query(
+      `INSERT INTO monitoring_business_values (tenant_id, project_id, link_id, revision, subject_key, batch_ref,
+         occurred_on, quantity_t, correction_reason, confirmed_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::numeric,$9,$10) RETURNING id, revision`,
+      [session.tenantId, projectId, linkId, (previous?.revision || 0) + 1, subject, batch, date, amount,
+        expectedValueId ? reason : null, session.userId],
+    )).rows[0];
+    await audit(client, session, "portal.monitoring_plan.business_value.confirm", link.plan_id,
+      { projectId, itemKey: link.item_key, linkId, valueId: row.id, revision: row.revision,
+        subjectKey: subject, batchRef: batch, occurredOn: date, quantityT: amount, correctionReason: reason || null, requestId });
+    return { id: row.id, linkId, revision: row.revision };
+  }, options);
+}
+
 async function portalMonitoringDataEvidence(session, options = {}) {
   if (!session?.userId || !session.tenantId || session.isDemo) return [];
   return withClient(async (client) => {
@@ -156,14 +236,32 @@ async function portalMonitoringDataEvidence(session, options = {}) {
        WHERE link.tenant_id = $1 ORDER BY link.registered_at DESC, link.id DESC`,
       [session.tenantId, session.userId],
     )).rows;
+    const valueRows = (await client.query("SELECT to_regclass('monitoring_business_values') IS NOT NULL AS ready")).rows[0].ready
+      ? (await client.query(
+        `SELECT v.id, v.link_id, v.revision, v.subject_key, v.batch_ref, v.occurred_on::text,
+                v.quantity_t::text, v.correction_reason, v.confirmed_at, actor.name AS confirmed_by
+         FROM monitoring_business_values v JOIN users actor ON actor.id = v.confirmed_by
+         WHERE v.tenant_id = $1 AND v.project_id = ANY($2::uuid[]) ORDER BY v.link_id, v.revision DESC`,
+        [session.tenantId, [...new Set(rows.map((row) => row.project_id))]],
+      )).rows : [];
+    const valuesByLink = new Map();
+    for (const value of valueRows) {
+      const list = valuesByLink.get(value.link_id) || [];
+      list.push({ id: value.id, revision: value.revision, subjectKey: value.subject_key, batchRef: value.batch_ref,
+        occurredOn: value.occurred_on, quantityT: value.quantity_t, correctionReason: value.correction_reason,
+        confirmedAt: value.confirmed_at, confirmedBy: value.confirmed_by });
+      valuesByLink.set(value.link_id, list);
+    }
     return rows.map((row) => ({ id: row.id, projectId: row.project_id, planId: row.plan_id, itemKey: row.item_key,
       facilityRecordId: row.facility_record_id, assetId: row.asset_id, assetVersionId: row.asset_version_id,
       evidenceSha256: row.evidence_sha256, recordType: row.record_type, periodStart: row.period_start,
       periodEnd: row.period_end, sourceLocator: row.source_locator, note: row.note,
       registeredAt: row.registered_at, registeredBy: row.registered_by, evidenceId: row.evidence_id,
       filename: row.filename, replaced: row.replaced, evidenceVoided: row.evidence_voided, versionChanged: row.version_changed,
-      voidReason: row.void_reason, voidedAt: row.voided_at, voidedBy: row.voided_by }));
+      voidReason: row.void_reason, voidedAt: row.voided_at, voidedBy: row.voided_by,
+      values: valuesByLink.get(row.id) || [] }));
   }, options);
 }
 
-module.exports = { RECORD_TYPES, registerMonitoringDataEvidence, voidMonitoringDataEvidence, portalMonitoringDataEvidence };
+module.exports = { RECORD_TYPES, registerMonitoringDataEvidence, voidMonitoringDataEvidence,
+  recordMonitoringBusinessValue, portalMonitoringDataEvidence };

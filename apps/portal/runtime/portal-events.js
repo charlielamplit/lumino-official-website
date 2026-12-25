@@ -3042,6 +3042,24 @@
     } catch (error) { feedback.textContent = error.message || "撤销失败"; button.disabled = false; }
   });
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-business-value]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "record_plan_business_value", projectId: form.dataset.planBusinessValue, linkId: form.dataset.linkId,
+        expectedValueId: form.dataset.expectedValueId || null, subjectKey: form.elements.subjectKey.value,
+        batchRef: form.elements.batchRef.value.trim(), occurredOn: form.elements.occurredOn.value,
+        quantityT: form.elements.quantityT.value, correctionReason: form.elements.correctionReason?.value.trim() || null,
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("业务数量已记录；请核对逐批差额");
+    } catch (error) { feedback.textContent = error.message || "记录失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-control-evidence]");
     if (!form) return;
     event.preventDefault();

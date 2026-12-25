@@ -379,9 +379,27 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     [dataLink.itemKey, "OPENING_STOCK", dataFile.id, "库存表第 2 行", "协调人"]);
   assert.deepEqual(await db.portalMonitoringDataEvidence({ ...who.session, userId: account.user.id, email }), []);
   await assert.rejects(query("UPDATE monitoring_data_evidence SET source_locator = '改写' WHERE id = $1", [linkedData.id]), /immutable/);
+  const subjectKey = JSON.stringify(["72085120", "PURCHASED", "贸易商甲", "中国", ""]);
+  const businessValue = { projectId, linkId: linkedData.id, subjectKey, batchRef: "RAW-2026-01",
+    occurredOn: "2026-01-01", quantityT: "100.000000" };
+  await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue, occurredOn: "2026-02-01" }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue, subjectKey: crypto.randomUUID() }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.recordMonitoringBusinessValue({ ...who.session, userId: account.user.id, email }, businessValue), { code: "RESOURCE_NOT_FOUND" });
+  const savedValue = await db.recordMonitoringBusinessValue(who.session, businessValue);
+  assert.equal(savedValue.revision, 1);
+  await assert.rejects(db.recordMonitoringBusinessValue(who.session, businessValue), { code: "REVISION_CONFLICT" });
+  const correctedValue = await db.recordMonitoringBusinessValue(who.session, { ...businessValue, quantityT: "99.5",
+    expectedValueId: savedValue.id, correctionReason: "原表小数位录入错误，以签字库存表为准" });
+  assert.equal(correctedValue.revision, 2);
+  const valueHistory = (await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id).values;
+  assert.deepEqual(valueHistory.map((row) => [row.id, row.quantityT, row.revision]),
+    [[correctedValue.id, "99.500000", 2], [savedValue.id, "100.000000", 1]]);
+  await assert.rejects(query("UPDATE monitoring_business_values SET quantity_t = 0 WHERE id = $1", [savedValue.id]), /immutable/);
   await assert.rejects(db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "太短" }), { code: "VALIDATION_FAILED" });
   await db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "此文件实际不是期初库存记录" });
   assert.equal((await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id).voidReason, "此文件实际不是期初库存记录");
+  await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue,
+    expectedValueId: correctedValue.id, correctionReason: "旧关联原件已撤销，不能继续补记数量" }), { code: "CONFLICT" });
   await assert.rejects(db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "再次撤销同一关联记录" }), { code: "REVISION_CONFLICT" });
 
   const reviewControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "REVIEW");
@@ -500,7 +518,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
-    "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.data.evidence.void",
+    "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm",
+    "portal.monitoring_plan.business_value.confirm", "portal.monitoring_plan.data.evidence.void",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding.resolve",

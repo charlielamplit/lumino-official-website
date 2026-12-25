@@ -447,6 +447,14 @@ export default async function handler(request, response) {
           projectId: body.projectId, linkId: body.linkId, reason: body.reason, requestId,
         }), { requestId });
       }
+      if (request.body?.operation === "record_plan_business_value") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.recordMonitoringBusinessValue(session, {
+          projectId: body.projectId, linkId: body.linkId, subjectKey: body.subjectKey, batchRef: body.batchRef,
+          occurredOn: body.occurredOn, quantityT: body.quantityT, expectedValueId: body.expectedValueId,
+          correctionReason: body.correctionReason, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
       if (request.body?.operation === "record_control_finding") {
         const body = request.body;
         return sendSuccess(response, await platformDb.registerMonitoringControlFinding(session, {

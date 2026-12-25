@@ -1173,7 +1173,7 @@
   const planDataRecordTypes = {
     RAW_RECEIPT: [["PURCHASE", "采购资料"], ["RECEIPT", "到货与入库"]],
     RAW_BALANCE: [["OPENING_STOCK", "期初库存"], ["ISSUE", "领用"], ["CLOSING_STOCK", "期末库存"], ["RETURN", "退料"], ["SCRAP", "边角料与损耗"], ["RECONCILIATION", "对账记录"]],
-    FINISHED_MOVEMENT: [["FINISHED_RECEIPT", "合格品入库"], ["FINISHED_DISPATCH", "成品出库"], ["CUSTOMS_EXPORT", "出口报关"], ["FINISHED_STOCK", "成品库存"], ["RECONCILIATION", "对账记录"]],
+    FINISHED_MOVEMENT: [["FINISHED_OPENING_STOCK", "成品期初库存"], ["FINISHED_RECEIPT", "合格品入库"], ["FINISHED_DISPATCH", "成品出库"], ["CUSTOMS_EXPORT", "出口报关"], ["FINISHED_CLOSING_STOCK", "成品期末库存"], ["FINISHED_STOCK", "成品库存（未区分期初期末）"], ["RECONCILIATION", "对账记录"]],
     OUTSOURCED_MOVEMENT: [["OUTSOURCE_SEND", "外协发出"], ["OUTSOURCE_RETURN", "外协回厂"], ["OUTSOURCE_LOSS", "外协损耗"], ["RECONCILIATION", "对账记录"]],
     ELECTRICITY_FLOW: [["METER_READING", "电表读数"], ["ENERGY_INVOICE", "电费账单"], ["SELF_GENERATION", "自发自用"], ["GRID_EXPORT", "余电外送"], ["RECONCILIATION", "对账记录"]],
   };
@@ -1208,9 +1208,35 @@
     const choices = (data.assets || []).filter((asset) => asset.projectId === project.id && asset.facilityRecordId === item.facilityId
       && asset.scanStatus === "CLEAN" && !activeEvidence.has(asset.evidenceId)
       && !(data.assets || []).some((newer) => newer.supersedesEvidenceId === asset.evidenceId));
-    const supportRows = model.supportingLinks.map((link) => `<li><div><strong>${safe(link.filename)}</strong> · ${safe((recordTypes.find(([code]) => code === link.recordType) || [null, link.recordType])[1])}
-      ${link.voidedAt ? statusChip("关联已撤销", "warn") : link.versionChanged ? statusChip("资料版本已变化", "warn") : link.replaced || link.evidenceVoided ? statusChip("原件已失效", "warn") : statusChip("已关联，待核对", "warn")}<small>${safe(link.periodStart)} 至 ${safe(link.periodEnd)} · ${safe(link.sourceLocator)} · SHA-256 ${safe(link.evidenceSha256.slice(0, 16))}… · ${safe(link.registeredBy)} 登记${link.note ? ` · ${safe(link.note)}` : ""}${link.voidReason ? ` · 撤销原因：${safe(link.voidReason)}` : ""}</small></div><button class="text-button" type="button" data-customer-detail="evidence:${safe(link.evidenceId)}">原件详情</button>
-      ${canLink && !link.voidedAt ? `<details class="plan-control__add"><summary>撤销此关联</summary><form class="plan-control__link" data-plan-data-evidence-void="${safe(project.id)}" data-link-id="${safe(link.id)}"><label>撤销原因<input name="reason" minlength="10" maxlength="500" required placeholder="说明关联错误或原件替换的原因"></label><button class="button button--secondary button--sm" type="submit">确认撤销</button><p role="status"></p></form></details>` : ""}</li>`).join("");
+    const scopeLinks = (data.records || []).filter((row) => row.kind === "production_link" && row.projectId === project.id && row.facilityId === item.facilityId);
+    const productIds = new Set(scopeLinks.map((row) => row.productId));
+    const products = (data.records || []).filter((row) => row.kind === "product" && row.projectId === project.id && productIds.has(row.id));
+    const rawSubjects = [...new Map(products.flatMap((product) => (product.precursors || []).map((row) => {
+      const key = JSON.stringify([row.cnCode, row.sourcing, (row.supplier || "").toLowerCase(), (row.country || "").toLowerCase(), (row.producer || "").toLowerCase()]);
+      return [key, `${row.supplier || "自产"} · CN ${row.cnCode}${row.producer ? ` · ${row.producer}` : ""}`];
+    }))).entries()];
+    const quantityTypes = new Set(["RECEIPT", "OPENING_STOCK", "ISSUE", "CLOSING_STOCK", "RETURN", "SCRAP",
+      "FINISHED_OPENING_STOCK", "FINISHED_RECEIPT", "FINISHED_DISPATCH", "CUSTOMS_EXPORT", "FINISHED_CLOSING_STOCK"]);
+    const supportRows = model.supportingLinks.map((link) => {
+      const historical = Boolean(!model.planCurrent || link.voidedAt || link.versionChanged || link.replaced || link.evidenceVoided);
+      const currentValue = link.values?.[0];
+      const subjects = link.recordType.startsWith("FINISHED_") || link.recordType === "CUSTOMS_EXPORT"
+        ? products.map((row) => [row.id, `${row.name} · CN ${row.cnCode}`]) : rawSubjects;
+      return `<li><div><strong>${safe(link.filename)}</strong> · ${safe((recordTypes.find(([code]) => code === link.recordType) || [null, link.recordType])[1])}
+      ${historical ? statusChip("历史原件，数值不再现行", "warn") : currentValue ? statusChip("数量已具名确认，待对账", "warn") : statusChip("已关联，数量待核对", "warn")}<small>${safe(link.periodStart)} 至 ${safe(link.periodEnd)} · ${safe(link.sourceLocator)} · SHA-256 ${safe(link.evidenceSha256.slice(0, 16))}… · ${safe(link.registeredBy)} 登记${link.note ? ` · ${safe(link.note)}` : ""}${link.voidReason ? ` · 撤销原因：${safe(link.voidReason)}` : ""}</small>
+      ${currentValue ? `<p>当前 v${safe(currentValue.revision)} · ${safe(currentValue.quantityT)} 吨 · 批次 ${safe(currentValue.batchRef)} · ${safe(currentValue.occurredOn)} · ${safe(currentValue.confirmedBy)} 确认</p>` : ""}
+      ${(link.values || []).slice(1).map((row) => `<small>历史 v${safe(row.revision)} · ${safe(row.quantityT)} 吨 · ${safe(row.correctionReason || "原始确认")}</small>`).join("")}</div><button class="text-button" type="button" data-customer-detail="evidence:${safe(link.evidenceId)}">原件详情</button>
+      ${canLink && !historical && quantityTypes.has(link.recordType) ? `<details class="plan-control__add"><summary>${currentValue ? "更正业务数量" : "核对并确认业务数量"}</summary><form class="plan-control__link" data-plan-business-value="${safe(project.id)}" data-link-id="${safe(link.id)}" data-expected-value-id="${safe(currentValue?.id || "")}"><p>一处原件位置对应一条业务记录。多批次请分别关联原件位置；数量不会自动写入排放核算。</p>
+        <label>对应对象<select name="subjectKey" required><option value="">请选择${link.recordType.startsWith("FINISHED_") || link.recordType === "CUSTOMS_EXPORT" ? "产品" : "前体"}</option>${subjects.map(([key, title]) => `<option value="${safe(key)}" ${currentValue?.subjectKey === key ? "selected" : ""}>${safe(title)}</option>`).join("")}</select></label>
+        <label>批次 / 对账编号<input name="batchRef" minlength="2" maxlength="120" required value="${safe(currentValue?.batchRef || "")}"></label><label>发生日期<input name="occurredOn" type="date" min="${safe(link.periodStart)}" max="${safe(link.periodEnd)}" required value="${safe(currentValue?.occurredOn || "")}"></label><label>数量（吨）<input name="quantityT" type="number" min="0" step="0.000001" required value="${safe(currentValue?.quantityT ?? "")}"></label>
+        ${currentValue ? '<label>更正原因<input name="correctionReason" minlength="10" maxlength="500" required></label>' : ""}<button class="button button--secondary button--sm" type="submit">${currentValue ? "保存更正版本" : "确认数量"}</button><p role="status"></p></form></details>` : ""}
+      ${canLink && !link.voidedAt ? `<details class="plan-control__add"><summary>撤销此关联</summary><form class="plan-control__link" data-plan-data-evidence-void="${safe(project.id)}" data-link-id="${safe(link.id)}"><label>撤销原因<input name="reason" minlength="10" maxlength="500" required placeholder="说明关联错误或原件替换的原因"></label><button class="button button--secondary button--sm" type="submit">确认撤销</button><p role="status"></p></form></details>` : ""}</li>`;
+    }).join("");
+    const balances = model.planCurrent && ["RAW_BALANCE", "FINISHED_MOVEMENT"].includes(item.dataItemCode)
+      ? (window.LuminoMonitoringLineage?.businessBalances(data.monitoringDataEvidence, { projectId: project.id, planId: plan.id }) || [])
+        .filter((row) => row.facilityRecordId === item.facilityId && row.kind === (item.dataItemCode === "RAW_BALANCE" ? "RAW" : "FINISHED")) : [];
+    const balanceNames = Object.fromEntries([...rawSubjects, ...products.map((row) => [row.id, row.name])]);
+    const balanceHtml = balances.length ? `<div class="plan-lineage__requests"><strong>逐批对账预检查</strong><p>差额为 0 只表示数值恒等式成立，仍需专家核对口径、原件和异常。同批次同类多张单据先合计；未出现的退料或报废需要有明确的零值依据。</p><ul>${balances.map((row) => `<li><strong>${safe(balanceNames[row.subjectKey] || row.subjectKey)} · ${safe(row.batchRef)} · ${safe(row.month)}</strong> · ${row.status === "DIFFERENCE" ? "发现差额或冲突" : row.status === "INCOMPLETE" ? "记录未齐" : "待专家复核"}${row.differenceT !== null ? ` · 差额 ${safe(row.differenceT)} 吨` : ""}${row.missing.length ? ` · 缺 ${safe(row.missing.map((code) => (planDataRecordTypes.RAW_BALANCE.concat(planDataRecordTypes.FINISHED_MOVEMENT).find(([key]) => key === code) || [null, code])[1]).join("、"))}` : ""}${row.exportOverDispatch ? " · 出口量大于出库量" : ""}</li>`).join("")}</ul></div>` : "";
     const linkForm = canLink && recordTypes.length ? `<details class="plan-control__add"><summary>关联本项原始记录</summary><form class="plan-control__link" data-plan-data-evidence="${safe(project.id)}" data-plan-id="${safe(plan.id)}" data-item-key="${safe(item.key)}">
       <p>只登记原件、覆盖期间和原文位置；上传或关联不代表数量已确认，也不代表完成对账。</p><label>已上传原件<select name="assetId" required><option value="">选择本设施文件</option>${choices.map((asset) => `<option value="${safe(asset.id)}" data-version="${safe(asset.versionId)}">${safe(asset.filename)} · ${safe(asset.requestedPeriod)}</option>`).join("")}</select></label>
       <label>记录类别<select name="recordType" required><option value="">请选择</option>${recordTypes.map(([code, title]) => `<option value="${code}">${title}</option>`).join("")}</select></label><label>覆盖开始<input name="periodStart" type="date" required></label><label>覆盖结束<input name="periodEnd" type="date" required></label><label>原文位置或单据号<input name="sourceLocator" minlength="2" maxlength="200" placeholder="例如：入库台账 工作表 A 第 23 行" required></label><label>备注（选填）<input name="note" maxlength="500"></label>
@@ -1219,7 +1245,7 @@
       <div class="plan-lineage__body"><p>${safe(note)}</p><ol class="plan-lineage__steps"><li>计划第 ${safe(model.planRevision)} 版 · ${model.planCurrent ? "已签收且范围一致" : "待签收或范围变化"}</li><li>${model.counts.requests} 项材料任务 · ${model.counts.files} 份当前原件</li><li>${model.counts.candidates} 项待核候选 · ${model.counts.facts} 项具名确认事实</li><li>${model.counts.bound} 项绑定核算 · ${model.counts.frozen} 项固定在快照</li><li>${model.snapshot ? `快照 v${safe(model.snapshot.revision)} · ${model.snapshot.current ? "当前" : "已过期"} · ${model.snapshot.matchesPlan ? "已固定本版计划" : "未固定本版计划"}` : "尚无测算快照"}${model.estimate ? ` · ${model.estimate.reviewCurrent ? "结果已复核" : "有结果，待复核"}` : ""}</li></ol>
       ${requestRows ? `<div class="plan-lineage__requests"><strong>逐期间材料任务</strong>${model.periodGaps.length ? `<p>仍有 ${model.periodGaps.length}/${model.counts.requests} 个期间缺原件或待核对；已有测算结果不能代替这些期间的证据。</p>` : ""}<ul>${requestRows}</ul><small>${model.spec?.supporting ? "辅助资料只归档原件；逐批、逐月覆盖和对账结论需另行核对，不产生核算数量。" : "任务状态只表示有无相应原件与事实；是否覆盖整段期间仍需核对事实日期。"}</small></div>` : ""}
       ${model.files.length ? `<ul class="plan-lineage__files">${fileRows}</ul>` : "<p>暂无对应原件。计划列出的建议单据不等于已经取得证据。</p>"}
-      ${model.supportingLinks.length ? `<div class="plan-lineage__requests"><strong>本项补充原件索引</strong><ul class="plan-lineage__files">${supportRows}</ul></div>` : ""}${linkForm}
+      ${balanceHtml}${model.supportingLinks.length ? `<div class="plan-lineage__requests"><strong>本项补充原件索引</strong><ul class="plan-lineage__files">${supportRows}</ul></div>` : ""}${linkForm}
       ${model.voidedFacts.length ? `<p>另有 ${model.voidedFacts.length} 项已作废事实，保留在数据总账历史中。</p>` : ""}
       <button class="text-button" type="button" data-customer-view="data-calculation">前往材料与数据 →</button></div></details>`;
   }
