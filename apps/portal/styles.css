@@ -7644,7 +7644,7 @@ button.rt-src-row:focus-visible { background: #F8FAF9; }
 .plan-control__link { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
 .plan-control__link label { display: grid; gap: 4px; min-width: 0; font-size: .78rem; }
 .plan-control__link label:first-child, .plan-control__link :is(button, p) { grid-column: 1 / -1; }
-.plan-control__link :is(input, select) { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
+.plan-control__link :is(input, select, textarea) { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; }
 @media (max-width: 540px) { .plan-control__fields { grid-template-columns: 1fr; } .plan-control dl > div { grid-template-columns: 1fr; gap: 2px; } }
 @media (max-width: 540px) { .plan-control__link { grid-template-columns: 1fr; } }
 .plan-comment, .plan-decide { display: grid; gap: 8px; margin-top: 12px; }
@@ -8424,6 +8424,9 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-lineage__requests { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .plan-lineage__requests ul { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0; padding-left: 18px; font-size: .8rem; }
 .plan-lineage__requests small { color: var(--muted); }
+.plan-business-balances ul { display: block; list-style: none; padding: 0; }
+.plan-business-balances li { padding: 10px 0; border-top: 1px solid var(--line); }
+.plan-business-balances li > small { display: block; margin-top: 5px; }
 .plan-lineage__files { margin: 12px 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .plan-lineage__files li { padding: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .plan-lineage__files li:last-child { border-bottom: 0; }

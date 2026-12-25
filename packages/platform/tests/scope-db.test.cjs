@@ -363,7 +363,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(query("UPDATE monitoring_control_evidence SET subject = '改写' WHERE id = $1", [registered.id]), /immutable/);
 
   const dataRequest = (await records(who, "material_request")).find((item) => item.dataItemCode === "PRODUCTION_T");
-  const dataFile = await upload({ ...who, requestId: dataRequest.id }, "期初库存 100 吨", "OTHER");
+  const dataFile = await upload({ ...who, requestId: dataRequest.id },
+    "原料批次 RAW-2026-01：期初库存 100 吨；实收入库 5 吨；退料 0 吨；领用 101.5 吨；报废 0 吨；期末库存 3 吨。", "OTHER");
   const dataAsset = (await db.portalWorkspace(who.session)).assets.find((item) => item.evidenceId === dataFile.id);
   const dataLink = { projectId, planId: view.signed.id, itemKey: `${who.facility.id}|RAW_BALANCE`,
     assetId: dataAsset.id, assetVersionId: dataAsset.versionId, recordType: "OPENING_STOCK",
@@ -388,16 +389,51 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const savedValue = await db.recordMonitoringBusinessValue(who.session, businessValue);
   assert.equal(savedValue.revision, 1);
   await assert.rejects(db.recordMonitoringBusinessValue(who.session, businessValue), { code: "REVISION_CONFLICT" });
+  const firstBalance = (await db.portalMonitoringBusinessBalances(who.session)).find((row) => row.kind === "RAW");
+  assert.deepEqual([firstBalance.status, firstBalance.events.OPENING_STOCK.quantityT, firstBalance.explanation],
+    ["INCOMPLETE", "100.000000", null]);
+  assert.deepEqual(await db.portalMonitoringBusinessBalances({ ...who.session, userId: account.user.id, email }), []);
+  await assert.rejects(db.explainMonitoringBusinessBalance(who.session, { projectId, balanceKey: firstBalance.key,
+    sourceHash: "0".repeat(64), note: "按期初库存台账核对，其他单据待收集" }), { code: "REVISION_CONFLICT" });
+  const explanation = await db.explainMonitoringBusinessBalance(who.session, { projectId, balanceKey: firstBalance.key,
+    sourceHash: firstBalance.sourceHash, note: "按期初库存台账核对，其他单据待收集" });
+  assert.equal((await db.expertMonitoringBusinessBalances(expert, projectId))[0].explanation.id, explanation.id);
+  assert.equal((await db.expertMonitoringBusinessBalances(reviewer, projectId))[0].explanation.id, explanation.id);
+  const reviewInput = { projectId, balanceKey: firstBalance.key, sourceHash: firstBalance.sourceHash,
+    explanationId: explanation.id, note: "其余流水缺失，企业需补齐单据后再核对" };
+  await assert.rejects(db.reviewMonitoringBusinessBalance(reviewer, { ...reviewInput, decision: "RETURN" }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.reviewMonitoringBusinessBalance(expert, { ...reviewInput, decision: "ACCEPT" }), { code: "VALIDATION_FAILED" });
+  await db.reviewMonitoringBusinessBalance(expert, { ...reviewInput, decision: "RETURN" });
+  assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].decision.stage, "EXPERT_RETURN");
+  await assert.rejects(db.reviewMonitoringBusinessBalance(expert, { ...reviewInput, decision: "RETURN" }), { code: "REVISION_CONFLICT" });
   const correctedValue = await db.recordMonitoringBusinessValue(who.session, { ...businessValue, quantityT: "99.5",
     expectedValueId: savedValue.id, correctionReason: "原表小数位录入错误，以签字库存表为准" });
   assert.equal(correctedValue.revision, 2);
+  assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].explanation, null,
+    "a corrected source invalidates the old explanation and expert decision");
   const valueHistory = (await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id).values;
   assert.deepEqual(valueHistory.map((row) => [row.id, row.quantityT, row.revision]),
     [[correctedValue.id, "99.500000", 2], [savedValue.id, "100.000000", 1]]);
   await assert.rejects(query("UPDATE monitoring_business_values SET quantity_t = 0 WHERE id = $1", [savedValue.id]), /immutable/);
+  for (const [recordType, quantityT] of [["RECEIPT", "5"], ["RETURN", "0"], ["ISSUE", "101.5"], ["SCRAP", "0"], ["CLOSING_STOCK", "3"]]) {
+    const movementLink = await db.registerMonitoringDataEvidence(who.session, { ...dataLink,
+      itemKey: recordType === "RECEIPT" ? `${who.facility.id}|RAW_RECEIPT` : dataLink.itemKey,
+      recordType, sourceLocator: `原料流水 ${recordType}` });
+    await db.recordMonitoringBusinessValue(who.session, { ...businessValue, linkId: movementLink.id, quantityT });
+  }
+  const balanced = (await db.portalMonitoringBusinessBalances(who.session))[0];
+  assert.deepEqual([balanced.status, balanced.differenceT, balanced.explanation], ["READY_FOR_REVIEW", "0.000000", null]);
+  const balancedExplanation = await db.explainMonitoringBusinessBalance(who.session, { projectId,
+    balanceKey: balanced.key, sourceHash: balanced.sourceHash, note: "已按同一批次核对入库、领用、退料及库存盘点记录" });
+  await db.reviewMonitoringBusinessBalance(expert, { projectId, balanceKey: balanced.key,
+    sourceHash: balanced.sourceHash, explanationId: balancedExplanation.id, decision: "ACCEPT",
+    note: "已核对各原件位置和批次口径，数值差额为零" });
+  assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].decision.stage, "EXPERT_ACCEPT");
   await assert.rejects(db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "太短" }), { code: "VALIDATION_FAILED" });
   await db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "此文件实际不是期初库存记录" });
   assert.equal((await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id).voidReason, "此文件实际不是期初库存记录");
+  assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].decision, null,
+    "withdrawing one original invalidates its approved balance");
   await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue,
     expectedValueId: correctedValue.id, correctionReason: "旧关联原件已撤销，不能继续补记数量" }), { code: "CONFLICT" });
   await assert.rejects(db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "再次撤销同一关联记录" }), { code: "REVISION_CONFLICT" });
@@ -519,7 +555,11 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
     "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm",
-    "portal.monitoring_plan.business_value.confirm", "portal.monitoring_plan.data.evidence.void",
+    "portal.monitoring_plan.business_balance.explain", "portal.monitoring_plan.business_balance.review",
+    "portal.monitoring_plan.business_value.confirm",
+    ...Array.from({ length: 5 }, () => ["portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm"]).flat(),
+    "portal.monitoring_plan.business_balance.explain", "portal.monitoring_plan.business_balance.review",
+    "portal.monitoring_plan.data.evidence.void",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding.resolve",

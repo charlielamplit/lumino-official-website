@@ -1,8 +1,11 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { scopeContent } = require("./scope-repository");
 const { declaredPrecursors } = require("../product-variants");
+const { businessBalances } = require("../monitoring-lineage");
+const { assignment, assignedStaffProject } = require("./review-repository");
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const RECORD_TYPES = Object.freeze({
@@ -263,5 +266,130 @@ async function portalMonitoringDataEvidence(session, options = {}) {
   }, options);
 }
 
+const hash = (value) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+async function currentBusinessBalances(client, tenantId, projectId) {
+  if (!(await client.query("SELECT to_regclass('monitoring_business_balance_decisions') IS NOT NULL AS ready")).rows[0].ready) return [];
+  const plan = (await client.query(
+    "SELECT id, scope_sha256, status FROM monitoring_plans WHERE tenant_id = $1 AND project_id = $2 ORDER BY revision DESC LIMIT 1",
+    [tenantId, projectId],
+  )).rows[0];
+  if (!plan || plan.status !== "SIGNED" || plan.scope_sha256 !== (await scopeContent(client, tenantId, projectId)).sha256) return [];
+  const rows = (await client.query(
+    `SELECT link.id, link.facility_record_id, link.record_type, v.id AS value_id, v.subject_key,
+            v.batch_ref, v.occurred_on::text, v.quantity_t::text
+     FROM monitoring_data_evidence link
+     JOIN enterprise_assets a ON a.id = link.asset_id AND a.tenant_id = link.tenant_id
+     JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = link.tenant_id AND e.status = 'STORED'
+       AND e.sha256 = link.evidence_sha256
+     JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN'
+     JOIN LATERAL (SELECT * FROM monitoring_business_values value WHERE value.link_id = link.id
+       ORDER BY value.revision DESC LIMIT 1) v ON true
+     WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.plan_id = $3
+       AND NOT EXISTS (SELECT 1 FROM monitoring_data_evidence_voids gone WHERE gone.link_id = link.id)
+       AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = link.tenant_id
+         AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+       AND NOT EXISTS (SELECT 1 FROM evidence_voids gone WHERE gone.tenant_id = link.tenant_id AND gone.evidence_id = e.id)
+       AND NOT EXISTS (SELECT 1 FROM enterprise_asset_versions newer
+         JOIN enterprise_asset_versions bound ON bound.id = link.asset_version_id
+         WHERE newer.tenant_id = link.tenant_id AND newer.asset_id = link.asset_id AND newer.revision > bound.revision)`,
+    [tenantId, projectId, plan.id],
+  )).rows;
+  const links = rows.map((row) => ({ id: row.id, projectId, planId: plan.id, facilityRecordId: row.facility_record_id,
+    recordType: row.record_type, values: [{ id: row.value_id, subjectKey: row.subject_key, batchRef: row.batch_ref,
+      occurredOn: row.occurred_on, quantityT: row.quantity_t }] }));
+  const balances = businessBalances(links, { projectId, planId: plan.id }).map((row) => ({ ...row, projectId, planId: plan.id,
+    key: hash([row.facilityRecordId, row.kind, row.subjectKey, row.batchRef, row.month]),
+    sourceHash: hash([row.status, row.differenceT, row.missing, Object.entries(row.events).sort(([a], [b]) => a.localeCompare(b))
+      .map(([type, event]) => [type, event.quantityT, event.sources.map((source) => [source.valueId, source.linkId]).sort()])]) }));
+  if (!balances.length) return [];
+  const decisions = (await client.query(
+    `SELECT d.id, d.balance_key, d.source_sha256, d.stage, d.note, d.explanation_id, d.created_at,
+            actor.name AS actor_name FROM monitoring_business_balance_decisions d
+     JOIN users actor ON actor.id = d.actor_user_id
+     WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.plan_id = $3
+     ORDER BY d.created_at DESC, d.id DESC`,
+    [tenantId, projectId, plan.id],
+  )).rows;
+  return balances.map((balance) => {
+    const matching = decisions.filter((row) => row.balance_key === balance.key && row.source_sha256 === balance.sourceHash);
+    const explanation = matching.find((row) => row.stage === "CUSTOMER_EXPLANATION");
+    const decision = explanation ? matching.find((row) => row.explanation_id === explanation.id && row.stage !== "CUSTOMER_EXPLANATION") : null;
+    const view = (row) => row ? { id: row.id, note: row.note, stage: row.stage, actor: row.actor_name, at: row.created_at } : null;
+    return { ...balance, explanation: view(explanation), decision: view(decision) };
+  });
+}
+
+async function portalMonitoringBusinessBalances(session, options = {}) {
+  if (!session?.userId || !session.tenantId || session.isDemo) return [];
+  return withClient(async (client) => {
+    if (!(await client.query("SELECT to_regclass('monitoring_business_balance_decisions') IS NOT NULL AS ready")).rows[0].ready) return [];
+    const projects = (await client.query(
+      `SELECT p.id FROM portal_annual_projects p
+       JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $2 AND m.is_active AND m.archived_at IS NULL
+         AND m.roles && ARRAY['customer_admin', 'customer_owner']::text[]
+       WHERE p.tenant_id = $1 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')`,
+      [session.tenantId, session.userId],
+    )).rows;
+    return (await Promise.all(projects.map((row) => currentBusinessBalances(client, session.tenantId, row.id)))).flat();
+  }, options);
+}
+
+async function expertMonitoringBusinessBalances(staff, projectId, options = {}) {
+  return withClient(async (client) => {
+    const found = await assignedStaffProject(client, staff, projectId);
+    return currentBusinessBalances(client, found.tenant_id, projectId);
+  }, options);
+}
+
+async function explainMonitoringBusinessBalance(session, { projectId, balanceKey, sourceHash, note, requestId = null } = {}, options = {}) {
+  const detail = String(note || "").replace(/\s+/g, " ").trim();
+  if (!/^[0-9a-f]{64}$/.test(String(balanceKey)) || !/^[0-9a-f]{64}$/.test(String(sourceHash)) || detail.length < 10 || detail.length > 1000)
+    throw fail("VALIDATION_FAILED", 400, "请选择当前对账项并说明差异或核对依据（10–1000 字）");
+  return withTransaction(async (client) => {
+    await access(client, session, projectId);
+    const balance = (await currentBusinessBalances(client, session.tenantId, projectId)).find((row) => row.key === balanceKey);
+    if (!balance || balance.sourceHash !== sourceHash) throw fail("REVISION_CONFLICT", 409, "来源数值已变化，请刷新对账项");
+    const row = (await client.query(
+      `INSERT INTO monitoring_business_balance_decisions (tenant_id, project_id, plan_id, balance_key,
+         source_sha256, stage, note, actor_user_id) VALUES ($1,$2,$3,$4,$5,'CUSTOMER_EXPLANATION',$6,$7) RETURNING id`,
+      [session.tenantId, projectId, balance.planId, balanceKey, sourceHash, detail, session.userId],
+    )).rows[0];
+    await audit(client, session, "portal.monitoring_plan.business_balance.explain", balance.planId,
+      { projectId, balanceKey, sourceHash, explanationId: row.id, requestId });
+    return { id: row.id, balanceKey, sourceHash };
+  }, options);
+}
+
+async function reviewMonitoringBusinessBalance(staff, { projectId, balanceKey, sourceHash, explanationId,
+  decision, note, requestId = null } = {}, options = {}) {
+  const detail = String(note || "").replace(/\s+/g, " ").trim();
+  if (!/^[0-9a-f]{64}$/.test(String(balanceKey)) || !/^[0-9a-f]{64}$/.test(String(sourceHash))
+    || !UUID.test(String(explanationId || "")) || !["ACCEPT", "RETURN"].includes(decision)
+    || detail.length < 10 || detail.length > 1000)
+    throw fail("VALIDATION_FAILED", 400, "请选择当前解释并填写专家判断依据（10–1000 字）");
+  return withTransaction(async (client) => {
+    const found = await assignment(client, staff, projectId);
+    const project = (await client.query("SELECT sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId])).rows[0];
+    if (project?.sealed_at) throw fail("CONFLICT", 409, "年度已封存，请先开启更正版本");
+    const balance = (await currentBusinessBalances(client, found.tenant_id, projectId)).find((row) => row.key === balanceKey);
+    if (!balance || balance.sourceHash !== sourceHash || balance.explanation?.id !== explanationId)
+      throw fail("REVISION_CONFLICT", 409, "解释或来源数值已变化，请刷新后再核定");
+    if (decision === "ACCEPT" && balance.status === "INCOMPLETE")
+      throw fail("VALIDATION_FAILED", 400, "记录未齐时只能退回补证，不能核定通过");
+    if (balance.decision) throw fail("REVISION_CONFLICT", 409, "本版解释已有专家判断；客户可提交新解释");
+    const stage = decision === "ACCEPT" ? "EXPERT_ACCEPT" : "EXPERT_RETURN";
+    const row = (await client.query(
+      `INSERT INTO monitoring_business_balance_decisions (tenant_id, project_id, plan_id, balance_key,
+         source_sha256, stage, note, explanation_id, actor_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [found.tenant_id, projectId, balance.planId, balanceKey, sourceHash, stage, detail, explanationId, staff.userId],
+    )).rows[0];
+    await audit(client, { ...staff, tenantId: found.tenant_id }, "portal.monitoring_plan.business_balance.review", balance.planId,
+      { projectId, balanceKey, sourceHash, explanationId, reviewId: row.id, decision, requestId });
+    return { id: row.id, balanceKey, sourceHash, decision };
+  }, options);
+}
+
 module.exports = { RECORD_TYPES, registerMonitoringDataEvidence, voidMonitoringDataEvidence,
-  recordMonitoringBusinessValue, portalMonitoringDataEvidence };
+  recordMonitoringBusinessValue, portalMonitoringDataEvidence, portalMonitoringBusinessBalances,
+  expertMonitoringBusinessBalances, explainMonitoringBusinessBalance, reviewMonitoringBusinessBalance };

@@ -3060,6 +3060,22 @@
     } catch (error) { feedback.textContent = error.message || "记录失败"; button.disabled = false; }
   });
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-business-balance-explain]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "explain_business_balance", projectId: form.dataset.businessBalanceExplain,
+        balanceKey: form.dataset.balanceKey, sourceHash: form.dataset.sourceHash, note: form.elements.note.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("已提交企业解释，等待专家核定");
+    } catch (error) { feedback.textContent = error.message || "提交失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-control-evidence]");
     if (!form) return;
     event.preventDefault();
