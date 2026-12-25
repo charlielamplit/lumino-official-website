@@ -243,12 +243,14 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
   // revision changes the input hash and makes earlier snapshots stale.
   if ((await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) {
     const plan = (await client.query(
-      `SELECT id, revision, content_sha256, scope_sha256 FROM monitoring_plans
+      `SELECT id, revision, content_sha256, scope_sha256, content FROM monitoring_plans
        WHERE tenant_id = $1 AND project_id = $2 AND status = 'SIGNED' ORDER BY revision DESC LIMIT 1`,
       [tenantId, project.id],
     )).rows[0];
     const currentScope = plan ? await scopeContent(client, tenantId, project.id) : null;
-    if (plan && plan.scope_sha256 === currentScope.sha256) {
+    // Legacy test fixtures and old placeholder rows may carry a SIGNED status
+    // with empty content. Only a real structured plan can be pinned as a rule set.
+    if (plan && plan.scope_sha256 === currentScope.sha256 && Array.isArray(plan.content?.sections)) {
       content.monitoringPlan = { id: plan.id, revision: plan.revision, sha256: plan.content_sha256 };
     }
   }
