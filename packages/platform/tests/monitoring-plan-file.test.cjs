@@ -27,12 +27,15 @@ test("monitoring plan file contains the frozen version, data items and controls"
   const plan = { revision: 2, status: "SIGNED", content, contentSha256: "a".repeat(64), current: true,
     preparedBy: "专家甲", reviewedBy: "复核乙", decidedBy: "企业丙" };
   const file = monitoringPlanWorkbook(plan, 2026);
-  assert.equal(file.filename, "CBAM-监测计划-2026-第2版.xlsx");
+  assert.equal(file.filename, "CBAM-监测计划摘要-2026-第2版.xlsx");
   assert.equal(file.bytes.subarray(0, 4).toString("hex"), "504b0304");
   const entries = zipEntries(file.bytes);
   assert.match(entries.get("xl/worksheets/sheet1.xml"), /专家甲/);
   assert.match(entries.get("xl/worksheets/sheet1.xml"), /企业丙/);
-  assert.match(entries.get("xl/worksheets/sheet3.xml"), /产品产量/);
+  assert.match(entries.get("xl/worksheets/sheet1.xml"), /不等于完整的正式英文监测计划书/);
+  assert.match(entries.get("xl/worksheets/sheet3.xml"), /产品合格产量/);
+  assert.match(entries.get("xl/worksheets/sheet3.xml"), /成品入库、出库与出口/);
+  assert.match(entries.get("xl/worksheets/sheet3.xml"), /交叉核对与差异处理/);
   assert.match(entries.get("xl/worksheets/sheet4.xml"), /计量设备质量保证/);
   assert.throws(() => monitoringPlanWorkbook({ ...plan, status: "DRAFT" }, 2026), /已发布/);
 });

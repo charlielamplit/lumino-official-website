@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { draftPlan, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
+const { draftPlan, editItem, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
 
 const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120" }],
   facilities: [{ id: "facility-1", name: "一厂", location: "上海" }],
@@ -13,6 +13,93 @@ const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120"
 const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const source = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/customer-pages.js"), "utf8");
 const render = vm.runInNewContext(`${source}\nmonitoringPlanHtml`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
+const renderCustomer = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
+const expertSource = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/role-pages.js"), "utf8");
+const renderExpert = vm.runInNewContext(`${source}\n${expertSource}\nexpertPlan`,
+  { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
+
+test("customer plan has five focused tabs and labels the current file as a summary", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const plan = { id: "plan-1", revision: 1, status: "PUBLISHED", current: true, content, contentSha256: "sha",
+    preparedBy: "林专家", reviewedBy: "周复核", comments: [] };
+  const html = renderCustomer({ user: { roles: ["customer_admin"] }, tenant: { isDemo: false }, monitoringPlan: [
+    { projectId: "project-1", published: plan, revisions: [{ revision: 1, status: "PUBLISHED", preparedBy: "林专家" }] }], assets: [] },
+  { id: "project-1", sealedAt: null }, "<div>责任链</div>");
+  assert.equal((html.match(/data-plan-tab=/g) || []).length, 5);
+  assert.match(html, /data-plan-panel="methods"/);
+  assert.match(html, /监测计划摘要/);
+  assert.match(html, /正式英文监测计划书/);
+  assert.match(html, /查看监测方法与备注/);
+  assert.match(html, /data-plan-go="versions"/);
+  assert.match(html, /A\.5 14 · 前体来源与消耗/);
+  assert.doesNotMatch(html, /data-plan-control-save=/);
+  const stale = renderCustomer({ user: { roles: ["customer_admin"] }, tenant: { isDemo: false }, monitoringPlan: [
+    { projectId: "project-1", published: { ...plan, status: "SIGNED", current: false }, revisions: [] }], assets: [] },
+  { id: "project-1", sealedAt: null });
+  assert.match(stale, /范围已变更，待修订/);
+  assert.match(stale, /只供历史查阅/);
+  assert.doesNotMatch(stale, /data-plan-decision="sign"/);
+});
+
+test("expert plan opens in reading mode with separate data and control editors", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan: { latest: { id: "plan-1", revision: 1, status: "DRAFT", content }, events: [] } });
+  assert.equal((html.match(/data-plan-tab=/g) || []).length, 5);
+  assert.match(html, /plan-data-list/);
+  assert.match(html, /<details class="plan-editor"><summary>修改数据收集项/);
+  assert.match(html, /name="source"/);
+  assert.match(html, /name="check"/);
+  assert.match(html, /<details class="plan-editor"><summary>修改质量控制项/);
+  assert.equal((html.match(/data-plan-control-save=/g) || []).length, 8);
+  const signed = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content },
+      published: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content }, events: [] } });
+  assert.match(signed, /起草监测计划修订版/);
+});
+
+test("plan preparation keeps the same five-section navigation without a released file", () => {
+  const html = renderCustomer({ user: { roles: ["customer_admin"] }, tenant: {}, monitoringPlan: [], assets: [] },
+    { id: "project-1", sealedAt: null });
+  assert.equal((html.match(/data-plan-tab=/g) || []).length, 5);
+  assert.match(html, /尚无可交付版本/);
+  assert.doesNotMatch(html, /data-monitoring-plan-download=/);
+});
+
+test("draft plan keeps process and data-gap decisions case-specific and supports actual collection cadence", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const scopeText = content.sections.find((section) => section.id === "scope").lines.join(" ");
+  const defaultText = content.sections.find((section) => section.id === "defaults").lines.join(" ");
+  assert.doesNotMatch(scopeText, /热浸镀锌、喷涂、热处理计入/);
+  assert.doesNotMatch(defaultText, /该产品改按欧盟默认值整体估算/);
+  const item = content.sections.find((section) => section.id === "data").items[0];
+  editItem(content, item.key, { frequency: "MONTHLY" });
+  assert.equal(item.frequency, "MONTHLY");
+});
+
+test("data methods separate material and finished movements without creating duplicate quantity requests", () => {
+  const withPrecursor = { ...scope, products: [{ ...scope.products[0], precursors: [{ cnCode: "72083900", sourcing: "PURCHASED", supplier: "供应商" }] }] };
+  const content = draftPlan(withPrecursor, { year: 2026 });
+  const items = content.sections.find((section) => section.id === "data").items;
+  const byCode = (code) => items.find((item) => item.dataItemCode === code);
+  assert.ok(byCode("RAW_RECEIPT") && byCode("RAW_BALANCE") && byCode("FINISHED_MOVEMENT") && byCode("ELECTRICITY_FLOW"));
+  assert.equal(byCode("RAW_RECEIPT").request, false);
+  assert.equal(byCode("FINISHED_MOVEMENT").request, false);
+  assert.equal(byCode("PRECURSOR_T").request, true);
+  assert.equal(byCode("PRODUCTION_T").request, true);
+  assert.equal(byCode("PRECURSOR_T").frequency, "PER_BATCH");
+  assert.doesNotMatch(byCode("PRODUCTION_T").method, /出口量为依据/);
+  editItem(content, byCode("RAW_RECEIPT").key, { source: "仓库逐批入库记录", check: "月末与领用和库存盘点核对" });
+  const revision = draftPlan(withPrecursor, { year: 2026, previous: content });
+  assert.equal(revision.sections.find((section) => section.id === "data").items.find((item) => item.key === byCode("RAW_RECEIPT").key).check,
+    "月末与领用和库存盘点核对");
+  const plan = { revision: 2, status: "PUBLISHED", current: true, content: revision, preparedBy: "专家" };
+  const html = render(plan);
+  assert.match(html, /原料与前体/);
+  assert.match(html, /仓库逐批入库记录/);
+  assert.match(html, /月末与领用和库存盘点核对/);
+  assert.doesNotMatch(html, /data-plan-save=/);
+});
 
 test("facility controls start undecided, are explicit, and require fresh review on revision", () => {
   const first = draftPlan(scope, { year: 2026 });

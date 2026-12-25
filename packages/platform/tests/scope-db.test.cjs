@@ -256,13 +256,17 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await db.draftMonitoringPlan(expert, { projectId })).created, false);
   let plan = (await db.expertMonitoringPlan(expert, projectId)).latest;
   const items = plan.content.sections.find((section) => section.id === "data").items;
-  assert.deepEqual(items.map((item) => item.dataItemCode), ["OUTSOURCED_GAS_NM3", "PRODUCTION_T", "PRECURSOR_T", "PRECURSOR_SEE", null]);
+  for (const code of ["OUTSOURCED_MOVEMENT", "OUTSOURCED_GAS_NM3", "RAW_RECEIPT", "PRECURSOR_T", "RAW_BALANCE",
+    "PRODUCTION_T", "FINISHED_MOVEMENT", "PRECURSOR_SEE", "ELECTRICITY_FLOW"]) assert.ok(items.some((item) => item.dataItemCode === code), code);
+  assert.ok(items.filter((item) => ["RAW_RECEIPT", "RAW_BALANCE", "FINISHED_MOVEMENT", "OUTSOURCED_MOVEMENT", "ELECTRICITY_FLOW"].includes(item.dataItemCode))
+    .every((item) => item.request === false), "source and reconciliation items must not create duplicate quantity requests");
   assert.equal(plan.content.version, 2);
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
   assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
 
   const originalOwner = items.find((item) => item.dataItemCode === "PRODUCTION_T").owner;
-  await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL" });
+  await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",
+    source: "生产系统逐批合格品记录", check: "与成品入库、出库及库存变化核对" });
   await confirmControls();
   await db.publishMonitoringPlan(expert, { projectId });
   let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
@@ -292,8 +296,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.deepEqual(publicState.revisions.map((row) => row.revision), [1]);
   const itemEdit = publicState.events.find((event) => event.action === "portal.monitoring_plan.edit" && event.before?.owner !== event.after?.owner);
   assert.deepEqual([itemEdit.before.owner, itemEdit.after.owner], [originalOwner, "生产部 · 李工"]);
+  assert.deepEqual([itemEdit.after.source, itemEdit.after.check], ["生产系统逐批合格品记录", "与成品入库、出库及库存变化核对"]);
   const workbook = await db.monitoringPlanFile(who.session, { projectId });
-  assert.match(workbook.filename, /监测计划-2026-第1版\.xlsx/);
+  assert.match(workbook.filename, /监测计划摘要-2026-第1版\.xlsx/);
   assert.equal(workbook.bytes.subarray(0, 4).toString("hex"), "504b0304");
 
   // Both sides comment; asking for changes needs a reason; the next draft keeps edits.
@@ -304,7 +309,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.commentMonitoringPlan(who.session, { projectId, text: "已决定后不能再批注" }), { code: "VALIDATION_FAILED" });
   await db.draftMonitoringPlan(expert, { projectId });
   const kept = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRODUCTION_T");
-  assert.deepEqual([kept.owner, kept.frequency], ["生产部 · 李工", "ANNUAL"]);
+  assert.deepEqual([kept.owner, kept.frequency, kept.source, kept.check],
+    ["生产部 · 李工", "ANNUAL", "生产系统逐批合格品记录", "与成品入库、出库及库存变化核对"]);
   const reusedControl = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "controls").items[0];
   assert.ok(reusedControl.procedure && !reusedControl.reviewed, "a revision carries the text but requires fresh review");
   await confirmControls();

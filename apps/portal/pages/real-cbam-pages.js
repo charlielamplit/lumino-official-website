@@ -303,12 +303,13 @@ function renderRealPlan(data, project) {
       : plan ? "此版发布于独立复核机制启用前" : state?.reviewing ? "已提交，等待复核人处理" : "制备专家提交后，由复核人审阅"],
     ["企业签收", plan?.status === "SIGNED" ? plan.decidedBy : plan?.status === "CHANGES_REQUESTED" ? `${plan.decidedBy}（要求修改）` : "待签收", plan?.decidedAt ? realWhen(plan.decidedAt) : "由企业管理员或项目协调人签收"],
   ];
-  const label = !plan ? ["起草中", "warn"] : ({ PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] }[plan.status] || ["起草中", "warn"]);
+  const label = !plan ? ["起草中", "warn"] : plan.current === false ? ["范围已变更，待修订", "warn"]
+    : ({ PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] }[plan.status] || ["起草中", "warn"]);
+  const responsibility = `<section class="plan-chain" aria-label="责任链"><div class="plan-worklist__head"><h3>谁编制、谁复核、谁签收</h3></div>
+    <ol class="plan-chain__steps">${chain.map(([role, who, note], index) => `<li><small>${String(index + 1).padStart(2, "0")} · ${safe(role)}</small><strong>${safe(who)}</strong><span>${safe(note)}</span></li>`).join("")}</ol></section>`;
   panel.innerHTML = `<div class="monitoring-plan-layout">
     ${pageHeader(`${safe(data.tenant.name)} / CBAM`, "监测计划", statusChip(`${project.year} · ${label[0]}`, label[1]))}
-    <section class="plan-chain ds-card" aria-label="责任链"><header class="ds-card__head"><h2>谁编制、谁复核、谁签收</h2><span>签收后，系统按计划建立或沿用所需材料任务</span></header>
-      <ol class="plan-chain__steps">${chain.map(([role, who, note], index) => `<li class="${index === 1 && !plan ? "" : ""}"><small>${String(index + 1).padStart(2, "0")} · ${safe(role)}</small><strong>${safe(who)}</strong><span>${safe(note)}</span></li>`).join("")}</ol></section>
-    ${customerMonitoringPlanSection(data, project)}</div>`;
+    ${customerMonitoringPlanSection(data, project, responsibility)}</div>`;
 }
 
 // Deliverables as rows: the package, the plan, verification and where it was sent.
@@ -327,9 +328,9 @@ function realDeliverableRows(data, project, { service = false } = {}) {
     signed ? `Lumino 专家 ${cbam.review.reviewer} 签字 · ${realWhen(cbam.review.createdAt)}` : "—",
     !signed ? statusChip("未就绪", "locked") : !cbam.snapshots[0].current ? statusChip("数据已更正，待重新签字", "warn") : cbam.approvalReturn?.current ? statusChip("审批人已退回", "warn") : (cbam.approval?.dispatches || []).length ? statusChip(`已发给 ${cbam.approval.dispatches.length} 家进口商`) : cbam.approval?.current ? statusChip(`已由 ${cbam.approval.approvedBy} 批准 · 待发出`, "warn") : statusChip("待审批人批准", "warn"),
     signed && canDownload ? `<button class="text-button" type="button" data-cbam-deliverable="${safe(project.id)}">下载 Excel</button>` : ""));
-  rows.push(row(`${project.year} 年度监测计划`, plan ? `第 ${plan.revision} 版 · 编制 ${plan.preparedBy}` : "Lumino 起草中", plan?.decidedBy ? `${plan.decidedBy} ${plan.status === "SIGNED" ? "签收" : "要求修改"} · ${realWhen(plan.decidedAt)}` : "企业内部",
-    !plan ? statusChip("起草中", "locked") : plan.status === "SIGNED" ? statusChip("已签收") : statusChip(plan.status === "PUBLISHED" ? "待签收" : "已要求修改", "warn"),
-    `<button class="text-button" type="button" data-customer-view="plan">查看</button>${plan && canDownload ? ` <button class="text-button" type="button" data-monitoring-plan-download="${safe(project.id)}">${data.tenant?.isDemo ? "下载预览" : "下载 Excel"}</button>` : ""}`));
+  rows.push(row(`${project.year} 年度监测计划摘要`, plan ? `第 ${plan.revision} 版 · 编制 ${plan.preparedBy} · 正式计划文件待补` : "Lumino 起草中", plan?.decidedBy ? `${plan.decidedBy} ${plan.status === "SIGNED" ? "签收" : "要求修改"} · ${realWhen(plan.decidedAt)}` : "企业内部",
+    !plan ? statusChip("起草中", "locked") : plan.current === false ? statusChip("历史摘要 · 待修订", "warn") : plan.status === "SIGNED" ? statusChip("摘要已签收") : statusChip(plan.status === "PUBLISHED" ? "待签收摘要" : "已要求修改", "warn"),
+    `<button class="text-button" type="button" data-customer-view="plan">查看</button>${plan && canDownload ? ` <button class="text-button" type="button" data-monitoring-plan-download="${safe(project.id)}">下载摘要</button>` : ""}`));
   rows.push(row("第三方核查报告", verification ? `${verificationCurrent ? "" : "上一版 · "}${verification.verifier}${verification.reportRef ? ` · 报告 ${verification.reportRef}` : ""}` : "专家签字后由 Lumino 发起", verification ? `送核查快照第 ${verification.snapshotRevision} 版${verificationCurrent ? "" : "；本版待核查"}` : "核查机构",
     !verification ? statusChip("未开始", "locked") : !verificationCurrent ? statusChip("本版待核查", "warn") : verification.status === "CLOSED" ? statusChip({ VERIFIED: "核查通过", VERIFIED_WITH_COMMENTS: "通过（附意见）", NOT_VERIFIED: "未通过" }[verification.conclusion], verification.conclusion === "NOT_VERIFIED" ? "warn" : "") : statusChip("核查中", "warn"),
     `<button class="text-button" type="button" data-customer-view="cbam-deliverables" data-focus=".verification-panel">查看</button>`));

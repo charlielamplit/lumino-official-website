@@ -486,19 +486,19 @@ async function draftMonitoringPlan(expert, { projectId, requestId = null } = {},
   }, options);
 }
 
-async function updateMonitoringPlanItem(expert, { projectId, key, method, owner, frequency, note, requestId = null } = {}, options = {}) {
+async function updateMonitoringPlanItem(expert, { projectId, key, method, owner, frequency, note, source, check, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
     const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
     const before = draft.content.sections.find((section) => section.id === "data")?.items.find((item) => item.key === key);
-    const oldFields = before && { method: before.method, owner: before.owner, frequency: before.frequency, note: before.note };
-    const content = editItem(draft.content, String(key || ""), { method, owner, frequency, note });
+    const oldFields = before && { method: before.method, owner: before.owner, frequency: before.frequency, note: before.note, source: before.source || "", check: before.check || "" };
+    const content = editItem(draft.content, String(key || ""), { method, owner, frequency, note, source, check });
     if (!content) throw fail("RESOURCE_NOT_FOUND", 404, "计划中没有这一项");
     await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(content)]);
     const after = content.sections.find((section) => section.id === "data").items.find((item) => item.key === key);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.edit", draft.id, { projectId, key, before: oldFields,
-      after: { method: after.method, owner: after.owner, frequency: after.frequency, note: after.note }, requestId });
+      after: { method: after.method, owner: after.owner, frequency: after.frequency, note: after.note, source: after.source || "", check: after.check || "" }, requestId });
     return { id: draft.id };
   }, options);
 }
