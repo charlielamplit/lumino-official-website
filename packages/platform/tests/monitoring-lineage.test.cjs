@@ -65,6 +65,7 @@ test("request periods stay separate when one quarter has no evidence", () => {
   const result = itemLineage(data, project, plan, item);
   assert.deepEqual(result.requests.map(({ period, status }) => [period, status]),
     [["2026-Q1", "CONFIRMED"], ["2026-Q2", "NOT_COLLECTED"]]);
+  assert.deepEqual(result.periodGaps.map(({ period }) => period), ["2026-Q2"]);
 });
 
 test("existing fuel facts remain visible without claiming a complete plan collection rule", () => {
@@ -93,4 +94,17 @@ test("voided and superseded evidence stays visible without counting as current",
   assert.equal(result.files[0].previousVersions[0].note, "原件作废");
   assert.equal(result.files[0].replaced, true);
   assert.equal(result.status, "UPLOADED");
+});
+
+test("pending candidates on replaced originals remain history and cannot block the current chain", () => {
+  const old = file("file-old", "r1");
+  const current = { ...file("file-new", "r1"), supersedesEvidenceId: old.id };
+  const data = { records: [request("r1", "f-1")], evidence: [old, current],
+    usage: { candidates: [{ id: "candidate-old", evidenceId: old.id, facilityRecordId: "f-1",
+      dataItemCode: "PRECURSOR_T", outputBasis: "ISSUED_QUANTITY" }], facts: [fact("fact-new", current.id)] }, cbam: [] };
+  const result = itemLineage(data, project, plan, item);
+  assert.equal(result.status, "CONFIRMED");
+  assert.equal(result.counts.candidates, 0);
+  assert.equal(result.files[0].candidates.length, 1);
+  assert.deepEqual(result.periodGaps, []);
 });
