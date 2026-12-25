@@ -520,6 +520,14 @@ test("default-only project locks a named method without a facility, then invalid
   const signedPlan = await db.decideMonitoringPlan(session, { projectId: project.id, decision: "sign", expectedSha256: planPublished.contentSha256 });
   assert.equal(signedPlan.createdRequests, 1, "default-only signing creates one project-level declaration evidence plan, without facility actual-data plans");
   assert.deepEqual((await records({ session }, "material_request")).map((item) => item.dataItemCode), ["SCOPE_DOCUMENTS"]);
+  assert.equal((await db.portalCbam(session)).find((item) => item.projectId === project.id).snapshots[0].current, false,
+    "a snapshot made before signing cannot stand for the newly signed monitoring plan");
+  await assert.rejects(db.createCbamEstimate(session, { snapshotId: first.snapshotId, lookup }), { code: "REVISION_CONFLICT" });
+  const pinned = await db.createCbamSnapshot(session, { projectId: project.id });
+  const pinnedSnapshot = (await db.portalCbam(session)).find((item) => item.projectId === project.id).snapshots[0];
+  assert.equal(pinnedSnapshot.current, true);
+  assert.deepEqual(pinnedSnapshot.monitoringPlan, { id: planPublished.id, revision: planPublished.revision, sha256: planPublished.contentSha256 });
+  assert.notEqual(pinned.snapshotId, first.snapshotId);
   await db.updatePortalProjectRecord(session, { recordId: product.id, kind: "product", record: { ...original, quantityTonnes: 120 } });
   assert.equal((await db.portalCbam(session)).find((item) => item.projectId === project.id).snapshots[0].current, false);
   await assert.rejects(db.createCbamEstimate(session, { snapshotId: first.snapshotId, lookup }), { code: "REVISION_CONFLICT" });

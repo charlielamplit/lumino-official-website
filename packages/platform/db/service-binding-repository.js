@@ -239,6 +239,19 @@ async function buildInputs(client, tenantId, project, { lock = false } = {}) {
       coveredDays: inputs.filter((item) => item.facility_record_id === line.facilityRecordId && item.data_item_code === line.dataItemCode
         && item.product_record_id === line.productRecordId).reduce((sum, item) => sum + days(item.period_start, item.period_end), 0) })),
   };
+  // The signed plan is part of the frozen calculation context. A later plan
+  // revision changes the input hash and makes earlier snapshots stale.
+  if ((await client.query("SELECT to_regclass('monitoring_plans') IS NOT NULL AS ready")).rows[0].ready) {
+    const plan = (await client.query(
+      `SELECT id, revision, content_sha256, scope_sha256 FROM monitoring_plans
+       WHERE tenant_id = $1 AND project_id = $2 AND status = 'SIGNED' ORDER BY revision DESC LIMIT 1`,
+      [tenantId, project.id],
+    )).rows[0];
+    const currentScope = plan ? await scopeContent(client, tenantId, project.id) : null;
+    if (plan && plan.scope_sha256 === currentScope.sha256) {
+      content.monitoringPlan = { id: plan.id, revision: plan.revision, sha256: plan.content_sha256 };
+    }
+  }
   // Reasons a calculation must not run on these inputs yet.
   const blockers = [];
   const bases = new Map();
@@ -489,12 +502,13 @@ async function portalCbam(session, options = {}) {
         supplierEmissions: built.content.supplierEmissions,
         coverage: built.content.coverage,
         bindings: built.inputs.map((row) => ({ id: row.binding_id, factId: row.fact_id, factVersionId: row.version_id, revision: row.revision,
-          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, outputBasis: row.output_basis, precursor: row.precursor || null, documentRef: row.document_ref || null, rawValue: row.raw_value, rawUnit: row.raw_unit,
+          latestRevision: row.latest_revision, linked: row.linked, facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, dataItemCode: row.data_item_code, outputBasis: row.output_basis, precursor: row.precursor || null, stepKey: row.step_key || null, documentRef: row.document_ref || null, rawValue: row.raw_value, rawUnit: row.raw_unit,
           value: row.value, unit: row.unit, periodStart: row.period_start, periodEnd: row.period_end })),
         snapshots: snapshots.map((row) => {
           const content = JSON.parse(row.content);
           return { id: row.id, revision: row.revision, sha256: row.content_sha256, createdAt: row.created_at, createdBy: row.created_by,
-            current: !correctionNeedsSnapshot && row.content_sha256 === built.sha256 && !built.stale, inputs: content.inputs, coverage: content.coverage, periodException: content.periodException || null };
+            current: !correctionNeedsSnapshot && row.content_sha256 === built.sha256 && !built.stale, inputs: content.inputs,
+            monitoringPlan: content.monitoringPlan || null, coverage: content.coverage, periodException: content.periodException || null };
         }),
       });
     }

@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { draftPlan, editItem, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
+const lineage = require("../packages/platform/monitoring-lineage.js");
 
 const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120" }],
   facilities: [{ id: "facility-1", name: "一厂", location: "上海" }],
@@ -14,6 +15,8 @@ const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&"
 const source = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/customer-pages.js"), "utf8");
 const render = vm.runInNewContext(`${source}\nmonitoringPlanHtml`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
 const renderCustomer = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
+const renderWithLineage = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`,
+  { safe, statusChip: (value) => `<chip>${value}</chip>`, window: { LuminoMonitoringLineage: lineage } });
 const expertSource = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/role-pages.js"), "utf8");
 const renderExpert = vm.runInNewContext(`${source}\n${expertSource}\nexpertPlan`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
@@ -99,6 +102,21 @@ test("data methods separate material and finished movements without creating dup
   assert.match(html, /仓库逐批入库记录/);
   assert.match(html, /月末与领用和库存盘点核对/);
   assert.doesNotMatch(html, /data-plan-save=/);
+});
+
+test("customer data methods expose a drillable evidence chain without treating plan-only flows as collected", () => {
+  const content = draftPlan({ ...scope, products: [{ ...scope.products[0], precursors: [{ cnCode: "72083900", sourcing: "PURCHASED", supplier: "甲钢厂" }] }] }, { year: 2026 });
+  const plan = { id: "plan-1", revision: 1, status: "SIGNED", current: true, content, contentSha256: "plan-sha", preparedBy: "专家" };
+  const data = { user: { roles: ["customer_admin"] }, tenant: {}, monitoringPlan: [{ projectId: "project-1", published: plan }],
+    records: [{ id: "request-1", projectId: "project-1", kind: "material_request", dataItemCode: "PRECURSOR_T", facilityId: "facility-1" }],
+    evidence: [{ id: "file-1", projectId: "project-1", materialRequestId: "request-1", filename: "领料单.pdf", version: 1, sha256: "abcd1234" }],
+    assets: [], usage: { candidates: [], facts: [] }, cbam: [] };
+  const html = renderWithLineage(data, { id: "project-1", year: 2026 }, "");
+  assert.match(html, /证据链 · 原件已归档/);
+  assert.match(html, /领料单\.pdf/);
+  assert.match(html, /SHA-256 abcd1234/);
+  assert.match(html, /证据链 · 尚未结构化采集/);
+  assert.match(html, /原件详情/);
 });
 
 test("facility controls start undecided, are explicit, and require fresh review on revision", () => {

@@ -1,0 +1,96 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { itemLineage } = require("../monitoring-lineage.js");
+
+const project = { id: "p", year: 2026 };
+const plan = { id: "plan-1", revision: 2, contentSha256: "plan-sha", status: "SIGNED", current: true };
+const item = { key: "f-1|PRECURSOR_T", dataItemCode: "PRECURSOR_T", facilityId: "f-1", request: true };
+const request = (id, facilityId) => ({ id, projectId: "p", kind: "material_request", dataItemCode: "PRECURSOR_T", facilityId });
+const file = (id, requestId) => ({ id, projectId: "p", materialRequestId: requestId, filename: `${id}.pdf`, version: 1, sha256: `${id}-sha` });
+const fact = (id, evidenceId, facilityRecordId = "f-1") => ({ id, versionId: `${id}-v1`, evidenceId, facilityRecordId,
+  dataItemCode: "PRECURSOR_T", outputBasis: "ISSUED_QUANTITY", rawValue: "10", rawUnit: "t", confirmedBy: "张数据员" });
+
+test("lineage distinguishes original, candidate, confirmed fact, binding, pinned snapshot and reviewed estimate", () => {
+  const row = fact("fact-1", "file-1");
+  const data = { records: [request("r1", "f-1"), request("r2", "f-2")],
+    evidence: [file("file-1", "r1"), file("file-2", "r2")],
+    assets: [{ evidenceId: "file-1", versionId: "asset-v1", revision: 1 }],
+    usage: { candidates: [], facts: [row, fact("fact-2", "file-2", "f-2")], voidedFacts: [] },
+    cbam: [{ projectId: "p", bindings: [{ id: "binding-1", factVersionId: row.versionId, ...row }],
+      snapshots: [{ id: "snapshot-1", revision: 3, current: true, monitoringPlan: { id: "plan-1", revision: 2, sha256: "plan-sha" },
+        inputs: [{ factVersionId: row.versionId, facilityRecordId: "f-1", dataItemCode: "PRECURSOR_T", outputBasis: "ISSUED_QUANTITY" }] }],
+      estimate: { id: "estimate-1", sha256: "estimate-sha" }, review: { current: true } }] };
+  const result = itemLineage(data, project, plan, item);
+  assert.equal(result.status, "REVIEWED_RESULT");
+  assert.deepEqual(result.counts, { requests: 1, files: 1, candidates: 0, facts: 1, bound: 1, frozen: 1, voided: 0, previousVersions: 0, historicalFiles: 0 });
+  assert.equal(result.files[0].assetVersionId, "asset-v1");
+  assert.equal(result.files[0].facts[0].inSnapshot, true);
+  assert.equal(result.snapshot.matchesPlan, true);
+  assert.deepEqual(result.requests.map(({ id, status, factCount }) => [id, status, factCount]), [["r1", "IN_SNAPSHOT", 1]]);
+
+  const pending = { ...data, usage: { ...data.usage, candidates: [{ id: "candidate-1", evidenceId: "file-1", facilityRecordId: "f-1",
+    dataItemCode: "PRECURSOR_T", outputBasis: "ISSUED_QUANTITY" }] } };
+  assert.equal(itemLineage(pending, project, plan, item).status, "NEEDS_REVIEW");
+  const old = { ...data, cbam: [{ ...data.cbam[0], snapshots: [{ ...data.cbam[0].snapshots[0], current: false }] }] };
+  assert.equal(itemLineage(old, project, plan, item).status, "SNAPSHOT_STALE");
+  const unpinned = { ...data, cbam: [{ ...data.cbam[0], snapshots: [{ ...data.cbam[0].snapshots[0], monitoringPlan: null }] }] };
+  assert.equal(itemLineage(unpinned, project, plan, item).status, "PLAN_UNPINNED");
+});
+
+test("plan-only business flows do not borrow a nearby emissions fact or claim completion", () => {
+  const data = { records: [request("r1", "f-1")], evidence: [file("file-1", "r1")],
+    usage: { facts: [fact("fact-1", "file-1")], candidates: [] }, cbam: [] };
+  for (const code of ["RAW_BALANCE", "OUTSOURCED_MOVEMENT", "ELECTRICITY_FLOW"]) {
+    const result = itemLineage(data, project, plan, { ...item, key: `f-1|${code}`, dataItemCode: code, request: false });
+    assert.equal(result.status, "PLAN_ONLY");
+    assert.equal(result.counts.facts, 0);
+  }
+  const receipt = itemLineage(data, project, plan, { ...item, key: "f-1|RAW_RECEIPT", dataItemCode: "RAW_RECEIPT", request: false });
+  assert.equal(receipt.status, "PLAN_ONLY");
+  assert.equal(receipt.counts.facts, 0, "an issue quantity is not a receipt quantity");
+});
+
+test("an unrelated snapshot cannot make a missing supplier declaration look stale", () => {
+  const declaration = { ...item, key: "f-1|PRECURSOR_SEE", dataItemCode: "PRECURSOR_SEE" };
+  const data = { records: [], evidence: [], usage: { candidates: [], facts: [] },
+    cbam: [{ projectId: "p", snapshots: [{ id: "old", current: false, inputs: [], monitoringPlan: null }] }] };
+  assert.equal(itemLineage(data, project, plan, declaration).status, "NOT_COLLECTED");
+});
+
+test("request periods stay separate when one quarter has no evidence", () => {
+  const data = { records: [{ ...request("r2", "f-1"), period: "2026-Q2" }, { ...request("r1", "f-1"), period: "2026-Q1" }],
+    evidence: [file("file-1", "r1")], usage: { candidates: [], facts: [fact("fact-1", "file-1")] }, cbam: [] };
+  const result = itemLineage(data, project, plan, item);
+  assert.deepEqual(result.requests.map(({ period, status }) => [period, status]),
+    [["2026-Q1", "CONFIRMED"], ["2026-Q2", "NOT_COLLECTED"]]);
+});
+
+test("existing fuel facts remain visible without claiming a complete plan collection rule", () => {
+  const fuelItem = { ...item, key: "f-1|FUEL", dataItemCode: null, request: false };
+  const fuelFact = { ...fact("fuel-1", "fuel-file"), dataItemCode: "NATURAL_GAS_NM3", outputBasis: null };
+  const data = { records: [{ ...request("fuel-request", "f-1"), dataItemCode: "NATURAL_GAS_NM3" }],
+    evidence: [file("fuel-file", "fuel-request")], usage: { candidates: [], facts: [fuelFact] }, cbam: [] };
+  const result = itemLineage(data, project, plan, fuelItem);
+  assert.equal(result.status, "SUPPORTING_FACTS");
+  assert.equal(result.counts.facts, 1);
+});
+
+test("voided and superseded evidence stays visible without counting as current", () => {
+  const old = { ...file("file-old", "r1") };
+  const current = { ...file("file-new", "r1"), supersedesEvidenceId: "file-old" };
+  const data = { records: [request("r1", "f-1")], evidence: [old, current],
+    usage: { candidates: [], facts: [fact("fact-old", "file-old")], voidedFacts: [
+      { projectId: "p", facilityRecordId: "f-1", dataItemCode: "PRECURSOR_T", outputBasis: "ISSUED_QUANTITY", factId: "fact-void" }],
+    factVersions: [{ factId: "fact-void", versionId: "void-v1", evidenceId: "file-old", revision: 1,
+      rawValue: "8", rawUnit: "t", note: "原件作废" }] }, cbam: [] };
+  const result = itemLineage(data, project, plan, item);
+  assert.equal(result.counts.files, 1);
+  assert.equal(result.counts.facts, 0);
+  assert.equal(result.counts.voided, 1);
+  assert.equal(result.counts.previousVersions, 1);
+  assert.equal(result.files[0].previousVersions[0].note, "原件作废");
+  assert.equal(result.files[0].replaced, true);
+  assert.equal(result.status, "UPLOADED");
+});

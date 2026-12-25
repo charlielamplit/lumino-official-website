@@ -1161,7 +1161,38 @@
     : item.dataItemCode === "PRODUCTION_T" ? "PRODUCTION"
     : item.dataItemCode === "OUTSOURCED_GAS_NM3" ? "OUTSOURCING" : item.key?.endsWith("|FUEL") ? "ENERGY" : "OTHER");
 
-  function monitoringPlanHtml(plan, { editable = false, projectId = "", evidenceLinks = [], assets = [], canLink = false, sectionIds = null, showHead = true } = {}) {
+  function monitoringLineageHtml(data, project, plan, item) {
+    const model = typeof window !== "undefined" ? window.LuminoMonitoringLineage?.itemLineage(data, project, plan, item) : null;
+    if (!model) return "";
+    const labels = { PLAN_ONLY: "尚未结构化采集", SUPPORTING_FACTS: "已有相关事实，计划项待核对", NOT_COLLECTED: "待取得原件", UPLOADED: "原件已归档", NEEDS_REVIEW: "候选待人工核对",
+      CONFIRMED: "事实已确认", BOUND: "已关联核算项", IN_SNAPSHOT: "已进入测算快照", CALCULATED: "已产生测算结果",
+      REVIEWED_RESULT: "结果已复核", PLAN_STALE: "计划待签收或修订", SNAPSHOT_STALE: "测算快照已过期", PLAN_UNPINNED: "快照未锁定此版计划" };
+    const note = model.status === "PLAN_ONLY" ? "此项目前是计划要求或辅助记录；附近的数值事实不能代替采购、库存、成品或外协流水及其对账。"
+      : model.status === "SUPPORTING_FACTS" ? "已找到相关事实，但本计划项未建立独立收资任务或对账程序；需由企业和专家核对来源及适用口径。"
+      : model.status === "PLAN_STALE" ? "当前计划未签收或年度范围已变化；现有文件和事实保留历史，但不能代表本版计划已执行。"
+      : model.status === "SNAPSHOT_STALE" ? "事实或计划在快照后发生变化；需重新生成测算快照并复核。"
+      : model.status === "PLAN_UNPINNED" ? "现有快照没有固定当前签收的计划版本；需重新生成测算快照。"
+      : "每一步分别留存。文件上传、候选识别和事实确认都不等于已纳入测算。";
+    const locator = (value) => { const found = Array.isArray(value) ? value : value ? [value] : []; return found.map((part) => {
+      if (typeof part === "string") return part;
+      return [part.sheet && `工作表 ${part.sheet}`, part.page && `第 ${part.page} 页`, part.row && `第 ${part.row} 行`, part.cell].filter(Boolean).join(" · ") || JSON.stringify(part);
+    }).filter(Boolean).join("；"); };
+    const fileRows = model.files.map((file) => `<li><div><strong>${safe(file.filename)}</strong> ${file.voided ? statusChip("已作废", "warn") : file.replaced ? statusChip("已替代", "warn") : statusChip("当前原件", "")}
+      <small>原件 v${safe(file.version)} · ${safe(file.sha256 ? `SHA-256 ${file.sha256.slice(0, 16)}…` : "校验值待生成")}${file.assetVersionId ? ` · 资料版本 ${safe(file.assetVersionId)}` : ""} · ${safe(customerEvidenceStatusLabel(file, data.usage))}</small></div>
+      <button class="text-button" type="button" data-customer-detail="evidence:${safe(file.id)}">原件详情</button>
+      ${file.candidates.map((candidate) => `<p>识别候选 · ${safe(candidate.origin === "MANUAL" ? "人工录入" : "自动提取")} · ${safe(candidate.rawValue)} ${safe(candidate.rawUnit)}${locator(candidate.sourceLocators) ? ` · ${safe(locator(candidate.sourceLocators))}` : " · 来源位置待补"} · 待具名核对</p>`).join("")}
+      ${file.facts.map((fact) => `<p>事实 v${safe(fact.revision)} · ${safe(fact.rawValue)} ${safe(fact.rawUnit)} · ${safe(fact.confirmedBy || "核对人待记录")}${fact.confirmedAt ? ` · ${safe(new Date(fact.confirmedAt).toLocaleDateString("zh-CN"))}` : ""}${locator(fact.sourceLocators) ? ` · ${safe(locator(fact.sourceLocators))}` : " · 来源位置待补"}<br><small>${fact.historical ? "原件已替代，需核对现行事实" : fact.inSnapshot ? `已进入快照 ${safe(model.snapshot?.id || "")}` : fact.binding ? `已绑定核算项 ${safe(fact.binding.id || "")}` : "尚未绑定测算"}</small></p>`).join("")}
+      ${file.previousVersions.map((version) => `<p>历史事实 v${safe(version.revision)} · ${safe(version.rawValue)} ${safe(version.rawUnit)} · ${safe(version.confirmedBy || "核对人待记录")}${version.note ? ` · 更正说明：${safe(version.note)}` : ""}<br><small>保留原版本；当前计算不自动沿用</small></p>`).join("")}</li>`).join("");
+    const requestRows = model.requests.map((request) => `<li><strong>${safe(request.period || "期间待核对")}</strong> · ${safe(labels[request.status] || request.status)} · ${request.fileCount} 份当前原件 · ${request.factCount} 项现行事实</li>`).join("");
+    return `<details class="plan-lineage"><summary>证据链 · ${safe(labels[model.status] || model.status)} <small>${model.counts.files} 份当前原件 · ${model.counts.facts} 项现行事实 · ${model.counts.frozen} 项进入快照</small></summary>
+      <div class="plan-lineage__body"><p>${safe(note)}</p><ol class="plan-lineage__steps"><li>计划第 ${safe(model.planRevision)} 版 · ${model.planCurrent ? "已签收且范围一致" : "待签收或范围变化"}</li><li>${model.counts.requests} 项材料任务 · ${model.counts.files} 份当前原件</li><li>${model.counts.candidates} 项待核候选 · ${model.counts.facts} 项具名确认事实</li><li>${model.counts.bound} 项绑定核算 · ${model.counts.frozen} 项固定在快照</li><li>${model.snapshot ? `快照 v${safe(model.snapshot.revision)} · ${model.snapshot.current ? "当前" : "已过期"} · ${model.snapshot.matchesPlan ? "已固定本版计划" : "未固定本版计划"}` : "尚无测算快照"}${model.estimate ? ` · ${model.estimate.reviewCurrent ? "结果已复核" : "有结果，待复核"}` : ""}</li></ol>
+      ${requestRows ? `<div class="plan-lineage__requests"><strong>逐期间材料任务</strong><ul>${requestRows}</ul><small>任务状态只表示有无相应原件与事实；是否覆盖整段期间仍需核对事实日期。</small></div>` : ""}
+      ${model.files.length ? `<ul class="plan-lineage__files">${fileRows}</ul>` : "<p>暂无对应原件。计划列出的建议单据不等于已经取得证据。</p>"}
+      ${model.voidedFacts.length ? `<p>另有 ${model.voidedFacts.length} 项已作废事实，保留在数据总账历史中。</p>` : ""}
+      <button class="text-button" type="button" data-customer-view="data-calculation">前往材料与数据 →</button></div></details>`;
+  }
+
+  function monitoringPlanHtml(plan, { editable = false, projectId = "", evidenceLinks = [], assets = [], canLink = false, sectionIds = null, showHead = true, workspace = null, project = null } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
     const sections = plan.content.sections.filter((section) => !sectionIds || sectionIds.includes(section.id)).map((section) => {
       if (section.id === "controls") {
@@ -1224,7 +1255,8 @@
           `<article class="plan-data-item"><div class="plan-data-item__head"><div><small>${safe(item.facilityName)} · ${item.request ? "资料收集" : "来源与核对"}</small><strong>${safe(item.title)}</strong></div><span>${safe(planFrequency[item.frequency] || item.frequency)}</span></div>
           <div class="plan-data-item__summary"><div><small>实际数据来源</small><span>${safe(item.source || "待企业提供并由专家核对")}</span></div><div><small>责任岗位</small><span>${safe(item.owner || "待指定")}</span></div></div>
           <div class="plan-data-item__summary"><div><small>交叉核对与差异处理</small><span>${safe(item.check || "待专家确定")}</span></div><div><small>建议原件</small><span>${safe((item.documents || []).join("、") || "需核对实际来源")}</span></div></div>
-          <details><summary>查看监测方法与备注</summary><p>${safe(item.method)}</p>${item.note ? `<p>备注：${safe(item.note)}</p>` : ""}</details></article>`).join("")}</div></div>` : ""; }).join("")}</section>`;
+          <details><summary>查看监测方法与备注</summary><p>${safe(item.method)}</p>${item.note ? `<p>备注：${safe(item.note)}</p>` : ""}</details>
+          ${workspace && project ? monitoringLineageHtml(workspace, project, plan, item) : ""}</article>`).join("")}</div></div>` : ""; }).join("")}</section>`;
       return `<section class="plan-section"><h4>修改数据来源与方法</h4><p class="plan-data-note">企业提交原始事实与单据；编制专家核定实际来源、参数方法和交叉核对规则。保存后提交独立复核。</p><div class="plan-data-editor">${section.items.map((item) =>
         `<article data-plan-item="${safe(item.key)}" data-plan-title="${safe(item.title)}" data-original="${safe(JSON.stringify({ method: item.method, frequency: item.frequency, owner: item.owner || "", note: item.note || "", source: item.source || "", check: item.check || "" }))}"><div class="plan-data-editor__head"><div><small>${safe(item.facilityName)} · ${item.request ? "资料收集" : "来源与核对"}</small><strong>${safe(item.title)}</strong></div><span>${safe(planFrequency[item.frequency] || item.frequency)}</span></div>
           <div class="plan-data-editor__fields"><label>实际数据来源<textarea name="source" rows="2" maxlength="300" placeholder="如：仓库系统的逐批入库记录；需说明单据编号和计量点">${safe(item.source || "")}</textarea></label><label>交叉核对与差异处理<textarea name="check" rows="2" maxlength="500" placeholder="如：月末与领用及库存盘点核对；异常由谁调查">${safe(item.check || "")}</textarea></label><label class="plan-data-editor__wide">监测方法<textarea name="method" rows="3" maxlength="500">${safe(item.method)}</textarea></label><label>频次<select name="frequency">${Object.entries(planFrequency).map(([key, label]) => `<option value="${key}" ${key === item.frequency ? "selected" : ""}>${label}</option>`).join("")}</select></label><label>责任岗位<input name="owner" maxlength="60" value="${safe(item.owner || "")}" placeholder="如：仓管 / 生产主管"></label><label class="plan-data-editor__wide">备注<input name="note" maxlength="300" value="${safe(item.note || "")}"></label></div><div class="plan-data-editor__actions"><small>建议原件：${safe((item.documents || []).join("、") || "需核对")}</small><button class="text-button" type="button" data-plan-save="${safe(projectId)}">保存本项</button></div></article>`).join("")}</div></section>`;
@@ -1350,7 +1382,7 @@
         ${monitoringPlanHtml(plan, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}<h3 class="plan-topic-title">正式计划还需核对</h3>${monitoringTopicList("scope")}`)}
       ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>业务数据链与监测方法</h3><p>先核对每类原始事实如何形成，再看已发布版的收集方法。计划中提到某种单据，不代表该数据已单独采集、对账或获专家确认。</p><button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
         ${monitoringDataChainCoverage(items)}
-        ${monitoringPlanHtml(plan, { sectionIds: ["data", "defaults", "quality"], showHead: false })}<h3 class="plan-topic-title">逐项适用性与方法</h3>${monitoringTopicList("method")}`)}
+        ${monitoringPlanHtml(plan, { sectionIds: ["data", "defaults", "quality"], showHead: false, workspace: data, project })}<h3 class="plan-topic-title">逐项适用性与方法</h3>${monitoringTopicList("method")}`)}
       ${monitoringTab("quality", "质量控制", `<div class="plan-tab-intro"><h3>企业实际执行的控制</h3><p>逐设施核对计量、数据流、人员分工、复核、纠错及记录保存。企业说明真实程序并保留凭证；专家判断充分性和不适用依据。</p>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
         ${controls.length ? `<div class="plan-quality-overview"><div><small>逐设施控制清单</small><strong>${controls.filter((item) => item.reviewed).length}/${controls.length} 项已核对</strong></div><div><small>覆盖设施</small><strong>${new Set(controls.map((item) => item.facilityId)).size} 座</strong></div><div><small>法定控制类别</small><strong>8 类</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality", "controls"], showHead: false, projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [], canLink: canEdit && plan.status === "SIGNED" && plan.current })}` : `<div class="plan-quality-overview"><div><small>逐设施控制项</small><strong>0 项</strong></div><div><small>法定控制类别</small><strong>8 类待核对</strong></div><div><small>当前版本</small><strong>需新修订</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality"], showHead: false })}${missingControlFramework()}`}<h3 class="plan-topic-title">控制体系完整性</h3>${monitoringTopicList("quality")}`)}
       ${monitoringTab("versions", "版本与交付", `<div class="plan-tab-intro"><h3>审阅、修订与留存</h3><p>可下载的是此版监测计划摘要与数据收集清单${plan.current === false ? "；年度范围已变更，此版只供历史查阅" : ""}，尚不是正式英文监测计划书。正式文件需补齐章节、受控边界图和批准信息后另行交付。${plan.status === "SIGNED" ? "本版已签收，当前系统尚无独立的签收后修订申请入口。" : ""}</p><button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}">${data.tenant?.isDemo ? "下载摘要预览" : "下载计划摘要"}</button></div>

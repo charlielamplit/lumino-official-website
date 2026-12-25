@@ -8383,6 +8383,22 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-data-item details { margin-top: 12px; border-top: 1px solid var(--line); }
 .plan-data-item details summary { padding-top: 12px; color: var(--green); cursor: pointer; font-weight: 600; }
 .plan-data-item details p { margin: 10px 0 0; line-height: 1.65; }
+.plan-data-item .plan-lineage { margin-top: 12px; border-top: 1px solid var(--line); }
+.plan-lineage > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plan-lineage > summary small { color: var(--muted); font-weight: 400; text-align: right; }
+.plan-lineage__body { padding: 3px 0 6px; }
+.plan-lineage__steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin: 14px 0; padding: 0; counter-reset: chain; list-style: none; }
+.plan-lineage__steps li { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); font-size: .78rem; line-height: 1.45; }
+.plan-lineage__requests { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.plan-lineage__requests ul { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0; padding-left: 18px; font-size: .8rem; }
+.plan-lineage__requests small { color: var(--muted); }
+.plan-lineage__files { margin: 12px 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.plan-lineage__files li { padding: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.plan-lineage__files li:last-child { border-bottom: 0; }
+.plan-lineage__files li > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.plan-lineage__files li small { color: var(--muted); }
+.plan-lineage__files li p { margin: 7px 0 0; font-size: .8rem; }
+@media (max-width: 640px) { .plan-lineage > summary { align-items: flex-start; flex-direction: column; } .plan-lineage > summary small { text-align: left; } }
 .plan-data-editor { display: grid; gap: 14px; }
 .plan-data-editor > article { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
 .plan-data-editor__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
