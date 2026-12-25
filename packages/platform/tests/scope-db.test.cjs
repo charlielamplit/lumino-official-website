@@ -358,6 +358,28 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     [1, view.signed.id, controlKey, "CALIBRATION_CERTIFICATE", "scope.txt", "协调人"]);
   await assert.rejects(query("UPDATE monitoring_control_evidence SET subject = '改写' WHERE id = $1", [registered.id]), /immutable/);
 
+  const dataRequest = (await records(who, "material_request")).find((item) => item.dataItemCode === "PRODUCTION_T");
+  const dataFile = await upload({ ...who, requestId: dataRequest.id }, "期初库存 100 吨", "OTHER");
+  const dataAsset = (await db.portalWorkspace(who.session)).assets.find((item) => item.evidenceId === dataFile.id);
+  const dataLink = { projectId, planId: view.signed.id, itemKey: `${who.facility.id}|RAW_BALANCE`,
+    assetId: dataAsset.id, assetVersionId: dataAsset.versionId, recordType: "OPENING_STOCK",
+    periodStart: "2026-01-01", periodEnd: "2026-01-31", sourceLocator: "库存表第 2 行" };
+  await assert.rejects(db.registerMonitoringDataEvidence(who.session, { ...dataLink, recordType: "RECEIPT" }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.registerMonitoringDataEvidence(who.session, { ...dataLink, periodEnd: "2026-02-30" }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.registerMonitoringDataEvidence({ ...who.session, userId: account.user.id, email }, dataLink), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(db.registerMonitoringDataEvidence(who.session, { ...dataLink, planId: firstPublishedId }), { code: "CONFLICT" });
+  const linkedData = await db.registerMonitoringDataEvidence(who.session, dataLink);
+  await assert.rejects(db.registerMonitoringDataEvidence(who.session, dataLink), { code: "REVISION_CONFLICT" });
+  const indexedData = (await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id);
+  assert.deepEqual([indexedData.itemKey, indexedData.recordType, indexedData.evidenceId, indexedData.sourceLocator, indexedData.registeredBy],
+    [dataLink.itemKey, "OPENING_STOCK", dataFile.id, "库存表第 2 行", "协调人"]);
+  assert.deepEqual(await db.portalMonitoringDataEvidence({ ...who.session, userId: account.user.id, email }), []);
+  await assert.rejects(query("UPDATE monitoring_data_evidence SET source_locator = '改写' WHERE id = $1", [linkedData.id]), /immutable/);
+  await assert.rejects(db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "太短" }), { code: "VALIDATION_FAILED" });
+  await db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "此文件实际不是期初库存记录" });
+  assert.equal((await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id).voidReason, "此文件实际不是期初库存记录");
+  await assert.rejects(db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "再次撤销同一关联记录" }), { code: "REVISION_CONFLICT" });
+
   const reviewControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "REVIEW");
   const finding = { projectId, planId: view.signed.id, controlKey: reviewControl.key,
     facilityRecordId: who.facility.id, productRecordId: product.id, dataItemCode: "PRODUCTION_T", periodStart: "2026-06-01", periodEnd: "2026-06-30",
@@ -474,6 +496,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
+    "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.data.evidence.void",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding.resolve",

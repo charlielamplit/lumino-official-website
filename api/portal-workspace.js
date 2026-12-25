@@ -63,6 +63,7 @@ async function customerWorkspace(session) {
       verification: scoped ? [] : await platformDb.portalVerification(session),
       deadlineNotifications: await platformDb.portalDeadlineNotifications(session),
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
+      monitoringDataEvidence: scoped ? [] : await platformDb.portalMonitoringDataEvidence(session),
       capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentReads: agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
   if (scoped) {
@@ -430,6 +431,21 @@ export default async function handler(request, response) {
           assetId: body.assetId, assetVersionId: body.assetVersionId, recordType: body.recordType, periodStart: body.periodStart,
           periodEnd: body.periodEnd, subject: body.subject, ownerRole: body.ownerRole, requestId,
         }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "link_plan_data_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.registerMonitoringDataEvidence(session, {
+          projectId: body.projectId, planId: body.planId, itemKey: body.itemKey,
+          assetId: body.assetId, assetVersionId: body.assetVersionId, recordType: body.recordType,
+          periodStart: body.periodStart, periodEnd: body.periodEnd, sourceLocator: body.sourceLocator,
+          note: body.note, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "void_plan_data_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.voidMonitoringDataEvidence(session, {
+          projectId: body.projectId, linkId: body.linkId, reason: body.reason, requestId,
+        }), { requestId });
       }
       if (request.body?.operation === "record_control_finding") {
         const body = request.body;

@@ -24,7 +24,7 @@ test("lineage distinguishes original, candidate, confirmed fact, binding, pinned
       estimate: { id: "estimate-1", sha256: "estimate-sha" }, review: { current: true } }] };
   const result = itemLineage(data, project, plan, item);
   assert.equal(result.status, "REVIEWED_RESULT");
-  assert.deepEqual(result.counts, { requests: 1, files: 1, candidates: 0, facts: 1, bound: 1, frozen: 1, voided: 0, previousVersions: 0, historicalFiles: 0 });
+  assert.deepEqual(result.counts, { requests: 1, files: 1, supportingFiles: 0, candidates: 0, facts: 1, bound: 1, frozen: 1, voided: 0, previousVersions: 0, historicalFiles: 0 });
   assert.equal(result.files[0].assetVersionId, "asset-v1");
   assert.equal(result.files[0].facts[0].inSnapshot, true);
   assert.equal(result.snapshot.matchesPlan, true);
@@ -107,4 +107,20 @@ test("pending candidates on replaced originals remain history and cannot block t
   assert.equal(result.counts.candidates, 0);
   assert.equal(result.files[0].candidates.length, 1);
   assert.deepEqual(result.periodGaps, []);
+});
+
+test("supplemental original stays separate from a confirmed quantity and loses current status after withdrawal", () => {
+  const receipt = { ...item, key: "f-1|RAW_RECEIPT", dataItemCode: "RAW_RECEIPT", request: false };
+  const link = { id: "link-1", projectId: "p", planId: plan.id, itemKey: receipt.key,
+    evidenceId: "file-1", evidenceSha256: "a".repeat(64), recordType: "RECEIPT" };
+  const data = { monitoringDataEvidence: [link], records: [], evidence: [], usage: { candidates: [], facts: [] }, cbam: [] };
+  const result = itemLineage(data, project, plan, receipt);
+  assert.equal(result.status, "SUPPORTING_FILES");
+  assert.equal(result.counts.supportingFiles, 1);
+  assert.equal(result.counts.facts, 0);
+  const withdrawn = itemLineage({ ...data, monitoringDataEvidence: [{ ...link, voidedAt: "2026-12-25" }] }, project, plan, receipt);
+  assert.equal(withdrawn.status, "PLAN_ONLY");
+  assert.equal(withdrawn.supportingLinks.length, 1);
+  const reclassified = itemLineage({ ...data, monitoringDataEvidence: [{ ...link, versionChanged: true }] }, project, plan, receipt);
+  assert.equal(reclassified.counts.supportingFiles, 0);
 });

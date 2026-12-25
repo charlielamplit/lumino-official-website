@@ -3006,6 +3006,42 @@
 
   // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-data-evidence]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const asset = form.elements.assetId.selectedOptions[0];
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "link_plan_data_evidence", projectId: form.dataset.planDataEvidence,
+        planId: form.dataset.planId, itemKey: form.dataset.itemKey,
+        assetId: asset.value, assetVersionId: asset.dataset.version, recordType: form.elements.recordType.value,
+        periodStart: form.elements.periodStart.value, periodEnd: form.elements.periodEnd.value,
+        sourceLocator: form.elements.sourceLocator.value.trim(), note: form.elements.note.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("已关联原件；内容和数量仍需核对");
+    } catch (error) { feedback.textContent = error.message || "关联失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-data-evidence-void]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "void_plan_data_evidence", projectId: form.dataset.planDataEvidenceVoid,
+        linkId: form.dataset.linkId, reason: form.elements.reason.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("已撤销关联，原件与审计记录保留");
+    } catch (error) { feedback.textContent = error.message || "撤销失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-control-evidence]");
     if (!form) return;
     event.preventDefault();

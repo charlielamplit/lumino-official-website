@@ -45,6 +45,9 @@
       && (!item.facilityId || row.facilityId === item.facilityId)).sort((a, b) => String(a.period || "").localeCompare(String(b.period || ""))) : [];
     const requestIds = new Set(requests.map((row) => row.id));
     const files = (data.evidence || []).filter((row) => row.projectId === project.id && requestIds.has(row.materialRequestId));
+    const supportingLinks = (data.monitoringDataEvidence || []).filter((row) => row.projectId === project.id
+      && row.planId === plan.id && row.itemKey === item.key);
+    const currentSupporting = supportingLinks.filter((row) => !row.voidedAt && !row.replaced && !row.evidenceVoided && !row.versionChanged);
     const fileIds = new Set(files.map((row) => row.id));
     const replacedIds = new Set(files.map((row) => row.supersedesEvidenceId).filter(Boolean));
     const voidedIds = new Set((data.voidedEvidence || []).filter((row) => row.projectId === project.id).map((row) => row.id));
@@ -75,7 +78,7 @@
           inSnapshot: frozen.has(fact.versionId), snapshotCurrent: Boolean(snapshot?.current),
           historical: replacedIds.has(file.id) || voidedIds.has(file.id) })) };
     });
-    const counts = { requests: requests.length, files: currentFiles.length, candidates: currentCandidates.length,
+    const counts = { requests: requests.length, files: currentFiles.length, supportingFiles: currentSupporting.length, candidates: currentCandidates.length,
       facts: currentFacts.length, bound: currentFacts.filter((row) => bound.has(row.versionId)).length,
       frozen: currentFacts.filter((row) => frozen.has(row.versionId)).length,
       voided: voidedFacts.length, previousVersions: previousVersions.length, historicalFiles: files.length - currentFiles.length };
@@ -94,7 +97,7 @@
     const planCurrent = plan.status === "SIGNED" && plan.current !== false;
     const isPrimary = Boolean(spec && !spec.supporting && item.request);
     let status = "NOT_COLLECTED";
-    if (!spec || !isPrimary) status = counts.facts ? "SUPPORTING_FACTS" : "PLAN_ONLY";
+    if (!spec || !isPrimary) status = counts.facts ? "SUPPORTING_FACTS" : counts.supportingFiles ? "SUPPORTING_FILES" : "PLAN_ONLY";
     else if (currentCandidates.length) status = "NEEDS_REVIEW";
     else if (counts.facts && counts.frozen && snapshot?.current && cbam?.estimate && cbam?.review?.current) status = "REVIEWED_RESULT";
     else if (counts.facts && counts.frozen && snapshot?.current && cbam?.estimate) status = "CALCULATED";
@@ -108,7 +111,7 @@
     const planMatchesSnapshot = Boolean(planRef && planRef.id === plan.id && planRef.sha256 === plan.contentSha256);
     if (isPrimary && counts.frozen && snapshot && planCurrent && !planMatchesSnapshot) status = "PLAN_UNPINNED";
     return { itemKey: item.key, planId: plan.id, planRevision: plan.revision, planCurrent, year, spec,
-      requests: requestRows, periodGaps, files: entries, voidedFacts, counts, snapshot: snapshot ? { id: snapshot.id, revision: snapshot.revision,
+      requests: requestRows, periodGaps, files: entries, supportingLinks, voidedFacts, counts, snapshot: snapshot ? { id: snapshot.id, revision: snapshot.revision,
         sha256: snapshot.sha256, current: snapshot.current, monitoringPlan: planRef, matchesPlan: planMatchesSnapshot } : null,
       estimate: cbam?.estimate ? { id: cbam.estimate.id, sha256: cbam.estimate.sha256, reviewCurrent: Boolean(cbam.review?.current) } : null,
       status };
