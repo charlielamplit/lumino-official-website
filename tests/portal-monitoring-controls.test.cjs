@@ -36,6 +36,11 @@ test("customer plan has five focused tabs and labels the current file as a summa
   assert.match(html, /data-plan-go="versions"/);
   assert.match(html, /A\.5 14 · 前体来源与消耗/);
   assert.doesNotMatch(html, /data-plan-control-save=/);
+  assert.match(html, /class="plan-method-overview"/);
+  assert.match(html, /<details class="plan-data-chain"/);
+  assert.match(html, /<details class="plan-data-group"/);
+  assert.match(html, /<details class="plan-data-item"/);
+  assert.match(html, /<details class="plan-method-appendix"/);
   const stale = renderCustomer({ user: { roles: ["customer_admin"] }, tenant: { isDemo: false }, monitoringPlan: [
     { projectId: "project-1", published: { ...plan, status: "SIGNED", current: false }, revisions: [] }], assets: [] },
   { id: "project-1", sealedAt: null });
