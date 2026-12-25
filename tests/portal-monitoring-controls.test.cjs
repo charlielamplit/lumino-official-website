@@ -85,14 +85,14 @@ test("draft plan keeps process and data-gap decisions case-specific and supports
   assert.equal(item.frequency, "MONTHLY");
 });
 
-test("data methods separate material and finished movements without creating duplicate quantity requests", () => {
+test("data methods collect movement originals separately from quantity requests", () => {
   const withPrecursor = { ...scope, products: [{ ...scope.products[0], precursors: [{ cnCode: "72083900", sourcing: "PURCHASED", supplier: "供应商" }] }] };
   const content = draftPlan(withPrecursor, { year: 2026 });
   const items = content.sections.find((section) => section.id === "data").items;
   const byCode = (code) => items.find((item) => item.dataItemCode === code);
   assert.ok(byCode("RAW_RECEIPT") && byCode("RAW_BALANCE") && byCode("FINISHED_MOVEMENT") && byCode("ELECTRICITY_FLOW"));
-  assert.equal(byCode("RAW_RECEIPT").request, false);
-  assert.equal(byCode("FINISHED_MOVEMENT").request, false);
+  assert.equal(byCode("RAW_RECEIPT").request, true);
+  assert.equal(byCode("FINISHED_MOVEMENT").request, true);
   assert.equal(byCode("PRECURSOR_T").request, true);
   assert.equal(byCode("PRODUCTION_T").request, true);
   assert.equal(byCode("PRECURSOR_T").frequency, "PER_BATCH");

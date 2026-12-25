@@ -259,7 +259,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   for (const code of ["OUTSOURCED_MOVEMENT", "OUTSOURCED_GAS_NM3", "RAW_RECEIPT", "PRECURSOR_T", "RAW_BALANCE",
     "PRODUCTION_T", "FINISHED_MOVEMENT", "PRECURSOR_SEE", "ELECTRICITY_FLOW"]) assert.ok(items.some((item) => item.dataItemCode === code), code);
   assert.ok(items.filter((item) => ["RAW_RECEIPT", "RAW_BALANCE", "FINISHED_MOVEMENT", "OUTSOURCED_MOVEMENT", "ELECTRICITY_FLOW"].includes(item.dataItemCode))
-    .every((item) => item.request === false), "source and reconciliation items must not create duplicate quantity requests");
+    .every((item) => item.request === true), "source and reconciliation originals need collection tasks distinct from quantity requests");
   assert.equal(plan.content.version, 2);
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
   assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
@@ -328,10 +328,14 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
   const signed = await db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: plan.contentSha256 });
   const quarters = db.quartersSoFar(2026);
-  // Production annual by edit, precursor quarterly, supplier and contractor annual; fuel creates none.
-  assert.equal(signed.createdRequests, 1 + quarters + 1 + 1);
+  // Production annual by edit, precursor quarterly, supplier and contractor annual;
+  // five supporting original-record packs are annual, while fuel creates none.
+  assert.equal(signed.createdRequests, 1 + quarters + 1 + 1 + 5);
   const requests = (await records(who, "material_request")).map((item) => item.dataItemCode).filter((code) => code !== "SCOPE_DOCUMENTS");
-  assert.deepEqual([...new Set(requests)].sort(), ["OUTSOURCED_GAS_NM3", "PRECURSOR_SEE", "PRECURSOR_T", "PRODUCTION_T"]);
+  assert.deepEqual([...new Set(requests)].sort(), ["ELECTRICITY_FLOW", "FINISHED_MOVEMENT", "OUTSOURCED_GAS_NM3", "OUTSOURCED_MOVEMENT",
+    "PRECURSOR_SEE", "PRECURSOR_T", "PRODUCTION_T", "RAW_BALANCE", "RAW_RECEIPT"]);
+  assert.ok((await records(who, "material_request")).filter((item) => ["RAW_RECEIPT", "RAW_BALANCE", "FINISHED_MOVEMENT", "OUTSOURCED_MOVEMENT", "ELECTRICITY_FLOW"].includes(item.dataItemCode))
+    .every((item) => item.period === "2026"), "batch and monthly originals are collected in annual packs, not treated as annual measurements");
   assert.equal((await records(who, "material_request")).find((item) => item.dataItemCode === "PRODUCTION_T").period, "2026",
     "the plan's annual frequency must create an annual request, not a Q1-only request");
   const view = await customerView();

@@ -968,7 +968,7 @@ async function materialRequestWith(client, session, { projectId, facilityId, qua
       `SELECT p.service_year FROM portal_annual_projects p
        JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3
        JOIN tenants t ON t.id = p.tenant_id JOIN users u ON u.id = m.user_id
-       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'SETUP_DRAFT'
+       WHERE p.id = $1 AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
          AND NOT t.is_demo AND t.archived_at IS NULL
          AND m.is_active AND m.archived_at IS NULL AND u.is_active AND u.archived_at IS NULL
          AND m.roles && $4::text[] FOR UPDATE OF p`,

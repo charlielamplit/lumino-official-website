@@ -10,13 +10,13 @@
   // Supporting records are shown separately from facts used for emissions.
   const fuelCodes = ["NATURAL_GAS_NM3", "ANTHRACITE_T", "BITUMINOUS_T", "COAL_T", "COKE_T", "DIESEL_L", "LPG_T"];
   const source = (code, key) => ({
-    RAW_RECEIPT: { code: "PRECURSOR_T", basis: ["PURCHASED_QUANTITY", "RECEIVED_QUANTITY"], supporting: true },
+    RAW_RECEIPT: { code: "RAW_RECEIPT", supporting: true },
     PRECURSOR_T: { code: "PRECURSOR_T", basis: ["ISSUED_QUANTITY"] },
     PRODUCTION_T: { code: "PRODUCTION_T", basis: ["QUALIFIED_OUTPUT", "TOTAL_OUTPUT"] },
-    FINISHED_MOVEMENT: { code: "PRODUCTION_T", basis: ["EXPORTED_QUANTITY"], supporting: true },
-    RAW_BALANCE: null, OUTSOURCED_MOVEMENT: null, ELECTRICITY_FLOW: null,
-  })[code] ?? (["RAW_BALANCE", "OUTSOURCED_MOVEMENT", "ELECTRICITY_FLOW"].includes(code) ? null
-    : (String(key || "").endsWith("|FUEL") ? { codes: fuelCodes, supporting: true } : (code ? { code } : null)));
+    FINISHED_MOVEMENT: { code: "FINISHED_MOVEMENT", supporting: true },
+    RAW_BALANCE: { code: "RAW_BALANCE", supporting: true }, OUTSOURCED_MOVEMENT: { code: "OUTSOURCED_MOVEMENT", supporting: true },
+    ELECTRICITY_FLOW: { code: "ELECTRICITY_FLOW", supporting: true },
+  })[code] ?? (String(key || "").endsWith("|FUEL") ? { codes: fuelCodes, supporting: true } : (code ? { code } : null));
 
   function outsourcedStep(entry) {
     if (entry.outsourcedStep) return entry.outsourcedStep;
@@ -97,7 +97,9 @@
     const planCurrent = plan.status === "SIGNED" && plan.current !== false;
     const isPrimary = Boolean(spec && !spec.supporting && item.request);
     let status = "NOT_COLLECTED";
-    if (!spec || !isPrimary) status = counts.facts ? "SUPPORTING_FACTS" : counts.supportingFiles ? "SUPPORTING_FILES" : "PLAN_ONLY";
+    if (!spec || !isPrimary) status = counts.supportingFiles ? "SUPPORTING_FILES" : counts.facts ? "SUPPORTING_FACTS"
+      : currentFiles.length && item.dataItemCode === "OUTSOURCED_MOVEMENT" ? "NEEDS_LINK"
+        : currentFiles.length ? "UPLOADED" : counts.requests && item.request ? "NOT_COLLECTED" : "PLAN_ONLY";
     else if (currentCandidates.length) status = "NEEDS_REVIEW";
     else if (counts.facts && counts.frozen && snapshot?.current && cbam?.estimate && cbam?.review?.current) status = "REVIEWED_RESULT";
     else if (counts.facts && counts.frozen && snapshot?.current && cbam?.estimate) status = "CALCULATED";

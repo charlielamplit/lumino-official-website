@@ -52,6 +52,30 @@ test("plan-only business flows do not borrow a nearby emissions fact or claim co
   assert.equal(receipt.counts.facts, 0, "an issue quantity is not a receipt quantity");
 });
 
+test("support collection shows missing and uploaded originals without confirming quantities", () => {
+  const supportItem = { ...item, key: "f-1|RAW_RECEIPT", dataItemCode: "RAW_RECEIPT", request: true };
+  const supportRequest = { ...request("support-r1", "f-1"), dataItemCode: "RAW_RECEIPT", period: "2026" };
+  const before = itemLineage({ records: [supportRequest], evidence: [], usage: { facts: [], candidates: [] } }, project, plan, supportItem);
+  assert.equal(before.status, "NOT_COLLECTED");
+  const uploaded = itemLineage({ records: [supportRequest], evidence: [file("receipt-file", "support-r1")],
+    usage: { facts: [], candidates: [] } }, project, plan, supportItem);
+  assert.equal(uploaded.status, "UPLOADED");
+  assert.equal(uploaded.counts.facts, 0);
+  assert.equal(uploaded.requests[0].status, "UPLOADED");
+});
+
+test("one facility outsourcing pack cannot prove every outsourced route", () => {
+  const outsourcing = { ...item, key: "f-1|OUTSOURCED_MOVEMENT|product-1|GALVANIZING|丁镀锌厂",
+    dataItemCode: "OUTSOURCED_MOVEMENT", request: true };
+  const movementRequest = { ...request("movement-r1", "f-1"), dataItemCode: "OUTSOURCED_MOVEMENT", period: "2026" };
+  const data = { records: [movementRequest], evidence: [file("movement-file", "movement-r1")],
+    usage: { facts: [], candidates: [] } };
+  assert.equal(itemLineage(data, project, plan, outsourcing).status, "NEEDS_LINK");
+  const linked = { ...data, monitoringDataEvidence: [{ id: "link-1", projectId: "p", planId: plan.id,
+    itemKey: outsourcing.key, evidenceId: "movement-file", recordType: "OUTSOURCE_SEND" }] };
+  assert.equal(itemLineage(linked, project, plan, outsourcing).status, "SUPPORTING_FILES");
+});
+
 test("an unrelated snapshot cannot make a missing supplier declaration look stale", () => {
   const declaration = { ...item, key: "f-1|PRECURSOR_SEE", dataItemCode: "PRECURSOR_SEE" };
   const data = { records: [], evidence: [], usage: { candidates: [], facts: [] },

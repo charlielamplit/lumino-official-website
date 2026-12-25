@@ -820,7 +820,7 @@
     planForm.elements.quarter.value = previousQuarter;
     // Facility, then period, then item: the order people look for them in.
     const defaultDocuments = customerPlanFiles(customerPortalData, project).some((item) => item.record.dataItemCode === "SCOPE_DOCUMENTS");
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && (customerDataItems[record.dataItemCode] || defaultDocuments && record.dataItemCode === "SCOPE_DOCUMENTS"))
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && (customerDataItems[record.dataItemCode] || customerSupportItems[record.dataItemCode] || defaultDocuments && record.dataItemCode === "SCOPE_DOCUMENTS"))
       .sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-CN", { numeric: true }));
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
@@ -3703,11 +3703,11 @@
       spanLabel.hidden = !customerYearSpanItems(code);
       if (spanLabel.hidden) form.elements.span.value = "QUARTER";
       const year = form.elements.span.value === "YEAR";
-      const annual = Boolean(customerDataItems[code]?.annual || code === "SCOPE_DOCUMENTS") || year;
+      const annual = Boolean(customerDataItems[code]?.annual || customerSupportItems[code] || code === "SCOPE_DOCUMENTS") || year;
       form.querySelector("[data-filing-quarter]").hidden = annual;
       form.elements.quarter.required = !annual;
       const all = form.elements.facilityId.querySelector('option[value="ALL"]');
-      all.disabled = !year;
+      all.disabled = !year || Boolean(customerSupportItems[code]);
       if (!year && form.elements.facilityId.value === "ALL") form.elements.facilityId.value = "";
     };
     const setType = (code, selected) => {
@@ -3724,6 +3724,7 @@
       syncSpan();
       form.elements.facilityId.value = proposal.facilityRecordId || "";
       form.elements.quarter.value = String(proposal.quarter || 1);
+      if (form.elements.facilityId.value === "ALL" && customerSupportItems[proposal.dataItemCode]) form.elements.facilityId.value = "";
     }
   });
   $("#portal")?.addEventListener("submit", async (event) => {

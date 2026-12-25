@@ -81,13 +81,14 @@
   // Material plans people collect for (not the scope or unfiled inboxes), with how many current files each has.
   function customerPlanFiles(data, project) {
     const replaced = new Set((data.evidence || []).map((item) => item.supersedesEvidenceId).filter(Boolean));
+    const voided = new Set((data.voidedEvidence || []).map((item) => item.id));
     const assignedOnly = (data.user?.roles || []).includes("customer_contrib")
       && !(data.user?.roles || []).some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const signed = (data.monitoringPlan || []).find((item) => item.projectId === project?.id)?.signed;
     const defaultDocuments = Boolean(signed?.current && signed.content?.sections.find((section) => section.id === "data")?.items.some((item) => item.request && item.dataItemCode === "SCOPE_DOCUMENTS"));
     return (data.records || []).filter((record) => record.kind === "material_request" && record.projectId === project?.id
       && record.dataItemCode !== "UNFILED_DOCUMENTS" && (assignedOnly || record.dataItemCode !== "SCOPE_DOCUMENTS" || defaultDocuments))
-      .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id)).length }))
+      .map((record) => ({ record, files: (data.evidence || []).filter((item) => item.materialRequestId === record.id && !replaced.has(item.id) && !voided.has(item.id)).length }))
       // Facility, then period, then item: the order people look for them in.
       .sort((a, b) => String(a.record.title).localeCompare(String(b.record.title), "zh-CN"));
   }
@@ -120,6 +121,7 @@
   }
   function customerPlanStatus(data, { record, files }) {
     if (record.dataItemCode === "SCOPE_DOCUMENTS") return files ? [`已上传 ${files} 份，待核对申报数量`, "warn"] : ["待上传申报凭证", "warn"];
+    if (customerSupportItems[record.dataItemCode]) return files ? [`已归档 ${files} 份，待逐项核对`, "warn"] : ["待上传业务原件", "warn"];
     const ids = new Set((data.evidence || []).filter((item) => item.materialRequestId === record.id).map((item) => item.id));
     const facts = (data.usage?.facts || []).filter((fact) => ids.has(fact.evidenceId));
     const candidates = (data.usage?.candidates || []).filter((item) => ids.has(item.evidenceId));
@@ -211,6 +213,13 @@
     OUTSOURCED_GAS_NM3: { label: "外协工序用气", gasVolume: true, perStep: true, perProduct: true, annual: true, evidence: { CONTRACTOR_BATCH_RECORD: ["BATCH_METERED"], CONTRACTOR_CONFIRMATION: ["SHARE_ALLOCATED"] }, units: [["Nm3", "Nm³（标准立方米）"], ["万Nm3", "万 Nm³"]],
       evidenceHint: "外协用气须以外协厂批次计量记录或年度数据确认函为依据" },
   };
+  const customerSupportItems = {
+    RAW_RECEIPT: { label: "原材料采购与入库", types: ["PURCHASE_INVOICE", "GOODS_RECEIPT"] },
+    RAW_BALANCE: { label: "原料库存、退料与边角料对账", types: ["USAGE_LEDGER", "MATERIAL_ISSUE"] },
+    FINISHED_MOVEMENT: { label: "成品入库、出库与出口", types: ["PRODUCTION_RECORD", "SHIPMENT_LEDGER", "CUSTOMS_EXPORT"] },
+    OUTSOURCED_MOVEMENT: { label: "外协发出、回厂与损耗", types: ["OUTSOURCING_ORDER", "CONTRACTOR_BATCH_RECORD"] },
+    ELECTRICITY_FLOW: { label: "电力购入、自发自用与外送", types: ["ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER"] },
+  };
   const customerBasisLabels = { QUALIFIED_OUTPUT: "合格品产量", TOTAL_OUTPUT: "总产出", EXPORTED_QUANTITY: "海关出口量", PURCHASED_QUANTITY: "采购量", RECEIVED_QUANTITY: "入库量", ISSUED_QUANTITY: "领用量", DIRECT_SEE: "单位直接排放", EMBEDDED_ALLOCATION: "单位免费配额（SEFA，已含当年系数）", BATCH_METERED: "按批次计量", SHARE_ALLOCATED: "按比例分摊" };
   const customerVolumeReferences = { C0: "0 ℃", C20: "20 ℃" };
   const customerStepLabels = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", GALVANIZING: "热浸镀锌", PLATING: "电镀（电解镀锌、镀镍、镀铬等）", OTHER: "其他" };
@@ -242,13 +251,14 @@
   const customerYearSpanItems = (code) => code === "PRODUCTION_T" || code === "PRECURSOR_T" || Boolean(customerDataItems[code]?.fuel);
   function customerFilingTypes(code) {
     if (code === "SCOPE_DOCUMENTS") return Object.keys(customerScopeDocuments);
+    if (customerSupportItems[code]) return customerSupportItems[code].types;
     const item = customerDataItems[code];
     if (!item) return [];
     const support = { PRECURSOR_SEE: ["VERIFICATION_REPORT"], OUTSOURCED_GAS_NM3: ["ENERGY_INVOICE"] }[code] || [];
     return item.evidence ? [...Object.keys(item.evidence), ...support] : ["ENERGY_INVOICE", "METER_RECORD", "USAGE_LEDGER"];
   }
-  const customerFilingTargets = () => [...Object.keys(customerDataItems), "SCOPE_DOCUMENTS"];
-  const customerFilingLabel = (code) => (code === "SCOPE_DOCUMENTS" ? "年度范围资料" : customerItemLabel(code));
+  const customerFilingTargets = () => [...Object.keys(customerDataItems), ...Object.keys(customerSupportItems), "SCOPE_DOCUMENTS"];
+  const customerFilingLabel = (code) => (code === "SCOPE_DOCUMENTS" ? "年度范围资料" : customerSupportItems[code]?.label || customerItemLabel(code));
   function customerFilingTypeOptions(code, selected) {
     if (!code) return '<option value="">先选资料类型</option>';
     return customerFilingTypes(code).map((type) => `<option value="${type}" ${type === selected ? "selected" : ""}>${safe(customerFilingDocuments[type] || type)}</option>`).join("");
@@ -291,13 +301,13 @@
     const where = (locator) => [locator.sheet, locator.page ? `第 ${locator.page} 页` : "", locator.line ? `第 ${locator.line} 行` : ""].filter(Boolean).join(" ");
     const label = (proposal) => [customerFilingLabel(proposal.dataItemCode), customerFilingDocuments[proposal.documentType],
       proposal.facilityRecordId === "ALL" ? "多个设施" : facilities.find((record) => record.id === proposal.facilityRecordId)?.name || "设施待选",
-      customerDataItems[proposal.dataItemCode]?.annual || proposal.dataItemCode === "SCOPE_DOCUMENTS" || proposal.span === "YEAR" ? "全年" : proposal.quarter ? `Q${proposal.quarter}` : "季度待选"].join(" · ");
+      customerDataItems[proposal.dataItemCode]?.annual || customerSupportItems[proposal.dataItemCode] || proposal.dataItemCode === "SCOPE_DOCUMENTS" || proposal.span === "YEAR" ? "全年" : proposal.quarter ? `Q${proposal.quarter}` : "季度待选"].join(" · ");
     const cards = files.map((item) => {
       const options = proposals(item.id);
       const first = options[0]?.proposal || {};
       // Without a proposal nothing is preselected: a wrong default is easy to confirm unread.
       const target = first.dataItemCode || "";
-      const annual = customerDataItems[target]?.annual || target === "SCOPE_DOCUMENTS";
+      const annual = customerDataItems[target]?.annual || customerSupportItems[target] || target === "SCOPE_DOCUMENTS";
       const uses = options.map((option, index) => `<li><label><input type="radio" name="candidateId" value="${safe(option.id)}" ${index === 0 ? "checked" : ""}
           data-filing-use='${safe(JSON.stringify(option.proposal))}'> ${safe(label(option.proposal))}</label>
           ${Object.values(option.sourceLocators).map((locator) => `<small class="scope-source">${safe(where(locator))}：“${safe(locator.quote)}”</small>`).join("")}
@@ -306,7 +316,7 @@
           <label>资料类型<select name="dataItemCode" data-filing-item required><option value="">请选择</option>${customerFilingTargets().map((code) => `<option value="${code}" ${code === target ? "selected" : ""}>${safe(customerFilingLabel(code))}</option>`).join("")}</select></label>
           <label>单据种类<select name="documentType" required>${customerFilingTypeOptions(target, first.documentType)}</select></label>
           <label data-filing-span ${customerYearSpanItems(target) ? "" : "hidden"}>覆盖期间<select name="span"><option value="QUARTER" ${first.span === "YEAR" ? "" : "selected"}>单个季度</option><option value="YEAR" ${first.span === "YEAR" ? "selected" : ""}>全年（多个季度）</option></select></label>
-          <label>生产设施<select name="facilityId" required><option value="">请选择</option>${facilities.map((record) => `<option value="${safe(record.id)}" ${record.id === first.facilityRecordId ? "selected" : ""}>${safe(record.name)}</option>`).join("")}<option value="ALL" ${first.facilityRecordId === "ALL" ? "selected" : ""} ${first.span === "YEAR" ? "" : "disabled"}>多个设施（按工作表判断）</option></select></label>
+          <label>生产设施<select name="facilityId" required><option value="">请选择</option>${facilities.map((record) => `<option value="${safe(record.id)}" ${record.id === first.facilityRecordId ? "selected" : ""}>${safe(record.name)}</option>`).join("")}<option value="ALL" ${first.facilityRecordId === "ALL" ? "selected" : ""} ${first.span === "YEAR" && !customerSupportItems[target] ? "" : "disabled"}>多个设施（按工作表判断）</option></select></label>
           <label data-filing-quarter ${annual || first.span === "YEAR" ? "hidden" : ""}>季度<select name="quarter" ${annual || first.span === "YEAR" ? "" : "required"}><option value="">请选择</option>${[1, 2, 3, 4].map((quarter) => `<option value="${quarter}" ${quarter === (first.quarter || 0) ? "selected" : ""}>Q${quarter}</option>`).join("")}</select></label></fieldset>
           <div class="customer-portal__form-actions"><button class="button button--primary" type="submit">确认归类</button>${customerCanVoid(data, item) ? `<button class="button button--secondary" type="button" data-evidence-void="${safe(item.id)}" data-filename="${safe(item.filename)}">作为误传作废</button>` : ""}</div><p class="scope-candidate__feedback" role="status"></p>`
         : "<small>由企业管理员或项目协调人确认归类。</small>";
@@ -1171,12 +1181,13 @@
   function monitoringLineageHtml(data, project, plan, item, canLink = false) {
     const model = typeof window !== "undefined" ? window.LuminoMonitoringLineage?.itemLineage(data, project, plan, item) : null;
     if (!model) return "";
-    const labels = { PLAN_ONLY: "尚未结构化采集", SUPPORTING_FILES: "已关联原件，待核对", SUPPORTING_FACTS: "已有相关事实，计划项待核对", NOT_COLLECTED: "待取得原件", UPLOADED: "原件已归档", NEEDS_REVIEW: "候选待人工核对",
+    const labels = { PLAN_ONLY: "尚未结构化采集", SUPPORTING_FILES: "已关联原件，待核对", SUPPORTING_FACTS: "已有相关事实，计划项待核对", NOT_COLLECTED: "待取得原件", NEEDS_LINK: "原件待关联到此工序", UPLOADED: "原件已归档", NEEDS_REVIEW: "候选待人工核对",
       CONFIRMED: "事实已确认", BOUND: "已关联核算项", IN_SNAPSHOT: "已进入测算快照", CALCULATED: "已产生测算结果",
       REVIEWED_RESULT: "结果已复核", PLAN_STALE: "计划待签收或修订", SNAPSHOT_STALE: "测算快照已过期", PLAN_UNPINNED: "快照未锁定此版计划" };
     const note = model.status === "PLAN_ONLY" ? "此项目前是计划要求或辅助记录；附近的数值事实不能代替采购、库存、成品或外协流水及其对账。"
       : model.status === "SUPPORTING_FILES" ? "原件已与此计划项建立受控关联；内容、数量和对账结论仍须分别核对。"
       : model.status === "SUPPORTING_FACTS" ? "已找到相关事实，但本计划项未建立独立收资任务或对账程序；需由企业和专家核对来源及适用口径。"
+      : model.status === "NEEDS_LINK" ? "设施资料包已有原件，请按外协工序和批次逐项关联；不能把另一条路线的单据视为本项证据。"
       : model.status === "PLAN_STALE" ? "当前计划未签收或年度范围已变化；现有文件和事实保留历史，但不能代表本版计划已执行。"
       : model.status === "SNAPSHOT_STALE" ? "事实或计划在快照后发生变化；需重新生成测算快照并复核。"
       : model.status === "PLAN_UNPINNED" ? "现有快照没有固定当前签收的计划版本；需重新生成测算快照。"
@@ -1206,7 +1217,7 @@
       <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>保存关联</button><p role="status"></p>${choices.length ? "" : '<p class="muted">请先到“材料与数据”上传本设施原件并通过安全检查。</p>'}</form></details>` : "";
     return `<details class="plan-lineage"><summary>证据链 · ${safe(labels[model.status] || model.status)} <small>${model.counts.files} 份任务原件 · ${model.counts.supportingFiles} 份补充原件 · ${model.counts.facts} 项现行事实 · ${model.counts.frozen} 项进入快照</small></summary>
       <div class="plan-lineage__body"><p>${safe(note)}</p><ol class="plan-lineage__steps"><li>计划第 ${safe(model.planRevision)} 版 · ${model.planCurrent ? "已签收且范围一致" : "待签收或范围变化"}</li><li>${model.counts.requests} 项材料任务 · ${model.counts.files} 份当前原件</li><li>${model.counts.candidates} 项待核候选 · ${model.counts.facts} 项具名确认事实</li><li>${model.counts.bound} 项绑定核算 · ${model.counts.frozen} 项固定在快照</li><li>${model.snapshot ? `快照 v${safe(model.snapshot.revision)} · ${model.snapshot.current ? "当前" : "已过期"} · ${model.snapshot.matchesPlan ? "已固定本版计划" : "未固定本版计划"}` : "尚无测算快照"}${model.estimate ? ` · ${model.estimate.reviewCurrent ? "结果已复核" : "有结果，待复核"}` : ""}</li></ol>
-      ${requestRows ? `<div class="plan-lineage__requests"><strong>逐期间材料任务</strong>${model.periodGaps.length ? `<p>仍有 ${model.periodGaps.length}/${model.counts.requests} 个期间缺原件或待核对；已有测算结果不能代替这些期间的证据。</p>` : ""}<ul>${requestRows}</ul><small>任务状态只表示有无相应原件与事实；是否覆盖整段期间仍需核对事实日期。</small></div>` : ""}
+      ${requestRows ? `<div class="plan-lineage__requests"><strong>逐期间材料任务</strong>${model.periodGaps.length ? `<p>仍有 ${model.periodGaps.length}/${model.counts.requests} 个期间缺原件或待核对；已有测算结果不能代替这些期间的证据。</p>` : ""}<ul>${requestRows}</ul><small>${model.spec?.supporting ? "辅助资料只归档原件；逐批、逐月覆盖和对账结论需另行核对，不产生核算数量。" : "任务状态只表示有无相应原件与事实；是否覆盖整段期间仍需核对事实日期。"}</small></div>` : ""}
       ${model.files.length ? `<ul class="plan-lineage__files">${fileRows}</ul>` : "<p>暂无对应原件。计划列出的建议单据不等于已经取得证据。</p>"}
       ${model.supportingLinks.length ? `<div class="plan-lineage__requests"><strong>本项补充原件索引</strong><ul class="plan-lineage__files">${supportRows}</ul></div>` : ""}${linkForm}
       ${model.voidedFacts.length ? `<p>另有 ${model.voidedFacts.length} 项已作废事实，保留在数据总账历史中。</p>` : ""}
