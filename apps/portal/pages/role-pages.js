@@ -38,8 +38,8 @@
     const actionNames = { draft: "起草版本", edit: "修改数据项", "control.edit": "修改质量控制", submit_review: "提交复核", "review.approve": "复核通过并发布",
       "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订",
       request_revision: "企业签收后申请修订" };
-    const revisionRequests = (state.published?.comments || []).filter((item) => item.kind === "REVISION_REQUEST");
-    const requestList = revisionRequests.length ? `<section class="plan-section"><h4>企业修订申请 · ${revisionRequests.length}</h4><ul class="verification-history">${revisionRequests.map((item) => `<li><strong>${safe(item.author)} · ${safe(item.section)}</strong><small>${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</small><br>${safe(item.text)}</li>`).join("")}</ul><p>请核对客户事实与原件，在新草稿逐项处理；原签收版保持不变。</p></section>` : "";
+    const revisionRequests = state.revisionRequests || [];
+    const requestList = revisionRequests.length ? `<section class="plan-section"><h4>企业修订申请 · ${revisionRequests.length}</h4><ul class="verification-history">${revisionRequests.map((item) => `<li><strong>原第 ${safe(item.revision)} 版 · ${safe(item.author)} · ${safe(item.section)}</strong><small>${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</small><br>${safe(item.text)}</li>`).join("")}</ul><p>请核对客户事实与原件，在新草稿逐项处理；原签收版保持不变。</p></section>` : "";
     const changes = (state.events || []).filter((event) => event.planId === shown.id && actionNames[event.action.replace("portal.monitoring_plan.", "")]).slice(0, 20).map((event) => {
       const label = actionNames[event.action.replace("portal.monitoring_plan.", "")];
       const fields = event.after && event.before ? Object.keys(event.after).filter((key) => event.after[key] !== event.before[key]).join("、") : "";

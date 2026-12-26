@@ -345,6 +345,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(revisionView.published.status, "SIGNED", "revision request must not rewrite the signed plan");
   assert.deepEqual([revisionView.published.comments[0].kind, revisionView.published.comments[0].text],
     ["REVISION_REQUEST", "原料入库与领用需分开"]);
+  assert.deepEqual([revisionView.revisionRequests[0].revision, revisionView.revisionRequests[0].text],
+    [2, "原料入库与领用需分开"]);
   assert.equal((await db.expertMonitoringPlan(expert, projectId)).published.comments[0].kind, "REVISION_REQUEST");
   await assert.rejects(db.commentMonitoringPlan({ ...who.session, userId: account.user.id, email }, { projectId,
     text: "无权申请修订", revisionRequest: true, expectedSha256: plan.contentSha256 }), { code: "RESOURCE_NOT_FOUND" });

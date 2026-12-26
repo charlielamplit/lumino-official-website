@@ -1295,6 +1295,7 @@
   function customerMonitoringPlanSection(data, project, responsibility = "") {
     const state = (data.monitoringPlan || []).find((item) => item.projectId === project?.id);
     const plan = state?.published;
+    const when = (value) => value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "";
     const roles = data.user?.roles || [];
     const canEdit = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     const canSign = canEdit && plan?.status === "PUBLISHED" && plan.current;
@@ -1332,6 +1333,7 @@
       return `<li><strong>${safe(actionNames[event.action])}</strong>${event.key ? ` · ${safe(itemNames.get(event.key) || event.key)}` : ""}<small>${safe(event.actor)} · ${safe(when(event.at))}</small>${changes ? `<ul>${changes}</ul>` : event.after ? "" : `<small>${event.action.includes(".edit") ? "早期记录未保存字段差异" : ""}</small>`}</li>`;
     }).join("");
     const versions = revisions.map((row) => `<li>第 ${safe(row.revision)} 版 · ${safe(planStatus[row.status]?.[0] || row.status)} · 编制 ${safe(row.preparedBy || "待记录")}${row.reviewedBy ? ` · 复核 ${safe(row.reviewedBy)}` : ""}${row.decidedBy ? ` · 企业 ${safe(row.decidedBy)}` : ""}</li>`).join("");
+    const pastRevisionRequests = (state?.revisionRequests || []).filter((item) => item.revision !== plan.revision);
     const revisionRequested = (plan.comments || []).some((item) => item.kind === "REVISION_REQUEST");
     const currentNote = !plan.current ? "年度范围已改动，计划需要重新编制与签收" : plan.status === "PUBLISHED" ? "已发布，等待企业核对与签收" :
       plan.status === "CHANGES_REQUESTED" ? "企业已要求修改，等待 Lumino 处理" : revisionRequested && !state?.drafting && !state?.reviewing ? "已签收；企业申请修订，等待 Lumino 处理" : "已签收；执行证据持续归档";
@@ -1359,7 +1361,7 @@
         ${controls.length ? `<div class="plan-quality-overview"><div><small>逐设施控制清单</small><strong>${controls.filter((item) => item.reviewed).length}/${controls.length} 项已核对</strong></div><div><small>覆盖设施</small><strong>${new Set(controls.map((item) => item.facilityId)).size} 座</strong></div><div><small>法定控制类别</small><strong>8 类</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality", "controls"], showHead: false, projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [], canLink: canEdit && plan.status === "SIGNED" && plan.current })}` : `<div class="plan-quality-overview"><div><small>逐设施控制项</small><strong>0 项</strong></div><div><small>法定控制类别</small><strong>8 类待核对</strong></div><div><small>当前版本</small><strong>需新修订</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality"], showHead: false })}${missingControlFramework()}`}<h3 class="plan-topic-title">控制体系完整性</h3>${monitoringTopicList("quality")}`)}
       ${monitoringTab("versions", "版本与交付", `<div class="plan-tab-intro"><h3>审阅、修订与留存</h3><p>可下载的是此版监测计划摘要与数据收集清单${plan.current === false ? "；年度范围已变更，此版只供历史查阅" : ""}，尚不是正式英文监测计划书。正式文件需补齐章节、受控边界图和批准信息后另行交付。${plan.status === "SIGNED" ? "已签收内容不可直接改写；修订申请由专家纳入新版本复核。" : ""}</p><button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}">${data.tenant?.isDemo ? "下载摘要预览" : "下载计划摘要"}</button></div>
         ${monitoringTopicList("version")}${commentForm}${decisionForm}${revisionForm}${monitoringPlanHtml(plan, { sectionIds: ["comments"], showHead: false })}
-        <div class="plan-version-history"><h3>版本 · ${revisions.length}</h3><ul>${versions}</ul><h3>逐项修改记录</h3>${history ? `<ol class="plan-history">${history}</ol>` : "<p>此版本没有可用的逐项操作记录；旧版记录不补写或推断。</p>"}</div>`)}</div>`;
+        <div class="plan-version-history"><h3>版本 · ${revisions.length}</h3><ul>${versions}</ul>${pastRevisionRequests.length ? `<h3>历史修订申请 · ${pastRevisionRequests.length}</h3><ul class="verification-history">${pastRevisionRequests.map((item) => `<li><strong>原第 ${safe(item.revision)} 版 · ${safe(item.author)} · ${safe(item.section)}</strong><small>${safe(when(item.at))}</small><br>${safe(item.text)}</li>`).join("")}</ul>` : ""}<h3>逐项修改记录</h3>${history ? `<ol class="plan-history">${history}</ol>` : "<p>此版本没有可用的逐项操作记录；旧版记录不补写或推断。</p>"}</div>`)}</div>`;
   }
 
   // 09: third-party verification. Shared by the customer's delivery page and the expert page.
