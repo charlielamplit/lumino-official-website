@@ -8427,7 +8427,34 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-history > li { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .plan-history small { display: block; color: var(--muted); }
 .plan-history ul { margin: 8px 0 0; padding-left: 20px; }
+.plan-annex { margin: 24px 0 0; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.plan-annex__head { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; padding: 16px 18px; background: var(--surface-subtle); }
+.plan-annex__head h4 { margin: 0; }
+.plan-annex__head span, .plan-annex-row small { color: var(--muted); }
+.plan-annex-row { padding: 16px 18px; border-top: 1px solid var(--line); }
+.plan-annex-row__head { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; }
+.plan-annex-row__head > span { color: var(--green); font-weight: 700; }
+.plan-annex-row__head strong, .plan-annex-row__head small { display: block; }
+.plan-annex-row__head small { margin-top: 4px; line-height: 1.45; }
+.plan-annex-row__detail { margin: 8px 0 0 48px; }
+.plan-annex-row__detail summary { width: max-content; cursor: pointer; color: var(--green); font-weight: 600; }
+.plan-annex-row__detail > p { margin: 10px 0 0; color: var(--muted); }
+.plan-annex-row__detail .plan-annex-row__body { margin: 10px 0 0; }
+.plan-annex-row > p, .plan-annex-row__body { margin: 10px 0 0 48px; color: var(--muted); }
+.plan-annex-row__body p { margin: 0 0 8px; color: var(--text); line-height: 1.6; white-space: pre-wrap; }
+.plan-annex-dialog { position: fixed; inset: 0 0 0 auto; width: min(680px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; border: 0; background: var(--white); box-shadow: -12px 0 32px #14241b24; }
+.plan-annex-dialog::backdrop { background: #14241b80; }
+.plan-annex-dialog form { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.plan-annex-dialog__head, .plan-annex-dialog__foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 22px; border-bottom: 1px solid var(--line); }
+.plan-annex-dialog__head h3 { margin: 4px 0 0; }
+.plan-annex-dialog__body { overflow-y: auto; padding: 22px; display: grid; align-content: start; gap: 18px; }
+.plan-annex-dialog__body p { margin: 0; color: var(--muted); line-height: 1.6; }
+.plan-annex-dialog__body label { display: grid; gap: 7px; font-weight: 600; }
+.plan-annex-dialog__body :is(textarea, select) { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; font-weight: 400; }
+.plan-annex-dialog__foot { justify-content: flex-end; border-top: 1px solid var(--line); border-bottom: 0; }
+.plan-annex-dialog [role="status"] { margin: 0 22px; color: var(--danger); }
 @media (max-width: 900px) { .plan-source { grid-template-columns: 1fr; } .plan-worklist__head { align-items: start; flex-direction: column; } .plan-overview { grid-template-columns: 1fr; } .plan-overview__metrics { padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); } }
+@media (max-width: 640px) { .plan-annex-row__head { grid-template-columns: 28px minmax(0, 1fr) auto; } .plan-annex-row__head .text-button { grid-column: 2 / -1; justify-self: start; } .plan-annex-row__detail { margin-left: 42px; } .plan-annex-row > p, .plan-annex-row__body { margin-left: 0; } }
 @media (max-width: 640px) { .plan-topic-list, .plan-data-item__summary, .plan-fact, .plan-quality-overview { grid-template-columns: 1fr; } .plan-overview__metrics { gap: 16px; flex-wrap: wrap; } .plan-overview__delivery { align-items: flex-start; flex-direction: column; } .monitoring-plan-page > .plan-tab-panel { padding: 16px; } .plan-control-facility__head { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 720px) { .plan-data-chain__row { grid-template-columns: 28px minmax(0, 1fr); } .plan-data-chain__row p { grid-column: 2; } .plan-data-chain__head { flex-direction: column; } }
 @media (max-width: 640px) { .plan-data-editor__fields { grid-template-columns: 1fr; } .plan-data-editor__actions { align-items: flex-start; flex-direction: column; } }

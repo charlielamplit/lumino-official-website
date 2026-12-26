@@ -1,6 +1,7 @@
 "use strict";
 
 const { stepStatus } = require("./outsourced-steps.js");
+const { annexItems } = require("./monitoring-plan-annex.js");
 
 // Drafts the monitoring plan from the confirmed scope. The draft says, per facility,
 // which data are collected, how, from which documents and how often; Lumino edits it,
@@ -45,7 +46,7 @@ function editControl(plan, key, fields = {}) {
   return control;
 }
 
-function draftPlan(content, { year, previous = null } = {}) {
+function draftPlan(content, { year, previous = null, scopeChanged = false } = {}) {
   const products = new Map(content.products.map((item) => [item.id, item]));
   const label = (item) => `${item.name}${item.variant ? ` · ${item.variant}` : ""}（CN ${item.cnCode}）`;
   const kept = new Map((previous?.sections?.find((section) => section.id === "data")?.items || []).map((item) => [item.key, item]));
@@ -126,7 +127,7 @@ function draftPlan(content, { year, previous = null } = {}) {
   }
 
   return {
-    version: 2,
+    version: 3,
     year: String(year),
     sections: [
       { id: "scope", title: "1 · 范围与边界", lines: [
@@ -144,6 +145,7 @@ function draftPlan(content, { year, previous = null } = {}) {
         "采购量、入库量、领用量分开记录，不相加；优先领用量。",
         "数据须覆盖全年；跨期间或缺月的须说明原因。"] },
       { id: "controls", title: "7 · 数据质量控制体系", items: controls },
+      { id: "annex", title: "附件 II A.5 · 正式英文计划章节", items: annexItems(previous?.sections?.find((section) => section.id === "annex")?.items, scopeChanged) },
     ],
   };
 }

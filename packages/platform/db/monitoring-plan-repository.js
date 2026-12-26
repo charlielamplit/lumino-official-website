@@ -6,10 +6,12 @@ const { scopeContent, scopeState } = require("./scope-repository");
 const { assignment, reviewerAssignment, assignedStaffProject, samePersonReason } = require("./review-repository");
 const { materialRequestWith } = require("./portal-repository");
 const { draftPlan, editItem, editControl, controlComplete } = require("../monitoring-plan.js");
+const { editAnnexItem, annexReadiness } = require("../monitoring-plan-annex.js");
 const { dataItem } = require("../data-items.js");
 const { precursorKey } = require("../product-variants.js");
 const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
+const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
 const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
@@ -44,6 +46,7 @@ async function planState(client, tenantId, projectId) {
   if (!rows.length) return { latest: null, published: null, signed: null, revisions: [], revisionRequests: [], events: [], scopeSha256: (await scopeContent(client, tenantId, projectId)).sha256 };
   const { sha256: scopeSha256 } = await scopeContent(client, tenantId, projectId);
   const view = (row, withComments) => row && ({ id: row.id, revision: row.revision, status: row.status, content: row.content, contentSha256: row.content_sha256,
+    annexReadiness: annexReadiness(row.content),
     preparedBy: row.prepared_by_name, preparedAt: row.prepared_at, publishedBy: row.published_by_name, publishedAt: row.published_at, decidedBy: row.decided_by_name,
     decidedAt: row.decided_at, decisionNote: row.decision_note, current: row.scope_sha256 === scopeSha256, comments: withComments,
     reviewDecision: row.review_decision || null, independentReview: row.review_decision ? !row.same_person_reason : null,
@@ -450,16 +453,46 @@ async function registerMonitoringControlEvidence(session, { projectId, planId, c
 
 const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(async (client) => {
   const found = await assignedStaffProject(client, expert, projectId);
-  return planState(client, found.tenant_id, projectId);
+  const state = await planState(client, found.tenant_id, projectId);
+  const diagrams = (await client.query(
+    `SELECT e.id, e.filename, e.sha256 FROM portal_evidence e
+     JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+     WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.status = 'STORED'
+       AND e.media_type IN ('image/png','image/jpeg')
+       AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = e.tenant_id AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+       AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)
+     ORDER BY e.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
+  )).rows.map((row) => ({ id: row.id, filename: row.filename, sha256: row.sha256 }));
+  return { ...state, diagramFiles: diagrams };
 }, options);
 
-async function monitoringPlanFile(actor, { projectId, asExpert = false } = {}, options = {}) {
+async function monitoringPlanFile(actor, { projectId, asExpert = false, format = "summary" } = {}, options = {}) {
   return withClient(async (client) => {
     const project = asExpert ? await assignedStaffProject(client, actor, projectId)
       : await customerAccess(client, actor, projectId, VIEW_ROLES.filter((role) => role !== "customer_contrib"));
     const state = await planState(client, project.tenant_id, projectId);
     if (!state?.published) throw fail("RESOURCE_NOT_FOUND", 404, "尚无已发布的监测计划");
-    return monitoringPlanWorkbook(state.published, project.service_year);
+    if (format === "summary") return monitoringPlanWorkbook(state.published, project.service_year);
+    if (format !== "formal") throw fail("VALIDATION_FAILED", 400, "计划文件格式不正确");
+    if (state.published.status !== "SIGNED" || state.published.current === false || annexReadiness(state.published.content).missing.length)
+      throw fail("VALIDATION_FAILED", 400, "正式计划尚未完成、签收，或年度范围已有变化");
+    const tenant = (await client.query("SELECT name FROM tenants WHERE id = $1", [project.tenant_id])).rows[0];
+    const item13 = state.published.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 13);
+    const diagram = (await client.query(
+      `SELECT e.object_key, e.filename, e.sha256, e.media_type FROM portal_evidence e
+       JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.project_id = $3 AND e.status = 'STORED'
+         AND e.media_type IN ('image/png','image/jpeg')
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+         AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)`,
+      [item13.diagramEvidenceId, project.tenant_id, projectId],
+    )).rows[0];
+    if (!diagram || !options.readEvidence) throw fail("DEPENDENCY_UNAVAILABLE", 503, "受控边界图原件暂不可用，不能生成正式计划");
+    const diagramBytes = await options.readEvidence(diagram.object_key);
+    if (crypto.createHash("sha256").update(diagramBytes).digest("hex") !== diagram.sha256)
+      throw fail("CONFLICT", 409, "边界图原件校验失败，不能生成正式计划");
+    return monitoringPlanDocument(state.published, project.service_year, tenant?.name || "Operator",
+      { ...diagram, bytes: diagramBytes });
   }, options);
 }
 
@@ -481,9 +514,9 @@ async function draftMonitoringPlan(expert, { projectId, requestId = null } = {},
     const fuels = new Map((await client.query(
       "SELECT id, payload->>'noFuelYear' AS no_fuel FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'facility'", [found.tenant_id, projectId],
     )).rows.map((row) => [row.id, row.no_fuel]));
-    const previous = (await client.query("SELECT revision, content FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
+    const previous = (await client.query("SELECT revision, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
     const plan = draftPlan({ ...content, facilities: content.facilities.map((item) => ({ ...item, noFuelYear: fuels.get(item.id) || null })) },
-      { year: found.service_year, previous: previous?.content || null });
+      { year: found.service_year, previous: previous?.content || null, scopeChanged: previous && previous.scope_sha256 !== scope.sha256 });
     const row = (await client.query(
       `INSERT INTO monitoring_plans (tenant_id, project_id, revision, scope_sha256, content, prepared_by) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING id, revision`,
       [found.tenant_id, projectId, (previous?.revision || 0) + 1, scope.sha256, JSON.stringify(plan), expert.userId],
@@ -529,6 +562,38 @@ async function updateMonitoringPlanControl(expert, { projectId, key, applicabili
   }, options);
 }
 
+async function updateMonitoringPlanAnnex(expert, { projectId, number, applicability, englishText, basis, evidence, diagramEvidenceId,
+  requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
+    if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    const original = draft.content.sections.find((section) => section.id === "annex")?.items.find((item) => item.number === Number(number));
+    if (!original) throw fail("RESOURCE_NOT_FOUND", 404, "正式计划中没有这一项");
+    const before = { applicability: original.applicability, englishText: original.englishText, basis: original.basis,
+      evidence: original.evidence, diagramEvidenceId: original.diagramEvidenceId };
+    const item = editAnnexItem(draft.content, number, { applicability, englishText, basis, evidence, diagramEvidenceId });
+    if (!item) throw fail("VALIDATION_FAILED", 400, "此项的适用性或内容不正确");
+    if (item.number === 13 && item.diagramEvidenceId) {
+      const valid = (await client.query(
+        `SELECT 1 FROM portal_evidence e JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
+           AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+         WHERE e.id = $1 AND e.tenant_id = $2 AND e.project_id = $3 AND e.status = 'STORED'
+           AND e.media_type IN ('image/png','image/jpeg')
+           AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+           AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)`,
+        [item.diagramEvidenceId, found.tenant_id, projectId],
+      )).rowCount;
+      if (!valid) throw fail("RESOURCE_NOT_FOUND", 404, "请选择本项目已安全检查且未失效的边界图原件");
+    }
+    await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.annex.edit", draft.id,
+      { projectId, key: `A.5-${item.number}`, before, after: { applicability: item.applicability, englishText: item.englishText,
+        basis: item.basis, evidence: item.evidence, diagramEvidenceId: item.diagramEvidenceId }, requestId });
+    return { id: draft.id, number: item.number, readiness: annexReadiness(draft.content) };
+  }, options);
+}
+
 async function publishMonitoringPlan(expert, { projectId, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
@@ -542,6 +607,11 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       if (controls.length !== facilities.size * 8 || controls.some((control) => !control.reviewed || !controlComplete(control))) {
         throw fail("VALIDATION_FAILED", 400, "控制体系尚未逐项确认：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
       }
+    }
+    if (Number(draft.content.version) >= 3) {
+      const readiness = annexReadiness(draft.content);
+      if (readiness.missing.length) throw fail("VALIDATION_FAILED", 400,
+        `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
     }
     await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2, prepared_by = $3, prepared_at = now() WHERE id = $1",
       [draft.id, sha(draft.content), expert.userId]);
@@ -647,4 +717,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

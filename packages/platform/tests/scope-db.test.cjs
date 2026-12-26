@@ -15,6 +15,7 @@ const password = `Scope-${suffix}-2026!`;
 const objects = new Map();
 const store = { put: async (key, bytes) => { objects.set(key, Buffer.from(bytes)); }, get: async (key) => objects.get(key) };
 const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==", "base64");
 const query = async (sql, values) => (await db.withClient((client) => client.query(sql, values))).rows;
 
 async function admin(sql) {
@@ -65,6 +66,18 @@ async function upload(who, content = DOC, declared = "CUSTOMS_EXPORT") {
   await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
   assert.equal((await processParseJob(db, store)).status, "SUCCEEDED");
   return reserved;
+}
+
+async function uploadBoundaryDiagram(who) {
+  const reserved = await db.reservePortalEvidence(who.session, { materialRequestId: who.requestId,
+    filename: "controlled-boundary.png", mediaType: "image/png", byteLength: tinyPng.length, sha256: sha(tinyPng) });
+  objects.set(reserved.objectKey, tinyPng);
+  await db.setPortalEvidenceStatus(who.session, reserved.id, "STORED");
+  const job = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
+  // Drain this diagram's parse job so later document fixtures claim their own jobs.
+  await processParseJob(db, store);
+  return reserved.id;
 }
 
 async function propose(who, items = ITEMS) {
@@ -248,6 +261,17 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
       assert.equal(saved.reviewed, true);
     }
   };
+  const confirmAnnex = async (diagramEvidenceId) => {
+    const annex = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "annex").items;
+    assert.equal(annex.length, 22);
+    for (const item of annex.filter((row) => row.number !== 1)) {
+      await db.updateMonitoringPlanAnnex(expert, { projectId, number: item.number,
+        applicability: item.conditional ? "NOT_APPLICABLE" : "APPLICABLE",
+        englishText: "The operator and reviewer verified this project-specific monitoring method, source and boundary.",
+        basis: "Site-specific reviewed decision", evidence: "Original record E-01",
+        diagramEvidenceId: item.number === 13 ? diagramEvidenceId : "" });
+    }
+  };
 
   // No plan before the scope is confirmed.
   await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED" });
@@ -260,7 +284,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "PRODUCTION_T", "FINISHED_MOVEMENT", "PRECURSOR_SEE", "ELECTRICITY_FLOW"]) assert.ok(items.some((item) => item.dataItemCode === code), code);
   assert.ok(items.filter((item) => ["RAW_RECEIPT", "RAW_BALANCE", "FINISHED_MOVEMENT", "OUTSOURCED_MOVEMENT", "ELECTRICITY_FLOW"].includes(item.dataItemCode))
     .every((item) => item.request === false), "source and reconciliation items must not create duplicate quantity requests");
-  assert.equal(plan.content.version, 2);
+  assert.equal(plan.content.version, 3);
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
   assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
 
@@ -268,6 +292,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",
     source: "生产系统逐批合格品记录", check: "与成品入库、出库及库存变化核对" });
   await confirmControls();
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
+  const diagramEvidenceId = await uploadBoundaryDiagram(who);
+  await confirmAnnex(diagramEvidenceId);
   await db.publishMonitoringPlan(expert, { projectId });
   let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.status, "IN_REVIEW");
@@ -327,6 +354,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.decideMonitoringPlan({ ...who.session, userId: account.user.id, email }, { projectId, decision: "sign", expectedSha256: plan.contentSha256 }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
   const signed = await db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: plan.contentSha256 });
+  const formal = await db.monitoringPlanFile(who.session, { projectId, format: "formal" }, { readEvidence: store.get });
+  assert.match(formal.filename, /CBAM-Monitoring-Plan-2026-v2\.docx/);
+  assert.equal(formal.bytes.subarray(0, 4).toString("hex"), "504b0304");
   const quarters = db.quartersSoFar(2026);
   // Production annual by edit, precursor quarterly, supplier and contractor annual; fuel creates none.
   assert.equal(signed.createdRequests, 1 + quarters + 1 + 1);
@@ -482,7 +512,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await customerView()).signed.current, false);
   const allActions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.monitoring_plan.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.control.edit").length, 16);
-  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence"].includes(action));
+  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit"].includes(action));
   assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
@@ -526,6 +556,8 @@ test("default-only project locks a named method without a facility, then invalid
   await db.draftMonitoringPlan(expert, { projectId: project.id });
   const planDraft = (await db.expertMonitoringPlan(expert, project.id)).latest;
   assert.deepEqual(planDraft.content.sections.find((section) => section.id === "controls").items, [], "default-only plan has no installation control form");
+  // This scenario verifies the already-issued summary workflow; the new formal A.5 gate is exercised above.
+  await query("UPDATE monitoring_plans SET content = jsonb_set(content, '{version}', '2'::jsonb) WHERE id = $1", [planDraft.id]);
   await db.publishMonitoringPlan(expert, { projectId: project.id });
   const planPending = (await db.expertMonitoringPlan(reviewer, project.id)).latest;
   await db.reviewMonitoringPlan(reviewer, { projectId: project.id, planId: planPending.id, expectedSha256: planPending.contentSha256, decision: "APPROVED" });

@@ -2892,6 +2892,12 @@
     if (!button) return;
     try {
       button.disabled = true;
+      const formal = button.dataset.planFormat === "formal";
+      if (formal) {
+        await downloadFile(`/api/portal-workspace?export=monitoring_plan&format=formal&projectId=${encodeURIComponent(button.dataset.monitoringPlanDownload)}`,
+          LuminoAuthStore.getItem(portalCustomerTokenKey), "CBAM Monitoring Plan.docx");
+        return;
+      }
       if (customerPortalData?.tenant?.isDemo) downloadDemoMonitoringPlan(button.dataset.monitoringPlanDownload);
       else {
         try {
