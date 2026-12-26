@@ -337,6 +337,17 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const view = await customerView();
   assert.deepEqual([view.signed.revision, view.signed.current, view.signed.decidedBy], [2, true, "协调人"]);
   assert.deepEqual(view.published.comments.length, 0, "comments belong to their revision");
+  await assert.rejects(db.commentMonitoringPlan(who.session, { projectId, section: "数据与方法", text: "原料入库与领用需分开",
+    revisionRequest: true, expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
+  await db.commentMonitoringPlan(who.session, { projectId, section: "数据与方法", text: "原料入库与领用需分开",
+    revisionRequest: true, expectedSha256: plan.contentSha256 });
+  const revisionView = await customerView();
+  assert.equal(revisionView.published.status, "SIGNED", "revision request must not rewrite the signed plan");
+  assert.deepEqual([revisionView.published.comments[0].kind, revisionView.published.comments[0].text],
+    ["REVISION_REQUEST", "原料入库与领用需分开"]);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).published.comments[0].kind, "REVISION_REQUEST");
+  await assert.rejects(db.commentMonitoringPlan({ ...who.session, userId: account.user.id, email }, { projectId,
+    text: "无权申请修订", revisionRequest: true, expectedSha256: plan.contentSha256 }), { code: "RESOURCE_NOT_FOUND" });
 
   // An execution record is attached to one signed control and one immutable
   // asset version. A mere upload does not assert that its contents were verified.
@@ -473,7 +484,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
-    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
+    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign", "portal.monitoring_plan.request_revision",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding.resolve",

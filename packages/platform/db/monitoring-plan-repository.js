@@ -25,7 +25,7 @@ async function customerAccess(client, session, projectId, roles) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (!UUID.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
   const row = (await client.query(
-    `SELECT p.tenant_id, p.service_year FROM portal_annual_projects p
+    `SELECT p.tenant_id, p.service_year, p.sealed_at FROM portal_annual_projects p
      JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
      JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
      WHERE p.id = $1 AND p.tenant_id = $2`, [projectId, session.tenantId, session.userId, roles],
@@ -60,8 +60,8 @@ async function planState(client, tenantId, projectId) {
     if (review?.content_sha256 === row.content_sha256) Object.assign(row, review);
   }
   const comments = published ? (await client.query(
-    "SELECT section, text, author_name, author_side, created_at FROM monitoring_plan_comments WHERE plan_id = $1 ORDER BY created_at, id", [published.id],
-  )).rows.map((row) => ({ section: row.section, text: row.text, author: row.author_name, side: row.author_side, at: row.created_at })) : [];
+    "SELECT section, text, kind, author_name, author_side, created_at FROM monitoring_plan_comments WHERE plan_id = $1 ORDER BY created_at, id", [published.id],
+  )).rows.map((row) => ({ section: row.section, text: row.text, kind: row.kind, author: row.author_name, side: row.author_side, at: row.created_at })) : [];
   const events = (await client.query(
     `SELECT a.entity_id, a.action, a.payload, a.created_at, coalesce(u.name, a.actor_email_snapshot, '系统') AS actor
      FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id
@@ -575,20 +575,26 @@ async function reviewMonitoringPlan(staff, { projectId, planId, expectedSha256, 
   }, options);
 }
 
-async function commentMonitoringPlan(actor, { projectId, section, text, asExpert = false, requestId = null } = {}, options = {}) {
+async function commentMonitoringPlan(actor, { projectId, section, text, asExpert = false, revisionRequest = false,
+  expectedSha256 = null, requestId = null } = {}, options = {}) {
   const body = String(text ?? "").replace(/\s+/g, " ").trim();
   const part = String(section ?? "").trim().slice(0, 60) || "全文";
   if (body.length < 2 || body.length > 2000) throw fail("VALIDATION_FAILED", 400, "请填写批注");
   return withTransaction(async (client) => {
-    const found = asExpert ? await assignment(client, actor, projectId) : await customerAccess(client, actor, projectId, VIEW_ROLES);
-    const plan = (await client.query("SELECT id, status FROM monitoring_plans WHERE project_id = $1 AND status <> 'DRAFT' ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
-    if (!plan || plan.status !== "PUBLISHED") throw fail("VALIDATION_FAILED", 400, "只能对待签收的监测计划批注");
+    const found = asExpert ? await assignment(client, actor, projectId)
+      : await customerAccess(client, actor, projectId, revisionRequest ? EDIT_ROLES : VIEW_ROLES);
+    if (revisionRequest && (asExpert || found.sealed_at)) throw fail("VALIDATION_FAILED", 400, "已封存项目不能申请修订监测计划");
+    const plan = (await client.query("SELECT id, status, content_sha256 FROM monitoring_plans WHERE project_id = $1 AND status <> 'DRAFT' ORDER BY revision DESC LIMIT 1 FOR UPDATE", [projectId])).rows[0];
+    if (!plan || plan.status !== (revisionRequest ? "SIGNED" : "PUBLISHED")) throw fail("VALIDATION_FAILED", 400,
+      revisionRequest ? "当前没有可申请修订的已签收计划" : "只能对待签收的监测计划批注");
+    if (revisionRequest && plan.content_sha256 !== expectedSha256) throw fail("CONFLICT", 409, "计划版本已变化，请刷新后重新申请");
     const name = (await client.query("SELECT name FROM users WHERE id = $1", [actor.userId])).rows[0]?.name || actor.email;
     await client.query(
-      `INSERT INTO monitoring_plan_comments (tenant_id, plan_id, section, text, author_user_id, author_name, author_side) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [found.tenant_id, plan.id, part, body, actor.userId, name, asExpert ? "LUMINO" : "CUSTOMER"],
+      `INSERT INTO monitoring_plan_comments (tenant_id, plan_id, section, text, author_user_id, author_name, author_side, kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [found.tenant_id, plan.id, part, body, actor.userId, name, asExpert ? "LUMINO" : "CUSTOMER", revisionRequest ? "REVISION_REQUEST" : "COMMENT"],
     );
-    await audit(client, found.tenant_id, actor, "portal.monitoring_plan.comment", plan.id, { projectId, section: part, requestId });
+    await audit(client, found.tenant_id, actor, revisionRequest ? "portal.monitoring_plan.request_revision" : "portal.monitoring_plan.comment", plan.id,
+      { projectId, section: part, requestId });
     return { planId: plan.id };
   }, options);
 }
