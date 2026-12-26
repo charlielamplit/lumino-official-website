@@ -138,6 +138,20 @@ test("an unfiled bill gets quoted filing proposals, is filed by name, and is the
   assert.deepEqual(await db.portalAgentLog(outsider.session), []);
 });
 
+test("an active year's raw receipt is filed into its annual support task without creating a usage fact", async () => {
+  const who = await tenant("support-receipt");
+  const { evidence } = await drop(who, who.session, "一厂 2026-04-08 原材料采购发票与入库记录");
+  await query("UPDATE portal_annual_projects SET status = 'ACTIVE' WHERE id = $1", [who.project.id]);
+  await assert.rejects(db.fileEvidence(who.session, { evidenceId: evidence.id, dataItemCode: "RAW_RECEIPT",
+    documentType: "PURCHASE_INVOICE", facilityId: "ALL", span: "YEAR" }), { code: "VALIDATION_FAILED" });
+  const filed = await db.fileEvidence(who.session, { evidenceId: evidence.id, dataItemCode: "RAW_RECEIPT",
+    documentType: "PURCHASE_INVOICE", facilityId: who.one.id, span: "YEAR" });
+  assert.equal(filed.period, "2026");
+  const moved = await asset(who, evidence.id);
+  assert.deepEqual([moved.dataItemCode, moved.facilityRecordId], ["RAW_RECEIPT", who.one.id]);
+  assert.equal((await db.portalUsage(who.session)).facts.filter((item) => item.evidenceId === evidence.id).length, 0);
+});
+
 test("filing without a proposal works, and follows the plan rules", async () => {
   const who = await tenant("manual");
   const { evidence } = await drop(who, who.session);

@@ -820,7 +820,7 @@
     planForm.elements.quarter.value = previousQuarter;
     // Facility, then period, then item: the order people look for them in.
     const defaultDocuments = customerPlanFiles(customerPortalData, project).some((item) => item.record.dataItemCode === "SCOPE_DOCUMENTS");
-    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && (customerDataItems[record.dataItemCode] || defaultDocuments && record.dataItemCode === "SCOPE_DOCUMENTS"))
+    const materialRequests = projectRecords.filter((record) => record.kind === "material_request" && (customerDataItems[record.dataItemCode] || customerSupportItems[record.dataItemCode] || defaultDocuments && record.dataItemCode === "SCOPE_DOCUMENTS"))
       .sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-CN", { numeric: true }));
     $("#customerMaterialPlanHint").textContent = !project
       ? "先建立年度项目和生产关系。"
@@ -3012,6 +3012,78 @@
 
   // 04: the customer comments on the published monitoring plan, and signs it or asks for changes.
   $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-data-evidence]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const asset = form.elements.assetId.selectedOptions[0];
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "link_plan_data_evidence", projectId: form.dataset.planDataEvidence,
+        planId: form.dataset.planId, itemKey: form.dataset.itemKey,
+        assetId: asset.value, assetVersionId: asset.dataset.version, recordType: form.elements.recordType.value,
+        periodStart: form.elements.periodStart.value, periodEnd: form.elements.periodEnd.value,
+        sourceLocator: form.elements.sourceLocator.value.trim(), note: form.elements.note.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("已关联原件；内容和数量仍需核对");
+    } catch (error) { feedback.textContent = error.message || "关联失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-data-evidence-void]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "void_plan_data_evidence", projectId: form.dataset.planDataEvidenceVoid,
+        linkId: form.dataset.linkId, reason: form.elements.reason.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("已撤销关联，原件与审计记录保留");
+    } catch (error) { feedback.textContent = error.message || "撤销失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-business-value]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "record_plan_business_value", projectId: form.dataset.planBusinessValue, linkId: form.dataset.linkId,
+        candidateId: form.dataset.candidateId || null,
+        recordKey: form.dataset.recordKey || null, expectedValueId: form.dataset.expectedValueId || null,
+        subjectKey: form.elements.subjectKey.value, sourceLocator: form.elements.sourceLocator.value.trim(),
+        batchRef: form.elements.batchRef.value.trim(), occurredOn: form.elements.occurredOn.value,
+        quantityT: form.elements.quantityT.value, correctionReason: form.elements.correctionReason?.value.trim() || null,
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("业务数量已记录；请核对逐批差额");
+    } catch (error) { feedback.textContent = error.message || "记录失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-business-balance-explain]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
+        operation: "explain_business_balance", projectId: form.dataset.businessBalanceExplain,
+        balanceKey: form.dataset.balanceKey, sourceHash: form.dataset.sourceHash, note: form.elements.note.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token: LuminoAuthStore.getItem(portalCustomerTokenKey) }));
+      toast("已提交企业解释，等待专家核定");
+    } catch (error) { feedback.textContent = error.message || "提交失败"; button.disabled = false; }
+  });
+  $("#portal")?.addEventListener("submit", async (event) => {
     const form = event.target.closest("[data-customer-view-panel] [data-control-evidence]");
     if (!form) return;
     event.preventDefault();
@@ -3690,11 +3762,11 @@
       spanLabel.hidden = !customerYearSpanItems(code);
       if (spanLabel.hidden) form.elements.span.value = "QUARTER";
       const year = form.elements.span.value === "YEAR";
-      const annual = Boolean(customerDataItems[code]?.annual || code === "SCOPE_DOCUMENTS") || year;
+      const annual = Boolean(customerDataItems[code]?.annual || customerSupportItems[code] || code === "SCOPE_DOCUMENTS") || year;
       form.querySelector("[data-filing-quarter]").hidden = annual;
       form.elements.quarter.required = !annual;
       const all = form.elements.facilityId.querySelector('option[value="ALL"]');
-      all.disabled = !year;
+      all.disabled = !year || Boolean(customerSupportItems[code]);
       if (!year && form.elements.facilityId.value === "ALL") form.elements.facilityId.value = "";
     };
     const setType = (code, selected) => {
@@ -3711,6 +3783,7 @@
       syncSpan();
       form.elements.facilityId.value = proposal.facilityRecordId || "";
       form.elements.quarter.value = String(proposal.quarter || 1);
+      if (form.elements.facilityId.value === "ALL" && customerSupportItems[proposal.dataItemCode]) form.elements.facilityId.value = "";
     }
   });
   $("#portal")?.addEventListener("submit", async (event) => {

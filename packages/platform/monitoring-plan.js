@@ -89,7 +89,7 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
         add({ key: `${facility.id}|OUTSOURCED_MOVEMENT|${link.productId}|${step.step}|${step.contractor}`, facilityId: facility.id, facilityName: facility.name,
           dataItemCode: "OUTSOURCED_MOVEMENT", stage: "OUTSOURCING", title: `外协往返 · ${STEPS[step.step] || step.step} · ${products.get(link.productId)?.name || ""}`,
           method: "按产品和批次分别核对发出、回厂及损耗，关联外协厂和工序；排放归属仍由专家按实际边界判断。",
-          documents: ["外发送货单", "回厂验收单", "差异及质检记录"], frequency: "PER_BATCH", request: false });
+          documents: ["外发送货单", "回厂验收单", "差异及质检记录"], frequency: "PER_BATCH", request: true });
         if (stepStatus(step) === "COUNTED") add({ key: `${facility.id}|OUTSOURCED_GAS_NM3|${link.productId}|${step.step}|${step.contractor}`, facilityId: facility.id, facilityName: facility.name, stage: "OUTSOURCING",
           dataItemCode: "OUTSOURCED_GAS_NM3", title: `外协${STEPS[step.step]}用气 · ${step.contractor} · ${products.get(link.productId)?.name || ""}`,
           method: "外协厂按批次计量的用气，或年度用气总量按件数、重量或面积分摊到本企业产品；分摊依据须可核查。", documents: ["外协厂批次计量记录", "外协厂年度数据确认函", "外协厂燃气账单"], frequency: "ANNUAL", request: true });
@@ -98,18 +98,18 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
     if (precursors.length) {
       add({ key: `${facility.id}|RAW_RECEIPT`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "RAW_RECEIPT", stage: "MATERIAL",
         title: "原材料采购与入库", method: "逐批记录采购、实际到货、验收入库和供应商/实际生产厂；采购量与入库量分别留存，不自动作为本期消耗量。",
-        documents: ["采购合同与发票", "到货及入库单", "称重与质保书"], frequency: "PER_BATCH", request: false });
+        documents: ["采购合同与发票", "到货及入库单", "称重与质保书"], frequency: "PER_BATCH", request: true });
       add({ key: `${facility.id}|PRECURSOR_T`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "PRECURSOR_T", stage: "MATERIAL", title: "前体领用与实际消耗",
         method: "按产品、前体及生产批次记录实际领用；与采购、入库、退料、库存变化及边角料交叉核对。缺少领料记录时，由专家核定可追溯的替代方法，不将采购或入库量直接等同消耗量。", documents: ["生产领料单", "原料入库单", "采购发票", "期初期末库存及退料记录", "边角料记录"], frequency: "PER_BATCH", request: true });
       add({ key: `${facility.id}|RAW_BALANCE`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "RAW_BALANCE", stage: "MATERIAL",
         title: "原料库存、退料与边角料对账", method: "按前体核对期初库存、入库、领用、退料、期末库存和边角料；在制品与损耗单列，差异由企业调查并留痕，阈值由专家按实际流程确定。",
-        documents: ["期初期末盘点记录", "退料与边角料记录", "月度对账单"], frequency: "MONTHLY", request: false });
+        documents: ["期初期末盘点记录", "退料与边角料记录", "月度对账单"], frequency: "MONTHLY", request: true });
     }
     add({ key: `${facility.id}|PRODUCTION_T`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "PRODUCTION_T", stage: "PRODUCTION", title: "产品合格产量",
       method: "按产品和生产批次统计合格品产量，以生产记录及成品入库为主要来源；与出库、出口和库存变化交叉核对。缺少直接记录时，由专家核定替代方法，不将出口量直接等同产量。", documents: ["生产及合格品入库记录", "成品出库台账", "出口报关单", "库存记录"], frequency: "PER_BATCH", request: true });
     add({ key: `${facility.id}|FINISHED_MOVEMENT`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "FINISHED_MOVEMENT", stage: "FINISHED",
       title: "成品入库、出库与出口", method: "按产品、CN、批次分别记录合格品入库、出库、出口目的地与数量，并与期初期末库存、报关及销售单据核对；不把出库或出口自动等同生产。",
-      documents: ["成品入库及出库台账", "装箱单与称重单", "出口报关单与销售发票"], frequency: "PER_BATCH", request: false });
+      documents: ["成品入库及出库台账", "装箱单与称重单", "出口报关单与销售发票"], frequency: "PER_BATCH", request: true });
     if (precursors.some((item) => item.sourcing === "PURCHASED")) {
       add({ key: `${facility.id}|PRECURSOR_SEE`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "PRECURSOR_SEE", stage: "MATERIAL", title: "供应商排放声明",
         method: precursorMethod(year), documents: ["供应商排放声明", "第三方核查报告"], frequency: "ANNUAL", request: true });
@@ -119,7 +119,7 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
     }
     add({ key: `${facility.id}|ELECTRICITY_FLOW`, facilityId: facility.id, facilityName: facility.name, dataItemCode: "ELECTRICITY_FLOW", stage: "ENERGY",
       title: "电力购入、自发自用与外送", method: "企业核对总表、购电、自发电、自用和外送的实际记录；由专家判断本年度间接排放及披露口径，不自动计入直接排放。",
-      documents: ["电表读数与电费单", "自发电及上网结算记录", "计量器具与校准记录"], frequency: "MONTHLY", request: false });
+      documents: ["电表读数与电费单", "自发电及上网结算记录", "计量器具与校准记录"], frequency: "MONTHLY", request: true });
     add(facility.noFuelYear === String(year)
       ? { key: `${facility.id}|FUEL`, facilityId: facility.id, facilityName: facility.name, dataItemCode: null, stage: "ENERGY", title: "厂内燃料", method: `企业已声明 ${year} 年厂内无燃料燃烧；如有变化须更正声明。`, documents: [], frequency: "ANNUAL", request: false }
       : { key: `${facility.id}|FUEL`, facilityId: facility.id, facilityName: facility.name, dataItemCode: null, stage: "ENERGY", title: "厂内燃料（天然气、煤、焦炭、柴油、液化石油气等）",

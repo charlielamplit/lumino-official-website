@@ -64,6 +64,8 @@ async function customerWorkspace(session) {
       verification: scoped ? [] : await platformDb.portalVerification(session),
       deadlineNotifications: await platformDb.portalDeadlineNotifications(session),
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
+      monitoringDataEvidence: scoped ? [] : await platformDb.portalMonitoringDataEvidence(session),
+      monitoringBusinessBalances: scoped ? [] : await platformDb.portalMonitoringBusinessBalances(session),
       capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentReads: agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
   if (scoped) {
@@ -107,7 +109,7 @@ export default async function handler(request, response) {
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
         return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), ...await platformDb.expertJudgements(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
-          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
+          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId), businessBalances: await platformDb.expertMonitoringBusinessBalances(staff, projectId) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
       // #244: the expert's Agent. Same access as the review page; the model only where the
@@ -159,7 +161,10 @@ export default async function handler(request, response) {
             : ["respond_finding", "close_finding"].includes(body.operation) ? await platformDb.recordFindingEvent(staff, { projectId, findingId: body.findingId,
               kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
               : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
-                : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "review_business_balance" ? await platformDb.reviewMonitoringBusinessBalance(staff, {
+                    projectId, balanceKey: body.balanceKey, sourceHash: body.sourceHash, explanationId: body.explanationId,
+                    decision: body.decision, note: body.note, requestId })
+                  : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
                   : body.operation === "prepare_estimate" ? await platformDb.prepareEstimate(staff, { projectId, snapshotId: body.snapshotId,
                     estimateSha256: body.estimateSha256, requestId })
                   : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, source: body.source, check: body.check, requestId })
@@ -440,6 +445,38 @@ export default async function handler(request, response) {
           projectId: body.projectId, planId: body.planId, controlKey: body.controlKey,
           assetId: body.assetId, assetVersionId: body.assetVersionId, recordType: body.recordType, periodStart: body.periodStart,
           periodEnd: body.periodEnd, subject: body.subject, ownerRole: body.ownerRole, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "link_plan_data_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.registerMonitoringDataEvidence(session, {
+          projectId: body.projectId, planId: body.planId, itemKey: body.itemKey,
+          assetId: body.assetId, assetVersionId: body.assetVersionId, recordType: body.recordType,
+          periodStart: body.periodStart, periodEnd: body.periodEnd, sourceLocator: body.sourceLocator,
+          note: body.note, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "void_plan_data_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.voidMonitoringDataEvidence(session, {
+          projectId: body.projectId, linkId: body.linkId, reason: body.reason, requestId,
+        }), { requestId });
+      }
+      if (request.body?.operation === "record_plan_business_value") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.recordMonitoringBusinessValue(session, {
+          projectId: body.projectId, linkId: body.linkId, subjectKey: body.subjectKey, batchRef: body.batchRef,
+          occurredOn: body.occurredOn, quantityT: body.quantityT, sourceLocator: body.sourceLocator,
+          candidateId: body.candidateId,
+          recordKey: body.recordKey, expectedValueId: body.expectedValueId,
+          correctionReason: body.correctionReason, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "explain_business_balance") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.explainMonitoringBusinessBalance(session, {
+          projectId: body.projectId, balanceKey: body.balanceKey, sourceHash: body.sourceHash,
+          note: body.note, requestId,
         }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "record_control_finding") {

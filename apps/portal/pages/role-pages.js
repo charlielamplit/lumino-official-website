@@ -45,14 +45,28 @@
       const fields = event.after && event.before ? Object.keys(event.after).filter((key) => event.after[key] !== event.before[key]).join("、") : "";
       return `<li>${safe(label)}${event.key ? ` · ${safe(event.key)}` : ""}<small>${safe(event.actor)} · ${safe(new Date(event.at).toLocaleString("zh-CN", { hour12: false }))}${fields ? ` · 变更字段：${safe(fields)}` : ""}</small></li>`;
     }).join("");
-    return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>监测计划</h3><p class="workbench-quiet">企业确认事实和执行做法；编制专家逐项写入英文计划内容与依据，独立复核人批准。未完成的章节不会生成正式文件。</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
+    const facilityNames = new Map((d.content?.facilities || []).map((row) => [row.id, row.name]));
+    const productNames = new Map((d.content?.products || []).map((row) => [row.id, row.name]));
+    const balanceRows = (d.businessBalances || []).map((row) => {
+      let subject = productNames.get(row.subjectKey) || row.subjectKey;
+      if (row.kind === "RAW") {
+        try { const [cn, , supplier] = JSON.parse(row.subjectKey); subject = `${supplier || "自产前体"} · CN ${cn}`; } catch { /* Keep the recorded key visible. */ }
+      }
+      return `<li><strong>${safe(facilityNames.get(row.facilityRecordId) || "设施")} · ${safe(subject)} · ${safe(row.batchRef)} · ${safe(row.month)}</strong>
+        <p>${row.status === "INCOMPLETE" ? `记录未齐：${safe(row.missing.join("、"))}` : row.status === "DIFFERENCE" ? `差额或出口量冲突 · ${safe(row.differenceT ?? "尚无可算差额")}` : `数值平衡 · 待核对口径`}</p>
+        ${row.explanation ? `<small>企业解释 · ${safe(row.explanation.actor)}：${safe(row.explanation.note)}</small>` : "<small>等待企业解释与原件补证</small>"}
+        ${row.decision ? `<small>专家${row.decision.stage === "EXPERT_ACCEPT" ? "已核定" : "已退回"} · ${safe(row.decision.actor)}：${safe(row.decision.note)}</small>` : ""}
+        ${row.explanation && !row.decision && d.assignmentRole === "EXPERT" ? `<details class="plan-control__add"><summary>核定当前对账项</summary><form class="plan-control__link" data-business-balance-review="${safe(d.projectId)}" data-balance-key="${safe(row.key)}" data-source-hash="${safe(row.sourceHash)}" data-explanation-id="${safe(row.explanation.id)}"><label>专家判断依据<textarea name="note" rows="2" minlength="10" maxlength="1000" required placeholder="核对原件、口径、容差和差额处理"></textarea></label><div class="action-bar"><button class="button button--primary button--sm" type="submit" name="decision" value="ACCEPT" ${row.status === "INCOMPLETE" ? "disabled" : ""}>核定本版来源</button><button class="button button--secondary button--sm" type="submit" name="decision" value="RETURN">退回补证</button></div><p class="expert-review-feedback" role="status"></p></form></details>` : ""}</li>`;
+    }).join("");
+    const balancesPanel = `<section class="plan-section"><h4>业务流水逐批对账</h4><p>企业逐原件确认数量并说明差额；专家只核定当前原件版本和解释。记录未齐不能通过，来源更正后旧判断失效。这些数量不自动成为排放核算输入。</p>${balanceRows ? `<ul class="plan-lineage__files">${balanceRows}</ul>` : '<p class="muted">暂无已确认的原料或成品流水；原件上传本身不产生对账值。</p>'}</section>`;
+    return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>监测计划</h3><p class="workbench-quiet">企业确认事实和执行做法；编制专家核定边界、参数、方法与适用性，复核人批准。未完成的正式英文章节不会生成正式文件；专家逐项编制，复核人独立批准。</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
       ${monitoringTabs([["overview", "计划概览"], ["scope", "边界与路线"], ["methods", "数据与方法"], ["quality", "质量控制"], ["versions", "版本与复核"]])}
       ${monitoringTab("overview", "计划概览", `<div class="plan-overview"><div><small>制备责任</small><h3>${editable ? "待专家编制并提交复核" : "查看当前版本"}</h3><p>系统从已确认年度范围生成初稿；Agent 目前没有自动采用原件并生成完整计划的功能。</p></div><div class="plan-overview__metrics"><span><strong>${shown.content.sections.find((item) => item.id === "data")?.items?.length || 0}</strong>项数据收集</span><span><strong>${shown.content.sections.find((item) => item.id === "controls")?.items?.length || 0}</strong>项控制</span><span><strong>${shown.annexReadiness?.done || 0}/22</strong>项正式内容</span></div></div>
-        <div class="plan-worklist"><h3>编制顺序</h3><ol class="plan-next-list"><li>核对客户装置、产品、前体、工序及原始证据。</li><li>逐参数确定监测方法、频次与负责人；逐设施确认质量控制。</li><li>逐项编制 22 项英文内容并关联受控边界图，提交独立复核。</li></ol></div>` , true)}
-      ${monitoringTab("scope", "边界与路线", `<div class="plan-tab-intro"><h3>范围与路线的专家判断</h3><p>下方先展示年度范围事实；正式章节逐项编制英文内容、依据和证据。边界图从已上传的当前原件选择。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}${monitoringAnnexHtml(shown, "scope", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles, audience: canPrepare ? "expert" : "reviewer" })}`)}
-      ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>数据来源与监测处方</h3><p>先查看当前来源和对账方式；正式章节逐项写明源流、参数、计量位置、公式与条件适用性。材料任务仍按独立的收资安排。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["data", "defaults", "quality"], showHead: false })}${editable ? `<details class="plan-editor"><summary>修改数据收集项</summary>${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: ["data"], showHead: false })}</details>` : ""}${monitoringAnnexHtml(shown, "method", { editable, projectId: d.projectId, audience: canPrepare ? "expert" : "reviewer" })}`)}
+        <div class="plan-worklist"><h3>编制顺序</h3><ol class="plan-next-list"><li>核对客户装置、产品、前体、工序及原始证据。</li><li>逐参数确定监测方法、频次与负责人；逐设施确认质量控制。</li><li>逐项编制 22 项英文内容并关联受控边界图，再提交独立复核。</li></ol></div>` , true)}
+      ${monitoringTab("scope", "边界与路线", `<div class="plan-tab-intro"><h3>范围与路线的专家判断</h3><p>下方仅为已保存事实生成的摘要。非 CBAM 商品、功能单位、基准、边界图及每项外协归属仍须逐项核对，不能用模板句子批准。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}${monitoringAnnexHtml(shown, "scope", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles, audience: canPrepare ? "expert" : "reviewer" })}`)}
+      ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>数据来源与监测处方</h3><p>先查看当前值；编制专家可展开修改数据收集项。这里的频次指监测与记录频次，材料任务仍按独立的季度或年度收资安排。公式、因子、源流和数据缺口处理尚无独立字段，应在正式计划编制时补齐。</p></div>${balancesPanel}${monitoringPlanHtml(shown, { sectionIds: ["data", "defaults", "quality"], showHead: false })}${editable ? `<details class="plan-editor"><summary>修改数据收集项</summary>${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: ["data"], showHead: false })}</details>` : ""}${monitoringAnnexHtml(shown, "method", { editable, projectId: d.projectId, audience: canPrepare ? "expert" : "reviewer" })}`)}
       ${monitoringTab("quality", "质量控制", `<div class="plan-tab-intro"><h3>逐设施质量控制</h3><p>先核对企业实际程序和凭证；专家判断适用性、充分性与不适用理由。企业的执行事实应由企业具名确认。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["quality", "controls"], showHead: false })}${shown.content.sections.some((section) => section.id === "controls" && section.items?.length) ? "" : missingControlFramework()}${editable ? `<details class="plan-editor"><summary>修改质量控制项</summary>${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: ["controls"], showHead: false })}</details>` : ""}${monitoringAnnexHtml(shown, "quality", { editable, projectId: d.projectId, audience: canPrepare ? "expert" : "reviewer" })}`)}
-      ${monitoringTab("versions", "版本与复核", `<div class="plan-tab-intro"><h3>版本、批注与批准</h3><p>22 项正式内容与逐设施控制完成后才能提交复核；复核通过、企业签收且范围仍一致时，生成嵌有受控边界图的英文计划。Excel 仍作为数据收集摘要。</p></div>${requestList}${monitoringAnnexHtml(shown, "version", { audience: canPrepare ? "expert" : "reviewer" })}<div class="plan-version-history"><h3>本版操作记录</h3>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</div>
+      ${monitoringTab("versions", "版本与复核", `<div class="plan-tab-intro"><h3>版本、批注与批准</h3><p>22 项正式内容与逐设施控制完成后才能提交复核；复核通过、企业签收且范围一致时生成嵌图英文计划。Excel 仍作为数据收集摘要。</p></div>${requestList}${monitoringAnnexHtml(shown, "version", { audience: canPrepare ? "expert" : "reviewer" })}<div class="plan-version-history"><h3>本版操作记录</h3>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</div>
       ${editable ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}">提交复核</button></div>` : ""}
       ${latest.status === "IN_REVIEW" && d.assignmentRole === "REVIEWER" ? `<form class="expert-plan-review" data-project="${safe(d.projectId)}" data-plan="${safe(latest.id)}" data-sha="${safe(latest.contentSha256)}">
         <label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000"></textarea></label>
@@ -351,7 +365,18 @@
     if (comment) { event.preventDefault(); void expertSubmit(comment, { operation: "comment_plan", projectId: comment.dataset.planCommentExpert, section: "全文", text: comment.elements.text.value.trim() }); }
   });
   document.addEventListener("submit", (event) => {
+    const balance = event.target.closest("[data-business-balance-review]");
+    if (balance) {
+      event.preventDefault();
+      void expertSubmit(balance, { operation: "review_business_balance", projectId: balance.dataset.businessBalanceReview,
+        balanceKey: balance.dataset.balanceKey, sourceHash: balance.dataset.sourceHash,
+        explanationId: balance.dataset.explanationId, decision: event.submitter?.value || "RETURN",
+        note: balance.elements.note.value.trim() });
+    }
+  });
+  document.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-expert-question-ask], [data-expert-question-close], [data-expert-default-propose], [data-expert-default-review]");
+    if (!form) return;
     if (!form) return;
     event.preventDefault();
     if (form.dataset.expertQuestionAsk) return void expertSubmit(form, { operation: "ask_for_material", projectId: form.dataset.expertQuestionAsk,
