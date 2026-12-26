@@ -83,9 +83,15 @@ test("signed plan keeps a separate revision request visible to customer and expe
     { projectId: "project-1", published: signed }], assets: [] }, { id: "project-1", year: 2026, sealedAt: null });
   assert.doesNotMatch(readOnly, /data-plan-revision=/);
   const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
-    monitoringPlan: { latest: signed, published: signed, events: [] } });
+    monitoringPlan: { latest: signed, published: signed, revisionRequests: [{ ...request, revision: 1 }], events: [] } });
   assert.match(expert, /企业修订申请 · 1/);
   assert.match(expert, /入库与领用来源需分开/);
+  const next = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", published: { ...signed, revision: 2, comments: [] },
+      revisionRequests: [{ ...request, revision: 1 }] }], assets: [] }, { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(next, /历史修订申请 · 1/);
+  assert.match(next, /原第 1 版 · 沈悦/);
+  assert.doesNotMatch(next, /\[object Observable\]/);
 });
 
 test("plan preparation keeps the same five-section navigation without a released file", () => {

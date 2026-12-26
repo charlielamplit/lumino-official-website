@@ -41,7 +41,7 @@ async function planState(client, tenantId, projectId) {
      JOIN users pu ON pu.id = m.prepared_by LEFT JOIN users pb ON pb.id = m.published_by LEFT JOIN users du ON du.id = m.decided_by
      WHERE m.tenant_id = $1 AND m.project_id = $2 ORDER BY m.revision DESC LIMIT 10`, [tenantId, projectId],
   )).rows;
-  if (!rows.length) return { latest: null, published: null, signed: null, revisions: [], events: [], scopeSha256: (await scopeContent(client, tenantId, projectId)).sha256 };
+  if (!rows.length) return { latest: null, published: null, signed: null, revisions: [], revisionRequests: [], events: [], scopeSha256: (await scopeContent(client, tenantId, projectId)).sha256 };
   const { sha256: scopeSha256 } = await scopeContent(client, tenantId, projectId);
   const view = (row, withComments) => row && ({ id: row.id, revision: row.revision, status: row.status, content: row.content, contentSha256: row.content_sha256,
     preparedBy: row.prepared_by_name, preparedAt: row.prepared_at, publishedBy: row.published_by_name, publishedAt: row.published_at, decidedBy: row.decided_by_name,
@@ -62,6 +62,12 @@ async function planState(client, tenantId, projectId) {
   const comments = published ? (await client.query(
     "SELECT section, text, kind, author_name, author_side, created_at FROM monitoring_plan_comments WHERE plan_id = $1 ORDER BY created_at, id", [published.id],
   )).rows.map((row) => ({ section: row.section, text: row.text, kind: row.kind, author: row.author_name, side: row.author_side, at: row.created_at })) : [];
+  const revisionRequests = (await client.query(
+    `SELECT m.revision, c.section, c.text, c.author_name, c.created_at
+     FROM monitoring_plan_comments c JOIN monitoring_plans m ON m.id = c.plan_id AND m.tenant_id = c.tenant_id
+     WHERE m.tenant_id = $1 AND m.project_id = $2 AND c.kind = 'REVISION_REQUEST'
+     ORDER BY c.created_at DESC, c.id DESC LIMIT 100`, [tenantId, projectId],
+  )).rows.map((row) => ({ revision: row.revision, section: row.section, text: row.text, author: row.author_name, at: row.created_at }));
   const events = (await client.query(
     `SELECT a.entity_id, a.action, a.payload, a.created_at, coalesce(u.name, a.actor_email_snapshot, '系统') AS actor
      FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id
@@ -72,7 +78,7 @@ async function planState(client, tenantId, projectId) {
   return { latest: view(rows[0], rows[0] === published ? comments : []), published: view(published, comments), signed: view(rows.find((row) => row.status === "SIGNED"), []),
     revisions: rows.map((row) => ({ id: row.id, revision: row.revision, status: row.status, preparedBy: row.prepared_by_name, preparedAt: row.prepared_at,
       reviewedBy: row.reviewer_name || null, publishedAt: row.published_at, decidedBy: row.decided_by_name, decidedAt: row.decided_at, current: row.scope_sha256 === scopeSha256 })),
-    events, scopeSha256 };
+    revisionRequests, events, scopeSha256 };
 }
 
 // The customer sees published revisions only; drafts stay with Lumino.
@@ -166,7 +172,8 @@ async function portalMonitoringPlan(session, options = {}) {
               : row.resolved_fact_version_id === row.post_resolution_version_id && !row.resolved_void_fact_id } : null }));
       const visible = (state?.revisions || []).filter((row) => ["PUBLISHED", "CHANGES_REQUESTED", "SIGNED"].includes(row.status));
       out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
-        revisions: visible, events: (state?.events || []).filter((event) => visible.some((row) => row.id === event.planId)),
+        revisions: visible, revisionRequests: state?.revisionRequests || [],
+        events: (state?.events || []).filter((event) => visible.some((row) => row.id === event.planId)),
         drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks, findings });
     }
     return out;
