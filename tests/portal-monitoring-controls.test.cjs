@@ -66,6 +66,28 @@ test("expert plan opens in reading mode with separate data and control editors",
   assert.match(signed, /起草监测计划修订版/);
 });
 
+test("signed plan keeps a separate revision request visible to customer and expert", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const request = { kind: "REVISION_REQUEST", section: "数据与方法", text: "入库与领用来源需分开",
+    author: "沈悦", side: "CUSTOMER", at: "2026-12-26T10:00:00Z" };
+  const signed = { id: "plan-1", revision: 1, status: "SIGNED", current: true, content,
+    contentSha256: "a".repeat(64), preparedBy: "林专家", comments: [request] };
+  const customer = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", published: signed, revisions: [{ revision: 1, status: "SIGNED" }] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(customer, /data-plan-revision="project-1"/);
+  assert.match(customer, /data-sha="a{64}"/);
+  assert.match(customer, /修订申请 · 沈悦/);
+  assert.doesNotMatch(customer, /尚无独立的签收后修订申请入口/);
+  const readOnly = renderCustomer({ user: { roles: ["customer_approver"] }, monitoringPlan: [
+    { projectId: "project-1", published: signed }], assets: [] }, { id: "project-1", year: 2026, sealedAt: null });
+  assert.doesNotMatch(readOnly, /data-plan-revision=/);
+  const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: signed, published: signed, events: [] } });
+  assert.match(expert, /企业修订申请 · 1/);
+  assert.match(expert, /入库与领用来源需分开/);
+});
+
 test("plan preparation keeps the same five-section navigation without a released file", () => {
   const html = renderCustomer({ user: { roles: ["customer_admin"] }, tenant: {}, monitoringPlan: [], assets: [] },
     { id: "project-1", sealedAt: null });

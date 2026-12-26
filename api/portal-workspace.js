@@ -428,6 +428,11 @@ export default async function handler(request, response) {
       if (request.body?.operation === "comment_plan") {
         return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
       }
+      if (request.body?.operation === "request_plan_revision") {
+        return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId,
+          section: request.body?.section, text: request.body?.text, revisionRequest: true,
+          expectedSha256: request.body?.expectedSha256, requestId }), { requestId });
+      }
       if (request.body?.operation === "link_control_evidence") {
         const body = request.body;
         return sendSuccess(response, await platformDb.registerMonitoringControlEvidence(session, {

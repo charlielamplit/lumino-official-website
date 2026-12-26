@@ -3158,6 +3158,23 @@
       showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
     } catch (error) { toast(error.message || "批注失败"); form.querySelector("button").disabled = false; }
   });
+  $("#portal")?.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-customer-view-panel] [data-plan-revision]");
+    if (!form) return;
+    event.preventDefault();
+    const feedback = form.querySelector(".scope-candidate__feedback");
+    const button = form.querySelector('button[type="submit"]');
+    const token = LuminoAuthStore.getItem(portalCustomerTokenKey);
+    try {
+      button.disabled = true;
+      await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token, body: {
+        operation: "request_plan_revision", projectId: form.dataset.planRevision,
+        expectedSha256: form.dataset.sha, section: form.elements.section.value, text: form.elements.text.value.trim(),
+      } });
+      showCustomerWorkspace(await portalCustomerApi("/api/portal-workspace", { token }));
+      toast("修订申请已记录，等待 Lumino 专家处理");
+    } catch (error) { feedback.textContent = error.message || "申请修订失败"; button.disabled = false; }
+  });
   $("#portal")?.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-customer-view-panel] [data-plan-decision]");
     if (!button) return;
