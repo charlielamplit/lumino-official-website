@@ -1270,16 +1270,21 @@
     return `<details class="plan-coverage" ${topics.length === 1 ? "open" : ""}><summary>查看 ${topics.length} 项要求与待核对内容</summary><div class="plan-topic-list" aria-label="监测计划内容核对清单">${topics.map(([number, title, , note]) =>
       `<div class="plan-topic"><span class="plan-topic__number">${number}</span><strong>${title}</strong><small>${enterprise.has(number) ? "企业提供事实 · 专家核对" : joint.has(number) ? "企业与专家共同核对" : "专家判断与编制"} · ${note}</small></div>`).join("")}</div></details>`;
   };
-  function monitoringAnnexHtml(plan, group, { editable = false, projectId = "", diagramFiles = [] } = {}) {
+  function monitoringAnnexHtml(plan, group, { editable = false, projectId = "", diagramFiles = [], audience = "customer" } = {}) {
     const topics = monitoringTopics.filter(([, , key]) => key === group);
     const items = plan?.content?.sections?.find((section) => section.id === "annex")?.items || [];
+    const legacyMessage = audience === "expert"
+      ? "当前签收版没有结构化正式章节。请起草修订版，逐项核对企业事实并编制内容；旧版保持只读。"
+      : audience === "reviewer"
+        ? "当前签收版没有结构化正式章节。请等待编制专家提交修订版，再对实际内容和依据独立复核。"
+        : "当前版本没有结构化正式章节。这不是你漏填或未展开；请在“版本与交付”申请修订，由编制专家补齐、独立复核后再由企业签收。";
     const rows = topics.map(([number, title, , prompt]) => {
       const item = items.find((row) => row.number === Number(number));
       const done = plan.annexReadiness?.missing?.every((row) => row.number !== Number(number));
-      const label = done ? item?.applicability === "NOT_APPLICABLE" ? "已说明不适用" : "已编制" : items.length ? "待补充与复核" : "旧版待修订";
+      const label = done ? item?.applicability === "NOT_APPLICABLE" ? "已说明不适用" : "已编制" : items.length ? "待补充与复核" : "旧版无正式章节";
       const fileOptions = diagramFiles.map((file) => `<option value="${safe(file.id)}" ${file.id === item?.diagramEvidenceId ? "selected" : ""}>${safe(file.filename)} · ${safe(file.sha256?.slice(0, 12))}</option>`).join("");
       return `<article class="plan-annex-row"><div class="plan-annex-row__head"><span>${number}</span><div><strong>${safe(title)}</strong><small>${safe(prompt)}</small></div>${statusChip(label, done ? "" : "warn")}${editable && item?.number !== 1 ? `<button class="text-button" type="button" data-plan-annex-open="${number}">修改</button>` : ""}</div>
-        <details class="plan-annex-row__detail"><summary>查看本项内容</summary>${item?.number === 1 ? `<p>第 ${safe(plan.revision)} 版 · ${safe(plan.preparedBy || "待编制")} 编制${plan.reviewedBy ? ` · ${safe(plan.reviewedBy)} 复核` : ""}</p>` : item?.englishText ? `<div class="plan-annex-row__body"><p>${safe(item.englishText)}</p><small>判断依据：${safe(item.basis || "待补")} · 证据：${safe(item.evidence || "待补")}</small></div>` : `<p class="muted">${items.length ? "尚未形成经专家编制的英文内容。" : "此版本未编制结构化正式章节；请申请修订。"}</p>`}</details>
+        <details class="plan-annex-row__detail"><summary>查看本项内容</summary>${item?.number === 1 ? `<p>第 ${safe(plan.revision)} 版 · ${safe(plan.preparedBy || "待编制")} 编制${plan.reviewedBy ? ` · ${safe(plan.reviewedBy)} 复核` : ""}</p>` : item?.englishText ? `<div class="plan-annex-row__body"><p>${safe(item.englishText)}</p><small>判断依据：${safe(item.basis || "待补")} · 证据：${safe(item.evidence || "待补")}</small></div>` : `<p class="muted">${items.length ? "尚未形成经专家编制的英文内容。" : "此版本未编制结构化正式章节；旧版内容仍可在上方摘要查看。"}</p>`}</details>
         ${editable && item?.number !== 1 ? `<dialog class="plan-annex-dialog" data-plan-annex-dialog="${number}" aria-label="修改 ${safe(title)}"><form data-plan-annex-form="${safe(projectId)}" data-number="${number}"><div class="plan-annex-dialog__head"><div><small>附件 II A.5 · ${number}</small><h3>${safe(title)}</h3></div><button class="button button--secondary button--sm" type="button" data-plan-annex-close>关闭</button></div><div class="plan-annex-dialog__body"><p>${safe(prompt)}。企业提供事实和原件，编制专家用英文写明适用性、方法与依据；Agent 建议不能直接成为批准内容。</p>
           <label>适用性<select name="applicability"><option value="UNDECIDED" ${item.applicability === "UNDECIDED" ? "selected" : ""}>待判断</option><option value="APPLICABLE" ${item.applicability === "APPLICABLE" ? "selected" : ""}>适用</option>${item.conditional ? `<option value="NOT_APPLICABLE" ${item.applicability === "NOT_APPLICABLE" ? "selected" : ""}>不适用，须说明依据</option>` : ""}</select></label>
           <label>英文计划内容 / 不适用说明<textarea name="englishText" rows="8" maxlength="6000" placeholder="Describe the actual installation, method and scope in English. For N/A, explain why this condition does not arise.">${safe(item.englishText)}</textarea></label>
@@ -1288,7 +1293,7 @@
           ${item.number === 13 ? `<label>受控边界图原件（PNG/JPEG）<select name="diagramEvidenceId"><option value="">尚未关联</option>${fileOptions}</select></label><small>图件须先在材料页上传并通过安全检查；生成正式计划时会校验哈希并嵌入当前原件。</small>` : ""}</div><div class="plan-annex-dialog__foot"><button class="button button--primary" type="submit">保存本项</button></div><p role="status"></p></form></dialog>` : ""}</article>`;
     });
     const completed = topics.filter(([number]) => plan.annexReadiness?.missing?.every((row) => row.number !== Number(number))).length;
-    return `<section class="plan-annex"><div class="plan-annex__head"><h4>正式计划内容</h4><span>${completed}/${topics.length} 项已编制</span></div><div class="plan-annex__list">${rows.join("")}</div></section>`;
+    return `<section class="plan-annex"><div class="plan-annex__head"><h4>正式计划内容</h4><span>${completed}/${topics.length} 项已编制</span></div>${items.length ? "" : `<p class="plan-annex__legacy">${safe(legacyMessage)}${audience === "customer" && group !== "version" ? ' <button class="text-button" type="button" data-plan-go="versions">前往申请修订 →</button>' : ""}</p>`}<div class="plan-annex__list">${rows.join("")}</div></section>`;
   }
   const monitoringTab = (key, label, body, selected = false) => `<section class="plan-tab-panel" data-plan-panel="${key}" aria-label="${label}" ${selected ? "" : "hidden"}>${body}</section>`;
   const monitoringTabs = (tabs) => `<nav class="cbam-section-tabs plan-tabs" aria-label="监测计划内部页面">${tabs.map(([key, label], index) =>
