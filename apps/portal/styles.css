@@ -8376,6 +8376,9 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-control__checks small { display: block; margin-top: 8px; color: var(--muted); line-height: 1.5; }
 .plan-data-list { display: grid; gap: 10px; }
 .plan-method-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 20px 0; }
+.plan-method-gap { margin: 18px 0 0; padding: 14px 16px; border: 1px solid var(--line); border-left: 3px solid var(--accent, #0b7653); border-radius: var(--radius-sm); background: var(--white); }
+.plan-method-gap strong { display: block; margin-bottom: 4px; }
+.plan-method-gap p { margin: 0; color: var(--muted); line-height: 1.6; }
 .plan-method-overview > div { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
 .plan-method-overview small { color: var(--muted); }
 .plan-method-overview strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }

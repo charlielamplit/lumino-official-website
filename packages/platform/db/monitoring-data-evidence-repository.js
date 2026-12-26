@@ -17,6 +17,11 @@ const RECORD_TYPES = Object.freeze({
 });
 const QUANTITY_TYPES = new Set(["RECEIPT", "OPENING_STOCK", "ISSUE", "CLOSING_STOCK", "RETURN", "SCRAP",
   "FINISHED_OPENING_STOCK", "FINISHED_RECEIPT", "FINISHED_DISPATCH", "CUSTOMS_EXPORT", "FINISHED_CLOSING_STOCK"]);
+const MODEL_BUSINESS_TYPES = Object.freeze({
+  RECEIPT: ["PRECURSOR_T", "RECEIVED_QUANTITY"],
+  ISSUE: ["PRECURSOR_T", "ISSUED_QUANTITY"],
+  FINISHED_RECEIPT: ["PRODUCTION_T", "QUALIFIED_OUTPUT"],
+});
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
@@ -134,9 +139,10 @@ async function voidMonitoringDataEvidence(session, { projectId, linkId, reason, 
 }
 
 async function recordMonitoringBusinessValue(session, { projectId, linkId, subjectKey, batchRef, occurredOn,
-  quantityT, sourceLocator, recordKey = null, expectedValueId = null, correctionReason = null, requestId = null } = {}, options = {}) {
+  quantityT, sourceLocator, candidateId = null, recordKey = null, expectedValueId = null,
+  correctionReason = null, requestId = null } = {}, options = {}) {
   if (!UUID.test(String(linkId || "")) || (recordKey && !UUID.test(String(recordKey)))
-    || (expectedValueId && !UUID.test(String(expectedValueId))))
+    || (expectedValueId && !UUID.test(String(expectedValueId))) || (candidateId && !UUID.test(String(candidateId))))
     throw fail("VALIDATION_FAILED", 400, "原件关联或更正版本不正确");
   const subject = String(subjectKey || "").trim();
   const batch = String(batchRef || "").replace(/\s+/g, " ").trim();
@@ -194,9 +200,31 @@ async function recordMonitoringBusinessValue(session, { projectId, linkId, subje
       if (!declaredPrecursors(productRows).some((row) => row.key === subject))
         throw fail("VALIDATION_FAILED", 400, "请选择本设施产品已登记的前体");
     }
+    if (candidateId) {
+      const expectedType = MODEL_BUSINESS_TYPES[link.record_type];
+      if (!expectedType) throw fail("VALIDATION_FAILED", 400, "此记录类别暂无可采用的识别候选");
+      const candidate = (await client.query(
+        `SELECT c.id FROM extraction_candidates c
+         JOIN extraction_jobs job ON job.id = c.job_id AND job.tenant_id = c.tenant_id
+         JOIN evidence_derivatives derivative ON derivative.id = job.derivative_id AND derivative.tenant_id = c.tenant_id
+         WHERE c.id = $1 AND c.tenant_id = $2 AND c.project_id = $3 AND c.evidence_id = $4
+           AND c.facility_record_id = $5 AND c.origin = 'MODEL'
+           AND c.status IN ('READY_FOR_REVIEW', 'APPLIED') AND c.data_item_code = $6 AND c.output_basis = $7
+           AND c.unit = 't' AND c.value = $8::numeric AND c.period_start <= $9::date AND c.period_end >= $9::date
+           AND c.source_locators->'quantity'->>'ref' = $10
+           AND (CASE WHEN c.data_item_code = 'PRECURSOR_T' THEN c.precursor_key
+                     ELSE c.product_record_id::text END IS NULL
+                OR CASE WHEN c.data_item_code = 'PRECURSOR_T' THEN c.precursor_key
+                        ELSE c.product_record_id::text END = $11)
+           AND derivative.source_sha256 = $12 LIMIT 1`,
+        [candidateId, session.tenantId, projectId, link.evidence_id, link.facility_record_id,
+          expectedType[0], expectedType[1], amount, date, locator, subject, link.evidence_sha256],
+      )).rows[0];
+      if (!candidate) throw fail("REVISION_CONFLICT", 409, "识别候选与当前原件行不匹配，请重新核对原文");
+    }
     const key = recordKey ? (recordKey === linkId ? "" : recordKey) : crypto.randomUUID();
     const previous = recordKey ? (await client.query(
-      "SELECT id, revision FROM monitoring_business_values WHERE link_id = $1 AND record_key = $2 ORDER BY revision DESC LIMIT 1",
+      "SELECT id, revision, source_candidate_id FROM monitoring_business_values WHERE link_id = $1 AND record_key = $2 ORDER BY revision DESC LIMIT 1",
       [linkId, key],
     )).rows[0] : null;
     if ((previous?.id || null) !== expectedValueId) throw fail("REVISION_CONFLICT", 409, "业务数量已有更新，请刷新后再更正");
@@ -207,15 +235,15 @@ async function recordMonitoringBusinessValue(session, { projectId, linkId, subje
     )).rowCount) throw fail("REVISION_CONFLICT", 409, "此原件行已记录，请更正已有记录或填写另一处原文位置");
     const row = (await client.query(
       `INSERT INTO monitoring_business_values (tenant_id, project_id, link_id, record_key, revision, subject_key, batch_ref,
-         occurred_on, quantity_t, source_locator, correction_reason, confirmed_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::date,$9::numeric,$10,$11,$12) RETURNING id, revision`,
+         occurred_on, quantity_t, source_locator, source_candidate_id, correction_reason, confirmed_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::date,$9::numeric,$10,$11,$12,$13) RETURNING id, revision`,
       [session.tenantId, projectId, linkId, key, (previous?.revision || 0) + 1, subject, batch, date, amount,
-        locator, expectedValueId ? reason : null, session.userId],
+        locator, candidateId || previous?.source_candidate_id || null, expectedValueId ? reason : null, session.userId],
     )).rows[0];
     await audit(client, session, "portal.monitoring_plan.business_value.confirm", link.plan_id,
       { projectId, itemKey: link.item_key, linkId, recordKey: key || linkId, valueId: row.id, revision: row.revision,
         subjectKey: subject, batchRef: batch, occurredOn: date, quantityT: amount, sourceLocator: locator,
-        correctionReason: reason || null, requestId });
+        candidateId: candidateId || previous?.source_candidate_id || null, correctionReason: reason || null, requestId });
     return { id: row.id, linkId, recordKey: key || linkId, revision: row.revision };
   }, options);
 }
@@ -252,19 +280,54 @@ async function portalMonitoringDataEvidence(session, options = {}) {
     const valueRows = (await client.query("SELECT to_regclass('monitoring_business_values') IS NOT NULL AS ready")).rows[0].ready
       ? (await client.query(
         `SELECT v.id, v.link_id, v.record_key, v.revision, v.subject_key, v.batch_ref, v.occurred_on::text,
-                v.quantity_t::text, v.source_locator, v.correction_reason, v.confirmed_at, actor.name AS confirmed_by
+                v.quantity_t::text, v.source_locator, v.source_candidate_id, v.correction_reason, v.confirmed_at,
+                actor.name AS confirmed_by
          FROM monitoring_business_values v JOIN users actor ON actor.id = v.confirmed_by
          WHERE v.tenant_id = $1 AND v.project_id = ANY($2::uuid[]) ORDER BY v.link_id, v.record_key, v.revision DESC`,
         [session.tenantId, [...new Set(rows.map((row) => row.project_id))]],
       )).rows : [];
+    const candidateRows = (await client.query(
+      `SELECT DISTINCT ON (link.id, c.source_locators->'quantity'->>'ref', c.output_basis)
+              link.id AS link_id, c.id, c.status, c.value::text, c.period_start::text, c.period_end::text,
+              c.precursor_key, c.product_record_id, c.source_locators, c.flags, job.model, c.created_at
+       FROM monitoring_data_evidence link
+       JOIN enterprise_assets asset ON asset.id = link.asset_id AND asset.tenant_id = link.tenant_id
+       JOIN extraction_candidates c ON c.tenant_id = link.tenant_id AND c.project_id = link.project_id
+         AND c.evidence_id = asset.source_evidence_id AND c.facility_record_id = link.facility_record_id
+         AND c.origin = 'MODEL' AND c.status IN ('READY_FOR_REVIEW', 'APPLIED') AND c.unit = 't'
+         AND c.period_start <= link.period_end AND c.period_end >= link.period_start
+         AND ((link.record_type = 'RECEIPT' AND c.data_item_code = 'PRECURSOR_T' AND c.output_basis = 'RECEIVED_QUANTITY')
+           OR (link.record_type = 'ISSUE' AND c.data_item_code = 'PRECURSOR_T' AND c.output_basis = 'ISSUED_QUANTITY')
+           OR (link.record_type = 'FINISHED_RECEIPT' AND c.data_item_code = 'PRODUCTION_T' AND c.output_basis = 'QUALIFIED_OUTPUT'))
+       JOIN extraction_jobs job ON job.id = c.job_id AND job.tenant_id = c.tenant_id
+       JOIN evidence_derivatives derivative ON derivative.id = job.derivative_id AND derivative.tenant_id = c.tenant_id
+         AND derivative.source_sha256 = link.evidence_sha256
+       WHERE link.tenant_id = $1 AND link.project_id = ANY($2::uuid[])
+         AND c.source_locators->'quantity'->>'ref' IS NOT NULL
+       ORDER BY link.id, c.source_locators->'quantity'->>'ref', c.output_basis, c.created_at DESC, c.id DESC`,
+      [session.tenantId, [...new Set(rows.map((row) => row.project_id))]],
+    )).rows;
     const valuesByLink = new Map();
     for (const value of valueRows) {
       const list = valuesByLink.get(value.link_id) || [];
       list.push({ id: value.id, recordKey: value.record_key || value.link_id, revision: value.revision,
         subjectKey: value.subject_key, batchRef: value.batch_ref, occurredOn: value.occurred_on,
         quantityT: value.quantity_t, sourceLocator: value.source_locator, correctionReason: value.correction_reason,
-        confirmedAt: value.confirmed_at, confirmedBy: value.confirmed_by });
+        confirmedAt: value.confirmed_at, confirmedBy: value.confirmed_by,
+        sourceCandidateId: value.source_candidate_id });
       valuesByLink.set(value.link_id, list);
+    }
+    const candidatesByLink = new Map();
+    for (const row of candidateRows) {
+      const list = candidatesByLink.get(row.link_id) || [];
+      list.push({ id: row.id, status: row.status, quantityT: row.value,
+        periodStart: row.period_start, periodEnd: row.period_end,
+        subjectKey: row.precursor_key || row.product_record_id || null,
+        sourceLocator: row.source_locators?.quantity?.ref || "",
+        quantityQuote: row.source_locators?.quantity?.quote || "",
+        documentQuote: row.source_locators?.document?.quote || "",
+        flags: row.flags, model: row.model, createdAt: row.created_at });
+      candidatesByLink.set(row.link_id, list);
     }
     return rows.map((row) => ({ id: row.id, projectId: row.project_id, planId: row.plan_id, itemKey: row.item_key,
       facilityRecordId: row.facility_record_id, assetId: row.asset_id, assetVersionId: row.asset_version_id,
@@ -273,7 +336,7 @@ async function portalMonitoringDataEvidence(session, options = {}) {
       registeredAt: row.registered_at, registeredBy: row.registered_by, evidenceId: row.evidence_id,
       filename: row.filename, replaced: row.replaced, evidenceVoided: row.evidence_voided, versionChanged: row.version_changed,
       voidReason: row.void_reason, voidedAt: row.voided_at, voidedBy: row.voided_by,
-      values: valuesByLink.get(row.id) || [] }));
+      values: valuesByLink.get(row.id) || [], candidates: candidatesByLink.get(row.id) || [] }));
   }, options);
 }
 

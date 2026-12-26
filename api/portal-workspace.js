@@ -456,6 +456,7 @@ export default async function handler(request, response) {
         return sendSuccess(response, await platformDb.recordMonitoringBusinessValue(session, {
           projectId: body.projectId, linkId: body.linkId, subjectKey: body.subjectKey, batchRef: body.batchRef,
           occurredOn: body.occurredOn, quantityT: body.quantityT, sourceLocator: body.sourceLocator,
+          candidateId: body.candidateId,
           recordKey: body.recordKey, expectedValueId: body.expectedValueId,
           correctionReason: body.correctionReason, requestId,
         }), { requestId, httpStatus: 201 });

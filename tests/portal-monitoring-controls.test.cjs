@@ -74,6 +74,19 @@ test("plan preparation keeps the same five-section navigation without a released
   assert.doesNotMatch(html, /data-monitoring-plan-download=/);
 });
 
+test("an older signed plan explains why new business-row controls are not silently backfilled", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  content.sections.find((section) => section.id === "data").items = content.sections
+    .find((section) => section.id === "data").items.filter((item) =>
+      !["RAW_RECEIPT", "RAW_BALANCE", "FINISHED_MOVEMENT"].includes(item.dataItemCode));
+  const plan = { id: "old-plan", revision: 1, status: "SIGNED", current: true, content, preparedBy: "专家" };
+  const html = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", published: plan }], records: [], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null }, "");
+  assert.match(html, /本版计划尚未包含逐行业务台账/);
+  assert.match(html, /旧版不自动补写/);
+});
+
 test("draft plan keeps process and data-gap decisions case-specific and supports actual collection cadence", () => {
   const content = draftPlan(scope, { year: 2026 });
   const scopeText = content.sections.find((section) => section.id === "scope").lines.join(" ");
@@ -132,8 +145,10 @@ test("signed data item indexes an exact original and permits an editor to withdr
     assets: [{ id: "asset-1", evidenceId: "file-1", projectId: "project-1", facilityRecordId: "facility-1", versionId: "version-1",
       filename: "库存台账.xlsx", requestedPeriod: "2026", scanStatus: "CLEAN" }],
     monitoringDataEvidence: [{ id: "link-1", projectId: "project-1", planId: "plan-1", itemKey: item.key, evidenceId: "file-1",
-      filename: "库存台账.xlsx", recordType: "OPENING_STOCK", periodStart: "2026-01-01", periodEnd: "2026-01-31",
+      filename: "库存台账.xlsx", recordType: "ISSUE", periodStart: "2026-01-01", periodEnd: "2026-01-31",
       sourceLocator: "工作表1 第2行", evidenceSha256: "a".repeat(64), registeredBy: "协调人",
+      candidates: [{ id: "candidate-1", quantityT: "12", sourceLocator: "S1R4", quantityQuote: "领用 12 吨",
+        periodStart: "2026-01-04", periodEnd: "2026-01-04", model: "test-model" }],
       values: [
         { id: "value-1", recordKey: "row-1", revision: 1, batchRef: "RAW-01", occurredOn: "2026-01-02", quantityT: "10", sourceLocator: "工作表1 第2行", confirmedBy: "沈悦" },
         { id: "value-2", recordKey: "row-2", revision: 1, batchRef: "RAW-02", occurredOn: "2026-01-03", quantityT: "11", sourceLocator: "工作表1 第3行", confirmedBy: "沈悦" },
@@ -147,11 +162,15 @@ test("signed data item indexes an exact original and permits an editor to withdr
   assert.match(html, /2 条已确认，待对账/);
   assert.match(html, /工作表1 第3行/);
   assert.match(html, /data-record-key="row-2"/);
-  assert.match(html, /记录原件中的另一行/);
+  assert.match(html, /人工记录原件中的另一行/);
+  assert.match(html, /Agent 候选/);
+  assert.match(html, /data-candidate-id="candidate-1"/);
+  assert.match(html, /value="S1R4" readonly/);
   assert.doesNotMatch(html, /证据链 · 事实已确认/);
   const readonly = renderWithLineage({ ...data, user: { roles: ["customer_contrib"] } }, { id: "project-1", year: 2026, status: "ACTIVE" }, "");
   assert.doesNotMatch(readonly, /data-plan-data-evidence=/);
   assert.doesNotMatch(readonly, /data-record-key="row-2"/);
+  assert.doesNotMatch(readonly, /data-candidate-id="candidate-1"/);
 });
 
 test("facility controls start undecided, are explicit, and require fresh review on revision", () => {

@@ -553,6 +553,44 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await customerView()).findings.find((item) => item.id === earlier.id).resolution.current, false,
     "an old correction resolution cannot remain current after the fact is voided");
 
+  // A model reading of the same original remains a proposal until a customer
+  // confirms a specific row. Its quote, facility, basis and amount must match.
+  const productionAsset = (await db.portalWorkspace(who.session)).assets.find((item) => item.evidenceId === productionFile.id);
+  const finishedLink = await db.registerMonitoringDataEvidence(who.session, {
+    projectId, planId: view.signed.id, itemKey: `${who.facility.id}|FINISHED_MOVEMENT`,
+    assetId: productionAsset.id, assetVersionId: productionAsset.versionId,
+    recordType: "FINISHED_RECEIPT", periodStart: "2026-06-01", periodEnd: "2026-06-30",
+    sourceLocator: "生产台账第 1 行",
+  });
+  const [derivative] = await query("SELECT id FROM evidence_derivatives WHERE evidence_id = $1 LIMIT 1", [productionFile.id]);
+  const [modelJob] = await query(
+    `INSERT INTO extraction_jobs (tenant_id, evidence_id, derivative_id, extractor_version, provider, model, status)
+     VALUES ($1,$2,$3,'business-test-1','stub','test-model','SUCCEEDED') RETURNING id`,
+    [who.session.tenantId, productionFile.id, derivative.id]);
+  const [execution] = await query(
+    "INSERT INTO extraction_executions (job_id, attempt, status) VALUES ($1,1,'SUCCEEDED') RETURNING id", [modelJob.id]);
+  const [modelCandidate] = await query(
+    `INSERT INTO extraction_candidates (tenant_id, evidence_id, job_id, execution_id, ordinal, project_id,
+       material_request_id, facility_record_id, data_item_code, raw_value, raw_unit, value, unit,
+       period_start, period_end, source_locators, product_record_id, output_basis)
+     VALUES ($1,$2,$3,$4,1,$5,$6,$7,'PRODUCTION_T','12','吨',12,'t',
+       '2026-06-01','2026-06-01',$8::jsonb,$9,'QUALIFIED_OUTPUT') RETURNING id`,
+    [who.session.tenantId, productionFile.id, modelJob.id, execution.id, projectId, dataRequest.id,
+      who.facility.id, JSON.stringify({ quantity: { ref: "L1", quote: "合格产量 12 吨" } }), product.id]);
+  const suggested = (await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === finishedLink.id).candidates;
+  assert.deepEqual(suggested.map((row) => [row.id, row.sourceLocator, row.quantityT]), [[modelCandidate.id, "L1", "12"]]);
+  const modelValue = { projectId, linkId: finishedLink.id, candidateId: modelCandidate.id,
+    subjectKey: product.id, batchRef: "FIN-2026-06", occurredOn: "2026-06-01",
+    quantityT: "12", sourceLocator: "L1" };
+  await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...modelValue, quantityT: "13" }),
+    { code: "REVISION_CONFLICT" });
+  await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...modelValue, sourceLocator: "L2" }),
+    { code: "REVISION_CONFLICT" });
+  const acceptedModelRow = await db.recordMonitoringBusinessValue(who.session, modelValue);
+  assert.equal((await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === finishedLink.id)
+    .values[0].sourceCandidateId, modelCandidate.id);
+  assert.equal(acceptedModelRow.revision, 1);
+
   // A scope change makes the signed plan outdated.
   await db.updatePortalProjectRecord(who.session, { recordId: product.id, kind: "product", record: { ...product, name: "热镀锌钢板（卷）" } });
   assert.equal((await customerView()).signed.current, false);
@@ -573,7 +611,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
-    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve"]);
+    "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
+    "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm"]);
 });
 
 test("default-only project locks a named method without a facility, then invalidates its old snapshot on change", async () => {
