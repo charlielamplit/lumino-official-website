@@ -7,6 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { draftPlan, editItem, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
 const lineage = require("../packages/platform/monitoring-lineage.js");
+const { editAnnexItem, annexReadiness } = require("../packages/platform/monitoring-plan-annex.js");
 
 const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120" }],
   facilities: [{ id: "facility-1", name: "一厂", location: "上海" }],
@@ -47,6 +48,40 @@ test("customer plan has five focused tabs and labels the current file as a summa
   assert.match(stale, /范围已变更，待修订/);
   assert.match(stale, /只供历史查阅/);
   assert.doesNotMatch(stale, /data-plan-decision="sign"/);
+});
+
+test("legacy plan explains the real gap by role; a revised chapter shows authored content", () => {
+  const oldContent = draftPlan(scope, { year: 2026 });
+  oldContent.sections = oldContent.sections.filter((section) => section.id !== "annex");
+  const old = { id: "plan-1", revision: 1, status: "SIGNED", current: true, content: oldContent,
+    contentSha256: "a".repeat(64), preparedBy: "王晨", comments: [] };
+  const customer = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", published: old, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(customer, /旧版无正式章节/);
+  assert.match(customer, /这不是你漏填或未展开/);
+  assert.match(customer, /前往申请修订/);
+  const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: old, published: old, events: [] } });
+  assert.match(expert, /请起草修订版/);
+  assert.match(expert, /起草监测计划修订版/);
+  const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "REVIEWER",
+    monitoringPlan: { latest: old, published: old, events: [] } });
+  assert.match(reviewer, /请等待编制专家提交修订版/);
+  assert.doesNotMatch(reviewer, /data-plan-draft=/);
+
+  const revisedContent = draftPlan(scope, { year: 2026 });
+  editAnnexItem(revisedContent, 7, { applicability: "APPLICABLE",
+    englishText: "The facility records each meter reading monthly and reconciles it with the invoice and maintenance log.",
+    basis: "Meter procedure v2", evidence: "MTR-07" });
+  const revised = { ...old, revision: 2, status: "PUBLISHED", content: revisedContent,
+    annexReadiness: annexReadiness(revisedContent) };
+  const published = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", published: revised, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(published, /The facility records each meter reading monthly/);
+  assert.match(published, /已编制/);
+  assert.doesNotMatch(published, /旧版无正式章节/);
 });
 
 test("expert plan opens in reading mode with separate data and control editors", () => {

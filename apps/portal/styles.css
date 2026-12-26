@@ -8488,6 +8488,8 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-annex__head { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; padding: 16px 18px; background: var(--surface-subtle); }
 .plan-annex__head h4 { margin: 0; }
 .plan-annex__head span, .plan-annex-row small { color: var(--muted); }
+.plan-annex__legacy { margin: 0; padding: 14px 18px; border-top: 1px solid var(--line); color: var(--muted); line-height: 1.55; }
+.plan-annex__legacy .text-button { margin-left: 8px; }
 .plan-annex-row { padding: 16px 18px; border-top: 1px solid var(--line); }
 .plan-annex-row__head { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; }
 .plan-annex-row__head > span { color: var(--green); font-weight: 700; }
