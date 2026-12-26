@@ -1,6 +1,7 @@
 import { platformDb } from "./_lib/platform-db.js";
 import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib/platform-api-response.js";
 import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
+import { createCosEvidenceStore } from "./_lib/portal-evidence-cos.js";
 import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 import energyExtraction from "../packages/platform/energy-extraction.js";
@@ -24,9 +25,9 @@ function agentExtraction(session) {
 }
 
 // filename* carries the full name; the plain name is for clients that ignore it.
-function sendFile(response, { bytes, filename, asciiName = "cbam-deliverable.xlsx" }) {
+function sendFile(response, { bytes, filename, asciiName = "cbam-deliverable.xlsx", contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }) {
   response.statusCode = 200;
-  response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  response.setHeader("Content-Type", contentType);
   response.setHeader("Content-Disposition", `attachment; filename="${asciiName.replace(/[^A-Za-z0-9._-]/g, "")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
   response.setHeader("Cache-Control", "no-store");
   response.end(bytes);
@@ -99,7 +100,8 @@ export default async function handler(request, response) {
         return sendFile(response, await platformDb.cbamDeliverable(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
       if (request.method === "GET" && request.query?.export === "monitoring_plan") {
-        return sendFile(response, await platformDb.monitoringPlanFile(staff, { projectId: request.query?.projectId, asExpert: true }));
+        return sendFile(response, await platformDb.monitoringPlanFile(staff, { projectId: request.query?.projectId, asExpert: true,
+          format: request.query?.format || "summary" }, { readEvidence: async (key) => (await createCosEvidenceStore()).get(key) }));
       }
       if (request.method === "GET" && request.query?.export === "verification") {
         return sendFile(response, await platformDb.verificationPackage(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
@@ -166,6 +168,9 @@ export default async function handler(request, response) {
                   : body.operation === "prepare_estimate" ? await platformDb.prepareEstimate(staff, { projectId, snapshotId: body.snapshotId,
                     estimateSha256: body.estimateSha256, requestId })
                   : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, source: body.source, check: body.check, requestId })
+                    : body.operation === "update_plan_annex" ? await platformDb.updateMonitoringPlanAnnex(staff, { projectId, number: body.number,
+                      applicability: body.applicability, englishText: body.englishText, basis: body.basis,
+                      evidence: body.evidence, diagramEvidenceId: body.diagramEvidenceId, requestId })
                     : body.operation === "update_plan_control" ? await platformDb.updateMonitoringPlanControl(staff, { projectId, key: body.key,
                       applicability: body.applicability, procedure: body.procedure, frequency: body.frequency,
                       ownerRole: body.ownerRole, record: body.record, reason: body.reason, requestId })
@@ -273,7 +278,8 @@ export default async function handler(request, response) {
       return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
     }
     if (request.method === "GET" && request.query?.export === "monitoring_plan") {
-      return sendFile(response, await platformDb.monitoringPlanFile(session, { projectId: request.query?.projectId }));
+      return sendFile(response, await platformDb.monitoringPlanFile(session, { projectId: request.query?.projectId,
+        format: request.query?.format || "summary" }, { readEvidence: async (key) => (await createCosEvidenceStore()).get(key) }));
     }
     if (request.method === "GET" && request.query?.export === "quarter_export_pack") {
       return sendFile(response, await platformDb.quarterExportPackFile(session, { versionId: request.query?.versionId, requestId }));

@@ -35,7 +35,7 @@
     if (!latest) return `<div class="evidence-box expert-plan"><h3>监测计划</h3><p>${scopeReady ? "客户已确认的产品、设施、前体和生产关系将带入初稿。请向企业核实实际单据、方法、频次、责任岗位与逐设施控制做法，再逐项填写并提交独立复核。" : "客户确认年度范围后才能起草；此前客户仍可维护源资料和上传原件。"}</p>${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
     const editable = canPrepare && latest.status === "DRAFT";
     const shown = editable || latest.status === "IN_REVIEW" ? latest : state.published || latest;
-    const actionNames = { draft: "起草版本", edit: "修改数据项", "control.edit": "修改质量控制", submit_review: "提交复核", "review.approve": "复核通过并发布",
+    const actionNames = { draft: "起草版本", edit: "修改数据项", "control.edit": "修改质量控制", "annex.edit": "编制正式计划章节", submit_review: "提交复核", "review.approve": "复核通过并发布",
       "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订",
       request_revision: "企业签收后申请修订" };
     const revisionRequests = state.revisionRequests || [];
@@ -59,14 +59,14 @@
         ${row.explanation && !row.decision && d.assignmentRole === "EXPERT" ? `<details class="plan-control__add"><summary>核定当前对账项</summary><form class="plan-control__link" data-business-balance-review="${safe(d.projectId)}" data-balance-key="${safe(row.key)}" data-source-hash="${safe(row.sourceHash)}" data-explanation-id="${safe(row.explanation.id)}"><label>专家判断依据<textarea name="note" rows="2" minlength="10" maxlength="1000" required placeholder="核对原件、口径、容差和差额处理"></textarea></label><div class="action-bar"><button class="button button--primary button--sm" type="submit" name="decision" value="ACCEPT" ${row.status === "INCOMPLETE" ? "disabled" : ""}>核定本版来源</button><button class="button button--secondary button--sm" type="submit" name="decision" value="RETURN">退回补证</button></div><p class="expert-review-feedback" role="status"></p></form></details>` : ""}</li>`;
     }).join("");
     const balancesPanel = `<section class="plan-section"><h4>业务流水逐批对账</h4><p>企业逐原件确认数量并说明差额；专家只核定当前原件版本和解释。记录未齐不能通过，来源更正后旧判断失效。这些数量不自动成为排放核算输入。</p>${balanceRows ? `<ul class="plan-lineage__files">${balanceRows}</ul>` : '<p class="muted">暂无已确认的原料或成品流水；原件上传本身不产生对账值。</p>'}</section>`;
-    return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>监测计划</h3><p class="workbench-quiet">企业确认事实和执行做法；编制专家核定边界、参数、方法与适用性，复核人批准。当前系统文件为摘要，正式计划章节仍需补齐。</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
+    return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>监测计划</h3><p class="workbench-quiet">企业确认事实和执行做法；编制专家核定边界、参数、方法与适用性，复核人批准。未完成的正式英文章节不会生成正式文件；专家逐项编制，复核人独立批准。</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
       ${monitoringTabs([["overview", "计划概览"], ["scope", "边界与路线"], ["methods", "数据与方法"], ["quality", "质量控制"], ["versions", "版本与复核"]])}
-      ${monitoringTab("overview", "计划概览", `<div class="plan-overview"><div><small>制备责任</small><h3>${editable ? "待专家编制并提交复核" : "查看当前版本"}</h3><p>系统从已确认年度范围生成初稿；Agent 目前没有自动采用原件并生成完整计划的功能。</p></div><div class="plan-overview__metrics"><span><strong>${shown.content.sections.find((item) => item.id === "data")?.items?.length || 0}</strong>项数据收集</span><span><strong>${shown.content.sections.find((item) => item.id === "controls")?.items?.length || 0}</strong>项控制</span><span><strong>22</strong>项内容核对</span></div></div>
-        <div class="plan-worklist"><h3>编制顺序</h3><ol class="plan-next-list"><li>核对客户装置、产品、前体、工序及原始证据。</li><li>逐参数确定监测方法、频次与负责人；逐设施确认质量控制。</li><li>补齐尚未结构化的法定章节和受控图件，再由复核人审阅正式计划。</li></ol></div>` , true)}
-      ${monitoringTab("scope", "边界与路线", `<div class="plan-tab-intro"><h3>范围与路线的专家判断</h3><p>下方仅为已保存事实生成的摘要。非 CBAM 商品、功能单位、基准、边界图及每项外协归属仍须逐项核对，不能用模板句子批准。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}<h3 class="plan-topic-title">需补齐的正式章节</h3>${monitoringTopicList("scope")}`)}
-      ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>数据来源与监测处方</h3><p>先查看当前值；编制专家可展开修改数据收集项。这里的频次指监测与记录频次，材料任务仍按独立的季度或年度收资安排。公式、因子、源流和数据缺口处理尚无独立字段，应在正式计划编制时补齐。</p></div>${balancesPanel}${monitoringPlanHtml(shown, { sectionIds: ["data", "defaults", "quality"], showHead: false })}${editable ? `<details class="plan-editor"><summary>修改数据收集项</summary>${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: ["data"], showHead: false })}</details>` : ""}<h3 class="plan-topic-title">需补齐的正式章节</h3>${monitoringTopicList("method")}`)}
-      ${monitoringTab("quality", "质量控制", `<div class="plan-tab-intro"><h3>逐设施质量控制</h3><p>先核对企业实际程序和凭证；专家判断适用性、充分性与不适用理由。企业的执行事实应由企业具名确认。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["quality", "controls"], showHead: false })}${shown.content.sections.some((section) => section.id === "controls" && section.items?.length) ? "" : missingControlFramework()}${editable ? `<details class="plan-editor"><summary>修改质量控制项</summary>${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: ["controls"], showHead: false })}</details>` : ""}<h3 class="plan-topic-title">控制体系完整性</h3>${monitoringTopicList("quality")}`)}
-      ${monitoringTab("versions", "版本与复核", `<div class="plan-tab-intro"><h3>版本、批注与批准</h3><p>保存修改后核对每项来源和适用性，再提交独立复核。当前 Excel 是计划摘要与数据收集清单，不能作为完整正式计划交付。</p></div>${requestList}${monitoringTopicList("version")}<div class="plan-version-history"><h3>本版操作记录</h3>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</div>
+      ${monitoringTab("overview", "计划概览", `<div class="plan-overview"><div><small>制备责任</small><h3>${editable ? "待专家编制并提交复核" : "查看当前版本"}</h3><p>系统从已确认年度范围生成初稿；Agent 目前没有自动采用原件并生成完整计划的功能。</p></div><div class="plan-overview__metrics"><span><strong>${shown.content.sections.find((item) => item.id === "data")?.items?.length || 0}</strong>项数据收集</span><span><strong>${shown.content.sections.find((item) => item.id === "controls")?.items?.length || 0}</strong>项控制</span><span><strong>${shown.annexReadiness?.done || 0}/22</strong>项正式内容</span></div></div>
+        <div class="plan-worklist"><h3>编制顺序</h3><ol class="plan-next-list"><li>核对客户装置、产品、前体、工序及原始证据。</li><li>逐参数确定监测方法、频次与负责人；逐设施确认质量控制。</li><li>逐项编制 22 项英文内容并关联受控边界图，再提交独立复核。</li></ol></div>` , true)}
+      ${monitoringTab("scope", "边界与路线", `<div class="plan-tab-intro"><h3>范围与路线的专家判断</h3><p>下方仅为已保存事实生成的摘要。非 CBAM 商品、功能单位、基准、边界图及每项外协归属仍须逐项核对，不能用模板句子批准。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}${monitoringAnnexHtml(shown, "scope", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles })}`)}
+      ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>数据来源与监测处方</h3><p>先查看当前值；编制专家可展开修改数据收集项。这里的频次指监测与记录频次，材料任务仍按独立的季度或年度收资安排。公式、因子、源流和数据缺口处理尚无独立字段，应在正式计划编制时补齐。</p></div>${balancesPanel}${monitoringPlanHtml(shown, { sectionIds: ["data", "defaults", "quality"], showHead: false })}${editable ? `<details class="plan-editor"><summary>修改数据收集项</summary>${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: ["data"], showHead: false })}</details>` : ""}${monitoringAnnexHtml(shown, "method", { editable, projectId: d.projectId })}`)}
+      ${monitoringTab("quality", "质量控制", `<div class="plan-tab-intro"><h3>逐设施质量控制</h3><p>先核对企业实际程序和凭证；专家判断适用性、充分性与不适用理由。企业的执行事实应由企业具名确认。</p></div>${monitoringPlanHtml(shown, { sectionIds: ["quality", "controls"], showHead: false })}${shown.content.sections.some((section) => section.id === "controls" && section.items?.length) ? "" : missingControlFramework()}${editable ? `<details class="plan-editor"><summary>修改质量控制项</summary>${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: ["controls"], showHead: false })}</details>` : ""}${monitoringAnnexHtml(shown, "quality", { editable, projectId: d.projectId })}`)}
+      ${monitoringTab("versions", "版本与复核", `<div class="plan-tab-intro"><h3>版本、批注与批准</h3><p>22 项正式内容与逐设施控制完成后才能提交复核；复核通过、企业签收且范围一致时生成嵌图英文计划。Excel 仍作为数据收集摘要。</p></div>${requestList}${monitoringAnnexHtml(shown, "version")}<div class="plan-version-history"><h3>本版操作记录</h3>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</div>
       ${editable ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}">提交复核</button></div>` : ""}
       ${latest.status === "IN_REVIEW" && d.assignmentRole === "REVIEWER" ? `<form class="expert-plan-review" data-project="${safe(d.projectId)}" data-plan="${safe(latest.id)}" data-sha="${safe(latest.contentSha256)}">
         <label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000"></textarea></label>
@@ -74,6 +74,7 @@
         <div class="action-bar"><button class="button button--primary" type="submit" name="decision" value="APPROVED">复核通过并发布</button><button class="button button--secondary" type="submit" name="decision" value="RETURNED">退回制备人</button></div><p class="expert-review-feedback" role="status"></p></form>` : ""}
       ${latest.status === "IN_REVIEW" && canPrepare ? `<p class="workbench-quiet">已提交复核，复核通过后客户可见。</p>` : ""}
       ${shown.reviewedBy ? `<p>${shown.reviewDecision === "RETURNED" ? "上次复核退回" : shown.independentReview === false ? "未独立复核" : "独立复核"} · ${safe(shown.reviewedBy)}${shown.samePersonReason ? ` · 原因：${safe(shown.samePersonReason)}` : ""}</p>` : ""}
+      ${shown.status === "SIGNED" && shown.current && shown.annexReadiness?.done === 22 ? `<button class="button button--secondary button--sm" type="button" data-expert-plan-formal="${safe(d.projectId)}">下载正式英文计划</button>` : ""}
       ${shown.status === "PUBLISHED" && canPrepare ? `<form class="plan-comment" data-plan-comment-expert="${safe(d.projectId)}"><label>回复批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label>
         <div class="action-bar"><button class="button button--secondary button--sm" type="submit">提交</button></div></form>` : ""}
       ${draftButton}<p class="expert-review-feedback" role="status"></p>`)}</div>`;
@@ -422,6 +423,25 @@
       })();
       return;
     }
+    const annexForm = event.target.closest("[data-plan-annex-form]");
+    if (annexForm) {
+      event.preventDefault();
+      const save = annexForm.querySelector('[type="submit"]');
+      const tab = annexForm.closest("[data-plan-panel]")?.dataset.planPanel;
+      save.disabled = true;
+      void (async () => { try {
+        const field = (name) => annexForm.elements[name]?.value.trim() || "";
+        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "update_plan_annex",
+          projectId: annexForm.dataset.planAnnexForm, number: Number(annexForm.dataset.number),
+          applicability: field("applicability"), englishText: field("englishText"), basis: field("basis"),
+          evidence: field("evidence"), diagramEvidenceId: field("diagramEvidenceId") }) });
+        annexForm.closest("dialog")?.close();
+        await loadExpertReview();
+        document.querySelector(`.expert-plan [data-plan-tab="${tab}"]`)?.click();
+        toast("正式计划章节已保存，提交复核前请检查完成度。");
+      } catch (error) { annexForm.querySelector('[role="status"]').textContent = error.message; save.disabled = false; } })();
+      return;
+    }
     const form = event.target.closest(".expert-verify-open, .expert-finding-add, .expert-verify-close, .expert-factor, .expert-plan-review");
     if (!form) return;
     event.preventDefault();
@@ -439,6 +459,25 @@
     if (form.matches(".expert-verify-close")) void expertSubmit(form, { operation: "close_verification", projectId, conclusion: field("conclusion"), reportRef: field("reportRef"), reportDate: field("reportDate") }, "记录核查结论并结束本次核查？结束后不能再录入发现。");
   });
   document.addEventListener("click", async (event) => {
+    const openAnnex = event.target.closest("[data-plan-annex-open]");
+    if (openAnnex) {
+      openAnnex.closest(".plan-annex-row")?.querySelector("[data-plan-annex-dialog]")?.showModal();
+      return;
+    }
+    const closeAnnex = event.target.closest("[data-plan-annex-close]");
+    if (closeAnnex) {
+      closeAnnex.closest("dialog")?.close();
+      return;
+    }
+    const formalPlan = event.target.closest("[data-expert-plan-formal]");
+    if (formalPlan) {
+      try {
+        formalPlan.disabled = true;
+        await downloadFile(`/api/portal-workspace?as=expert&export=monitoring_plan&format=formal&projectId=${encodeURIComponent(formalPlan.dataset.expertPlanFormal)}`,
+          LuminoAuthStore.getItem("lumino-staff-session-token"), "CBAM Monitoring Plan.docx");
+      } catch (error) { toast(error.message); } finally { formalPlan.disabled = false; }
+      return;
+    }
     const controlButton = event.target.closest("[data-plan-control-save]");
     if (controlButton) {
       const row = controlButton.closest("[data-plan-control]");
