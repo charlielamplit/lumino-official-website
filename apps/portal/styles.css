@@ -8433,6 +8433,9 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-lineage__files li > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
 .plan-lineage__files li small { color: var(--muted); }
 .plan-lineage__files li p { margin: 7px 0 0; font-size: .8rem; }
+.plan-business-row { flex: 1 0 100%; padding: 10px 12px; margin-top: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-soft, #f7f9f8); }
+.plan-business-row p { margin: 0 0 4px !important; }
+.plan-business-row small { display: block; }
 @media (max-width: 640px) { .plan-lineage > summary { align-items: flex-start; flex-direction: column; } .plan-lineage > summary small { text-align: left; } }
 .plan-data-editor { display: grid; gap: 14px; }
 .plan-data-editor > article { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }

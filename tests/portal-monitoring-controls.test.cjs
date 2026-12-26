@@ -133,16 +133,25 @@ test("signed data item indexes an exact original and permits an editor to withdr
       filename: "库存台账.xlsx", requestedPeriod: "2026", scanStatus: "CLEAN" }],
     monitoringDataEvidence: [{ id: "link-1", projectId: "project-1", planId: "plan-1", itemKey: item.key, evidenceId: "file-1",
       filename: "库存台账.xlsx", recordType: "OPENING_STOCK", periodStart: "2026-01-01", periodEnd: "2026-01-31",
-      sourceLocator: "工作表1 第2行", evidenceSha256: "a".repeat(64), registeredBy: "协调人" }], usage: { candidates: [], facts: [] }, cbam: [] };
+      sourceLocator: "工作表1 第2行", evidenceSha256: "a".repeat(64), registeredBy: "协调人",
+      values: [
+        { id: "value-1", recordKey: "row-1", revision: 1, batchRef: "RAW-01", occurredOn: "2026-01-02", quantityT: "10", sourceLocator: "工作表1 第2行", confirmedBy: "沈悦" },
+        { id: "value-2", recordKey: "row-2", revision: 1, batchRef: "RAW-02", occurredOn: "2026-01-03", quantityT: "11", sourceLocator: "工作表1 第3行", confirmedBy: "沈悦" },
+      ] }], usage: { candidates: [], facts: [] }, cbam: [] };
   const html = renderWithLineage(data, { id: "project-1", year: 2026, status: "ACTIVE" }, "");
   assert.match(html, /证据链 · 已关联原件，待核对/);
   assert.match(html, /工作表1 第2行/);
   assert.match(html, /data-plan-data-evidence="project-1"/);
   assert.match(html, /data-plan-data-evidence-void="project-1"/);
   assert.match(html, /data-version="version-1"/);
+  assert.match(html, /2 条已确认，待对账/);
+  assert.match(html, /工作表1 第3行/);
+  assert.match(html, /data-record-key="row-2"/);
+  assert.match(html, /记录原件中的另一行/);
   assert.doesNotMatch(html, /证据链 · 事实已确认/);
   const readonly = renderWithLineage({ ...data, user: { roles: ["customer_contrib"] } }, { id: "project-1", year: 2026, status: "ACTIVE" }, "");
   assert.doesNotMatch(readonly, /data-plan-data-evidence=/);
+  assert.doesNotMatch(readonly, /data-record-key="row-2"/);
 });
 
 test("facility controls start undecided, are explicit, and require fresh review on revision", () => {

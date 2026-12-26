@@ -134,15 +134,18 @@ async function voidMonitoringDataEvidence(session, { projectId, linkId, reason, 
 }
 
 async function recordMonitoringBusinessValue(session, { projectId, linkId, subjectKey, batchRef, occurredOn,
-  quantityT, expectedValueId = null, correctionReason = null, requestId = null } = {}, options = {}) {
-  if (!UUID.test(String(linkId || "")) || (expectedValueId && !UUID.test(String(expectedValueId))))
+  quantityT, sourceLocator, recordKey = null, expectedValueId = null, correctionReason = null, requestId = null } = {}, options = {}) {
+  if (!UUID.test(String(linkId || "")) || (recordKey && !UUID.test(String(recordKey)))
+    || (expectedValueId && !UUID.test(String(expectedValueId))))
     throw fail("VALIDATION_FAILED", 400, "原件关联或更正版本不正确");
   const subject = String(subjectKey || "").trim();
   const batch = String(batchRef || "").replace(/\s+/g, " ").trim();
   const date = String(occurredOn || "");
   const amount = String(quantityT ?? "").trim();
+  const locator = String(sourceLocator || "").replace(/\s+/g, " ").trim();
   const reason = String(correctionReason || "").replace(/\s+/g, " ").trim();
   if (subject.length < 2 || subject.length > 500 || batch.length < 2 || batch.length > 120 || !validDate(date)
+    || locator.length < 2 || locator.length > 200 || Boolean(recordKey) !== Boolean(expectedValueId)
     || !/^(?:0|[1-9]\d{0,12})(?:\.\d{1,6})?$/.test(amount)
     || (expectedValueId ? reason.length < 10 || reason.length > 500 : Boolean(reason)))
     throw fail("VALIDATION_FAILED", 400, "请核对对象、批次、发生日期、吨数；更正须说明原因");
@@ -191,22 +194,29 @@ async function recordMonitoringBusinessValue(session, { projectId, linkId, subje
       if (!declaredPrecursors(productRows).some((row) => row.key === subject))
         throw fail("VALIDATION_FAILED", 400, "请选择本设施产品已登记的前体");
     }
-    const previous = (await client.query(
-      "SELECT id, revision FROM monitoring_business_values WHERE link_id = $1 ORDER BY revision DESC LIMIT 1",
-      [linkId],
-    )).rows[0];
+    const key = recordKey ? (recordKey === linkId ? "" : recordKey) : crypto.randomUUID();
+    const previous = recordKey ? (await client.query(
+      "SELECT id, revision FROM monitoring_business_values WHERE link_id = $1 AND record_key = $2 ORDER BY revision DESC LIMIT 1",
+      [linkId, key],
+    )).rows[0] : null;
     if ((previous?.id || null) !== expectedValueId) throw fail("REVISION_CONFLICT", 409, "业务数量已有更新，请刷新后再更正");
+    if ((await client.query(
+      `SELECT 1 FROM monitoring_business_values v WHERE v.link_id = $1 AND v.source_locator = $2
+         AND v.record_key <> $3 LIMIT 1`,
+      [linkId, locator, key],
+    )).rowCount) throw fail("REVISION_CONFLICT", 409, "此原件行已记录，请更正已有记录或填写另一处原文位置");
     const row = (await client.query(
-      `INSERT INTO monitoring_business_values (tenant_id, project_id, link_id, revision, subject_key, batch_ref,
-         occurred_on, quantity_t, correction_reason, confirmed_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::numeric,$9,$10) RETURNING id, revision`,
-      [session.tenantId, projectId, linkId, (previous?.revision || 0) + 1, subject, batch, date, amount,
-        expectedValueId ? reason : null, session.userId],
+      `INSERT INTO monitoring_business_values (tenant_id, project_id, link_id, record_key, revision, subject_key, batch_ref,
+         occurred_on, quantity_t, source_locator, correction_reason, confirmed_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::date,$9::numeric,$10,$11,$12) RETURNING id, revision`,
+      [session.tenantId, projectId, linkId, key, (previous?.revision || 0) + 1, subject, batch, date, amount,
+        locator, expectedValueId ? reason : null, session.userId],
     )).rows[0];
     await audit(client, session, "portal.monitoring_plan.business_value.confirm", link.plan_id,
-      { projectId, itemKey: link.item_key, linkId, valueId: row.id, revision: row.revision,
-        subjectKey: subject, batchRef: batch, occurredOn: date, quantityT: amount, correctionReason: reason || null, requestId });
-    return { id: row.id, linkId, revision: row.revision };
+      { projectId, itemKey: link.item_key, linkId, recordKey: key || linkId, valueId: row.id, revision: row.revision,
+        subjectKey: subject, batchRef: batch, occurredOn: date, quantityT: amount, sourceLocator: locator,
+        correctionReason: reason || null, requestId });
+    return { id: row.id, linkId, recordKey: key || linkId, revision: row.revision };
   }, options);
 }
 
@@ -241,17 +251,18 @@ async function portalMonitoringDataEvidence(session, options = {}) {
     )).rows;
     const valueRows = (await client.query("SELECT to_regclass('monitoring_business_values') IS NOT NULL AS ready")).rows[0].ready
       ? (await client.query(
-        `SELECT v.id, v.link_id, v.revision, v.subject_key, v.batch_ref, v.occurred_on::text,
-                v.quantity_t::text, v.correction_reason, v.confirmed_at, actor.name AS confirmed_by
+        `SELECT v.id, v.link_id, v.record_key, v.revision, v.subject_key, v.batch_ref, v.occurred_on::text,
+                v.quantity_t::text, v.source_locator, v.correction_reason, v.confirmed_at, actor.name AS confirmed_by
          FROM monitoring_business_values v JOIN users actor ON actor.id = v.confirmed_by
-         WHERE v.tenant_id = $1 AND v.project_id = ANY($2::uuid[]) ORDER BY v.link_id, v.revision DESC`,
+         WHERE v.tenant_id = $1 AND v.project_id = ANY($2::uuid[]) ORDER BY v.link_id, v.record_key, v.revision DESC`,
         [session.tenantId, [...new Set(rows.map((row) => row.project_id))]],
       )).rows : [];
     const valuesByLink = new Map();
     for (const value of valueRows) {
       const list = valuesByLink.get(value.link_id) || [];
-      list.push({ id: value.id, revision: value.revision, subjectKey: value.subject_key, batchRef: value.batch_ref,
-        occurredOn: value.occurred_on, quantityT: value.quantity_t, correctionReason: value.correction_reason,
+      list.push({ id: value.id, recordKey: value.record_key || value.link_id, revision: value.revision,
+        subjectKey: value.subject_key, batchRef: value.batch_ref, occurredOn: value.occurred_on,
+        quantityT: value.quantity_t, sourceLocator: value.source_locator, correctionReason: value.correction_reason,
         confirmedAt: value.confirmed_at, confirmedBy: value.confirmed_by });
       valuesByLink.set(value.link_id, list);
     }
@@ -283,8 +294,8 @@ async function currentBusinessBalances(client, tenantId, projectId) {
      JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = link.tenant_id AND e.status = 'STORED'
        AND e.sha256 = link.evidence_sha256
      JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN'
-     JOIN LATERAL (SELECT * FROM monitoring_business_values value WHERE value.link_id = link.id
-       ORDER BY value.revision DESC LIMIT 1) v ON true
+     JOIN LATERAL (SELECT DISTINCT ON (value.record_key) value.* FROM monitoring_business_values value
+       WHERE value.link_id = link.id ORDER BY value.record_key, value.revision DESC) v ON true
      WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.plan_id = $3
        AND NOT EXISTS (SELECT 1 FROM monitoring_data_evidence_voids gone WHERE gone.link_id = link.id)
        AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = link.tenant_id

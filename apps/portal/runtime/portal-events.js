@@ -3051,7 +3051,8 @@
       button.disabled = true;
       await portalCustomerApi("/api/portal-workspace", { method: "PATCH", token: LuminoAuthStore.getItem(portalCustomerTokenKey), body: {
         operation: "record_plan_business_value", projectId: form.dataset.planBusinessValue, linkId: form.dataset.linkId,
-        expectedValueId: form.dataset.expectedValueId || null, subjectKey: form.elements.subjectKey.value,
+        recordKey: form.dataset.recordKey || null, expectedValueId: form.dataset.expectedValueId || null,
+        subjectKey: form.elements.subjectKey.value, sourceLocator: form.elements.sourceLocator.value.trim(),
         batchRef: form.elements.batchRef.value.trim(), occurredOn: form.elements.occurredOn.value,
         quantityT: form.elements.quantityT.value, correctionReason: form.elements.correctionReason?.value.trim() || null,
       } });

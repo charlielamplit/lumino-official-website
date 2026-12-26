@@ -382,7 +382,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(query("UPDATE monitoring_data_evidence SET source_locator = '改写' WHERE id = $1", [linkedData.id]), /immutable/);
   const subjectKey = JSON.stringify(["72085120", "PURCHASED", "贸易商甲", "中国", ""]);
   const businessValue = { projectId, linkId: linkedData.id, subjectKey, batchRef: "RAW-2026-01",
-    occurredOn: "2026-01-01", quantityT: "100.000000" };
+    occurredOn: "2026-01-01", quantityT: "100.000000", sourceLocator: "库存表第 2 行" };
   await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue, occurredOn: "2026-02-01" }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue, subjectKey: crypto.randomUUID() }), { code: "VALIDATION_FAILED" });
   await assert.rejects(db.recordMonitoringBusinessValue({ ...who.session, userId: account.user.id, email }, businessValue), { code: "RESOURCE_NOT_FOUND" });
@@ -407,14 +407,22 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].decision.stage, "EXPERT_RETURN");
   await assert.rejects(db.reviewMonitoringBusinessBalance(expert, { ...reviewInput, decision: "RETURN" }), { code: "REVISION_CONFLICT" });
   const correctedValue = await db.recordMonitoringBusinessValue(who.session, { ...businessValue, quantityT: "99.5",
-    expectedValueId: savedValue.id, correctionReason: "原表小数位录入错误，以签字库存表为准" });
+    recordKey: savedValue.recordKey, expectedValueId: savedValue.id, correctionReason: "原表小数位录入错误，以签字库存表为准" });
   assert.equal(correctedValue.revision, 2);
   assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].explanation, null,
     "a corrected source invalidates the old explanation and expert decision");
-  const valueHistory = (await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id).values;
+  const valueHistory = (await db.portalMonitoringDataEvidence(who.session)).find((row) => row.id === linkedData.id).values
+    .filter((row) => row.recordKey === savedValue.recordKey);
   assert.deepEqual(valueHistory.map((row) => [row.id, row.quantityT, row.revision]),
     [[correctedValue.id, "99.500000", 2], [savedValue.id, "100.000000", 1]]);
   await assert.rejects(query("UPDATE monitoring_business_values SET quantity_t = 0 WHERE id = $1", [savedValue.id]), /immutable/);
+  const secondLine = await db.recordMonitoringBusinessValue(who.session, { ...businessValue,
+    sourceLocator: "库存表第 3 行", quantityT: "0" });
+  assert.notEqual(secondLine.recordKey, savedValue.recordKey);
+  assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].events.OPENING_STOCK.sources.length, 2,
+    "two rows in one original both remain in the batch balance");
+  await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue,
+    sourceLocator: "库存表第 3 行", quantityT: "0" }), { code: "REVISION_CONFLICT" });
   for (const [recordType, quantityT] of [["RECEIPT", "5"], ["RETURN", "0"], ["ISSUE", "101.5"], ["SCRAP", "0"], ["CLOSING_STOCK", "3"]]) {
     const movementLink = await db.registerMonitoringDataEvidence(who.session, { ...dataLink,
       itemKey: recordType === "RECEIPT" ? `${who.facility.id}|RAW_RECEIPT` : dataLink.itemKey,
@@ -435,7 +443,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await db.portalMonitoringBusinessBalances(who.session))[0].decision, null,
     "withdrawing one original invalidates its approved balance");
   await assert.rejects(db.recordMonitoringBusinessValue(who.session, { ...businessValue,
-    expectedValueId: correctedValue.id, correctionReason: "旧关联原件已撤销，不能继续补记数量" }), { code: "CONFLICT" });
+    recordKey: savedValue.recordKey, expectedValueId: correctedValue.id,
+    correctionReason: "旧关联原件已撤销，不能继续补记数量" }), { code: "CONFLICT" });
   await assert.rejects(db.voidMonitoringDataEvidence(who.session, { projectId, linkId: linkedData.id, reason: "再次撤销同一关联记录" }), { code: "REVISION_CONFLICT" });
 
   const reviewControl = view.signed.content.sections.find((section) => section.id === "controls").items.find((item) => item.code === "REVIEW");
@@ -556,7 +565,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
     "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm",
     "portal.monitoring_plan.business_balance.explain", "portal.monitoring_plan.business_balance.review",
-    "portal.monitoring_plan.business_value.confirm",
+    "portal.monitoring_plan.business_value.confirm", "portal.monitoring_plan.business_value.confirm",
     ...Array.from({ length: 5 }, () => ["portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm"]).flat(),
     "portal.monitoring_plan.business_balance.explain", "portal.monitoring_plan.business_balance.review",
     "portal.monitoring_plan.data.evidence.void",
