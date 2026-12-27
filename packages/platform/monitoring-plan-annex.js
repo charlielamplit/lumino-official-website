@@ -28,11 +28,12 @@ const TOPICS = [
 ];
 
 const clean = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
-const annexItems = (previous, scopeChanged = false) => TOPICS.map(([number, title, label, group, conditional]) => {
+const annexItems = (previous, scopeChanged = false, chineseFirst = false) => TOPICS.map(([number, title, label, group, conditional]) => {
   const old = previous?.find((item) => item.number === number);
   return { number, title, label, group, conditional,
     applicability: number === 1 ? "APPLICABLE" : scopeChanged ? "UNDECIDED" : old?.applicability || "UNDECIDED",
-    englishText: old?.englishText || "", basis: old?.basis || "", evidence: old?.evidence || "",
+    chineseText: chineseFirst ? old?.chineseText || "" : "",
+    englishText: chineseFirst ? "" : old?.englishText || "", basis: old?.basis || "", evidence: old?.evidence || "",
     diagramEvidenceId: old?.diagramEvidenceId || "" };
 });
 
@@ -41,8 +42,11 @@ function editAnnexItem(plan, number, fields = {}) {
   if (!item || item.number === 1) return null;
   const applicability = fields.applicability === undefined ? item.applicability : String(fields.applicability);
   if (!["UNDECIDED", "APPLICABLE", ...(item.conditional ? ["NOT_APPLICABLE"] : [])].includes(applicability)) return null;
+  const chineseFirst = plan.languageWorkflow === "ZH_FIRST";
+  if (chineseFirst && fields.englishText !== undefined) return null;
   Object.assign(item, { applicability,
-    englishText: clean(fields.englishText ?? item.englishText, 6000),
+    chineseText: chineseFirst ? clean(fields.chineseText ?? item.chineseText, 6000) : item.chineseText || "",
+    englishText: chineseFirst ? "" : clean(fields.englishText ?? item.englishText, 6000),
     basis: clean(fields.basis ?? item.basis, 2000),
     evidence: clean(fields.evidence ?? item.evidence, 1000),
     diagramEvidenceId: item.number === 13 ? clean(fields.diagramEvidenceId ?? item.diagramEvidenceId, 36) : "" });
@@ -50,16 +54,18 @@ function editAnnexItem(plan, number, fields = {}) {
 }
 
 function annexReadiness(plan) {
+  const chineseFirst = plan?.languageWorkflow === "ZH_FIRST";
   const items = plan?.sections?.find((section) => section.id === "annex")?.items || [];
   const controls = plan?.sections?.find((section) => section.id === "controls")?.items || [];
   const complete = (item) => {
     if (item.number === 1) return true;
     // A system template remains a suggestion until every explicit verification
     // marker has been resolved by the expert, even if other fields are filled.
-    if ([item.englishText, item.basis, item.evidence].some((value) => String(value || "").includes("[["))) return false;
-    if (item.applicability === "NOT_APPLICABLE") return item.conditional && item.englishText.length >= 20 && item.basis.length >= 5;
+    const body = String(chineseFirst ? item.chineseText || "" : item.englishText || "");
+    if ([body, item.basis, item.evidence].some((value) => String(value || "").includes("[["))) return false;
+    if (item.applicability === "NOT_APPLICABLE") return item.conditional && body.length >= 20 && item.basis.length >= 5;
     if (item.applicability !== "APPLICABLE") return false;
-    return item.englishText.length >= 40 && item.basis.length >= 5 && item.evidence.length >= 3
+    return body.length >= 40 && item.basis.length >= 5 && item.evidence.length >= 3
       && (item.number !== 13 || /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(item.diagramEvidenceId))
       && (item.number !== 22 || (controls.length > 0 && controls.every((control) => control.reviewed)));
   };

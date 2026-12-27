@@ -128,6 +128,7 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
 
   return {
     version: 3,
+    languageWorkflow: "ZH_FIRST",
     year: String(year),
     sections: [
       { id: "scope", title: "1 · 范围与边界", lines: [
@@ -145,7 +146,7 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
         "采购量、入库量、领用量分开记录，不相加；优先领用量。",
         "数据须覆盖全年；跨期间或缺月的须说明原因。"] },
       { id: "controls", title: "7 · 数据质量控制体系", items: controls },
-      { id: "annex", title: "附件 II A.5 · 正式英文计划章节", items: annexItems(previous?.sections?.find((section) => section.id === "annex")?.items, scopeChanged) },
+      { id: "annex", title: "附件 II A.5 · 中文确认稿章节", items: annexItems(previous?.sections?.find((section) => section.id === "annex")?.items, scopeChanged, true) },
     ],
   };
 }

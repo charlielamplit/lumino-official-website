@@ -82,7 +82,7 @@ try {
     for (const topic of compiled.topics) {
       const existing = (await client.query(
         `SELECT id FROM monitoring_plan_agent_jobs WHERE source_manifest_id = $1 AND topic_number = $2
-         AND prompt_version = 'codex-assisted-review-1' AND provider = 'codex-session'`,
+         AND prompt_version = 'codex-assisted-review-2-zh' AND provider = 'codex-session'`,
         [saved.id, topic.number],
       )).rows[0];
       if (existing) throw fail("ASSISTED_REVIEW_ALREADY_IMPORTED");
@@ -90,7 +90,7 @@ try {
         `INSERT INTO monitoring_plan_agent_jobs
          (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model,
           status, attempts, questions, source_line_count, usage, draft_suggestion, created_by, finished_at)
-         VALUES ($1,$2,$3,$4,$5,'codex-assisted-review-1','codex-session','chatgpt-session',
+         VALUES ($1,$2,$3,$4,$5,'codex-assisted-review-2-zh','codex-session','chatgpt-session',
           $6,1,$7::jsonb,$8,$9::jsonb,$10::jsonb,NULL,now()) RETURNING id`,
         [project.tenant_id, projectId, plan.id, saved.id, topic.number, topic.status,
           JSON.stringify(topic.questions), compiled.sourceLineCount,

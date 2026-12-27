@@ -26,9 +26,9 @@ function compileAssistedReview(input, files) {
       || !Array.isArray(topic.facts) || topic.facts.length > 12 || !Array.isArray(topic.questions) || topic.questions.length > 5)
       throw fail("ASSISTED_REVIEW_INVALID");
     seen.add(number);
-    const englishText = clean(topic.englishText);
+    const chineseText = clean(topic.chineseText);
     const basis = clean(topic.basis);
-    if (englishText.length < 40 || englishText.length > 6000 || basis.length < 5 || basis.length > 2000
+    if (chineseText.length < 40 || chineseText.length > 6000 || basis.length < 5 || basis.length > 2000
       || (topic.kind === "TEMPLATE_ONLY" && topic.facts.length) || (topic.kind === "SOURCE_BACKED_DRAFT" && !topic.facts.length))
       throw fail("ASSISTED_REVIEW_INVALID");
     const questions = topic.questions.map(clean);
@@ -43,7 +43,7 @@ function compileAssistedReview(input, files) {
         derivativeId: file.derivativeId, sourceRef: row.ref, locator: row.locator };
     });
     return { number, status: items.length ? "SUCCEEDED" : "NEEDS_SOURCE_REVIEW", questions, items,
-      draftSuggestion: { kind: topic.kind, englishText, basis } };
+      draftSuggestion: { kind: topic.kind, chineseText, basis } };
   }) };
 }
 

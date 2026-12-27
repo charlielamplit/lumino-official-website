@@ -10,6 +10,7 @@ const paragraph = (label, value) => new Paragraph({ spacing: { after: 100 }, chi
 async function monitoringPlanDocument(plan, year, operator, diagram) {
   if (plan.status !== "SIGNED" || plan.current === false || annexReadiness(plan.content).missing.length || !diagram?.bytes)
     throw new Error("只有完整、与当前范围一致且已签收的版本可以生成正式计划");
+  const chineseFirst = plan.content.languageWorkflow === "ZH_FIRST";
   const annex = plan.content.sections.find((section) => section.id === "annex").items;
   const png = diagram.media_type === "image/png";
   const originalWidth = png ? diagram.bytes.readUInt32BE(16) : 1600;
@@ -18,36 +19,38 @@ async function monitoringPlanDocument(plan, year, operator, diagram) {
   const width = Math.min(520, originalWidth);
   const height = Math.max(1, Math.round(width * originalHeight / originalWidth));
   const children = [
-    new Paragraph({ heading: HeadingLevel.TITLE, spacing: { after: 180 }, children: [new TextRun("CBAM Monitoring Plan")] }),
-    new Paragraph({ spacing: { after: 260 }, children: [new TextRun({ text: `${operator} · Reporting year ${year}`, size: 24 })] }),
-    paragraph("Controlled revision", `${plan.revision} · ${date(plan.publishedAt)}`),
-    paragraph("Prepared by", `${plan.preparedBy} · ${date(plan.preparedAt)}`),
-    paragraph("Independently reviewed by", plan.reviewedBy),
-    paragraph("Published by", `${plan.publishedBy} · ${date(plan.publishedAt)}`),
-    paragraph("Accepted by the operator", `${plan.decidedBy} · ${date(plan.decidedAt)}`),
+    new Paragraph({ heading: HeadingLevel.TITLE, spacing: { after: 180 }, children: [new TextRun(chineseFirst ? "CBAM 监测计划 · 中文确认稿" : "CBAM Monitoring Plan")] }),
+    new Paragraph({ spacing: { after: 260 }, children: [new TextRun({ text: `${operator} · ${chineseFirst ? "申报年度" : "Reporting year"} ${year}`, size: 24 })] }),
+    paragraph(chineseFirst ? "受控版本" : "Controlled revision", `${plan.revision} · ${date(plan.publishedAt)}`),
+    paragraph(chineseFirst ? "编制人" : "Prepared by", `${plan.preparedBy} · ${date(plan.preparedAt)}`),
+    paragraph(chineseFirst ? "独立复核人" : "Independently reviewed by", plan.reviewedBy),
+    paragraph(chineseFirst ? "发布人" : "Published by", `${plan.publishedBy} · ${date(plan.publishedAt)}`),
+    paragraph(chineseFirst ? "企业确认人" : "Accepted by the operator", `${plan.decidedBy} · ${date(plan.decidedAt)}`),
     paragraph("Content SHA-256", plan.contentSha256),
-    new Paragraph({ spacing: { before: 260, after: 260 }, children: [new TextRun("This document records the approved methodology for the identified reporting year and installation scope. The referenced source documents and controlled boundary diagram form part of its evidence set. Changes require a new reviewed and accepted revision.")] }),
+    new Paragraph({ spacing: { before: 260, after: 260 }, children: [new TextRun(chineseFirst
+      ? "本文件记录企业已确认的中文监测计划内容及其适用范围。英文翻译和中英对照文件须在本版确认后另行编制与复核；修改本版内容须重新发起修订。"
+      : "This document records the approved methodology for the identified reporting year and installation scope. The referenced source documents and controlled boundary diagram form part of its evidence set. Changes require a new reviewed and accepted revision.")] }),
   ];
   for (const item of annex) {
     children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: item.number === 2,
-      children: [new TextRun(`${String(item.number).padStart(2, "0")}. ${item.title}`)] }));
+      children: [new TextRun(`${String(item.number).padStart(2, "0")}. ${chineseFirst ? item.label : item.title}`)] }));
     if (item.number === 1) {
-      children.push(paragraph("Version and date", `Revision ${plan.revision}; published ${date(plan.publishedAt)}; accepted ${date(plan.decidedAt)}`));
+      children.push(paragraph(chineseFirst ? "版本与日期" : "Version and date", `${plan.revision}; ${chineseFirst ? "发布" : "published"} ${date(plan.publishedAt)}; ${chineseFirst ? "企业确认" : "accepted"} ${date(plan.decidedAt)}`));
       continue;
     }
-    children.push(paragraph("Applicability", item.applicability === "APPLICABLE" ? "Applicable" : "Not applicable"));
-    children.push(new Paragraph({ spacing: { after: 130 }, children: [new TextRun(item.englishText)] }));
-    children.push(paragraph("Basis and decision", item.basis));
-    if (item.evidence) children.push(paragraph("Evidence and record references", item.evidence));
+    children.push(paragraph(chineseFirst ? "适用性" : "Applicability", item.applicability === "APPLICABLE" ? chineseFirst ? "适用" : "Applicable" : chineseFirst ? "不适用" : "Not applicable"));
+    children.push(new Paragraph({ spacing: { after: 130 }, children: [new TextRun(chineseFirst ? item.chineseText : item.englishText)] }));
+    children.push(paragraph(chineseFirst ? "判断依据" : "Basis and decision", item.basis));
+    if (item.evidence) children.push(paragraph(chineseFirst ? "证据与记录" : "Evidence and record references", item.evidence));
     if (item.number === 13) {
-      children.push(paragraph("Controlled diagram", `${diagram.filename} · SHA-256 ${diagram.sha256}`));
+      children.push(paragraph(chineseFirst ? "受控边界图" : "Controlled diagram", `${diagram.filename} · SHA-256 ${diagram.sha256}`));
       children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 160 },
         children: [new ImageRun({ data: diagram.bytes, type: png ? "png" : "jpg", transformation: { width, height } })] }));
     }
   }
   const doc = new Document({
     creator: "Lumino CBAM",
-    title: `CBAM Monitoring Plan ${year} Revision ${plan.revision}`,
+    title: chineseFirst ? `CBAM 监测计划 ${year} 第 ${plan.revision} 版中文确认稿` : `CBAM Monitoring Plan ${year} Revision ${plan.revision}`,
     styles: { default: { document: { run: { font: "Arial", size: 21 } } }, paragraphStyles: [
       { id: "Heading1", name: "Heading 1", basedOn: "Normal", next: "Normal", quickFormat: true,
         run: { font: "Arial", size: 25, bold: true, color: "08764F" }, paragraph: { spacing: { before: 250, after: 130 }, outlineLevel: 0 } },
@@ -56,8 +59,8 @@ async function monitoringPlanDocument(plan, year, operator, diagram) {
       children, footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.RIGHT,
         children: [new TextRun(`Revision ${plan.revision} · Page `), new TextRun({ children: [PageNumber.CURRENT] })] })] }) } }],
   });
-  return { bytes: await Packer.toBuffer(doc), filename: `CBAM-Monitoring-Plan-${year}-v${plan.revision}.docx`,
-    asciiName: `cbam-monitoring-plan-${year}-v${plan.revision}.docx`,
+  return { bytes: await Packer.toBuffer(doc), filename: `CBAM-Monitoring-Plan-${year}-v${plan.revision}${chineseFirst ? "-zh-confirmed" : ""}.docx`,
+    asciiName: `cbam-monitoring-plan-${year}-v${plan.revision}${chineseFirst ? "-zh-confirmed" : ""}.docx`,
     contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
 }
 

@@ -178,7 +178,7 @@ export default async function handler(request, response) {
                     estimateSha256: body.estimateSha256, requestId })
                   : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, source: body.source, check: body.check, requestId })
                     : body.operation === "update_plan_annex" ? await platformDb.updateMonitoringPlanAnnex(staff, { projectId, number: body.number,
-                      applicability: body.applicability, englishText: body.englishText, basis: body.basis,
+                      applicability: body.applicability, chineseText: body.chineseText, englishText: body.englishText, basis: body.basis,
                       evidence: body.evidence, diagramEvidenceId: body.diagramEvidenceId, requestId })
                     : body.operation === "update_plan_control" ? await platformDb.updateMonitoringPlanControl(staff, { projectId, key: body.key,
                       applicability: body.applicability, procedure: body.procedure, frequency: body.frequency,

@@ -267,7 +267,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     for (const item of annex.filter((row) => row.number !== 1)) {
       await db.updateMonitoringPlanAnnex(expert, { projectId, number: item.number,
         applicability: item.conditional ? "NOT_APPLICABLE" : "APPLICABLE",
-        englishText: "The operator and reviewer verified this project-specific monitoring method, source and boundary.",
+        chineseText: "企业与复核人员已核对本项目实际监测方法、数据来源、生产边界和原始记录，并确认本章适用性。",
         basis: "Site-specific reviewed decision", evidence: "Original record E-01",
         diagramEvidenceId: item.number === 13 ? diagramEvidenceId : "" });
     }
@@ -358,7 +358,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
   const signed = await db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: plan.contentSha256 });
   const formal = await db.monitoringPlanFile(who.session, { projectId, format: "formal" }, { readEvidence: store.get });
-  assert.match(formal.filename, /CBAM-Monitoring-Plan-2026-v2\.docx/);
+  assert.match(formal.filename, /CBAM-Monitoring-Plan-2026-v2-zh-confirmed\.docx/);
   assert.equal(formal.bytes.subarray(0, 4).toString("hex"), "504b0304");
   const quarters = db.quartersSoFar(2026);
   // Production annual by edit, precursor quarterly, supplier and contractor annual; fuel creates none.
