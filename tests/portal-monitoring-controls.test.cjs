@@ -136,7 +136,7 @@ test("preparer sees the saved source manifest and reviewer cannot prepare one", 
     assignmentRole: "EXPERT", monitoringPlan });
   assert.match(preparer, /已过期，需重新固定/);
   assert.match(preparer, /24 份解析件可供后续任务核验/);
-  assert.match(preparer, /尚未运行 Agent，也未生成章节候选/);
+  assert.match(preparer, /尚未运行 Agent/);
   assert.match(preparer, /data-plan-sources="project-1"/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "REVIEWER", monitoringPlan });

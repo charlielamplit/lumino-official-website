@@ -28,6 +28,7 @@ const deadlines = require("./deadlines-repository");
 const deadlineNotifications = require("./deadline-notifications-repository");
 const verification = require("./verification-repository");
 const monitoringPlan = require("./monitoring-plan-repository");
+const monitoringPlanAgent = require("./monitoring-plan-agent-repository");
 const monitoringDataEvidence = require("./monitoring-data-evidence-repository");
 const { portalMasters } = require("./enterprise-master-repository");
 const serviceBinding = require("./service-binding-repository");
@@ -83,6 +84,7 @@ module.exports = {
   supportSession: admin.supportSession, supportMembers: admin.supportMembers, auditLog: admin.auditLog, systemStatus: admin.systemStatus, retryJob: admin.retryJob,
   ...verification,
   ...monitoringPlan,
+  ...monitoringPlanAgent,
   ...monitoringDataEvidence,
   portalMasters,
   ...serviceBinding,

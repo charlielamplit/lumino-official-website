@@ -13,6 +13,7 @@ const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
+const planAgent = require("../monitoring-plan-agent.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
 const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
@@ -475,9 +476,13 @@ async function monitoringPlanSourceRows(client, tenantId, projectId, limit = nul
 }
 
 const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(async (client) => {
-  const found = await assignedStaffProject(client, expert, projectId);
+  const found = options.assignmentRole === "EXPERT" ? await assignment(client, expert, projectId)
+    : options.assignmentRole === "REVIEWER" ? await reviewerAssignment(client, expert, projectId)
+      : await assignedStaffProject(client, expert, projectId);
   const state = await planState(client, found.tenant_id, projectId);
   const agentEnabled = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1", [found.tenant_id])).rows[0]?.agent_enabled === true;
+  let agentAvailable = false;
+  try { planAgent.config(); agentAvailable = true; } catch { /* server switch or provider is unavailable */ }
   const sourceRows = await monitoringPlanSourceRows(client, found.tenant_id, projectId, 201);
   const manifestReady = (await client.query("SELECT to_regclass('monitoring_plan_source_manifests') IS NOT NULL AS ready")).rows[0].ready;
   const latestInput = manifestReady && state?.latest ? (await client.query(
@@ -498,7 +503,21 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
        AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)
      ORDER BY e.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
   )).rows.map((row) => ({ id: row.id, filename: row.filename, sha256: row.sha256 }));
-  return { ...state, agentEnabled, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
+  const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
+  const agentJobs = jobsReady && found.assignment_role === "EXPERT" && state?.latest ? (await client.query(
+    `SELECT j.id, j.topic_number, j.status, j.error_code, j.questions, j.source_line_count, j.created_at, j.finished_at,
+            coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'fact', c.fact, 'quote', c.quote,
+              'evidenceId', c.evidence_id, 'sourceRef', c.source_ref, 'locator', c.locator, 'filename', e.filename)
+              ORDER BY c.created_at, c.id) FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS candidates
+     FROM monitoring_plan_agent_jobs j LEFT JOIN monitoring_plan_agent_candidates c ON c.job_id = j.id
+     LEFT JOIN portal_evidence e ON e.id = c.evidence_id
+     WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3
+     GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT 20`,
+    [found.tenant_id, projectId, state.latest.id],
+  )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
+    questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
+    candidates: row.candidates })) : [];
+  return { ...state, agentEnabled, agentAvailable, agentJobs, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
     sourceManifest: latestInput && { id: latestInput.id, sha256: latestInput.manifest_sha256, preparedAt: latestInput.prepared_at,
       readableCount: latestInput.manifest.evidence?.length || 0, unreadableCount: latestInput.manifest.unreadable?.length || 0,
       current: Boolean(inputCurrent) } };
@@ -789,4 +808,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
