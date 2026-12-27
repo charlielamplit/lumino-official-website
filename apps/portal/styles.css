@@ -8304,6 +8304,17 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-overview__metrics { display: flex; gap: 25px; padding-left: 24px; border-left: 1px solid var(--line); }
 .plan-overview__metrics span { display: grid; gap: 3px; min-width: 72px; color: var(--muted); font-size: .78rem; }
 .plan-overview__metrics strong { color: var(--text); font-size: 1.5rem; line-height: 1.15; }
+.plan-source-review { margin: 16px 0; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.plan-source-review h4 { margin: 0 0 6px; font-size: 1rem; }
+.plan-source-review p { margin: 0; color: var(--muted); line-height: 1.6; }
+.plan-source-review details { margin-top: 12px; }
+.plan-source-review summary { color: var(--green); cursor: pointer; }
+.plan-source-review ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.plan-source-review li { display: flex; justify-content: space-between; gap: 8px 18px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+.plan-source-review li small { color: var(--muted); text-align: right; }
+.plan-source-review__coverage { margin-top: 14px; padding: 12px 14px; background: var(--surface-subtle, #f5f7f5); border-radius: var(--radius-sm); }
+.plan-source-review__coverage p { margin: 6px 0; }
+.plan-source-review__coverage small { color: var(--muted); }
 .plan-overview__delivery { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; margin-top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .plan-overview__delivery strong { display: block; margin-bottom: 4px; }
 .plan-overview__delivery p { margin: 0; color: var(--muted); line-height: 1.6; }
@@ -8469,6 +8480,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 @media (max-width: 900px) { .plan-source { grid-template-columns: 1fr; } .plan-worklist__head { align-items: start; flex-direction: column; } .plan-overview { grid-template-columns: 1fr; } .plan-overview__metrics { padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); } }
 @media (max-width: 640px) { .plan-annex-row__head { grid-template-columns: 28px minmax(0, 1fr) auto; } .plan-annex-row__head .text-button { grid-column: 2 / -1; justify-self: start; } .plan-annex-row__detail { margin-left: 42px; } .plan-annex-row > p, .plan-annex-row__body { margin-left: 0; } }
 @media (max-width: 640px) { .plan-topic-list, .plan-data-item__summary, .plan-fact, .plan-quality-overview { grid-template-columns: 1fr; } .plan-overview__metrics { gap: 16px; flex-wrap: wrap; } .plan-overview__delivery { align-items: flex-start; flex-direction: column; } .monitoring-plan-page > .plan-tab-panel { padding: 16px; } .plan-control-facility__head { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 640px) { .plan-source-review li { flex-direction: column; } .plan-source-review li small { text-align: left; } }
 @media (max-width: 720px) { .plan-data-chain__row { grid-template-columns: 28px minmax(0, 1fr); } .plan-data-chain__row p { grid-column: 2; } .plan-data-chain__head { flex-direction: column; } }
 @media (max-width: 640px) { .plan-data-editor__fields { grid-template-columns: 1fr; } .plan-data-editor__actions { align-items: flex-start; flex-direction: column; } }
 .portal--real-customer .privacy-band { width: 100%; margin: 0 0 16px; box-sizing: border-box; }
