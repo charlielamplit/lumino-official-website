@@ -8871,6 +8871,7 @@ td[data-label="收资期限"] .deadline-form { display: inline-flex; margin: 0; 
   border-radius: var(--radius-md);
   font: inherit;
   font-size: var(--type-body);
+  font-weight: 400;
 }
 :is(.expert-workbench, .monitoring-plan-page, .plan-annex-dialog) textarea:not(.expert-agent__textarea) {
   min-height: 72px;
