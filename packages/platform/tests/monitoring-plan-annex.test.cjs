@@ -106,4 +106,17 @@ test("Chinese first plan exports the signed Chinese confirmation copy", async ()
     contentSha256: "a".repeat(64) }, 2026, "企业", { bytes: png, media_type: "image/png", filename: "boundary.png", sha256: "b".repeat(64) });
   assert.match(file.filename, /zh-confirmed/);
   assert.equal(file.bytes.subarray(0, 4).toString("hex"), "504b0304");
+  const { unzipSync } = require("fflate");
+  const bilingual = { planId: "plan-2", status: "APPROVED", reviewedBy: "独立复核员", reviewedAt: "2026-12-27T00:00:00Z",
+    translationSha256: "c".repeat(64), translations: Object.fromEntries(TOPICS.filter(([number]) => number !== 1).map(([number]) => [number, {
+      englishText: `The operator verified the monitoring method and controlled evidence for chapter ${number}.`,
+      englishBasis: "Site records and applicable rules were checked." }])) };
+  const paired = await monitoringPlanDocument({ id: "plan-2", status: "SIGNED", current: true, revision: 2, content,
+    contentSha256: "a".repeat(64) }, 2026, "企业", { bytes: png, media_type: "image/png", filename: "boundary.png", sha256: "b".repeat(64) }, bilingual);
+  assert.match(paired.filename, /zh-en-reviewed/);
+  const xml = Buffer.from(unzipSync(paired.bytes)["word/document.xml"]).toString("utf8");
+  assert.match(xml, /企业和复核人员已核对本项目/);
+  assert.match(xml, /The operator verified the monitoring method/);
+  assert.match(xml, /适用性 \/ Applicability/);
+  assert.match(xml, /Translation SHA-256/);
 });

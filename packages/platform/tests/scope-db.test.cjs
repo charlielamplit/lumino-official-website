@@ -360,6 +360,51 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const formal = await db.monitoringPlanFile(who.session, { projectId, format: "formal" }, { readEvidence: store.get });
   assert.match(formal.filename, /CBAM-Monitoring-Plan-2026-v2-zh-confirmed\.docx/);
   assert.equal(formal.bytes.subarray(0, 4).toString("hex"), "504b0304");
+  await assert.rejects(db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.startMonitoringPlanBilingual(reviewer, { projectId }), { code: "CAPABILITY_FORBIDDEN" });
+  assert.equal((await db.startMonitoringPlanBilingual(expert, { projectId })).created, true);
+  assert.equal((await db.startMonitoringPlanBilingual(expert, { projectId })).created, false);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).bilingual.progress.done, 0);
+  assert.equal((await customerView()).bilingual, null, "unreviewed translation stays private");
+  assert.equal((await customerView()).events.some((event) => event.action.includes(".translation.")), false);
+  await query("UPDATE tenants SET agent_enabled = true WHERE id = $1", [who.session.tenantId]);
+  let prompt = "";
+  await db.suggestMonitoringPlanTranslation(expert, { projectId, number: 2 }, { config: {
+    key: "test", base: "https://aiberm.com/v1", model: "test-model", provider: "aiberm.com", maxTokens: 2200 },
+  fetchImpl: async (_url, init) => { prompt = JSON.parse(init.body).messages[0].content; return { ok: true, json: async () => ({
+    choices: [{ message: { content: JSON.stringify({ englishText: "This is a candidate English translation for chapter two based on the accepted Chinese text.",
+      englishBasis: "Reviewed source basis from the signed chapter." }) } }], usage: { prompt_tokens: 111, completion_tokens: 42 } }) }; } });
+  assert.match(prompt, /中文正文/);
+  assert.doesNotMatch(prompt, /出口货物报关单 2026-03-12/);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).bilingual.suggestions["2"].model, "test-model");
+  assert.equal((await customerView()).bilingual, null, "Agent candidate stays private");
+  await assert.rejects(db.submitMonitoringPlanBilingual(expert, { projectId }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.updateMonitoringPlanTranslation(reviewer, { projectId, number: 2, englishText: "Wrong role" }), { code: "CAPABILITY_FORBIDDEN" });
+  for (let number = 2; number <= 22; number += 1) await db.updateMonitoringPlanTranslation(expert, { projectId, number,
+    englishText: `The confirmed Chinese source for chapter ${number} was compared with the original records and the applicable boundary.`,
+    englishBasis: "Site-specific reviewed basis and evidence." });
+  const translation = await db.submitMonitoringPlanBilingual(expert, { projectId });
+  await assert.rejects(db.updateMonitoringPlanTranslation(expert, { projectId, number: 2, englishText: "Changed after submission" }), { code: "CONFLICT" });
+  await assert.rejects(db.reviewMonitoringPlanBilingual(expert, { projectId, expectedSha256: translation.translationSha256,
+    decision: "APPROVED" }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.reviewMonitoringPlanBilingual(reviewer, { projectId, expectedSha256: "0".repeat(64),
+    decision: "APPROVED" }), { code: "CONFLICT" });
+  await db.reviewMonitoringPlanBilingual(reviewer, { projectId, expectedSha256: translation.translationSha256,
+    decision: "RETURNED", note: "请核对第 2 章术语" });
+  assert.equal((await customerView()).bilingual, null);
+  await db.updateMonitoringPlanTranslation(expert, { projectId, number: 2,
+    englishText: "The second chapter follows the signed Chinese source and its verified installation boundary.",
+    englishBasis: "Checked against the signed Chinese source." });
+  const resubmitted = await db.submitMonitoringPlanBilingual(expert, { projectId });
+  await db.reviewMonitoringPlanBilingual(reviewer, { projectId, expectedSha256: resubmitted.translationSha256,
+    decision: "APPROVED", note: "逐章对照中文来源与证据编号" });
+  const approved = (await customerView()).bilingual;
+  assert.deepEqual([approved.status, approved.progress.done, approved.reviewedBy], ["APPROVED", 21, "复核员"]);
+  assert.equal((await customerView()).events.some((event) => event.action === "portal.monitoring_plan.translation.approve"), true);
+  await assert.rejects(db.updateMonitoringPlanTranslation(expert, { projectId, number: 2, englishText: "Changed after approval" }), { code: "CONFLICT" });
+  const bilingualFile = await db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get });
+  assert.match(bilingualFile.filename, /v2-zh-en-reviewed\.docx/);
+  assert.equal(bilingualFile.bytes.subarray(0, 4).toString("hex"), "504b0304");
   const quarters = db.quartersSoFar(2026);
   // Production annual by edit, precursor quarterly, supplier and contractor annual; fuel creates none.
   assert.equal(signed.createdRequests, 1 + quarters + 1 + 1);
@@ -515,7 +560,11 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await customerView()).signed.current, false);
   const allActions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.monitoring_plan.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.control.edit").length, 16);
-  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit"].includes(action));
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.edit").length, 22);
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.suggest").length, 1);
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.approve").length, 1);
+  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit"].includes(action)
+    && !action.startsWith("portal.monitoring_plan.translation."));
   assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",

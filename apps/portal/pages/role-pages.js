@@ -25,6 +25,31 @@
     if (state.page === "cbam-reviews") renderExpertReviews();
   }
   // 04 on the expert side: draft from the confirmed scope, edit, publish, answer comments.
+  function expertBilingualPanel(d) {
+    const plan = d.monitoringPlan?.signed;
+    if (plan?.status !== "SIGNED" || !plan.current || plan.content?.languageWorkflow !== "ZH_FIRST" || plan.annexReadiness?.done !== 22
+      || d.monitoringPlan?.published?.id !== plan.id) return "";
+    const translation = d.monitoringPlan?.bilingual;
+    const preparer = d.assignmentRole === "EXPERT";
+    const reviewer = d.assignmentRole === "REVIEWER";
+    const topics = plan.content.sections.find((section) => section.id === "annex")?.items.filter((item) => item.number !== 1) || [];
+    const stage = { DRAFT: "英文译稿编制中", IN_REVIEW: "待独立对照复核", APPROVED: "已复核，可交付" };
+    return `<section class="plan-bilingual" aria-label="中英对照交付"><div class="plan-tab-intro"><h3>中英对照交付</h3><p>来源：企业已确认的第 ${safe(plan.revision)} 版中文计划。英文译文单独留痕，不修改已签收的中文内容；逐章核对术语、数值、适用性与证据编号后，交另一位人员独立复核。</p></div>
+      ${!translation ? preparer ? `<div class="action-bar"><button class="button button--primary button--sm" type="button" data-plan-bilingual-start="${safe(d.projectId)}">建立英文译稿</button></div>` : "<p>等待编制专家建立英文译稿。</p>" : `<div class="plan-annex__head"><h4>${stage[translation.status] || translation.status}</h4><span>${safe(translation.progress?.done || 0)}/${safe(translation.progress?.total || 21)} 章译文已填写</span></div>
+        ${translation.reviewNote ? `<p class="is-warn">上次复核意见：${safe(translation.reviewNote)}</p>` : ""}
+        <div class="plan-annex__list">${topics.map((item) => {
+          const translated = translation.translations?.[String(item.number)] || {};
+          const suggestion = translation.suggestions?.[String(item.number)];
+          const done = String(translated.englishText || "").trim().length >= 20 && String(translated.englishBasis || "").trim().length >= 8;
+          return `<details class="plan-annex-row"><summary><strong>${safe(String(item.number).padStart(2, "0"))} · ${safe(item.label)} / ${safe(item.title)}</strong> · ${done ? "译文已填，待复核" : "待翻译"}</summary>
+            <div class="plan-annex-row__body"><strong>已确认中文</strong><p lang="zh-CN">${safe(item.chineseText)}</p><small>判断依据：${safe(item.basis)}${item.evidence ? ` · 证据编号：${safe(item.evidence)}` : ""}</small></div>
+            ${preparer && translation.status === "DRAFT" ? `<div class="plan-translation-candidate"><button class="button button--secondary button--sm" type="button" data-plan-translation-suggest="${item.number}" data-project="${safe(d.projectId)}" ${d.monitoringPlan?.agentEnabled && d.monitoringPlan?.agentAvailable ? "" : "disabled"}>${suggestion ? "重新生成英文候选" : "生成英文候选"}</button><small>点击后仅向 Aiberm 发送本章已签收的中文正文、依据和证据编号；按章调用模型，结果须由专家核改。</small>${suggestion ? `<div class="plan-annex-row__body"><strong>Agent 候选 · 待专家审查</strong><p lang="en">${safe(suggestion.englishText)}</p><small>Basis: ${safe(suggestion.englishBasis)} · ${safe(suggestion.model)}</small><div class="action-bar"><button class="button button--secondary button--sm" type="button" data-plan-translation-adopt="${item.number}">放入编辑区</button></div></div>` : ""}<p role="status"></p></div>` : ""}
+            ${preparer && translation.status === "DRAFT" ? `<form class="plan-translation-form" data-project="${safe(d.projectId)}" data-number="${item.number}"><label>英文正文<textarea name="englishText" rows="5" maxlength="6000" placeholder="逐句对应已确认的中文内容；不得增加新事实。">${safe(translated.englishText || "")}</textarea></label><label>英文判断依据<textarea name="englishBasis" rows="2" maxlength="2000" placeholder="翻译已确认的判断依据。">${safe(translated.englishBasis || "")}</textarea></label><div class="action-bar"><button class="button button--secondary button--sm" type="submit">保存本章译文</button></div><p role="status"></p></form>` : `<div class="plan-annex-row__body"><strong>英文对照</strong><p lang="en">${safe(translated.englishText || "待编制")}</p><small>Basis: ${safe(translated.englishBasis || "待编制")}</small></div>`}</details>`;
+        }).join("")}</div>
+        ${preparer && translation.status === "DRAFT" ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-bilingual-submit="${safe(d.projectId)}">提交英文对照复核</button></div>` : ""}
+        ${reviewer && translation.status === "IN_REVIEW" ? `<form class="plan-bilingual-review" data-project="${safe(d.projectId)}" data-sha="${safe(translation.translationSha256)}"><label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000" placeholder="逐章核对中文来源与英文译文；退回时指出具体章节。"></textarea></label><div class="action-bar"><button class="button button--primary" type="submit" name="decision" value="APPROVED">独立复核通过</button><button class="button button--secondary" type="submit" name="decision" value="RETURNED">退回修改</button></div><p role="status"></p></form>` : ""}
+        ${translation.status === "APPROVED" ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-expert-plan-bilingual="${safe(d.projectId)}">下载已复核中英对照版</button></div><p><small>中文来源 SHA-256：${safe(translation.sourceContentSha256)}；译文 SHA-256：${safe(translation.translationSha256)}；复核人：${safe(translation.reviewedBy)}。</small></p>` : ""}`}</section>`;
+  }
   function expertPlan(d) {
     const state = d.monitoringPlan;
     const latest = state?.latest;
@@ -86,7 +111,8 @@
     const shown = editable || latest.status === "IN_REVIEW" ? latest : state.published || latest;
     const actionNames = { draft: "起草版本", "sources.prepared": "固定原件输入清单", "agent.enqueue": "发起 Agent 资料整理", "agent.finish": "Agent 资料整理完成", assisted_import: "Codex 本地辅助起草导入", edit: "修改数据项", "control.edit": "修改质量控制", "annex.edit": "编制正式计划章节", submit_review: "提交复核", "review.approve": "复核通过并发布",
       "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订",
-      request_revision: "企业签收后申请修订" };
+      request_revision: "企业签收后申请修订", "translation.start": "建立英文译稿", "translation.suggest": "生成英文候选", "translation.edit": "修改英文译文",
+      "translation.submit": "提交中英对照复核", "translation.return": "中英对照复核退回", "translation.approve": "中英对照复核通过" };
     const revisionRequests = state.revisionRequests || [];
     const requestList = revisionRequests.length ? `<section class="plan-section"><h4>企业修订申请 · ${revisionRequests.length}</h4><ul class="verification-history">${revisionRequests.map((item) => `<li><strong>原第 ${safe(item.revision)} 版 · ${safe(item.author)} · ${safe(item.section)}</strong><small>${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</small><br>${safe(item.text)}</li>`).join("")}</ul><p>请核对客户事实与原件，在新草稿逐项处理；原签收版保持不变。</p></section>` : "";
     const changes = (state.events || []).filter((event) => event.planId === shown.id && actionNames[event.action.replace("portal.monitoring_plan.", "")]).slice(0, 20).map((event) => {
@@ -111,6 +137,7 @@
       ${latest.status === "IN_REVIEW" && canPrepare ? `<p class="workbench-quiet">已提交复核，复核通过后客户可见。</p>` : ""}
       ${shown.reviewedBy ? `<p>${shown.reviewDecision === "RETURNED" ? "上次复核退回" : shown.independentReview === false ? "未独立复核" : "独立复核"} · ${safe(shown.reviewedBy)}${shown.samePersonReason ? ` · 原因：${safe(shown.samePersonReason)}` : ""}</p>` : ""}
       ${shown.status === "SIGNED" && shown.current && shown.annexReadiness?.done === 22 ? `<button class="button button--secondary button--sm" type="button" data-expert-plan-formal="${safe(d.projectId)}">${shown.content.languageWorkflow === "ZH_FIRST" ? "下载已确认中文计划" : "下载正式英文计划"}</button>` : ""}
+      ${expertBilingualPanel(d)}
       ${shown.status === "PUBLISHED" && canPrepare ? `<form class="plan-comment" data-plan-comment-expert="${safe(d.projectId)}"><label>回复批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label>
         <div class="action-bar"><button class="button button--secondary button--sm" type="submit">提交</button></div></form>` : ""}
       <p class="expert-review-feedback" role="status"></p>`)}</div>`;
@@ -457,6 +484,38 @@
       })();
       return;
     }
+    const translationForm = event.target.closest(".plan-translation-form");
+    if (translationForm) {
+      event.preventDefault();
+      const button = translationForm.querySelector('[type="submit"]');
+      button.disabled = true;
+      void (async () => { try {
+        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "update_plan_translation",
+          projectId: translationForm.dataset.project, number: Number(translationForm.dataset.number),
+          englishText: translationForm.elements.englishText.value.trim(), englishBasis: translationForm.elements.englishBasis.value.trim() }) });
+        await loadExpertReview();
+        document.querySelector('.expert-plan [data-plan-tab="versions"]')?.click();
+        document.querySelector(`.expert-plan [data-plan-translation-suggest="${translationForm.dataset.number}"]`)?.closest("details")?.setAttribute("open", "");
+        toast("本章英文译文已保存，仍需独立对照复核。");
+      } catch (error) { translationForm.querySelector('[role="status"]').textContent = error.message; button.disabled = false; } })();
+      return;
+    }
+    const translationReview = event.target.closest(".plan-bilingual-review");
+    if (translationReview) {
+      event.preventDefault();
+      const decision = event.submitter?.value || "APPROVED";
+      const buttons = translationReview.querySelectorAll("button");
+      buttons.forEach((button) => { button.disabled = true; });
+      void (async () => { try {
+        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "review_plan_bilingual",
+          projectId: translationReview.dataset.project, expectedSha256: translationReview.dataset.sha,
+          decision, note: translationReview.elements.note.value.trim() }) });
+        await loadExpertReview();
+        document.querySelector('.expert-plan [data-plan-tab="versions"]')?.click();
+      } catch (error) { translationReview.querySelector('[role="status"]').textContent = error.message;
+        buttons.forEach((button) => { button.disabled = false; }); } })();
+      return;
+    }
     const annexForm = event.target.closest("[data-plan-annex-form]");
     if (annexForm) {
       event.preventDefault();
@@ -495,6 +554,49 @@
     if (form.matches(".expert-verify-close")) void expertSubmit(form, { operation: "close_verification", projectId, conclusion: field("conclusion"), reportRef: field("reportRef"), reportDate: field("reportDate") }, "记录核查结论并结束本次核查？结束后不能再录入发现。");
   });
   document.addEventListener("click", async (event) => {
+    const translationAdopt = event.target.closest("[data-plan-translation-adopt]");
+    if (translationAdopt) {
+      const number = translationAdopt.dataset.planTranslationAdopt;
+      const suggestion = expertReview.detail?.monitoringPlan?.bilingual?.suggestions?.[number];
+      const form = translationAdopt.closest("details")?.querySelector(".plan-translation-form");
+      if (suggestion && form) { form.elements.englishText.value = suggestion.englishText; form.elements.englishBasis.value = suggestion.englishBasis;
+        form.querySelector('[role="status"]').textContent = "候选已放入编辑区；请核对后保存本章。"; }
+      return;
+    }
+    const translationSuggest = event.target.closest("[data-plan-translation-suggest]");
+    if (translationSuggest) {
+      translationSuggest.disabled = true;
+      const feedback = translationSuggest.closest(".plan-translation-candidate")?.querySelector('[role="status"]');
+      try { await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "suggest_plan_translation",
+        projectId: translationSuggest.dataset.project, number: Number(translationSuggest.dataset.planTranslationSuggest) }) });
+        await loadExpertReview(); document.querySelector('.expert-plan [data-plan-tab="versions"]')?.click();
+        document.querySelector(`.expert-plan [data-plan-translation-suggest="${translationSuggest.dataset.planTranslationSuggest}"]`)?.closest("details")?.setAttribute("open", "");
+        toast("英文候选已生成，请逐句核对并保存。");
+      } catch (error) { if (feedback) feedback.textContent = error.message; translationSuggest.disabled = false; }
+      return;
+    }
+    const bilingualStart = event.target.closest("[data-plan-bilingual-start]");
+    const bilingualSubmit = event.target.closest("[data-plan-bilingual-submit]");
+    if (bilingualStart || bilingualSubmit) {
+      const button = bilingualStart || bilingualSubmit;
+      button.disabled = true;
+      try {
+        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: bilingualStart ? "start_plan_bilingual" : "submit_plan_bilingual",
+          projectId: button.dataset.planBilingualStart || button.dataset.planBilingualSubmit }) });
+        await loadExpertReview();
+        document.querySelector('.expert-plan [data-plan-tab="versions"]')?.click();
+      } catch (error) { toast(error.message); button.disabled = false; }
+      return;
+    }
+    const bilingualFile = event.target.closest("[data-expert-plan-bilingual]");
+    if (bilingualFile) {
+      bilingualFile.disabled = true;
+      try {
+        await downloadFile(`/api/portal-workspace?as=expert&export=monitoring_plan&format=bilingual&projectId=${encodeURIComponent(bilingualFile.dataset.expertPlanBilingual)}`,
+          LuminoAuthStore.getItem("lumino-staff-session-token"), "CBAM Monitoring Plan ZH-EN.docx");
+      } catch (error) { toast(error.message); } finally { bilingualFile.disabled = false; }
+      return;
+    }
     const resetTemplate = event.target.closest("[data-plan-template-reset]");
     if (resetTemplate) {
       const editor = resetTemplate.closest("form")?.querySelector('[name="chineseText"], [name="englishText"]');

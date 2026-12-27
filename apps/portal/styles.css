@@ -8480,6 +8480,20 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-annex-row__body p { margin: 0 0 8px; color: var(--text); line-height: 1.6; white-space: pre-wrap; }
 .plan-annex-row__body strong { display: block; margin-bottom: 6px; color: var(--ink); }
 .plan-annex-row__body small { display: block; line-height: 1.55; overflow-wrap: anywhere; }
+.plan-bilingual { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
+.plan-bilingual .plan-annex__head { margin-top: 20px; }
+.plan-bilingual .plan-annex-row { padding: 0; }
+.plan-bilingual .plan-annex-row > summary { padding: 15px 18px; cursor: pointer; line-height: 1.5; }
+.plan-bilingual .plan-annex-row > summary strong { color: var(--ink); }
+.plan-bilingual .plan-annex-row__body { margin: 0; padding: 12px 18px; background: var(--surface-subtle); }
+.plan-translation-form, .plan-bilingual-review { display: grid; gap: 16px; padding: 18px; }
+.plan-translation-candidate { display: grid; gap: 10px; padding: 16px 18px; border-top: 1px solid var(--line); }
+.plan-translation-candidate > .button { justify-self: start; }
+.plan-translation-candidate > small { max-width: 74ch; color: var(--muted); line-height: 1.55; }
+.plan-translation-candidate [role="status"] { margin: 0; color: var(--danger); }
+.plan-translation-form label, .plan-bilingual-review label { display: grid; gap: 7px; font-weight: 600; }
+.plan-translation-form textarea, .plan-bilingual-review textarea { width: 100%; min-width: 0; }
+.plan-translation-form [role="status"], .plan-bilingual-review [role="status"] { margin: 0; color: var(--danger); }
 .plan-annex-dialog { position: fixed; inset: 0 0 0 auto; width: min(680px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; border: 0; background: var(--white); box-shadow: -12px 0 32px #14241b24; }
 .plan-annex-dialog::backdrop { background: #14241b80; }
 .plan-annex-dialog form { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
