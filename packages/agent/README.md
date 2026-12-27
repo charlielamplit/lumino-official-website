@@ -2,6 +2,8 @@
 
 Lumino **领域内核** + **Agent Runtime 壳**（借鉴 Bravo Agent Service 的任务语义，不照搬其落库方式）。
 
+CBAM 的 7 条业务能力线、当前落地状态与共用执行底座见 [功能地图](../../docs/architecture/2026-12-27-cbam-agent-capability-map.md)。
+
 ## 边界
 
 | 层 | 目录 | 可做 | 不可做 |
