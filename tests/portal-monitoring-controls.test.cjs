@@ -139,6 +139,23 @@ test("preparer sees the saved source manifest and reviewer cannot prepare one", 
   assert.doesNotMatch(disabled, /data-plan-sources=/);
 });
 
+test("only the assigned preparer sees source-cited Agent candidates before adoption", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const monitoringPlan = { latest: { id: "plan-1", revision: 2, status: "DRAFT", current: true, content },
+    agentEnabled: true, agentAvailable: false, sourceManifest: { sha256: "a".repeat(64), readableCount: 1, unreadableCount: 0, current: true },
+    agentJobs: [{ id: "job-1", topicNumber: 2, status: "SUCCEEDED", sourceLineCount: 1, candidates: [{ fact: "一厂位于佛山", quote: "一厂（佛山）", filename: "设施清单.xlsx", sourceRef: "S1R2" }], questions: ["请确认设备清单。"] }] };
+  const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan });
+  assert.match(expert, /Agent 资料线索 · 专家待审/);
+  assert.match(expert, /一厂位于佛山/);
+  assert.match(expert, /<details open><summary>查看待审线索 · 1 条<\/summary>/);
+  assert.match(expert, /设施清单.xlsx · S1R2/);
+  assert.doesNotMatch(expert, /data-plan-agent-enqueue=/);
+  const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "REVIEWER", monitoringPlan });
+  assert.doesNotMatch(reviewer, /一厂位于佛山/);
+});
+
 test("signed plan keeps a separate revision request visible to customer and expert", () => {
   const content = draftPlan(scope, { year: 2026 });
   const request = { kind: "REVISION_REQUEST", section: "数据与方法", text: "入库与领用来源需分开",

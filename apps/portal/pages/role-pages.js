@@ -48,11 +48,12 @@
     const canPrepare = d.assignmentRole === "EXPERT";
     const preparedSources = state?.sourceManifest;
     const agentJobs = state?.agentJobs || [];
+    const expandedAgentJobId = agentJobs.find((job) => job.status === "SUCCEEDED" && job.candidates?.length)?.id;
     const agentTopics = [[2, "装置与生产工艺"], [3, "产品、CN 与功能单位"], [4, "生产流程与路线"], [7, "监测方法与计量系统"],
       [9, "排放源流"], [14, "前体来源与消耗"], [22, "质量控制体系"]];
     const agentStatus = { QUEUED: "等待读取", RUNNING: "正在整理", SUCCEEDED: "待专家审查", NEEDS_SOURCE_REVIEW: "未找到可引用事实",
       FAILED: "运行失败，可重新发起", STALE: "资料已变化" };
-    const agentErrors = { PROVIDER_REJECTED: "Aiberm 拒绝请求；请检查模型权限与密钥", PROVIDER_UNAVAILABLE: "Aiberm 暂时不可用",
+    const agentErrors = { PROVIDER_REJECTED: "Aiberm 拒绝本次请求，请检查服务端任务日志", PROVIDER_UNAVAILABLE: "Aiberm 暂时不可用",
       MODEL_CITATION_INVALID: "模型引用与原文不符，结果已拦截", MODEL_OUTPUT_INVALID: "模型输出格式无效，结果已拦截",
       DERIVATIVE_INTEGRITY_MISMATCH: "解析件校验失败，请重新处理原件", SOURCE_CHANGED: "来源已变化，请重新固定清单" };
     const sourcePanel = `<section class="plan-source-review" aria-label="监测计划起草依据"><div><h4>起草依据与原件状态</h4><p>已确认范围：${safe(d.content?.products?.length || 0)} 项产品、${safe(d.content?.facilities?.length || 0)} 座设施。当前项目有 ${currentSources.length} 份原件，其中 ${parsedSources.length} 份文本已解析。解析可用不代表 Agent 已读取或专家已采用。</p></div>
@@ -63,7 +64,7 @@
       <details><summary>查看逐份原件与处理状态</summary>${sources.length ? `<ul>${sources.slice(0, 30).map((item) => `<li><span><strong>${safe(sourceTypes[item.documentType] || item.documentType)}</strong> · ${safe(item.filename)}</span><small>${safe(sourceStates[item.status] || item.status)}</small></li>`).join("")}</ul>${sources.length > 30 ? `<p>页面仅显示最新 30 份；固定清单时会核对本项目全部当前原件。</p>` : ""}` : '<p>当前没有项目原件。请先向客户提出具体资料要求；不要从空白或文件名生成正式章节。</p>'}</details></section>`;
     const agentPanel = canPrepare && latest?.status === "DRAFT" ? `<section class="plan-source-review plan-agent-review" aria-label="监测计划 Agent 候选"><div><h4>Agent 资料线索 · 专家待审</h4><p>Aiberm 只从本版清单中的可读解析件提出带原文定位的事实线索。线索不会自动写入正式计划；方法、适用性与最终文字仍由专家判断。</p></div>
       ${!state?.agentEnabled ? '<p>企业尚未授权 Agent 处理项目资料。</p>' : !state?.agentAvailable ? '<p>监测计划 Agent 服务端尚未开启；可继续人工编制。</p>' : !preparedSources?.current ? '<p>请先固定与当前草稿一致的原件输入清单。</p>' : `<div class="action-bar"><label>选择章节 <select name="planAgentTopic">${agentTopics.map(([number, title]) => `<option value="${number}">${safe(title)}</option>`).join("")}</select></label><button class="button button--secondary button--sm" type="button" data-plan-agent-enqueue="${safe(d.projectId)}">生成带出处的事实线索</button></div>`}
-      ${agentJobs.length ? `<div class="plan-source-review__coverage"><strong>任务与结果</strong><button class="text-button" type="button" data-plan-agent-refresh>刷新状态</button><ul>${agentJobs.map((job) => `<li><span><strong>${safe(agentTopics.find(([number]) => number === job.topicNumber)?.[1] || job.topicNumber)}</strong> · ${safe(agentStatus[job.status] || job.status)}${job.errorCode ? ` · ${safe(agentErrors[job.errorCode] || job.errorCode)}` : ""}<br><small>已检查 ${safe(job.sourceLineCount ?? "—")} 行 · ${safe(job.candidates?.length || 0)} 条带出处线索</small>${job.questions?.length ? `<details><summary>待向企业核实 ${job.questions.length} 项</summary><ul>${job.questions.map((question) => `<li>${safe(question)}</li>`).join("")}</ul></details>` : ""}${job.candidates?.length ? `<details><summary>查看待审线索</summary><ul>${job.candidates.map((candidate) => `<li><span>${safe(candidate.fact)}<br><small>原文：${safe(candidate.quote)}</small></span><small>${safe(candidate.filename)} · ${safe(candidate.sourceRef)}</small></li>`).join("")}</ul></details>` : ""}</span></li>`).join("")}</ul></div>` : '<p>本版尚无 Agent 候选任务。</p>'}</section>` : "";
+      ${agentJobs.length ? `<div class="plan-source-review__coverage"><strong>任务与结果</strong><button class="text-button" type="button" data-plan-agent-refresh>刷新状态</button><ul>${agentJobs.map((job) => `<li><span><strong>${safe(agentTopics.find(([number]) => number === job.topicNumber)?.[1] || job.topicNumber)}</strong> · ${safe(agentStatus[job.status] || job.status)}${job.errorCode ? ` · ${safe(agentErrors[job.errorCode] || job.errorCode)}` : ""}<br><small>已检查 ${safe(job.sourceLineCount ?? "—")} 行 · ${safe(job.candidates?.length || 0)} 条带出处线索</small>${job.questions?.length ? `<details><summary>待向企业核实 ${job.questions.length} 项</summary><ul>${job.questions.map((question) => `<li>${safe(question)}</li>`).join("")}</ul></details>` : ""}${job.candidates?.length ? `<details ${job.id === expandedAgentJobId ? "open" : ""}><summary>查看待审线索 · ${job.candidates.length} 条</summary><ul>${job.candidates.map((candidate) => `<li><span>${safe(candidate.fact)}<br><small>原文：${safe(candidate.quote)}</small></span><small>${safe(candidate.filename)} · ${safe(candidate.sourceRef)}</small></li>`).join("")}</ul></details>` : ""}</span></li>`).join("")}</ul></div>` : '<p>本版尚无 Agent 候选任务。</p>'}<p class="expert-review-feedback" role="status"></p></section>` : "";
     const canDraft = canPrepare && scopeReady && (!latest || latest.status === "CHANGES_REQUESTED" || latest.status === "SIGNED" || (latest.status !== "DRAFT" && !latest.current));
     const draftButton = canDraft ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-draft="${safe(d.projectId)}">${latest?.status === "SIGNED" ? "起草监测计划修订版" : latest ? "起草新版本" : "起草监测计划"}</button></div>` : "";
     if (!latest) return `<div class="evidence-box expert-plan"><h3>监测计划 · 待编制</h3><p>${scopeReady ? "点击起草后会建立可编辑的计划草稿，并带入客户已确认的产品、设施、前体和生产关系。原件、方法、频次及控制做法仍需核对；目前尚无从原件自动生成正式章节的 Agent 初稿。" : "客户确认年度范围后才能起草；此前客户仍可维护源资料和上传原件。"}</p>${sourcePanel}${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
@@ -386,6 +387,7 @@
   const expertSubmit = async (form, body, question) => {
     const feedback = form.querySelector(".expert-review-feedback") || form.querySelector(".scope-candidate__feedback");
     if (question && !window.confirm(question)) return;
+    if (feedback && body.operation === "generate_plan_agent_topic") feedback.textContent = "正在核对原件并生成带出处的线索，请稍候…";
     try { form.querySelectorAll("button").forEach((item) => { item.disabled = true; }); await expertApi("", { method: "PATCH", body: JSON.stringify(body) }); await loadExpertReview(); }
     catch (error) { if (feedback) feedback.textContent = error.message; form.querySelectorAll("button").forEach((item) => { item.disabled = false; }); }
   };
@@ -530,7 +532,7 @@
       if (planButton.dataset.planDraft) return void expertSubmit(box, { operation: "draft_plan", projectId: planButton.dataset.planDraft });
       if (planButton.dataset.planSources) return void expertSubmit(box, { operation: "prepare_plan_sources", projectId: planButton.dataset.planSources });
       if (planButton.hasAttribute("data-plan-agent-refresh")) return void loadExpertReview();
-      if (planButton.dataset.planAgentEnqueue) return void expertSubmit(box, { operation: "enqueue_plan_agent_topic",
+      if (planButton.dataset.planAgentEnqueue) return void expertSubmit(box, { operation: "generate_plan_agent_topic",
         projectId: planButton.dataset.planAgentEnqueue, topicNumber: Number(box.querySelector('[name="planAgentTopic"]')?.value) });
       // Every edited row is saved, not only the one clicked: a re-render must not drop typed values.
       const projectId = planButton.dataset.planPublish || planButton.dataset.planSave;

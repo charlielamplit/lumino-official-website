@@ -10,7 +10,7 @@ const RELEVANT = /生产|工序|设施|产品|CN|原料|前体|供应商|领用|
 function config(env = process.env) {
   if (env.PORTAL_PLAN_AGENT_ENABLED !== "1") throw Object.assign(new Error("Plan Agent is disabled"), { code: "PLAN_AGENT_DISABLED" });
   // This task has its own switch but uses the existing, allowlisted Aiberm gateway.
-  return modelConfig({ ...env, PORTAL_EXTRACTION_ENABLED: "1", PORTAL_INTAKE_MODEL: env.PORTAL_PLAN_MODEL || env.PORTAL_INTAKE_MODEL });
+  return { ...modelConfig({ ...env, PORTAL_EXTRACTION_ENABLED: "1", PORTAL_INTAKE_MODEL: env.PORTAL_PLAN_MODEL || env.PORTAL_INTAKE_MODEL }), maxTokens: 1600 };
 }
 
 function sourceLines(files) {

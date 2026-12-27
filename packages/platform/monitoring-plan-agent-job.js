@@ -5,8 +5,8 @@ const { sourceLines, prompt, validate } = require("./monitoring-plan-agent.js");
 
 const digest = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 
-async function processMonitoringPlanAgentJob(db, store, extractor) {
-  const job = await db.claimMonitoringPlanAgentJob(extractor);
+async function processMonitoringPlanAgentJob(db, store, extractor, options = {}) {
+  const job = await db.claimMonitoringPlanAgentJob(extractor, { jobId: options.jobId || null });
   if (!job) return null;
   if (job.status === "STALE") return { jobId: job.id, status: "STALE" };
   let outcome;
