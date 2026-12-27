@@ -131,6 +131,18 @@ test("bilingual work starts after Chinese acceptance, stays private until review
   assert.match(customer({ ...bilingual, status: "APPROVED" }), /data-plan-format="bilingual"/);
 });
 
+test("unfinished Chinese draft explains the future bilingual steps without enabling translation", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const draft = { id: "plan-2", revision: 2, status: "DRAFT", current: true, content,
+    annexReadiness: { done: 1, total: 22, missing: [] } };
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: draft, published: null, signed: null, events: [] } });
+  assert.match(html, /中英对照交付路径/);
+  assert.match(html, /正式内容 1\/22 项/);
+  assert.match(html, /双人对照复核/);
+  assert.doesNotMatch(html, /data-plan-bilingual-start=/);
+});
+
 test("expert receives a prefilled template in each empty chapter while customer sees only saved content", () => {
   const content = draftPlan(scope, { year: 2026 });
   const templateSuggestions = planTemplateSuggestions(scope, content);

@@ -27,8 +27,11 @@
   // 04 on the expert side: draft from the confirmed scope, edit, publish, answer comments.
   function expertBilingualPanel(d) {
     const plan = d.monitoringPlan?.signed;
+    const latest = d.monitoringPlan?.latest;
+    const chineseDraft = latest?.content?.languageWorkflow === "ZH_FIRST" ? latest : plan?.content?.languageWorkflow === "ZH_FIRST" ? plan : null;
+    if (!chineseDraft) return "";
     if (plan?.status !== "SIGNED" || !plan.current || plan.content?.languageWorkflow !== "ZH_FIRST" || plan.annexReadiness?.done !== 22
-      || d.monitoringPlan?.published?.id !== plan.id) return "";
+      || d.monitoringPlan?.published?.id !== plan.id) return `<section class="plan-bilingual" aria-label="中英对照交付路径"><div class="plan-tab-intro"><h3>中英对照交付路径</h3><p>当前第 ${safe(chineseDraft.revision)} 版中文计划为“${safe(planStatus[chineseDraft.status]?.[0] || chineseDraft.status)}”，正式内容 ${safe(chineseDraft.annexReadiness?.done || 0)}/22 项。先完成中文编制、独立复核与企业确认，随后才开放英文译稿。</p></div><ol class="plan-delivery-steps"><li><strong>① 中文确认稿</strong><small>专家逐项核对并保存，复核人批准，企业签收。</small></li><li><strong>② 英文候选</strong><small>按章读取已签收中文，Agent 生成待审译文。</small></li><li><strong>③ 双人对照复核</strong><small>专家修正并提交；另一位人员核对中文、英文、证据与数值。</small></li><li><strong>④ 中英对照交付</strong><small>复核通过后，客户在“版本与交付”下载受控 DOCX。</small></li></ol></section>`;
     const translation = d.monitoringPlan?.bilingual;
     const preparer = d.assignmentRole === "EXPERT";
     const reviewer = d.assignmentRole === "REVIEWER";
