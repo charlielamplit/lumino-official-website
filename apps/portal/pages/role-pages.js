@@ -53,7 +53,7 @@
       [9, "排放源流"], [14, "前体来源与消耗"], [22, "质量控制体系"]];
     const agentStatus = { QUEUED: "等待读取", RUNNING: "正在整理", SUCCEEDED: "待专家审查", NEEDS_SOURCE_REVIEW: "未找到可引用事实",
       FAILED: "运行失败，可重新发起", STALE: "资料已变化" };
-    const agentErrors = { PROVIDER_REJECTED: "Aiberm 拒绝本次请求，请检查服务端任务日志", PROVIDER_UNAVAILABLE: "Aiberm 暂时不可用",
+    const agentErrors = { PROVIDER_BALANCE_EXHAUSTED: "Aiberm 账户余额不足；补充额度后可重新生成", PROVIDER_REJECTED: "Aiberm 拒绝本次请求，请检查服务端任务日志", PROVIDER_UNAVAILABLE: "Aiberm 暂时不可用",
       MODEL_CITATION_INVALID: "模型引用与原文不符，结果已拦截", MODEL_OUTPUT_INVALID: "模型输出格式无效，结果已拦截",
       DERIVATIVE_INTEGRITY_MISMATCH: "解析件校验失败，请重新处理原件", SOURCE_CHANGED: "来源已变化，请重新固定清单" };
     const sourcePanel = `<section class="plan-source-review" aria-label="监测计划起草依据"><div><h4>起草依据与原件状态</h4><p>已确认范围：${safe(d.content?.products?.length || 0)} 项产品、${safe(d.content?.facilities?.length || 0)} 座设施。当前项目有 ${currentSources.length} 份原件，其中 ${parsedSources.length} 份文本已解析。解析可用不代表 Agent 已读取或专家已采用。</p></div>

@@ -217,6 +217,15 @@ function createModelExtractor(config, fetchImpl = fetch) {
         });
       } catch { throw Object.assign(new Error("provider unreachable"), { code: "PROVIDER_UNAVAILABLE", retryable: true }); }
       if (!upstream.ok) {
+        // Aiberm currently returns 401 with this message when the token's
+        // account has no balance. Keep that distinct from an invalid token.
+        if (upstream.status === 401 || upstream.status === 402) {
+          let providerError = null;
+          try { providerError = await upstream.json(); } catch { /* preserve the generic rejection */ }
+          if (/insufficient\s+balance/i.test(String(providerError?.error?.message || ""))) {
+            throw Object.assign(new Error("provider balance exhausted"), { code: "PROVIDER_BALANCE_EXHAUSTED", retryable: false });
+          }
+        }
         const retryable = upstream.status === 429 || upstream.status >= 500;
         throw Object.assign(new Error("provider error"), { code: retryable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_REJECTED", retryable });
       }
