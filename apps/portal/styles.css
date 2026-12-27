@@ -8884,4 +8884,5 @@ td[data-label="收资期限"] .deadline-form { display: inline-flex; margin: 0; 
   cursor: not-allowed;
 }
 .plan-agent-review .action-bar label { gap: var(--space-xs); }
-.plan-agent-review .plan-source-review__coverage > strong + .text-button { margin-inline-start: var(--space-sm); }
+.plan-agent-review .plan-source-review__coverage { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-sm); }
+.plan-agent-review .plan-source-review__coverage > ul { grid-column: 1 / -1; }
