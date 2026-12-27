@@ -32,7 +32,7 @@
     const sources = state?.sourceInventory || [];
     const currentSources = sources.filter((item) => item.status !== "HISTORICAL");
     const parsedSources = currentSources.filter((item) => item.status === "PARSED_CURRENT");
-    const sourceTypes = { GOODS_RECEIPT: "原料入库", MATERIAL_ISSUE: "原料领用", PRODUCTION_RECORD: "生产/成品", SHIPMENT_LEDGER: "发运",
+    const sourceTypes = { GOODS_RECEIPT: "原料入库", MATERIAL_ISSUE: "原料领用", PRODUCTION_RECORD: "生产记录", SHIPMENT_LEDGER: "成品发运/出库",
       CUSTOMS_EXPORT: "报关", PURCHASE_INVOICE: "采购", BILL_OF_MATERIALS: "物料清单", PRODUCT_LIST: "产品清单", OUTSOURCING_ORDER: "外协订单",
       CONTRACTOR_BATCH_RECORD: "外协批次", CONTRACTOR_CONFIRMATION: "外协确认", ENERGY_INVOICE: "能源账单", METER_RECORD: "计量记录",
       SUPPLIER_DECLARATION: "供应商声明", VERIFICATION_REPORT: "核查报告", USAGE_LEDGER: "用量台账", OTHER: "其他资料", UNCLASSIFIED: "未分类" };
@@ -42,10 +42,12 @@
       ["采购与入库", ["PURCHASE_INVOICE", "GOODS_RECEIPT"]], ["逐批领用", ["MATERIAL_ISSUE", "USAGE_LEDGER"]],
       ["成品生产与出库", ["PRODUCTION_RECORD", "SHIPMENT_LEDGER"]], ["外协往返与用能", ["OUTSOURCING_ORDER", "CONTRACTOR_BATCH_RECORD", "CONTRACTOR_CONFIRMATION"]],
       ["能源、计量与校准", ["ENERGY_INVOICE", "METER_RECORD"]], ["前体供应商声明", ["SUPPLIER_DECLARATION"]],
-    ].map(([label, types]) => ({ label, found: types.filter((type) => currentSources.some((item) => item.documentType === type)).map((type) => sourceTypes[type]) }));
+    ].map(([label, types]) => ({ label,
+      found: types.filter((type) => currentSources.some((item) => item.documentType === type)).map((type) => sourceTypes[type]),
+      missing: types.filter((type) => !currentSources.some((item) => item.documentType === type)).map((type) => sourceTypes[type]) }));
     const sourcePanel = `<section class="plan-source-review" aria-label="监测计划起草依据"><div><h4>起草依据与原件状态</h4><p>已确认范围：${safe(d.content?.products?.length || 0)} 项产品、${safe(d.content?.facilities?.length || 0)} 座设施。当前项目有 ${currentSources.length} 份原件，其中 ${parsedSources.length} 份文本已解析。解析可用不代表 Agent 已读取或专家已采用。</p></div>
       ${state?.sourceInventoryTruncated ? '<p class="is-warn">原件超过 200 份，仅显示最新的 200 份；生成前必须核对完整清单。</p>' : ""}
-      <div class="plan-source-review__coverage"><strong>资料类别核对</strong><p>${sourceCoverage.map((group) => `${safe(group.label)}：${group.found.length ? `已见 ${safe(group.found.join("、"))}` : "未见对应类别原件"}`).join(" · ")}</p><small>按上传时所选类别提示，不能据此认定资料完整；需核对原文期间、设施、批次和执行程序。</small></div>
+      <div class="plan-source-review__coverage"><strong>资料类别核对</strong><ul>${sourceCoverage.map((group) => `<li><span>${safe(group.label)}</span><small>${group.found.length ? `已见 ${safe(group.found.join("、"))}` : "未见对应类别原件"}${group.missing.length && group.found.length ? `；未见 ${safe(group.missing.join("、"))}` : ""}</small></li>`).join("")}</ul><p><small>按上传时所选类别提示，不能据此认定资料完整；需核对原文期间、设施、批次和执行程序。</small></p></div>
       <details><summary>查看逐份原件与处理状态</summary>${sources.length ? `<ul>${sources.slice(0, 30).map((item) => `<li><span><strong>${safe(sourceTypes[item.documentType] || item.documentType)}</strong> · ${safe(item.filename)}</span><small>${safe(sourceStates[item.status] || item.status)}</small></li>`).join("")}</ul>${sources.length > 30 ? `<p>仅显示最新 30 份，共 ${sources.length} 份；完整清单将在 Agent 任务中逐份固定。</p>` : ""}` : '<p>当前没有项目原件。请先向客户提出具体资料要求；不要从空白或文件名生成正式章节。</p>'}</details></section>`;
     const canPrepare = d.assignmentRole === "EXPERT";
     const canDraft = canPrepare && scopeReady && (!latest || latest.status === "CHANGES_REQUESTED" || latest.status === "SIGNED" || (latest.status !== "DRAFT" && !latest.current));

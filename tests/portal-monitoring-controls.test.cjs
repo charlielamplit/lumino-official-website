@@ -122,8 +122,9 @@ test("expert sees actual source readiness without calling it an Agent draft", ()
   assert.match(html, /2 份原件，其中 1 份文本已解析/);
   assert.match(html, /入库台账.pdf/);
   assert.match(html, /校准记录.jpg/);
-  assert.match(html, /采购与入库：已见 原料入库/);
-  assert.match(html, /前体供应商声明：未见对应类别原件/);
+  assert.match(html, /采购与入库<\/span><small>已见 原料入库/);
+  assert.match(html, /成品生产与出库<\/span><small>未见对应类别原件/);
+  assert.match(html, /前体供应商声明<\/span><small>未见对应类别原件/);
   assert.match(html, /解析可用不代表 Agent 已读取或专家已采用/);
 });
 
