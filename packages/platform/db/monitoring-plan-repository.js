@@ -509,6 +509,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
   const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
   const agentJobs = jobsReady && found.assignment_role === "EXPERT" && state?.latest ? (await client.query(
     `SELECT j.id, j.topic_number, j.status, j.error_code, j.questions, j.source_line_count, j.created_at, j.finished_at,
+            j.provider, j.model, j.draft_suggestion,
             coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'fact', c.fact, 'quote', c.quote,
               'evidenceId', c.evidence_id, 'sourceRef', c.source_ref, 'locator', c.locator, 'filename', e.filename)
               ORDER BY c.created_at, c.id) FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS candidates
@@ -518,6 +519,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
      GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT 20`,
     [found.tenant_id, projectId, state.latest.id],
   )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
+    provider: row.provider, model: row.model, draftSuggestion: row.draft_suggestion,
     questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
     candidates: row.candidates })) : [];
   return { ...state, agentEnabled, agentAvailable, agentJobs, templateSuggestions, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,

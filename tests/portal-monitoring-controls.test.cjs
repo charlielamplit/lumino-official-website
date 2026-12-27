@@ -173,7 +173,7 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
     agentJobs: [{ id: "job-1", topicNumber: 2, status: "SUCCEEDED", sourceLineCount: 1, candidates: [{ fact: "一厂位于佛山", quote: "一厂（佛山）", filename: "设施清单.xlsx", sourceRef: "S1R2" }], questions: ["请确认设备清单。"] }] };
   const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan });
-  assert.match(expert, /Agent 资料线索 · 专家待审/);
+  assert.match(expert, /起草候选 · 专家待审/);
   assert.match(expert, /一厂位于佛山/);
   assert.match(expert, /<details open><summary>查看待审线索 · 1 条<\/summary>/);
   assert.match(expert, /设施清单.xlsx · S1R2/);
@@ -181,6 +181,25 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "REVIEWER", monitoringPlan });
   assert.doesNotMatch(reviewer, /一厂位于佛山/);
+});
+
+test("local assisted plan draft is labelled and remains separate from approved content", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const monitoringPlan = { latest: { id: "plan-1", revision: 2, status: "DRAFT", current: true, content },
+    agentEnabled: true, sourceManifest: { sha256: "a".repeat(64), readableCount: 1, unreadableCount: 0, current: true },
+    agentJobs: [{ id: "job-local", topicNumber: 4, status: "SUCCEEDED", provider: "codex-session",
+      sourceLineCount: 4, candidates: [{ fact: "外协镀锌", quote: "丁镀锌厂", filename: "外协清单.xlsx", sourceRef: "S1R8" }],
+      draftSuggestion: { kind: "SOURCE_BACKED_DRAFT", englishText: "The outsourced step requires expert review.", basis: "Cited material register" },
+      questions: ["请确认外协边界。"] }] };
+  const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan });
+  assert.match(expert, /Codex 本地辅助起草 · 未调用 Aiberm/);
+  assert.match(expert, /查看英文正文建议 · 待专家核改/);
+  assert.match(expert, /The outsourced step requires expert review/);
+  assert.match(expert, /此内容未写入正式计划/);
+  const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "REVIEWER", monitoringPlan });
+  assert.doesNotMatch(reviewer, /The outsourced step requires expert review/);
 });
 
 test("signed plan keeps a separate revision request visible to customer and expert", () => {
