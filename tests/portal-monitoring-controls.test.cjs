@@ -138,8 +138,11 @@ test("unfinished Chinese draft explains the future bilingual steps without enabl
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: draft, published: null, signed: null, events: [] } });
   assert.match(html, /中英对照交付路径/);
+  assert.match(html, /<details class="plan-version-history"><summary>本版操作记录/);
   assert.match(html, /正式内容 1\/22 项/);
   assert.match(html, /双人对照复核/);
+  assert.match(html, /data-plan-publish="project-1" disabled/);
+  assert.match(html, /提交前还需完成正式章节 1\/22 项/);
   assert.doesNotMatch(html, /data-plan-bilingual-start=/);
 });
 

@@ -8345,6 +8345,8 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-topic strong { line-height: 1.45; }
 .plan-topic small { color: var(--muted); line-height: 1.5; }
 .plan-version-history { padding: 20px 0 4px; border-top: 1px solid var(--line); }
+.plan-version-history > summary { color: var(--green); cursor: pointer; font-weight: 700; }
+.plan-version-history > .plan-history { margin-top: 16px; }
 .plan-version-history h3 { margin: 0 0 10px; }
 .plan-version-history h3:not(:first-child) { margin-top: 25px; }
 .plan-version-history ul { margin: 0; padding-left: 20px; }
