@@ -107,7 +107,7 @@ export default async function handler(request, response) {
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
         return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), ...await platformDb.expertJudgements(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
-          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
+          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId, { assignmentRole: request.query?.assignmentRole }) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
       // #244: the expert's Agent. Same access as the review page; the model only where the
@@ -161,6 +161,7 @@ export default async function handler(request, response) {
               : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
                 : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
                   : body.operation === "prepare_plan_sources" ? await platformDb.prepareMonitoringPlanSourceManifest(staff, { projectId, requestId })
+                  : body.operation === "enqueue_plan_agent_topic" ? await platformDb.enqueueMonitoringPlanAgentTopic(staff, { projectId, topicNumber: body.topicNumber, requestId })
                   : body.operation === "prepare_estimate" ? await platformDb.prepareEstimate(staff, { projectId, snapshotId: body.snapshotId,
                     estimateSha256: body.estimateSha256, requestId })
                   : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, source: body.source, check: body.check, requestId })
