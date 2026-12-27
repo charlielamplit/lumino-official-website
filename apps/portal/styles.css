@@ -7959,6 +7959,17 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 /* Expert review workbench */
 .expert-workbench { display: grid; gap: 16px; max-width: var(--content-max); }
 .expert-workbench .page-head { margin-bottom: 0; }
+.expert-pane { display: grid; gap: 16px; min-width: 0; }
+.expert-pane[hidden] { display: none; }
+.expert-section-tabs { margin: 0 0 4px; }
+.expert-data-pane { display: grid; gap: 16px; min-width: 0; }
+.expert-data-pane[hidden] { display: none; }
+.expert-data-tabs { margin: 0; }
+.expert-scope-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.expert-scope-lists h3 { font-size: 14px; }
+.expert-scope-lists ul { margin: 8px 0 0; padding-left: 20px; }
+.expert-scope-note { color: var(--muted); }
+@media (max-width: 700px) { .expert-scope-lists { grid-template-columns: 1fr; } }
 .expert-note { margin: -4px 0 0; color: var(--muted); font-size: 13px; }
 .expert-switch { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-secondary); }
 .expert-switch select { min-width: 260px; height: 36px; padding: 0 28px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background-color: var(--white); font: 400 13px/1 inherit; }
