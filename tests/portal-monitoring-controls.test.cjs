@@ -18,6 +18,8 @@ const renderCustomer = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSect
 const expertSource = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/role-pages.js"), "utf8");
 const renderExpert = vm.runInNewContext(`${source}\n${expertSource}\nexpertPlan`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
+const renderExpertSteps = vm.runInNewContext(`${source}\n${expertSource}\nexpertSteps`,
+  { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 
 test("customer plan has five focused tabs and labels the current file as a summary", () => {
   const content = draftPlan(scope, { year: 2026 });
@@ -91,6 +93,15 @@ test("expert plan opens in reading mode with separate data and control editors",
     monitoringPlan: { latest: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content },
       published: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content }, events: [] } });
   assert.match(signed, /起草监测计划修订版/);
+});
+
+test("a new draft is shown as the active monitoring stage even when the old plan was signed", () => {
+  const old = { revision: 1, status: "SIGNED", current: true };
+  const draft = { revision: 2, status: "DRAFT", current: true };
+  const steps = renderExpertSteps({ scope: { confirmation: { current: true, revision: 1 } },
+    monitoringPlan: { latest: draft, published: old } }, { missingFactors: [], snapshots: [] });
+  assert.match(steps, /class="is-open"[^>]*><button[^>]*data-expert-jump="\.expert-plan"[\s\S]*?第 2 版编制中/);
+  assert.doesNotMatch(steps, /监测计划[\s\S]*?客户已签收/);
 });
 
 test("signed plan keeps a separate revision request visible to customer and expert", () => {
