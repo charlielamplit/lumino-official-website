@@ -97,7 +97,7 @@
           error: typeof data.error === "string" ? data.error : data.error?.message || "登录失败",
         };
     if (!parsed.ok) {
-      const error = new Error(parsed.error || "登录失败");
+      const error = new Error(parsed.code === "AUTH_REQUIRED" ? "员工邮箱或密码错误，请核对后重试。" : parsed.error || "登录失败");
       error.code = parsed.code;
       error.requestId = parsed.requestId;
       throw error;
@@ -1389,6 +1389,7 @@
         const submit = $("#loginForm")?.querySelector('[data-step-panel="password"] button[type="submit"]');
         const original = submit?.textContent || "登录";
         try {
+          $("#loginSessionNote").hidden = true;
           if (submit) { submit.disabled = true; submit.textContent = "登录中…"; }
           const profile = await staffPasswordLogin(email, password);
           saveStaffSession(profile);
@@ -1399,6 +1400,8 @@
           toast(`已登录 ${profile.name || profile.email}，${{ expert: "查看指派给你的 CBAM 项目", ops: "查看客户与项目" }[staffRole] || "可查看线索收件箱"}`);
         } catch (error) {
           clearStaffSession();
+          errorNode.textContent = error.message || "员工登录失败";
+          errorNode.hidden = false;
           toast(error.message || "员工登录失败");
         } finally {
           if (submit) { submit.disabled = false; submit.textContent = original; }
