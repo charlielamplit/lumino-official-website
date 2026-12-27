@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { sourceStatus, sourceInventory } = require("../monitoring-plan-source-inventory.js");
+const { sourceStatus, sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
 
 const base = { id: "evidence", filename: "ledger.pdf", declared_document_type: "USAGE_LEDGER", sha256: "a".repeat(64),
   scan_status: "CLEAN", scan_sha256: "a".repeat(64), derivative_id: "derivative", derivative_source_sha256: "a".repeat(64) };
@@ -17,4 +17,19 @@ test("only a current clean and matching derivative is ready for plan drafting", 
   assert.equal(sourceStatus({ ...base, voided: true }), "HISTORICAL");
   assert.deepEqual(sourceInventory([base])[0], { id: "evidence", filename: "ledger.pdf", documentType: "USAGE_LEDGER",
     materialCode: null, sha256: "a".repeat(64), status: "PARSED_CURRENT", parseStatus: null, derivativeId: "derivative" });
+});
+
+test("source manifest is stable, includes only current matching derivatives, and records unreadable originals", () => {
+  const input = { tenantId: "tenant", projectId: "project", planId: "plan", revision: 2,
+    scopeSha256: "s".repeat(64), planContentSha256: "p".repeat(64) };
+  const readable = { ...base, derivative_sha256: "d".repeat(64) };
+  const unreadable = { ...base, id: "not-ready", scan_status: "QUEUED" };
+  const historical = { ...base, id: "replaced", replaced: true };
+  const first = sourceManifest({ ...input, rows: [historical, unreadable, readable] });
+  const second = sourceManifest({ ...input, rows: [readable, unreadable, historical] });
+  assert.equal(first.sha256, second.sha256);
+  assert.deepEqual(first.manifest.evidence.map((row) => row.evidenceId), ["evidence"]);
+  assert.equal(first.manifest.evidence[0].derivativeSha256, "d".repeat(64));
+  assert.deepEqual(first.manifest.unreadable, [{ evidenceId: "not-ready", status: "UNSAFE_OR_PENDING" }]);
+  assert.notEqual(sourceManifest({ ...input, planContentSha256: "q".repeat(64), rows: [readable] }).sha256, first.sha256);
 });

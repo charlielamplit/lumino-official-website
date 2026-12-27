@@ -12,7 +12,7 @@ const { precursorKey } = require("../product-variants.js");
 const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
-const { sourceInventory } = require("../monitoring-plan-source-inventory.js");
+const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
 const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
@@ -452,14 +452,12 @@ async function registerMonitoringControlEvidence(session, { projectId, planId, c
   }, options);
 }
 
-const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(async (client) => {
-  const found = await assignedStaffProject(client, expert, projectId);
-  const state = await planState(client, found.tenant_id, projectId);
-  const sourceRows = (await client.query(
+async function monitoringPlanSourceRows(client, tenantId, projectId, limit = null) {
+  return (await client.query(
     `SELECT e.id, e.filename, e.declared_document_type, e.sha256,
             r.payload->>'dataItemCode' AS data_item_code,
             scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
-            parse.status AS parse_status, derivative.id AS derivative_id,
+            parse.status AS parse_status, derivative.id AS derivative_id, derivative.sha256 AS derivative_sha256,
             derivative.source_sha256 AS derivative_source_sha256,
             EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = e.tenant_id
               AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS replaced,
@@ -469,11 +467,28 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
      LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN'
      LEFT JOIN LATERAL (SELECT status FROM evidence_parse_jobs p WHERE p.tenant_id = e.tenant_id
        AND p.evidence_id = e.id ORDER BY p.created_at DESC, p.id DESC LIMIT 1) parse ON true
-     LEFT JOIN LATERAL (SELECT id, source_sha256 FROM evidence_derivatives d WHERE d.tenant_id = e.tenant_id
+     LEFT JOIN LATERAL (SELECT id, sha256, source_sha256 FROM evidence_derivatives d WHERE d.tenant_id = e.tenant_id
        AND d.evidence_id = e.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1) derivative ON true
      WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.status = 'STORED'
-     ORDER BY e.created_at DESC, e.id DESC LIMIT 201`, [found.tenant_id, projectId],
+     ORDER BY e.created_at DESC, e.id DESC LIMIT $3`, [tenantId, projectId, limit || 2147483647],
   )).rows;
+}
+
+const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(async (client) => {
+  const found = await assignedStaffProject(client, expert, projectId);
+  const state = await planState(client, found.tenant_id, projectId);
+  const agentEnabled = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1", [found.tenant_id])).rows[0]?.agent_enabled === true;
+  const sourceRows = await monitoringPlanSourceRows(client, found.tenant_id, projectId, 201);
+  const manifestReady = (await client.query("SELECT to_regclass('monitoring_plan_source_manifests') IS NOT NULL AS ready")).rows[0].ready;
+  const latestInput = manifestReady && state?.latest ? (await client.query(
+    `SELECT id, manifest_sha256, manifest, prepared_at FROM monitoring_plan_source_manifests
+     WHERE tenant_id = $1 AND project_id = $2 AND plan_id = $3 ORDER BY prepared_at DESC, id DESC LIMIT 1`,
+    [found.tenant_id, projectId, state.latest.id],
+  )).rows[0] : null;
+  const inputCurrent = latestInput && state.latest.current &&
+    latestInput.manifest_sha256 === sourceManifest({ tenantId: found.tenant_id, projectId, planId: state.latest.id,
+      revision: state.latest.revision, scopeSha256: state.scopeSha256,
+      planContentSha256: sha(state.latest.content), rows: await monitoringPlanSourceRows(client, found.tenant_id, projectId) }).sha256;
   const diagrams = (await client.query(
     `SELECT e.id, e.filename, e.sha256 FROM portal_evidence e
      JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
@@ -483,7 +498,10 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
        AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)
      ORDER BY e.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
   )).rows.map((row) => ({ id: row.id, filename: row.filename, sha256: row.sha256 }));
-  return { ...state, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200 };
+  return { ...state, agentEnabled, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
+    sourceManifest: latestInput && { id: latestInput.id, sha256: latestInput.manifest_sha256, preparedAt: latestInput.prepared_at,
+      readableCount: latestInput.manifest.evidence?.length || 0, unreadableCount: latestInput.manifest.unreadable?.length || 0,
+      current: Boolean(inputCurrent) } };
 }, options);
 
 async function monitoringPlanFile(actor, { projectId, asExpert = false, format = "summary" } = {}, options = {}) {
@@ -543,6 +561,40 @@ async function draftMonitoringPlan(expert, { projectId, requestId = null } = {},
     )).rows[0];
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.draft", row.id, { projectId, revision: row.revision, requestId });
     return { id: row.id, revision: row.revision, created: true };
+  }, options);
+}
+
+async function prepareMonitoringPlanSourceManifest(expert, { projectId, requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const tenant = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1 AND NOT is_demo AND archived_at IS NULL", [found.tenant_id])).rows[0];
+    if (!tenant?.agent_enabled) throw fail("CAPABILITY_FORBIDDEN", 403, "企业尚未授权 Agent 处理项目资料");
+    const plan = (await client.query(
+      "SELECT id, revision, scope_sha256, content FROM monitoring_plans WHERE tenant_id = $1 AND project_id = $2 AND status = 'DRAFT' FOR UPDATE",
+      [found.tenant_id, projectId],
+    )).rows[0];
+    if (!plan) throw fail("VALIDATION_FAILED", 400, "请先建立正在编制的监测计划草稿");
+    const scope = await scopeState(client, found.tenant_id, projectId);
+    if (!scope.confirmation?.current || scope.sha256 !== plan.scope_sha256)
+      throw fail("REVISION_CONFLICT", 409, "年度范围已变化，请先核对并建立对应的计划版本");
+    const rows = await monitoringPlanSourceRows(client, found.tenant_id, projectId);
+    const { manifest, sha256 } = sourceManifest({ tenantId: found.tenant_id, projectId, planId: plan.id,
+      revision: plan.revision, scopeSha256: plan.scope_sha256, planContentSha256: sha(plan.content), rows });
+    if (!manifest.evidence.length) throw fail("VALIDATION_FAILED", 400, "暂无通过安全检查且与原件版本一致的解析件，请先核对原件处理状态");
+    const inserted = (await client.query(
+      `INSERT INTO monitoring_plan_source_manifests
+       (tenant_id, project_id, plan_id, manifest_sha256, manifest, prepared_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+       ON CONFLICT (plan_id, manifest_sha256) DO NOTHING RETURNING id`,
+      [found.tenant_id, projectId, plan.id, sha256, JSON.stringify(manifest), expert.userId],
+    )).rows[0];
+    const id = inserted?.id || (await client.query(
+      "SELECT id FROM monitoring_plan_source_manifests WHERE plan_id = $1 AND manifest_sha256 = $2",
+      [plan.id, sha256],
+    )).rows[0].id;
+    if (inserted) await audit(client, found.tenant_id, expert, "portal.monitoring_plan.sources.prepared", plan.id,
+      { projectId, manifestId: id, manifestSha256: sha256, readableCount: manifest.evidence.length, unreadableCount: manifest.unreadable.length, requestId });
+    return { id, sha256, readableCount: manifest.evidence.length, unreadableCount: manifest.unreadable.length, created: Boolean(inserted), agentRunStarted: false };
   }, options);
 }
 
@@ -737,4 +789,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

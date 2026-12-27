@@ -45,17 +45,20 @@
     ].map(([label, types]) => ({ label,
       found: types.filter((type) => currentSources.some((item) => item.documentType === type)).map((type) => sourceTypes[type]),
       missing: types.filter((type) => !currentSources.some((item) => item.documentType === type)).map((type) => sourceTypes[type]) }));
+    const canPrepare = d.assignmentRole === "EXPERT";
+    const preparedSources = state?.sourceManifest;
     const sourcePanel = `<section class="plan-source-review" aria-label="监测计划起草依据"><div><h4>起草依据与原件状态</h4><p>已确认范围：${safe(d.content?.products?.length || 0)} 项产品、${safe(d.content?.facilities?.length || 0)} 座设施。当前项目有 ${currentSources.length} 份原件，其中 ${parsedSources.length} 份文本已解析。解析可用不代表 Agent 已读取或专家已采用。</p></div>
       ${state?.sourceInventoryTruncated ? '<p class="is-warn">原件超过 200 份，仅显示最新的 200 份；生成前必须核对完整清单。</p>' : ""}
+      ${preparedSources ? `<p class="${preparedSources.current ? "" : "is-warn"}">原件输入清单 · ${preparedSources.current ? "与当前草稿及资料一致" : "已过期，需重新固定"}；${safe(preparedSources.readableCount)} 份解析件可供后续任务核验，${safe(preparedSources.unreadableCount)} 份暂不可读。清单编号 ${safe(preparedSources.sha256.slice(0, 12))}。尚未运行 Agent，也未生成章节候选。</p>` : '<p>尚未固定本版原件输入清单；当前没有监测计划 Agent 生成记录。</p>'}
+      ${canPrepare && latest?.status === "DRAFT" ? state?.agentEnabled ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-plan-sources="${safe(d.projectId)}">${preparedSources?.current ? "重新核对输入清单" : "固定本版原件输入清单"}</button></div>` : '<p>企业尚未授权 Agent 处理项目资料；可继续人工核对和编制。</p>' : ""}
       <div class="plan-source-review__coverage"><strong>资料类别核对</strong><ul>${sourceCoverage.map((group) => `<li><span>${safe(group.label)}</span><small>${group.found.length ? `已见 ${safe(group.found.join("、"))}` : "未见对应类别原件"}${group.missing.length && group.found.length ? `；未见 ${safe(group.missing.join("、"))}` : ""}</small></li>`).join("")}</ul><p><small>按上传时所选类别提示，不能据此认定资料完整；需核对原文期间、设施、批次和执行程序。</small></p></div>
-      <details><summary>查看逐份原件与处理状态</summary>${sources.length ? `<ul>${sources.slice(0, 30).map((item) => `<li><span><strong>${safe(sourceTypes[item.documentType] || item.documentType)}</strong> · ${safe(item.filename)}</span><small>${safe(sourceStates[item.status] || item.status)}</small></li>`).join("")}</ul>${sources.length > 30 ? `<p>仅显示最新 30 份，共 ${sources.length} 份；完整清单将在 Agent 任务中逐份固定。</p>` : ""}` : '<p>当前没有项目原件。请先向客户提出具体资料要求；不要从空白或文件名生成正式章节。</p>'}</details></section>`;
-    const canPrepare = d.assignmentRole === "EXPERT";
+      <details><summary>查看逐份原件与处理状态</summary>${sources.length ? `<ul>${sources.slice(0, 30).map((item) => `<li><span><strong>${safe(sourceTypes[item.documentType] || item.documentType)}</strong> · ${safe(item.filename)}</span><small>${safe(sourceStates[item.status] || item.status)}</small></li>`).join("")}</ul>${sources.length > 30 ? `<p>页面仅显示最新 30 份；固定清单时会核对本项目全部当前原件。</p>` : ""}` : '<p>当前没有项目原件。请先向客户提出具体资料要求；不要从空白或文件名生成正式章节。</p>'}</details></section>`;
     const canDraft = canPrepare && scopeReady && (!latest || latest.status === "CHANGES_REQUESTED" || latest.status === "SIGNED" || (latest.status !== "DRAFT" && !latest.current));
     const draftButton = canDraft ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-draft="${safe(d.projectId)}">${latest?.status === "SIGNED" ? "起草监测计划修订版" : latest ? "起草新版本" : "起草监测计划"}</button></div>` : "";
     if (!latest) return `<div class="evidence-box expert-plan"><h3>监测计划 · 待编制</h3><p>${scopeReady ? "点击起草后会建立可编辑的计划草稿，并带入客户已确认的产品、设施、前体和生产关系。原件、方法、频次及控制做法仍需核对；目前尚无从原件自动生成正式章节的 Agent 初稿。" : "客户确认年度范围后才能起草；此前客户仍可维护源资料和上传原件。"}</p>${sourcePanel}${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
     const editable = canPrepare && latest.status === "DRAFT";
     const shown = editable || latest.status === "IN_REVIEW" ? latest : state.published || latest;
-    const actionNames = { draft: "起草版本", edit: "修改数据项", "control.edit": "修改质量控制", "annex.edit": "编制正式计划章节", submit_review: "提交复核", "review.approve": "复核通过并发布",
+    const actionNames = { draft: "起草版本", "sources.prepared": "固定原件输入清单", edit: "修改数据项", "control.edit": "修改质量控制", "annex.edit": "编制正式计划章节", submit_review: "提交复核", "review.approve": "复核通过并发布",
       "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订",
       request_revision: "企业签收后申请修订" };
     const revisionRequests = state.revisionRequests || [];
@@ -510,10 +513,11 @@
       controlButton.disabled = false;
       return;
     }
-    const planButton = event.target.closest("[data-plan-draft], [data-plan-publish], [data-plan-save]");
+    const planButton = event.target.closest("[data-plan-draft], [data-plan-sources], [data-plan-publish], [data-plan-save]");
     if (planButton) {
       const box = planButton.closest(".expert-plan");
       if (planButton.dataset.planDraft) return void expertSubmit(box, { operation: "draft_plan", projectId: planButton.dataset.planDraft });
+      if (planButton.dataset.planSources) return void expertSubmit(box, { operation: "prepare_plan_sources", projectId: planButton.dataset.planSources });
       // Every edited row is saved, not only the one clicked: a re-render must not drop typed values.
       const projectId = planButton.dataset.planPublish || planButton.dataset.planSave;
       const value = (row, name) => row.querySelector(`[name="${name}"]`)?.value ?? "";

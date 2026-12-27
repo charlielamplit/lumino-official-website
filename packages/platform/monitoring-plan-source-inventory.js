@@ -1,5 +1,7 @@
 "use strict";
 
+const crypto = require("node:crypto");
+
 // This is an inventory, not the model input. A worker must recheck every file
 // and its derivative under the project assignment before reading private bytes.
 function sourceStatus(row) {
@@ -15,4 +17,18 @@ function sourceInventory(rows) {
     parseStatus: row.parse_status || null, derivativeId: sourceStatus(row) === "PARSED_CURRENT" ? row.derivative_id : null }));
 }
 
-module.exports = { sourceStatus, sourceInventory };
+// Only current, scanned derivatives are referenced; this manifest never grants object access.
+function sourceManifest({ tenantId, projectId, planId, revision, scopeSha256, planContentSha256, rows }) {
+  const current = rows.filter((row) => sourceStatus(row) !== "HISTORICAL");
+  const readable = current.filter((row) => sourceStatus(row) === "PARSED_CURRENT" && row.derivative_sha256);
+  const manifest = { tenantId, projectId, planId, revision, scopeSha256, planContentSha256,
+    evidence: readable.map((row) => ({ evidenceId: row.id, evidenceSha256: row.sha256,
+      derivativeId: row.derivative_id, derivativeSha256: row.derivative_sha256,
+      documentType: row.declared_document_type, materialCode: row.data_item_code || null }))
+      .sort((a, b) => a.evidenceId.localeCompare(b.evidenceId)),
+    unreadable: current.filter((row) => !readable.includes(row)).map((row) => ({ evidenceId: row.id, status: sourceStatus(row) }))
+      .sort((a, b) => a.evidenceId.localeCompare(b.evidenceId)) };
+  return { manifest, sha256: crypto.createHash("sha256").update(JSON.stringify(manifest)).digest("hex") };
+}
+
+module.exports = { sourceStatus, sourceInventory, sourceManifest };

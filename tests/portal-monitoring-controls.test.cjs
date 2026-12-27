@@ -120,6 +120,25 @@ test("expert sees actual source readiness without calling it an Agent draft", ()
   assert.match(html, /解析可用不代表 Agent 已读取或专家已采用/);
 });
 
+test("preparer sees the saved source manifest and reviewer cannot prepare one", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const monitoringPlan = { latest: { id: "plan-1", revision: 2, status: "DRAFT", current: true, content },
+    agentEnabled: true, sourceManifest: { sha256: "a".repeat(64), readableCount: 24, unreadableCount: 1, current: false } };
+  const preparer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan });
+  assert.match(preparer, /已过期，需重新固定/);
+  assert.match(preparer, /24 份解析件可供后续任务核验/);
+  assert.match(preparer, /尚未运行 Agent，也未生成章节候选/);
+  assert.match(preparer, /data-plan-sources="project-1"/);
+  const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "REVIEWER", monitoringPlan });
+  assert.doesNotMatch(reviewer, /data-plan-sources=/);
+  const disabled = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan: { ...monitoringPlan, agentEnabled: false } });
+  assert.match(disabled, /企业尚未授权 Agent/);
+  assert.doesNotMatch(disabled, /data-plan-sources=/);
+});
+
 test("signed plan keeps a separate revision request visible to customer and expert", () => {
   const content = draftPlan(scope, { year: 2026 });
   const request = { kind: "REVISION_REQUEST", section: "数据与方法", text: "入库与领用来源需分开",
