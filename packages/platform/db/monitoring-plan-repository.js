@@ -14,6 +14,7 @@ const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
 const planAgent = require("../monitoring-plan-agent.js");
+const { planTemplateSuggestions } = require("../monitoring-plan-template.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
 const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
@@ -480,6 +481,8 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
     : options.assignmentRole === "REVIEWER" ? await reviewerAssignment(client, expert, projectId)
       : await assignedStaffProject(client, expert, projectId);
   const state = await planState(client, found.tenant_id, projectId);
+  const templateSuggestions = found.assignment_role === "EXPERT" && state?.latest?.status === "DRAFT" && state.latest.current
+    ? planTemplateSuggestions((await scopeContent(client, found.tenant_id, projectId)).content, state.latest.content) : [];
   const agentEnabled = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1", [found.tenant_id])).rows[0]?.agent_enabled === true;
   let agentAvailable = false;
   try { planAgent.config(); agentAvailable = true; } catch { /* server switch or provider is unavailable */ }
@@ -517,7 +520,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
   )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
     questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
     candidates: row.candidates })) : [];
-  return { ...state, agentEnabled, agentAvailable, agentJobs, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
+  return { ...state, agentEnabled, agentAvailable, agentJobs, templateSuggestions, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
     sourceManifest: latestInput && { id: latestInput.id, sha256: latestInput.manifest_sha256, preparedAt: latestInput.prepared_at,
       readableCount: latestInput.manifest.evidence?.length || 0, unreadableCount: latestInput.manifest.unreadable?.length || 0,
       current: Boolean(inputCurrent) } };
