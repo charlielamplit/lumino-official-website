@@ -12,6 +12,7 @@ const { precursorKey } = require("../product-variants.js");
 const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
+const { sourceInventory } = require("../monitoring-plan-source-inventory.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
 const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
@@ -454,6 +455,25 @@ async function registerMonitoringControlEvidence(session, { projectId, planId, c
 const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(async (client) => {
   const found = await assignedStaffProject(client, expert, projectId);
   const state = await planState(client, found.tenant_id, projectId);
+  const sourceRows = (await client.query(
+    `SELECT e.id, e.filename, e.declared_document_type, e.sha256,
+            r.payload->>'dataItemCode' AS data_item_code,
+            scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
+            parse.status AS parse_status, derivative.id AS derivative_id,
+            derivative.source_sha256 AS derivative_source_sha256,
+            EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = e.tenant_id
+              AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS replaced,
+            EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id) AS voided
+     FROM portal_evidence e
+     JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id AND r.project_id = e.project_id
+     LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN'
+     LEFT JOIN LATERAL (SELECT status FROM evidence_parse_jobs p WHERE p.tenant_id = e.tenant_id
+       AND p.evidence_id = e.id ORDER BY p.created_at DESC, p.id DESC LIMIT 1) parse ON true
+     LEFT JOIN LATERAL (SELECT id, source_sha256 FROM evidence_derivatives d WHERE d.tenant_id = e.tenant_id
+       AND d.evidence_id = e.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1) derivative ON true
+     WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.status = 'STORED'
+     ORDER BY e.created_at DESC, e.id DESC LIMIT 201`, [found.tenant_id, projectId],
+  )).rows;
   const diagrams = (await client.query(
     `SELECT e.id, e.filename, e.sha256 FROM portal_evidence e
      JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
@@ -463,7 +483,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
        AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)
      ORDER BY e.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
   )).rows.map((row) => ({ id: row.id, filename: row.filename, sha256: row.sha256 }));
-  return { ...state, diagramFiles: diagrams };
+  return { ...state, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200 };
 }, options);
 
 async function monitoringPlanFile(actor, { projectId, asExpert = false, format = "summary" } = {}, options = {}) {

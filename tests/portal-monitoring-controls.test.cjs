@@ -112,6 +112,21 @@ test("a new draft is shown as the active monitoring stage even when the old plan
   assert.doesNotMatch(steps, /监测计划[\s\S]*?客户已签收/);
 });
 
+test("expert sees actual source readiness without calling it an Agent draft", () => {
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, content: scope,
+    assignmentRole: "EXPERT", monitoringPlan: { latest: null, sourceInventory: [
+      { id: "e-1", filename: "入库台账.pdf", documentType: "GOODS_RECEIPT", status: "PARSED_CURRENT" },
+      { id: "e-2", filename: "校准记录.jpg", documentType: "OTHER", status: "ORIGINAL_ONLY" },
+    ] } });
+  assert.match(html, /起草依据与原件状态/);
+  assert.match(html, /2 份原件，其中 1 份文本已解析/);
+  assert.match(html, /入库台账.pdf/);
+  assert.match(html, /校准记录.jpg/);
+  assert.match(html, /采购与入库：已见 原料入库/);
+  assert.match(html, /前体供应商声明：未见对应类别原件/);
+  assert.match(html, /解析可用不代表 Agent 已读取或专家已采用/);
+});
+
 test("signed plan keeps a separate revision request visible to customer and expert", () => {
   const content = draftPlan(scope, { year: 2026 });
   const request = { kind: "REVISION_REQUEST", section: "数据与方法", text: "入库与领用来源需分开",
