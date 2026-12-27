@@ -7,7 +7,7 @@
   --green-2: #0B6B47;
   --mint: #E6F2EB;
   --mint-2: #F0F3F1;
-  --yellow: #8A5300;
+  --yellow: #FCC71E;
   --yellow-soft: #FBF0DC;
   --paper: #FFFFFF;
   --line: #E2E7E4;
@@ -7983,8 +7983,8 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-steps li > button > strong { font-size: 13px; }
 .expert-steps li > button > small { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .expert-steps li.is-done > button > span { background: var(--green); color: var(--white); }
-.expert-steps li.is-open { background: var(--mint, #EEF6F1); }
-.expert-steps li.is-open > button > span { background: var(--yellow, #E8B931); color: var(--ink); }
+.expert-steps li.is-open { background: var(--yellow-soft); }
+.expert-steps li.is-open > button > span { background: var(--yellow); color: var(--ink); }
 .expert-panel > :not(.panel-head) { margin-inline: 20px; }
 .expert-panel > :last-child:not(.panel-head) { margin-bottom: 16px; }
 .expert-panel > .workbench-quiet { padding-inline: 0; }
@@ -8525,18 +8525,18 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-agent { padding-bottom: 20px; }
 .expert-agent > :last-child:not(.panel-head) { margin-bottom: 0; }
 .expert-agent .action-bar { flex-wrap: wrap; }
-.expert-agent__ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; margin-top: 20px; }
-.expert-agent__ask label { min-width: 0; display: grid; gap: 4px; font-size: .8125rem; color: var(--muted); }
-.expert-agent__ask input { box-sizing: border-box; width: 100%; min-width: 0; }
-.expert-agent__ask button { white-space: nowrap; }
+.expert-agent__ask { display: grid; gap: 8px; margin-top: 20px; }
+.expert-agent__ask label { color: var(--muted); font-size: .8125rem; }
+.expert-agent__composer { min-width: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--white); }
+.expert-agent__composer:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 12%, transparent); }
+.expert-agent__composer textarea { display: block; width: 100%; min-height: 76px; padding: 10px 12px 4px; color: var(--ink); border: 0; outline: 0; background: transparent; font-size: var(--type-body); line-height: 1.5; resize: vertical; }
+.expert-agent__composer-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 4px 8px 8px 12px; }
+.expert-agent__composer-actions small { margin-right: auto; color: var(--muted); font-size: var(--type-caption); }
 .expert-agent__answer:empty { display: none; }
 .expert-agent__answer { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); }
 .expert-agent__mode { margin: 0 0 6px; color: var(--muted); font-size: .75rem; }
 .expert-agent__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 640px) {
-  .expert-agent__ask { grid-template-columns: minmax(0, 1fr); }
-  .expert-agent__ask button { justify-self: start; }
-}
+@media (max-width: 640px) { .expert-agent__composer-actions small { display: none; } }
 
 /* #243 record details in the drawer, and the bell's count. */
 .notification-dot[hidden] { display: none; }
@@ -8858,3 +8858,30 @@ td[data-label="收资期限"] .deadline-form { display: inline-flex; margin: 0; 
 }
 /* Acceptance round 4: the picker keeps the file name beside its button. */
 .ledger-upload__row .file-pick { display: inline-flex; align-items: center; gap: 10px; }
+
+/* Keep expert and monitoring-plan editors on the same Portal control scale. */
+:is(.expert-workbench, .monitoring-plan-page, .plan-annex-dialog) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]), select, textarea:not(.expert-agent__textarea)) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-sm);
+  padding: 7px 11px;
+  color: var(--ink);
+  background: var(--white);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--type-body);
+}
+:is(.expert-workbench, .monitoring-plan-page, .plan-annex-dialog) textarea:not(.expert-agent__textarea) {
+  min-height: 72px;
+  padding-block: 9px;
+  line-height: 1.5;
+  resize: vertical;
+}
+:is(.expert-workbench, .monitoring-plan-page, .plan-annex-dialog) :is(input, select, textarea):disabled {
+  color: var(--muted);
+  background: var(--surface-subtle);
+  cursor: not-allowed;
+}
+.plan-agent-review .action-bar label { gap: var(--space-xs); }
+.plan-agent-review .plan-source-review__coverage > strong + .text-button { margin-inline-start: var(--space-sm); }
