@@ -32,7 +32,7 @@ test("customer plan has five focused tabs and labels the current file as a summa
   assert.equal((html.match(/data-plan-tab=/g) || []).length, 5);
   assert.match(html, /data-plan-panel="methods"/);
   assert.match(html, /监测计划摘要/);
-  assert.match(html, /正式英文监测计划书/);
+  assert.match(html, /英文翻译须另行对照复核/);
   assert.match(html, /查看监测方法与备注/);
   assert.match(html, /data-plan-go="versions"/);
   assert.match(html, /A\.5 14 · 前体来源与消耗/);
@@ -67,14 +67,14 @@ test("legacy plan explains the real gap by role; a revised chapter shows authore
 
   const revisedContent = draftPlan(scope, { year: 2026 });
   editAnnexItem(revisedContent, 7, { applicability: "APPLICABLE",
-    englishText: "The facility records each meter reading monthly and reconciles it with the invoice and maintenance log.",
-    basis: "Meter procedure v2", evidence: "MTR-07" });
+    chineseText: "一厂每月记录仪表读数，并与发票和维护记录核对。",
+    basis: "计量程序第 2 版", evidence: "MTR-07" });
   const revised = { ...old, revision: 2, status: "PUBLISHED", content: revisedContent,
     annexReadiness: annexReadiness(revisedContent) };
   const published = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
     { projectId: "project-1", published: revised, revisions: [] }], assets: [] },
   { id: "project-1", year: 2026, sealedAt: null });
-  assert.match(published, /The facility records each meter reading monthly/);
+  assert.match(published, /一厂每月记录仪表读数/);
   assert.match(published, /已编制/);
   assert.doesNotMatch(published, /旧版无正式章节/);
 });
@@ -103,15 +103,15 @@ test("expert receives a prefilled template in each empty chapter while customer 
     annexReadiness: annexReadiness(content) };
   const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan: { latest: plan, templateSuggestions, events: [] } });
-  assert.match(expert, /模板待专家审改/);
-  assert.match(expert, /系统模板已填入编辑区/);
+  assert.match(expert, /中文模板待审/);
+  assert.match(expert, /范围中文模板已填入编辑区/);
   assert.match(expert, /data-plan-template-reset/);
   assert.match(expert, /72085120/);
-  assert.match(expert, /name="englishText"[^>]*>The confirmed 2026 product register/);
+  assert.match(expert, /name="chineseText"[^>]*>已确认的 2026 年度产品清单/);
   const customer = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
     { projectId: "project-1", published: { ...plan, status: "SIGNED" }, revisions: [] }], assets: [] },
   { id: "project-1", year: 2026, sealedAt: null });
-  assert.doesNotMatch(customer, /系统模板已填入编辑区|模板待专家审改/);
+  assert.doesNotMatch(customer, /范围中文模板已填入编辑区|中文模板待审/);
 });
 
 test("a new draft is shown as the active monitoring stage even when the old plan was signed", () => {
@@ -181,17 +181,17 @@ test("local assisted plan draft is labelled and remains separate from approved c
     agentEnabled: true, sourceManifest: { sha256: "a".repeat(64), readableCount: 1, unreadableCount: 0, current: true },
     agentJobs: [{ id: "job-local", topicNumber: 4, status: "SUCCEEDED", provider: "codex-session",
       sourceLineCount: 4, candidates: [{ fact: "外协镀锌", quote: "丁镀锌厂", filename: "外协清单.xlsx", sourceRef: "S1R8" }],
-      draftSuggestion: { kind: "SOURCE_BACKED_DRAFT", englishText: "The outsourced step requires expert review.", basis: "Cited material register" },
+      draftSuggestion: { kind: "SOURCE_BACKED_DRAFT", chineseText: "外协工序的边界仍须专家核对。", basis: "外协清单原件" },
       questions: ["请确认外协边界。"] }] };
   const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan });
   assert.match(expert, /Codex 本地辅助起草 · 未调用 Aiberm/);
-  assert.match(expert, /查看英文正文建议 · 待专家核改/);
-  assert.match(expert, /The outsourced step requires expert review/);
-  assert.match(expert, /此内容未写入正式计划/);
+  assert.match(expert, /查看中文初稿 · 待专家核改/);
+  assert.match(expert, /外协工序的边界仍须专家核对/);
+  assert.match(expert, /此内容未写入中文确认稿/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "REVIEWER", monitoringPlan });
-  assert.doesNotMatch(reviewer, /The outsourced step requires expert review/);
+  assert.doesNotMatch(reviewer, /外协工序的边界仍须专家核对/);
 });
 
 test("signed plan keeps a separate revision request visible to customer and expert", () => {
