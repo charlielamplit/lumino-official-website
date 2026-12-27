@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const { test } = require("node:test");
 
 const root = path.join(__dirname, "..", "apps", "portal");
@@ -72,6 +73,23 @@ test("a reviewer-only colleague lands in the expert workbench, named as reviewer
   assert.match(events, /const staffRole = staffViews\(/);
   assert.match(core, /has\("expert"\) \|\| has\("reviewer"\) \? "expert"/);
   assert.match(core, /reviewerOnly \? "CBAM 复核专家"/);
+});
+
+test("expert opens a cross-customer project list before any project detail", () => {
+  const main = { innerHTML: "" };
+  const context = { document: { addEventListener() {} }, $: () => main, state: { page: "cbam-reviews" },
+    pageHeader: (eyebrow, title, action) => `<header>${title}${action}</header>`, safe: String, statusChip: (label) => label };
+  vm.runInNewContext(`${read("pages/role-pages.js")}\nglobalThis.check = { expertReview, renderExpertReviews };`, context);
+  context.check.expertReview.projects = [
+    { projectId: "a", assignmentRole: "EXPERT", tenantName: "甲企业", year: 2026, attention: "PLAN", attentionLabel: "待起草" },
+    { projectId: "b", assignmentRole: "EXPERT", tenantName: "乙企业", year: 2026, attention: "DONE", attentionLabel: "已完成" },
+  ];
+  context.check.renderExpertReviews();
+  assert.match(main.innerHTML, /项目列表/);
+  assert.match(main.innerHTML, /甲企业/);
+  assert.match(main.innerHTML, /乙企业/);
+  assert.doesNotMatch(main.innerHTML, /返回项目列表|项目工作内容/);
+  assert.equal(context.check.expertReview.selected, null);
 });
 
 test("every monitoring plan status has a label, and the next year follows the year rule", () => {
