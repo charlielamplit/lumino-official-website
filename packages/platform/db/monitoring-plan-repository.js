@@ -482,6 +482,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
       : await assignedStaffProject(client, expert, projectId);
   const state = await planState(client, found.tenant_id, projectId);
   const templateSuggestions = found.assignment_role === "EXPERT" && state?.latest?.status === "DRAFT" && state.latest.current
+    && state.latest.content.languageWorkflow === "ZH_FIRST"
     ? planTemplateSuggestions((await scopeContent(client, found.tenant_id, projectId)).content, state.latest.content) : [];
   const agentEnabled = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1", [found.tenant_id])).rows[0]?.agent_enabled === true;
   let agentAvailable = false;
@@ -516,6 +517,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
      FROM monitoring_plan_agent_jobs j LEFT JOIN monitoring_plan_agent_candidates c ON c.job_id = j.id
      LEFT JOIN portal_evidence e ON e.id = c.evidence_id
      WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3
+       AND NOT (j.provider = 'codex-session' AND j.prompt_version = 'codex-assisted-review-1')
      GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT 20`,
     [found.tenant_id, projectId, state.latest.id],
   )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
@@ -658,7 +660,7 @@ async function updateMonitoringPlanControl(expert, { projectId, key, applicabili
   }, options);
 }
 
-async function updateMonitoringPlanAnnex(expert, { projectId, number, applicability, englishText, basis, evidence, diagramEvidenceId,
+async function updateMonitoringPlanAnnex(expert, { projectId, number, applicability, chineseText, englishText, basis, evidence, diagramEvidenceId,
   requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
@@ -666,9 +668,10 @@ async function updateMonitoringPlanAnnex(expert, { projectId, number, applicabil
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
     const original = draft.content.sections.find((section) => section.id === "annex")?.items.find((item) => item.number === Number(number));
     if (!original) throw fail("RESOURCE_NOT_FOUND", 404, "正式计划中没有这一项");
-    const before = { applicability: original.applicability, englishText: original.englishText, basis: original.basis,
+    const before = { applicability: original.applicability, chineseText: original.chineseText, englishText: original.englishText, basis: original.basis,
       evidence: original.evidence, diagramEvidenceId: original.diagramEvidenceId };
-    const item = editAnnexItem(draft.content, number, { applicability, englishText, basis, evidence, diagramEvidenceId });
+    const item = editAnnexItem(draft.content, number, { applicability,
+      ...(draft.content.languageWorkflow === "ZH_FIRST" ? { chineseText } : { englishText }), basis, evidence, diagramEvidenceId });
     if (!item) throw fail("VALIDATION_FAILED", 400, "此项的适用性或内容不正确");
     if (item.number === 13 && item.diagramEvidenceId) {
       const valid = (await client.query(
@@ -684,7 +687,8 @@ async function updateMonitoringPlanAnnex(expert, { projectId, number, applicabil
     }
     await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.annex.edit", draft.id,
-      { projectId, key: `A.5-${item.number}`, before, after: { applicability: item.applicability, englishText: item.englishText,
+      { projectId, key: `A.5-${item.number}`, before, after: { applicability: item.applicability,
+        chineseText: item.chineseText, englishText: item.englishText,
         basis: item.basis, evidence: item.evidence, diagramEvidenceId: item.diagramEvidenceId }, requestId });
     return { id: draft.id, number: item.number, readiness: annexReadiness(draft.content) };
   }, options);

@@ -23,11 +23,11 @@ test("confirmed scope produces 21 reviewable chapter templates without completin
   const content = draftPlan(scope, { year: 2026 });
   const suggestions = planTemplateSuggestions(scope, content);
   assert.equal(suggestions.length, 21);
-  assert.match(suggestions.find((item) => item.number === 3).englishText, /72091690/);
+  assert.match(suggestions.find((item) => item.number === 3).chineseText, /72091690/);
   assert.match(suggestions.find((item) => item.number === 14).facts.join(" "), /Supplier A/);
-  assert.ok(suggestions.every((item) => item.englishText.includes("[[")));
+  assert.ok(suggestions.every((item) => item.chineseText.includes("[[")));
   assert.equal(annexReadiness(content).done, 1);
-  editAnnexItem(content, 3, { applicability: "APPLICABLE", englishText: suggestions.find((item) => item.number === 3).englishText,
+  editAnnexItem(content, 3, { applicability: "APPLICABLE", chineseText: suggestions.find((item) => item.number === 3).chineseText,
     basis: "Confirmed annual scope", evidence: "E-01" });
   assert.equal(annexReadiness(content).done, 1, "unresolved template markers cannot pass the review gate");
 });
@@ -45,7 +45,7 @@ test("22 plan sections require a project decision and a controlled boundary diag
   for (const [number, , , , conditional] of TOPICS) {
     if (number === 1) continue;
     editAnnexItem(content, number, { applicability: conditional ? "NOT_APPLICABLE" : "APPLICABLE",
-      englishText: "The operator and independent reviewer verified this project-specific monitoring method and boundary.",
+      chineseText: "企业与独立复核人员已核对本项目实际的监测方法、适用边界和原始记录，并确认其适用性。",
       basis: "Site-specific decision", evidence: "Document E-01",
       diagramEvidenceId: number === 13 ? diagramId : "" });
   }
@@ -56,18 +56,19 @@ test("22 plan sections require a project decision and a controlled boundary diag
 
 test("new scope revisions preserve text but require renewed applicability and control review", () => {
   const previous = base();
-  editAnnexItem(previous, 2, { applicability: "APPLICABLE", englishText: "Reviewed installation and process details." });
+  editAnnexItem(previous, 2, { applicability: "APPLICABLE", chineseText: "已核对装置和工艺详情，范围变化后须重新判断适用性。" });
   const revised = draftPlan({ products: [{ id: "p1", name: "Steel", cnCode: "72091690", cbamMethod: "ACTUAL", precursors: [] }],
     facilities: [{ id: "f1", name: "Plant 1", location: "Foshan" }],
     links: [{ facilityId: "f1", productId: "p1", outsourced: [] }] }, { year: 2026, previous, scopeChanged: true });
   const item = revised.sections.find((section) => section.id === "annex").items[1];
   assert.equal(item.applicability, "UNDECIDED");
-  assert.match(item.englishText, /Reviewed installation/);
+  assert.match(item.chineseText, /已核对装置/);
   assert.ok(revised.sections.find((section) => section.id === "controls").items.every((control) => !control.reviewed));
 });
 
-test("formal English plan exports only a complete signed revision and embeds the controlled diagram", async () => {
+test("legacy English plan exports only a complete signed revision and embeds the controlled diagram", async () => {
   const content = base();
+  delete content.languageWorkflow;
   for (const control of content.sections.find((section) => section.id === "controls").items) {
     editControl(content, control.key, { applicability: "APPLICABLE", procedure: "Reviewed site procedure with records",
       frequency: "Monthly", ownerRole: "Plant operator", record: "Controlled log" });
@@ -75,7 +76,7 @@ test("formal English plan exports only a complete signed revision and embeds the
   for (const [number, , , , conditional] of TOPICS) {
     if (number === 1) continue;
     editAnnexItem(content, number, { applicability: conditional ? "NOT_APPLICABLE" : "APPLICABLE",
-      englishText: "The operator and independent reviewer verified this project-specific monitoring method and boundary.",
+      englishText: "The operator and reviewer verified this project specific method, boundary and records.",
       basis: "Site-specific decision", evidence: "Document E-01", diagramEvidenceId: number === 13 ? diagramId : "" });
   }
   const plan = { status: "SIGNED", current: true, revision: 1, content, contentSha256: "a".repeat(64),
@@ -85,4 +86,24 @@ test("formal English plan exports only a complete signed revision and embeds the
   assert.equal(file.contentType, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
   assert.equal(file.bytes.subarray(0, 4).toString("hex"), "504b0304");
   assert.ok(file.bytes.length > 10000);
+});
+
+test("Chinese first plan exports the signed Chinese confirmation copy", async () => {
+  const content = base();
+  assert.equal(content.languageWorkflow, "ZH_FIRST");
+  assert.equal(editAnnexItem(content, 2, { applicability: "APPLICABLE", englishText: "English first" }), null);
+  for (const control of content.sections.find((section) => section.id === "controls").items) {
+    editControl(content, control.key, { applicability: "APPLICABLE", procedure: "核对过现场台账与责任岗位",
+      frequency: "每月", ownerRole: "设施管理员", record: "受控台账" });
+  }
+  for (const [number, , , , conditional] of TOPICS) {
+    if (number === 1) continue;
+    editAnnexItem(content, number, { applicability: conditional ? "NOT_APPLICABLE" : "APPLICABLE",
+      chineseText: "企业和复核人员已核对本项目实际监测方法、生产边界与对应原始记录。仍须按每项具体证据核对适用性和执行情况。",
+      basis: "现场资料和法规依据", evidence: "原件 E-01", diagramEvidenceId: number === 13 ? diagramId : "" });
+  }
+  const file = await monitoringPlanDocument({ status: "SIGNED", current: true, revision: 2, content,
+    contentSha256: "a".repeat(64) }, 2026, "企业", { bytes: png, media_type: "image/png", filename: "boundary.png", sha256: "b".repeat(64) });
+  assert.match(file.filename, /zh-confirmed/);
+  assert.equal(file.bytes.subarray(0, 4).toString("hex"), "504b0304");
 });
