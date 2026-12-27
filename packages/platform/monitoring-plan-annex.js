@@ -54,6 +54,9 @@ function annexReadiness(plan) {
   const controls = plan?.sections?.find((section) => section.id === "controls")?.items || [];
   const complete = (item) => {
     if (item.number === 1) return true;
+    // A system template remains a suggestion until every explicit verification
+    // marker has been resolved by the expert, even if other fields are filled.
+    if ([item.englishText, item.basis, item.evidence].some((value) => String(value || "").includes("[["))) return false;
     if (item.applicability === "NOT_APPLICABLE") return item.conditional && item.englishText.length >= 20 && item.basis.length >= 5;
     if (item.applicability !== "APPLICABLE") return false;
     return item.englishText.length >= 40 && item.basis.length >= 5 && item.evidence.length >= 3

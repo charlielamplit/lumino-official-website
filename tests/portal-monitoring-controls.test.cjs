@@ -7,6 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { draftPlan, editItem, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
 const { editAnnexItem, annexReadiness } = require("../packages/platform/monitoring-plan-annex.js");
+const { planTemplateSuggestions } = require("../packages/platform/monitoring-plan-template.js");
 
 const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120" }],
   facilities: [{ id: "facility-1", name: "一厂", location: "上海" }],
@@ -93,6 +94,24 @@ test("expert plan opens in reading mode with separate data and control editors",
     monitoringPlan: { latest: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content },
       published: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content }, events: [] } });
   assert.match(signed, /起草监测计划修订版/);
+});
+
+test("expert receives a prefilled template in each empty chapter while customer sees only saved content", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const templateSuggestions = planTemplateSuggestions(scope, content);
+  const plan = { id: "plan-1", revision: 2, status: "DRAFT", current: true, content,
+    annexReadiness: annexReadiness(content) };
+  const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan: { latest: plan, templateSuggestions, events: [] } });
+  assert.match(expert, /模板待专家审改/);
+  assert.match(expert, /系统模板已填入编辑区/);
+  assert.match(expert, /data-plan-template-reset/);
+  assert.match(expert, /72085120/);
+  assert.match(expert, /name="englishText"[^>]*>The confirmed 2026 product register/);
+  const customer = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", published: { ...plan, status: "SIGNED" }, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.doesNotMatch(customer, /系统模板已填入编辑区|模板待专家审改/);
 });
 
 test("a new draft is shown as the active monitoring stage even when the old plan was signed", () => {
