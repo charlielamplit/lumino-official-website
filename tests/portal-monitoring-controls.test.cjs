@@ -104,6 +104,33 @@ test("expert plan opens in reading mode with separate data and control editors",
   assert.match(signed, /起草监测计划修订版/);
 });
 
+test("bilingual work starts after Chinese acceptance, stays private until review, then offers delivery", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const signed = { id: "plan-2", revision: 2, status: "SIGNED", current: true, content, contentSha256: "a".repeat(64),
+    annexReadiness: { done: 22, total: 22, missing: [] }, preparedBy: "王晨", comments: [] };
+  const base = { projectId: "project-1", scope: { confirmation: { current: true } },
+    monitoringPlan: { latest: signed, published: signed, signed, events: [], agentEnabled: true, agentAvailable: true } };
+  const start = renderExpert({ ...base, assignmentRole: "EXPERT" });
+  assert.match(start, /data-plan-bilingual-start="project-1"/);
+  const candidate = { englishText: "The first installation records readings every month.", englishBasis: "Accepted metering procedure.", model: "test-model" };
+  const bilingual = { planId: signed.id, status: "DRAFT", progress: { done: 0, total: 21 },
+    translations: {}, suggestions: { "2": candidate } };
+  const expert = renderExpert({ ...base, assignmentRole: "EXPERT", monitoringPlan: { ...base.monitoringPlan, bilingual } });
+  assert.match(expert, /Agent 候选 · 待专家审查/);
+  assert.match(expert, /data-plan-translation-adopt="2"/);
+  assert.match(expert, /data-plan-translation-suggest="2"/);
+  assert.match(expert, /提交英文对照复核/);
+  const customer = (state) => renderCustomer({ user: { roles: ["customer_admin"] }, tenant: { isDemo: false },
+    monitoringPlan: [{ projectId: "project-1", published: signed, bilingual: state, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.doesNotMatch(customer(null), /data-plan-format="bilingual"/);
+  const reviewer = renderExpert({ ...base, assignmentRole: "REVIEWER", monitoringPlan: { ...base.monitoringPlan,
+    bilingual: { ...bilingual, status: "IN_REVIEW", translationSha256: "b".repeat(64), suggestions: {} } } });
+  assert.match(reviewer, /独立复核通过/);
+  assert.doesNotMatch(reviewer, /data-plan-translation-suggest=/);
+  assert.match(customer({ ...bilingual, status: "APPROVED" }), /data-plan-format="bilingual"/);
+});
+
 test("expert receives a prefilled template in each empty chapter while customer sees only saved content", () => {
   const content = draftPlan(scope, { year: 2026 });
   const templateSuggestions = planTemplateSuggestions(scope, content);

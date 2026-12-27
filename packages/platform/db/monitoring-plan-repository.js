@@ -12,6 +12,8 @@ const { precursorKey } = require("../product-variants.js");
 const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
+const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
+const { translationProgress, translationSha } = require("../monitoring-plan-bilingual.js");
 const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
 const planAgent = require("../monitoring-plan-agent.js");
 const { planTemplateSuggestions } = require("../monitoring-plan-template.js");
@@ -81,7 +83,9 @@ async function planState(client, tenantId, projectId) {
      ORDER BY a.created_at DESC, a.id DESC LIMIT 100`, [tenantId, rows.map((row) => row.id)],
   )).rows.map((row) => ({ planId: row.entity_id, action: row.action, actor: row.actor, at: row.created_at,
     key: row.payload?.key || null, before: row.payload?.before || null, after: row.payload?.after || null }));
-  return { latest: view(rows[0], rows[0] === published ? comments : []), published: view(published, comments), signed: view(rows.find((row) => row.status === "SIGNED"), []),
+  const signed = rows.find((row) => row.status === "SIGNED");
+  return { latest: view(rows[0], rows[0] === published ? comments : []), published: view(published, comments), signed: view(signed, []),
+    bilingual: await bilingualState(client, tenantId, signed?.id),
     revisions: rows.map((row) => ({ id: row.id, revision: row.revision, status: row.status, preparedBy: row.prepared_by_name, preparedAt: row.prepared_at,
       reviewedBy: row.reviewer_name || null, publishedAt: row.published_at, decidedBy: row.decided_by_name, decidedAt: row.decided_at, current: row.scope_sha256 === scopeSha256 })),
     revisionRequests, events, scopeSha256 };
@@ -178,8 +182,12 @@ async function portalMonitoringPlan(session, options = {}) {
               : row.resolved_fact_version_id === row.post_resolution_version_id && !row.resolved_void_fact_id } : null }));
       const visible = (state?.revisions || []).filter((row) => ["PUBLISHED", "CHANGES_REQUESTED", "SIGNED"].includes(row.status));
       out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
+        bilingual: state?.bilingual?.status === "APPROVED" && state?.signed?.current
+          ? { ...state.bilingual, suggestions: undefined } : null,
         revisions: visible, revisionRequests: state?.revisionRequests || [],
-        events: (state?.events || []).filter((event) => visible.some((row) => row.id === event.planId)),
+        events: (state?.events || []).filter((event) => visible.some((row) => row.id === event.planId)
+          && (!event.action.includes(".translation.") || (state?.bilingual?.status === "APPROVED"
+            && state?.signed?.current && event.planId === state.bilingual.planId))),
         drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks, findings });
     }
     return out;
@@ -537,9 +545,16 @@ async function monitoringPlanFile(actor, { projectId, asExpert = false, format =
     const state = await planState(client, project.tenant_id, projectId);
     if (!state?.published) throw fail("RESOURCE_NOT_FOUND", 404, "尚无已发布的监测计划");
     if (format === "summary") return monitoringPlanWorkbook(state.published, project.service_year);
-    if (format !== "formal") throw fail("VALIDATION_FAILED", 400, "计划文件格式不正确");
+    if (!["formal", "bilingual"].includes(format)) throw fail("VALIDATION_FAILED", 400, "计划文件格式不正确");
     if (state.published.status !== "SIGNED" || state.published.current === false || annexReadiness(state.published.content).missing.length)
       throw fail("VALIDATION_FAILED", 400, "正式计划尚未完成、签收，或年度范围已有变化");
+    const bilingual = format === "bilingual" ? state.bilingual : null;
+    if (format === "bilingual" && (state.published.content.languageWorkflow !== "ZH_FIRST"
+      || bilingual?.status !== "APPROVED" || bilingual.planId !== state.published.id
+      || bilingual.sourceContentSha256 !== state.published.contentSha256
+      || translationProgress(bilingual.translations).missing.length
+      || translationSha(bilingual.sourceContentSha256, bilingual.translations) !== bilingual.translationSha256))
+      throw fail("VALIDATION_FAILED", 400, "中英对照稿尚未完成独立复核，或中文来源版本已变化");
     const tenant = (await client.query("SELECT name FROM tenants WHERE id = $1", [project.tenant_id])).rows[0];
     const item13 = state.published.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 13);
     const diagram = (await client.query(
@@ -556,7 +571,7 @@ async function monitoringPlanFile(actor, { projectId, asExpert = false, format =
     if (crypto.createHash("sha256").update(diagramBytes).digest("hex") !== diagram.sha256)
       throw fail("CONFLICT", 409, "边界图原件校验失败，不能生成正式计划");
     return monitoringPlanDocument(state.published, project.service_year, tenant?.name || "Operator",
-      { ...diagram, bytes: diagramBytes });
+      { ...diagram, bytes: diagramBytes }, bilingual);
   }, options);
 }
 
