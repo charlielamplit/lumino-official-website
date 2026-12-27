@@ -5,6 +5,8 @@ import { createCosEvidenceStore } from "./_lib/portal-evidence-cos.js";
 import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 import energyExtraction from "../packages/platform/energy-extraction.js";
+import monitoringPlanAgent from "../packages/platform/monitoring-plan-agent.js";
+import monitoringPlanAgentJob from "../packages/platform/monitoring-plan-agent-job.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
 import { askExpertAgent, cleanChecks, EXPERT_TASKS, rulesAnswer } from "./_lib/expert-agent-ask.js";
@@ -143,6 +145,16 @@ export default async function handler(request, response) {
           estimateSha256: request.body?.estimateSha256, decision: request.body?.decision, comment: request.body?.comment ?? null,
           samePersonReason: request.body?.samePersonReason ?? null, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
+      }
+      if (request.method === "PATCH" && request.body?.operation === "generate_plan_agent_topic") {
+        if (!evidenceConfigured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+        const body = request.body;
+        const job = await platformDb.enqueueMonitoringPlanAgentTopic(staff, { projectId: body.projectId, topicNumber: body.topicNumber, requestId });
+        if (job.status !== "QUEUED") return sendSuccess(response, { job, generation: null }, { requestId });
+        const extractor = energyExtraction.createModelExtractor(monitoringPlanAgent.config());
+        const generation = await monitoringPlanAgentJob.processMonitoringPlanAgentJob(platformDb,
+          await createCosEvidenceStore(), extractor, { jobId: job.id });
+        return sendSuccess(response, { job, generation }, { requestId });
       }
       if (request.method === "PATCH") {
         const body = request.body || {};

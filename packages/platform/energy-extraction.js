@@ -210,7 +210,8 @@ function createModelExtractor(config, fetchImpl = fetch) {
         upstream = await fetchImpl(`${config.base}/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }] }),
+          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }],
+            ...(config.maxTokens ? { max_tokens: config.maxTokens, stream: false } : {}) }),
           redirect: "error",
           signal: AbortSignal.timeout(60_000),
         });

@@ -83,8 +83,9 @@ async function claimMonitoringPlanAgentJob(model, options = {}) {
        JOIN portal_annual_projects p ON p.id = j.project_id AND p.sealed_at IS NULL
        JOIN tenants t ON t.id = j.tenant_id AND t.agent_enabled AND NOT t.is_demo AND t.archived_at IS NULL
        WHERE j.status = 'QUEUED' AND j.provider = $1 AND j.model = $2
+         AND ($3::uuid IS NULL OR j.id = $3)
        ORDER BY j.created_at, j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
-      [model.provider, model.model],
+      [model.provider, model.model, options.jobId || null],
     )).rows[0];
     if (!row) return null;
     const plan = { id: row.plan_id, tenant_id: row.tenant_id, project_id: row.project_id,
