@@ -423,7 +423,9 @@
     const d = expertReview.detail;
     const projects = expertReview.projects || [];
     const due = projects.filter((item) => EXPERT_ACTION.includes(item.attention)).length;
-    let body = `<section class="panel"><p class="workbench-quiet">${safe(expertReview.error || (expertReview.loading ? "加载中…" : "暂无指派给你的项目。"))}</p></section>`;
+    let body = expertReview.error || expertReview.loading || !projects.length
+      ? `<section class="panel"><p class="workbench-quiet">${safe(expertReview.error || (expertReview.loading ? "加载中…" : "暂无指派给你的项目。"))}</p></section>`
+      : "";
     let agentPanel = "";
     if (d) {
       const facilities = new Map(d.content.facilities.map((item) => [item.id, item.name]));

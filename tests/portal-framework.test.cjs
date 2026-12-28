@@ -93,6 +93,7 @@ test("expert opens a cross-customer project list before any project detail", () 
   assert.match(main.innerHTML, /项目列表/);
   assert.match(main.innerHTML, /甲企业/);
   assert.match(main.innerHTML, /乙企业/);
+  assert.doesNotMatch(main.innerHTML, /暂无指派给你的项目/);
   assert.doesNotMatch(main.innerHTML, /返回项目列表|项目工作内容/);
   assert.equal(context.check.expertReview.selected, null);
   assert.equal(agentSlot.innerHTML, "", "the Agent entry requires a selected project");
