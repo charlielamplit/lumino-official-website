@@ -6,9 +6,19 @@ const { scopeContent, scopeState } = require("./scope-repository");
 const { assignment, reviewerAssignment, assignedStaffProject, samePersonReason } = require("./review-repository");
 const { materialRequestWith } = require("./portal-repository");
 const { draftPlan, editItem, editControl, controlComplete } = require("../monitoring-plan.js");
+const { editAnnexItem, annexReadiness } = require("../monitoring-plan-annex.js");
 const { dataItem } = require("../data-items.js");
 const { precursorKey } = require("../product-variants.js");
 const { stepKey } = require("../outsourced-steps.js");
+const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
+const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
+const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
+const { processFlowDraft } = require("../monitoring-plan-flow.js");
+const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
+const { translationProgress, translationSha } = require("../monitoring-plan-bilingual.js");
+const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
+const planAgent = require("../monitoring-plan-agent.js");
+const { planTemplateSuggestions } = require("../monitoring-plan-template.js");
 
 const EDIT_ROLES = ["customer_admin", "customer_owner"];
 const VIEW_ROLES = ["customer_admin", "customer_owner", "customer_approver", "customer_contrib"];
@@ -24,7 +34,7 @@ async function customerAccess(client, session, projectId, roles) {
   if (!session?.userId || !session.tenantId) throw fail("AUTH_REQUIRED", 401, "请先登录");
   if (!UUID.test(String(projectId || ""))) throw fail("VALIDATION_FAILED", 400, "项目标识不正确");
   const row = (await client.query(
-    `SELECT p.tenant_id, p.service_year FROM portal_annual_projects p
+    `SELECT p.tenant_id, p.service_year, p.sealed_at FROM portal_annual_projects p
      JOIN tenants t ON t.id = p.tenant_id AND NOT t.is_demo AND t.archived_at IS NULL
      JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $3 AND m.is_active AND m.archived_at IS NULL AND m.roles && $4::text[]
      WHERE p.id = $1 AND p.tenant_id = $2`, [projectId, session.tenantId, session.userId, roles],
@@ -40,9 +50,12 @@ async function planState(client, tenantId, projectId) {
      JOIN users pu ON pu.id = m.prepared_by LEFT JOIN users pb ON pb.id = m.published_by LEFT JOIN users du ON du.id = m.decided_by
      WHERE m.tenant_id = $1 AND m.project_id = $2 ORDER BY m.revision DESC LIMIT 10`, [tenantId, projectId],
   )).rows;
-  if (!rows.length) return { latest: null, published: null, signed: null, scopeSha256: (await scopeContent(client, tenantId, projectId)).sha256 };
-  const { sha256: scopeSha256 } = await scopeContent(client, tenantId, projectId);
+  if (!rows.length) return { latest: null, published: null, signed: null, revisions: [], revisionRequests: [], events: [], scopeSha256: (await scopeContent(client, tenantId, projectId)).sha256 };
+  const { sha256: scopeSha256, content: currentScope } = await scopeContent(client, tenantId, projectId);
   const view = (row, withComments) => row && ({ id: row.id, revision: row.revision, status: row.status, content: row.content, contentSha256: row.content_sha256,
+    ledgerFormDrafts: ledgerFormDrafts(row.content),
+    processFlowDraft: row.scope_sha256 === scopeSha256 ? processFlowDraft(currentScope) : [],
+    annexReadiness: annexReadiness(row.content),
     preparedBy: row.prepared_by_name, preparedAt: row.prepared_at, publishedBy: row.published_by_name, publishedAt: row.published_at, decidedBy: row.decided_by_name,
     decidedAt: row.decided_at, decisionNote: row.decision_note, current: row.scope_sha256 === scopeSha256, comments: withComments,
     reviewDecision: row.review_decision || null, independentReview: row.review_decision ? !row.same_person_reason : null,
@@ -59,9 +72,27 @@ async function planState(client, tenantId, projectId) {
     if (review?.content_sha256 === row.content_sha256) Object.assign(row, review);
   }
   const comments = published ? (await client.query(
-    "SELECT section, text, author_name, author_side, created_at FROM monitoring_plan_comments WHERE plan_id = $1 ORDER BY created_at, id", [published.id],
-  )).rows.map((row) => ({ section: row.section, text: row.text, author: row.author_name, side: row.author_side, at: row.created_at })) : [];
-  return { latest: view(rows[0], rows[0] === published ? comments : []), published: view(published, comments), signed: view(rows.find((row) => row.status === "SIGNED"), []), scopeSha256 };
+    "SELECT section, text, kind, author_name, author_side, created_at FROM monitoring_plan_comments WHERE plan_id = $1 ORDER BY created_at, id", [published.id],
+  )).rows.map((row) => ({ section: row.section, text: row.text, kind: row.kind, author: row.author_name, side: row.author_side, at: row.created_at })) : [];
+  const revisionRequests = (await client.query(
+    `SELECT m.revision, c.section, c.text, c.author_name, c.created_at
+     FROM monitoring_plan_comments c JOIN monitoring_plans m ON m.id = c.plan_id AND m.tenant_id = c.tenant_id
+     WHERE m.tenant_id = $1 AND m.project_id = $2 AND c.kind = 'REVISION_REQUEST'
+     ORDER BY c.created_at DESC, c.id DESC LIMIT 100`, [tenantId, projectId],
+  )).rows.map((row) => ({ revision: row.revision, section: row.section, text: row.text, author: row.author_name, at: row.created_at }));
+  const events = (await client.query(
+    `SELECT a.entity_id, a.action, a.payload, a.created_at, coalesce(u.name, a.actor_email_snapshot, '系统') AS actor
+     FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id
+     WHERE a.tenant_id = $1 AND a.entity_type = 'monitoring_plan' AND a.entity_id = ANY($2::text[])
+     ORDER BY a.created_at DESC, a.id DESC LIMIT 100`, [tenantId, rows.map((row) => row.id)],
+  )).rows.map((row) => ({ planId: row.entity_id, action: row.action, actor: row.actor, at: row.created_at,
+    key: row.payload?.key || null, before: row.payload?.before || null, after: row.payload?.after || null }));
+  const signed = rows.find((row) => row.status === "SIGNED");
+  return { latest: view(rows[0], rows[0] === published ? comments : []), published: view(published, comments), signed: view(signed, []),
+    bilingual: await bilingualState(client, tenantId, signed?.id),
+    revisions: rows.map((row) => ({ id: row.id, revision: row.revision, status: row.status, preparedBy: row.prepared_by_name, preparedAt: row.prepared_at,
+      reviewedBy: row.reviewer_name || null, publishedAt: row.published_at, decidedBy: row.decided_by_name, decidedAt: row.decided_at, current: row.scope_sha256 === scopeSha256 })),
+    revisionRequests, events, scopeSha256 };
 }
 
 // The customer sees published revisions only; drafts stay with Lumino.
@@ -153,7 +184,14 @@ async function portalMonitoringPlan(session, options = {}) {
           current: row.outcome === "VOIDED" ? Boolean(row.original_void_fact_id)
             : row.outcome === "UNCHANGED" ? row.fact_version_id === row.latest_version_id && !row.original_void_fact_id
               : row.resolved_fact_version_id === row.post_resolution_version_id && !row.resolved_void_fact_id } : null }));
+      const visible = (state?.revisions || []).filter((row) => ["PUBLISHED", "CHANGES_REQUESTED", "SIGNED"].includes(row.status));
       out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
+        bilingual: state?.bilingual?.status === "APPROVED" && state?.signed?.current
+          ? { ...state.bilingual, suggestions: undefined } : null,
+        revisions: visible, revisionRequests: state?.revisionRequests || [],
+        events: (state?.events || []).filter((event) => visible.some((row) => row.id === event.planId)
+          && (!event.action.includes(".translation.") || (state?.bilingual?.status === "APPROVED"
+            && state?.signed?.current && event.planId === state.bilingual.planId))),
         drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks, findings });
     }
     return out;
@@ -428,10 +466,127 @@ async function registerMonitoringControlEvidence(session, { projectId, planId, c
   }, options);
 }
 
+async function monitoringPlanSourceRows(client, tenantId, projectId, limit = null) {
+  return (await client.query(
+    `SELECT e.id, e.filename, e.declared_document_type, e.sha256,
+            uploader.name AS expert_uploaded_by_name,
+            r.payload->>'dataItemCode' AS data_item_code,
+            scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
+            parse.status AS parse_status, derivative.id AS derivative_id, derivative.sha256 AS derivative_sha256,
+            derivative.source_sha256 AS derivative_source_sha256,
+            EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = e.tenant_id
+              AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') AS replaced,
+            EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id) AS voided
+     FROM portal_evidence e
+     JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id AND r.project_id = e.project_id
+     LEFT JOIN users uploader ON uploader.id = e.expert_uploaded_by
+     LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN'
+     LEFT JOIN LATERAL (SELECT status FROM evidence_parse_jobs p WHERE p.tenant_id = e.tenant_id
+       AND p.evidence_id = e.id ORDER BY p.created_at DESC, p.id DESC LIMIT 1) parse ON true
+     LEFT JOIN LATERAL (SELECT id, sha256, source_sha256 FROM evidence_derivatives d WHERE d.tenant_id = e.tenant_id
+       AND d.evidence_id = e.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1) derivative ON true
+     WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.status = 'STORED'
+     ORDER BY e.created_at DESC, e.id DESC LIMIT $3`, [tenantId, projectId, limit || 2147483647],
+  )).rows;
+}
+
 const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(async (client) => {
-  const found = await assignedStaffProject(client, expert, projectId);
-  return planState(client, found.tenant_id, projectId);
+  const found = options.assignmentRole === "EXPERT" ? await assignment(client, expert, projectId)
+    : options.assignmentRole === "REVIEWER" ? await reviewerAssignment(client, expert, projectId)
+      : await assignedStaffProject(client, expert, projectId);
+  const state = await planState(client, found.tenant_id, projectId);
+  const templateSuggestions = found.assignment_role === "EXPERT" && state?.latest?.status === "DRAFT" && state.latest.current
+    && state.latest.content.languageWorkflow === "ZH_FIRST"
+    ? planTemplateSuggestions((await scopeContent(client, found.tenant_id, projectId)).content, state.latest.content) : [];
+  const agentEnabled = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1", [found.tenant_id])).rows[0]?.agent_enabled === true;
+  let agentAvailable = false;
+  try { planAgent.config(); agentAvailable = true; } catch { /* server switch or provider is unavailable */ }
+  const sourceRows = await monitoringPlanSourceRows(client, found.tenant_id, projectId, 201);
+  const manifestReady = (await client.query("SELECT to_regclass('monitoring_plan_source_manifests') IS NOT NULL AS ready")).rows[0].ready;
+  const latestInput = manifestReady && state?.latest ? (await client.query(
+    `SELECT id, manifest_sha256, manifest, prepared_at FROM monitoring_plan_source_manifests
+     WHERE tenant_id = $1 AND project_id = $2 AND plan_id = $3 ORDER BY prepared_at DESC, id DESC LIMIT 1`,
+    [found.tenant_id, projectId, state.latest.id],
+  )).rows[0] : null;
+  const inputCurrent = latestInput && state.latest.current &&
+    latestInput.manifest_sha256 === sourceManifest({ tenantId: found.tenant_id, projectId, planId: state.latest.id,
+      revision: state.latest.revision, scopeSha256: state.scopeSha256,
+      planContentSha256: sha(state.latest.content), rows: await monitoringPlanSourceRows(client, found.tenant_id, projectId) }).sha256;
+  const diagrams = (await client.query(
+    `SELECT e.id, e.filename, e.sha256 FROM portal_evidence e
+     JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+     WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.status = 'STORED'
+       AND e.media_type IN ('image/png','image/jpeg')
+       AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = e.tenant_id AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+       AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)
+     ORDER BY e.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
+  )).rows.map((row) => ({ id: row.id, filename: row.filename, sha256: row.sha256 }));
+  const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
+  const agentJobs = jobsReady && found.assignment_role === "EXPERT" && state?.latest ? (await client.query(
+    `SELECT j.id, j.topic_number, j.status, j.error_code, j.questions, j.source_line_count, j.created_at, j.finished_at,
+            s.manifest_sha256,
+            j.provider, j.model, j.draft_suggestion, review.payload AS review, review.reviewed_at, review.reviewer,
+            coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'fact', c.fact, 'quote', c.quote,
+              'evidenceId', c.evidence_id, 'sourceRef', c.source_ref, 'locator', c.locator, 'filename', e.filename)
+              ORDER BY c.created_at, c.id) FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS candidates
+     FROM monitoring_plan_agent_jobs j JOIN monitoring_plan_source_manifests s ON s.id = j.source_manifest_id
+     LEFT JOIN monitoring_plan_agent_candidates c ON c.job_id = j.id
+     LEFT JOIN portal_evidence e ON e.id = c.evidence_id
+     LEFT JOIN LATERAL (SELECT a.payload, a.created_at AS reviewed_at, u.name AS reviewer FROM audit_events a
+       LEFT JOIN users u ON u.id = a.actor_user_id WHERE a.entity_type = 'monitoring_plan_agent_job' AND a.entity_id = j.id::text
+       AND a.action = 'portal.monitoring_plan.agent.review' ORDER BY a.created_at DESC, a.id DESC LIMIT 1) review ON true
+     WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3
+       AND NOT (j.provider = 'codex-session' AND j.prompt_version = 'codex-assisted-review-1')
+     GROUP BY j.id, s.manifest_sha256, review.payload, review.reviewed_at, review.reviewer ORDER BY j.created_at DESC, j.id DESC LIMIT 20`,
+    [found.tenant_id, projectId, state.latest.id],
+  )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
+    provider: row.provider, model: row.model, draftSuggestion: row.draft_suggestion,
+    current: Boolean(inputCurrent && state.latest.status === "DRAFT" && row.manifest_sha256 === latestInput.manifest_sha256),
+    review: row.review ? { decision: row.review.decision, note: row.review.note, reviewedAt: row.reviewed_at, reviewer: row.reviewer } : null,
+    questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
+    candidates: row.candidates })) : [];
+  return { ...state, agentEnabled, agentAvailable, agentJobs, templateSuggestions, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
+    sourceManifest: latestInput && { id: latestInput.id, sha256: latestInput.manifest_sha256, preparedAt: latestInput.prepared_at,
+      readableCount: latestInput.manifest.evidence?.length || 0, unreadableCount: latestInput.manifest.unreadable?.length || 0,
+      current: Boolean(inputCurrent) } };
 }, options);
+
+async function monitoringPlanFile(actor, { projectId, asExpert = false, format = "summary" } = {}, options = {}) {
+  return withClient(async (client) => {
+    const project = asExpert ? await assignedStaffProject(client, actor, projectId)
+      : await customerAccess(client, actor, projectId, VIEW_ROLES.filter((role) => role !== "customer_contrib"));
+    const state = await planState(client, project.tenant_id, projectId);
+    if (!state?.published) throw fail("RESOURCE_NOT_FOUND", 404, "尚无已发布的监测计划");
+    if (format === "summary") return monitoringPlanWorkbook(state.published, project.service_year);
+    if (!["formal", "bilingual"].includes(format)) throw fail("VALIDATION_FAILED", 400, "计划文件格式不正确");
+    if (state.published.status !== "SIGNED" || state.published.current === false || annexReadiness(state.published.content).missing.length)
+      throw fail("VALIDATION_FAILED", 400, "正式计划尚未完成、签收，或年度范围已有变化");
+    const bilingual = format === "bilingual" ? state.bilingual : null;
+    if (format === "bilingual" && (state.published.content.languageWorkflow !== "ZH_FIRST"
+      || bilingual?.status !== "APPROVED" || bilingual.planId !== state.published.id
+      || bilingual.sourceContentSha256 !== state.published.contentSha256
+      || translationProgress(bilingual.translations).missing.length
+      || translationSha(bilingual.sourceContentSha256, bilingual.translations) !== bilingual.translationSha256))
+      throw fail("VALIDATION_FAILED", 400, "中英对照稿尚未完成独立复核，或中文来源版本已变化");
+    const tenant = (await client.query("SELECT name FROM tenants WHERE id = $1", [project.tenant_id])).rows[0];
+    const item13 = state.published.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 13);
+    const diagram = (await client.query(
+      `SELECT e.object_key, e.filename, e.sha256, e.media_type FROM portal_evidence e
+       JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.project_id = $3 AND e.status = 'STORED'
+         AND e.media_type IN ('image/png','image/jpeg')
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+         AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)`,
+      [item13.diagramEvidenceId, project.tenant_id, projectId],
+    )).rows[0];
+    if (!diagram || !options.readEvidence) throw fail("DEPENDENCY_UNAVAILABLE", 503, "受控边界图原件暂不可用，不能生成正式计划");
+    const diagramBytes = await options.readEvidence(diagram.object_key);
+    if (crypto.createHash("sha256").update(diagramBytes).digest("hex") !== diagram.sha256)
+      throw fail("CONFLICT", 409, "边界图原件校验失败，不能生成正式计划");
+    return monitoringPlanDocument(state.published, project.service_year, tenant?.name || "Operator",
+      { ...diagram, bytes: diagramBytes }, bilingual);
+  }, options);
+}
 
 const audit = (client, tenantId, actor, action, entityId, payload) => client.query(
   `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload) VALUES ($1, $2, $3, $4, 'monitoring_plan', $5, $6::jsonb)`,
@@ -451,9 +606,9 @@ async function draftMonitoringPlan(expert, { projectId, requestId = null } = {},
     const fuels = new Map((await client.query(
       "SELECT id, payload->>'noFuelYear' AS no_fuel FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'facility'", [found.tenant_id, projectId],
     )).rows.map((row) => [row.id, row.no_fuel]));
-    const previous = (await client.query("SELECT revision, content FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
+    const previous = (await client.query("SELECT revision, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
     const plan = draftPlan({ ...content, facilities: content.facilities.map((item) => ({ ...item, noFuelYear: fuels.get(item.id) || null })) },
-      { year: found.service_year, previous: previous?.content || null });
+      { year: found.service_year, previous: previous?.content || null, scopeChanged: previous && previous.scope_sha256 !== scope.sha256 });
     const row = (await client.query(
       `INSERT INTO monitoring_plans (tenant_id, project_id, revision, scope_sha256, content, prepared_by) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING id, revision`,
       [found.tenant_id, projectId, (previous?.revision || 0) + 1, scope.sha256, JSON.stringify(plan), expert.userId],
@@ -463,15 +618,53 @@ async function draftMonitoringPlan(expert, { projectId, requestId = null } = {},
   }, options);
 }
 
-async function updateMonitoringPlanItem(expert, { projectId, key, method, owner, frequency, note, requestId = null } = {}, options = {}) {
+async function prepareMonitoringPlanSourceManifest(expert, { projectId, requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const tenant = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1 AND NOT is_demo AND archived_at IS NULL", [found.tenant_id])).rows[0];
+    if (!tenant?.agent_enabled) throw fail("CAPABILITY_FORBIDDEN", 403, "企业尚未授权 Agent 处理项目资料");
+    const plan = (await client.query(
+      "SELECT id, revision, scope_sha256, content FROM monitoring_plans WHERE tenant_id = $1 AND project_id = $2 AND status = 'DRAFT' FOR UPDATE",
+      [found.tenant_id, projectId],
+    )).rows[0];
+    if (!plan) throw fail("VALIDATION_FAILED", 400, "请先建立正在编制的监测计划草稿");
+    const scope = await scopeState(client, found.tenant_id, projectId);
+    if (!scope.confirmation?.current || scope.sha256 !== plan.scope_sha256)
+      throw fail("REVISION_CONFLICT", 409, "年度范围已变化，请先核对并建立对应的计划版本");
+    const rows = await monitoringPlanSourceRows(client, found.tenant_id, projectId);
+    const { manifest, sha256 } = sourceManifest({ tenantId: found.tenant_id, projectId, planId: plan.id,
+      revision: plan.revision, scopeSha256: plan.scope_sha256, planContentSha256: sha(plan.content), rows });
+    if (!manifest.evidence.length) throw fail("VALIDATION_FAILED", 400, "暂无通过安全检查且与原件版本一致的解析件，请先核对原件处理状态");
+    const inserted = (await client.query(
+      `INSERT INTO monitoring_plan_source_manifests
+       (tenant_id, project_id, plan_id, manifest_sha256, manifest, prepared_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+       ON CONFLICT (plan_id, manifest_sha256) DO NOTHING RETURNING id`,
+      [found.tenant_id, projectId, plan.id, sha256, JSON.stringify(manifest), expert.userId],
+    )).rows[0];
+    const id = inserted?.id || (await client.query(
+      "SELECT id FROM monitoring_plan_source_manifests WHERE plan_id = $1 AND manifest_sha256 = $2",
+      [plan.id, sha256],
+    )).rows[0].id;
+    if (inserted) await audit(client, found.tenant_id, expert, "portal.monitoring_plan.sources.prepared", plan.id,
+      { projectId, manifestId: id, manifestSha256: sha256, readableCount: manifest.evidence.length, unreadableCount: manifest.unreadable.length, requestId });
+    return { id, sha256, readableCount: manifest.evidence.length, unreadableCount: manifest.unreadable.length, created: Boolean(inserted), agentRunStarted: false };
+  }, options);
+}
+
+async function updateMonitoringPlanItem(expert, { projectId, key, method, owner, frequency, note, source, check, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
     const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
-    const content = editItem(draft.content, String(key || ""), { method, owner, frequency, note });
+    const before = draft.content.sections.find((section) => section.id === "data")?.items.find((item) => item.key === key);
+    const oldFields = before && { method: before.method, owner: before.owner, frequency: before.frequency, note: before.note, source: before.source || "", check: before.check || "" };
+    const content = editItem(draft.content, String(key || ""), { method, owner, frequency, note, source, check });
     if (!content) throw fail("RESOURCE_NOT_FOUND", 404, "计划中没有这一项");
     await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(content)]);
-    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.edit", draft.id, { projectId, key, requestId });
+    const after = content.sections.find((section) => section.id === "data").items.find((item) => item.key === key);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.edit", draft.id, { projectId, key, before: oldFields,
+      after: { method: after.method, owner: after.owner, frequency: after.frequency, note: after.note, source: after.source || "", check: after.check || "" }, requestId });
     return { id: draft.id };
   }, options);
 }
@@ -481,12 +674,51 @@ async function updateMonitoringPlanControl(expert, { projectId, key, applicabili
     const found = await assignment(client, expert, projectId);
     const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    const original = draft.content.sections.find((section) => section.id === "controls")?.items.find((item) => item.key === key);
+    const oldFields = original && { applicability: original.applicability, procedure: original.procedure, frequency: original.frequency,
+      ownerRole: original.ownerRole, record: original.record, reason: original.reason };
     const control = editControl(draft.content, String(key || ""), { applicability, procedure, frequency, ownerRole, record, reason });
     if (!control) throw fail("VALIDATION_FAILED", 400, "控制项或适用性不正确");
     await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.control.edit", draft.id,
-      { projectId, key, applicability: control.applicability, reviewed: control.reviewed, requestId });
+      { projectId, key, applicability: control.applicability, reviewed: control.reviewed, before: oldFields,
+        after: { applicability: control.applicability, procedure: control.procedure, frequency: control.frequency,
+          ownerRole: control.ownerRole, record: control.record, reason: control.reason }, requestId });
     return { id: draft.id, key, reviewed: control.reviewed };
+  }, options);
+}
+
+async function updateMonitoringPlanAnnex(expert, { projectId, number, applicability, chineseText, englishText, basis, evidence, diagramEvidenceId,
+  requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
+    if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    const original = draft.content.sections.find((section) => section.id === "annex")?.items.find((item) => item.number === Number(number));
+    if (!original) throw fail("RESOURCE_NOT_FOUND", 404, "正式计划中没有这一项");
+    const before = { applicability: original.applicability, chineseText: original.chineseText, englishText: original.englishText, basis: original.basis,
+      evidence: original.evidence, diagramEvidenceId: original.diagramEvidenceId };
+    const item = editAnnexItem(draft.content, number, { applicability,
+      ...(draft.content.languageWorkflow === "ZH_FIRST" ? { chineseText } : { englishText }), basis, evidence, diagramEvidenceId });
+    if (!item) throw fail("VALIDATION_FAILED", 400, "此项的适用性或内容不正确");
+    if (item.number === 13 && item.diagramEvidenceId) {
+      const valid = (await client.query(
+        `SELECT 1 FROM portal_evidence e JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id
+           AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
+         WHERE e.id = $1 AND e.tenant_id = $2 AND e.project_id = $3 AND e.status = 'STORED'
+           AND e.media_type IN ('image/png','image/jpeg')
+           AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+           AND NOT EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id)`,
+        [item.diagramEvidenceId, found.tenant_id, projectId],
+      )).rowCount;
+      if (!valid) throw fail("RESOURCE_NOT_FOUND", 404, "请选择本项目已安全检查且未失效的边界图原件");
+    }
+    await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.annex.edit", draft.id,
+      { projectId, key: `A.5-${item.number}`, before, after: { applicability: item.applicability,
+        chineseText: item.chineseText, englishText: item.englishText,
+        basis: item.basis, evidence: item.evidence, diagramEvidenceId: item.diagramEvidenceId }, requestId });
+    return { id: draft.id, number: item.number, readiness: annexReadiness(draft.content) };
   }, options);
 }
 
@@ -503,6 +735,20 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       if (controls.length !== facilities.size * 8 || controls.some((control) => !control.reviewed || !controlComplete(control))) {
         throw fail("VALIDATION_FAILED", 400, "控制体系尚未逐项确认：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
       }
+    }
+    if (Number(draft.content.version) >= 3) {
+      const readiness = annexReadiness(draft.content);
+      if (readiness.missing.length) throw fail("VALIDATION_FAILED", 400,
+        `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
+    }
+    if ((await client.query("SELECT to_regclass('expert_material_questions') IS NOT NULL AS ready")).rows[0].ready) {
+      const pending = (await client.query(
+        `SELECT count(*)::int AS count FROM expert_material_questions q
+         WHERE q.tenant_id = $1 AND q.project_id = $2 AND q.question LIKE $3
+           AND NOT EXISTS (SELECT 1 FROM expert_material_events e WHERE e.question_id = q.id AND e.kind = 'CLOSED')`,
+        [found.tenant_id, projectId, `【监测计划·第${draft.revision}版·%`],
+      )).rows[0].count;
+      if (pending) throw fail("VALIDATION_FAILED", 400, `监测计划还有 ${pending} 项已发送的企业核实问题未记录处理结论`);
     }
     await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2, prepared_by = $3, prepared_at = now() WHERE id = $1",
       [draft.id, sha(draft.content), expert.userId]);
@@ -543,20 +789,26 @@ async function reviewMonitoringPlan(staff, { projectId, planId, expectedSha256, 
   }, options);
 }
 
-async function commentMonitoringPlan(actor, { projectId, section, text, asExpert = false, requestId = null } = {}, options = {}) {
+async function commentMonitoringPlan(actor, { projectId, section, text, asExpert = false, revisionRequest = false,
+  expectedSha256 = null, requestId = null } = {}, options = {}) {
   const body = String(text ?? "").replace(/\s+/g, " ").trim();
   const part = String(section ?? "").trim().slice(0, 60) || "全文";
   if (body.length < 2 || body.length > 2000) throw fail("VALIDATION_FAILED", 400, "请填写批注");
   return withTransaction(async (client) => {
-    const found = asExpert ? await assignment(client, actor, projectId) : await customerAccess(client, actor, projectId, VIEW_ROLES);
-    const plan = (await client.query("SELECT id, status FROM monitoring_plans WHERE project_id = $1 AND status <> 'DRAFT' ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
-    if (!plan || plan.status !== "PUBLISHED") throw fail("VALIDATION_FAILED", 400, "只能对待签收的监测计划批注");
+    const found = asExpert ? await assignment(client, actor, projectId)
+      : await customerAccess(client, actor, projectId, revisionRequest ? EDIT_ROLES : VIEW_ROLES);
+    if (revisionRequest && (asExpert || found.sealed_at)) throw fail("VALIDATION_FAILED", 400, "已封存项目不能申请修订监测计划");
+    const plan = (await client.query("SELECT id, status, content_sha256 FROM monitoring_plans WHERE project_id = $1 AND status <> 'DRAFT' ORDER BY revision DESC LIMIT 1 FOR UPDATE", [projectId])).rows[0];
+    if (!plan || plan.status !== (revisionRequest ? "SIGNED" : "PUBLISHED")) throw fail("VALIDATION_FAILED", 400,
+      revisionRequest ? "当前没有可申请修订的已签收计划" : "只能对待签收的监测计划批注");
+    if (revisionRequest && plan.content_sha256 !== expectedSha256) throw fail("CONFLICT", 409, "计划版本已变化，请刷新后重新申请");
     const name = (await client.query("SELECT name FROM users WHERE id = $1", [actor.userId])).rows[0]?.name || actor.email;
     await client.query(
-      `INSERT INTO monitoring_plan_comments (tenant_id, plan_id, section, text, author_user_id, author_name, author_side) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [found.tenant_id, plan.id, part, body, actor.userId, name, asExpert ? "LUMINO" : "CUSTOMER"],
+      `INSERT INTO monitoring_plan_comments (tenant_id, plan_id, section, text, author_user_id, author_name, author_side, kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [found.tenant_id, plan.id, part, body, actor.userId, name, asExpert ? "LUMINO" : "CUSTOMER", revisionRequest ? "REVISION_REQUEST" : "COMMENT"],
     );
-    await audit(client, found.tenant_id, actor, "portal.monitoring_plan.comment", plan.id, { projectId, section: part, requestId });
+    await audit(client, found.tenant_id, actor, revisionRequest ? "portal.monitoring_plan.request_revision" : "portal.monitoring_plan.comment", plan.id,
+      { projectId, section: part, requestId });
     return { planId: plan.id };
   }, options);
 }
@@ -602,4 +854,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, draftMonitoringPlan, updateMonitoringPlanItem, updateMonitoringPlanControl, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

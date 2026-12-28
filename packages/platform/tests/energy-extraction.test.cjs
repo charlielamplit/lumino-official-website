@@ -91,6 +91,8 @@ test("provider failures are classified and the prompt treats the document as dat
   const reply = (value) => createModelExtractor(config, async () => value).locate(csv(MONTHLY));
   await assert.rejects(reply({ ok: false, status: 429 }), { code: "PROVIDER_UNAVAILABLE", retryable: true });
   await assert.rejects(reply({ ok: false, status: 401 }), { code: "PROVIDER_REJECTED", retryable: false });
+  await assert.rejects(reply({ ok: false, status: 401, json: async () => ({ error: { message: "insufficient balance" } }) }),
+    { code: "PROVIDER_QUOTA_REJECTED", retryable: false });
   await assert.rejects(createModelExtractor(config, async () => { throw new Error("net"); }).locate(csv(MONTHLY)), { retryable: true });
   await assert.rejects(reply({ ok: true, json: async () => ({ choices: [{ message: { content: "好的" } }] }) }), { code: "MODEL_OUTPUT_INVALID", manualReview: true });
   const ok = await reply({ ok: true, json: async () => ({ choices: [{ message: { content: '```json\n{"items":[]}\n```' } }], usage: { prompt_tokens: 9, completion_tokens: 2 } }) });

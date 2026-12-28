@@ -7,10 +7,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/real-cbam-pages.js"), "utf8");
+const coreSource = fs.readFileSync(path.join(__dirname, "../apps/portal/runtime/portal-core.js"), "utf8");
+const phaseHelper = coreSource.slice(coreSource.indexOf("  function cbamProjectPhaseRail("), coreSource.indexOf("  /** Unified in-content system states", coreSource.indexOf("  function cbamProjectPhaseRail(")));
 const start = source.indexOf("const REAL_OVERVIEW_PHASES =");
 const end = source.indexOf("// The five phases as a compact rail panel", start);
 const makeRender = ({ role = "customer_admin", quarters = [1, 2, 3, 4].map((n) => ({ q: `Q${n}`, label: "待建立", total: n === 1 ? 1 : 0, ok: 0 })) } = {}) =>
-  vm.runInNewContext(`${source.slice(start, end)}\nrealCbamOverviewBoard`, {
+  vm.runInNewContext(`${phaseHelper}\n${source.slice(start, end)}\nrealCbamOverviewBoard`, {
     safe: (value) => String(value ?? "").replaceAll("<", "&lt;"),
     statusChip: (label, tone) => `<span class="status-chip ${tone}">${label}</span>`,
     realPlanState: () => null,
@@ -140,7 +142,7 @@ test("roadmap keeps the project phase distinct from the stage being inspected", 
     stages: [{ state: index === 4 ? "OPEN" : "DONE", summary: "已记录", tasks: [{ who: "沈悦" }] }] }));
   const progress = { phases: { list, current: list[4], done: 4 }, next: { title: "发给进口商", who: "沈悦" } };
   const roadmapSource = source.slice(0, source.indexOf("// 监测计划: its own page"));
-  const run = (role) => vm.runInNewContext(`${roadmapSource}\nrealRoadPhase = 0; renderRealRoadmap`, {
+  const run = (role) => vm.runInNewContext(`${phaseHelper}\n${roadmapSource}\nrealRoadPhase = 0; renderRealRoadmap`, {
     document: { querySelector: () => panel }, window: { LuminoCbamProgress: { cbamProgress: () => progress } },
     pageHeader: (meta, title, aside) => `<header class="page-head"><p>${meta}</p><h1>${title}</h1>${aside}</header>`,
     safe: (value) => String(value ?? ""), statusChip: (label, tone = "") => `<span class="status-chip ${tone}">${label}</span>`,

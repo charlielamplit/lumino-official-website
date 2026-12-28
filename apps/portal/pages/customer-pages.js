@@ -996,6 +996,18 @@
       <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${periodPanel}${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>${supplierHint}</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
   }
 
+  // One yearly scope workspace for customers and assigned staff. Callers supply
+  // only their authorized data and actions; the section structure stays shared.
+  function projectScopeWorkspace({ year, eyebrow = "年度范围", headline, description, status, statusTone = "", counts, notice = "", action = "", current = "products", tabAttribute, tabPrefix = "", content, includeChanges = true }) {
+    const tabs = [["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(includeChanges ? [["changes", "导入与变更记录"]] : [])];
+    return `<section class="prod-page" aria-label="产品与设施"><section class="panel prod-scope-summary" aria-label="${safe(year)} 年度范围摘要">
+      <div class="prod-scope-summary__lead"><div><small>${safe(eyebrow)} · ${safe(year)}</small><strong>${safe(headline)}</strong><span>${safe(description)}</span></div>${statusChip(status, statusTone)}</div>
+      <dl class="prod-scope-summary__counts">${counts.map(([label, value]) => `<div><dt>${safe(label)}</dt><dd>${safe(value)}</dd></div>`).join("")}</dl>
+      ${action}${notice}</section></section>
+      <nav class="cbam-section-tabs" aria-label="产品与设施内部页面">${tabs.map(([id, label]) => `<button type="button" class="${current === id ? "is-active" : ""}" ${tabAttribute}="${safe(tabPrefix + id)}" aria-current="${current === id ? "page" : "false"}">${safe(label)}</button>`).join("")}</nav>
+      <section class="prod-page" aria-label="${current === "products" ? "年度产品" : current === "facilities" ? "生产设施与路线" : "导入与变更"}">${content}</section>`;
+  }
+
   function renderTenantCbamDetails(data, project, records, counts, productTab, dataTab) {
     const org = safe(data.tenant.name);
     const year = safe(project?.year || "待建立");
@@ -1035,13 +1047,9 @@
       </section></div>`;
 
     const pendingScope = (data.scope?.candidates || []).filter((item) => item.projectId === project?.id && item.status === "READY_FOR_REVIEW");
-    const scopeSummary = `<section class="panel prod-scope-summary" aria-label="${safe(year)} 年度范围摘要">
-      <div class="prod-scope-summary__lead"><div><small>${contributorOnly ? "我的关联范围" : "年度范围"} · ${year}</small><strong>${contributorOnly ? "与你的材料任务相关" : scopeConfirmation?.current ? "当前范围已确认" : scopeConfirmation ? "范围变更后待重新确认" : "范围仍在草稿中"}</strong>
-        <span>${contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${safe(scopeConfirmation.revision)} 版由 ${safe(scopeConfirmation.confirmedBy)} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${safe(scope.blockers.length)} 项需要处理。` : "可在产品清单核对后具名确认。"}</span></div>${statusChip(contributorOnly ? "只读 · 我的范围" : scopeLabel[0], contributorOnly ? "locked" : scopeLabel[1])}</div>
-      <dl class="prod-scope-summary__counts"><div><dt>${contributorOnly ? "相关产品" : "年度产品"}</dt><dd>${products.length}</dd></div><div><dt>不同 CN 编码</dt><dd>${new Set(products.map((item) => item.cnCode)).size}</dd></div><div><dt>${contributorOnly ? "相关设施" : "生产设施"}</dt><dd>${facilities.length}</dd></div><div><dt>生产关系</dt><dd>${links.length}</dd></div></dl>
-      ${!contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : ""}
-      ${!contributorOnly && project?.status === "ACTIVE" && !project.sealedAt ? `<p class="prod-scope-summary__impact">已启动年度如需纠正产品、设施或生产路线，${realIsEditor(data) ? "请从清单修改并说明原因；保存后按影响重新确认范围及下游版本。" : "由企业管理员或项目负责人修订并重新确认受影响版本。"}有业务引用的产品不能直接删除。</p>` : ""}
-      ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}</section>`;
+    const scopeAction = !contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : "";
+    const scopeNotice = `${!contributorOnly && project?.status === "ACTIVE" && !project.sealedAt ? `<p class="prod-scope-summary__impact">已启动年度如需纠正产品、设施或生产路线，${realIsEditor(data) ? "请从清单修改并说明原因；保存后按影响重新确认范围及下游版本。" : "由企业管理员或项目负责人修订并重新确认受影响版本。"}有业务引用的产品不能直接删除。</p>` : ""}
+      ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}`;
     const calculationCurrent = Boolean(cbam?.estimate && cbam.snapshots?.[0]?.current);
     const calculationState = contributorOnly ? "由项目负责人查看" : !cbam?.estimate ? "待核算" : !calculationCurrent ? "输入已变化，待重算"
       : cbam.review?.current && cbam.review.decision === "APPROVED" ? "专家已复核" : "内部测算，待复核";
@@ -1087,9 +1095,11 @@
         : `${!contributorOnly && scopeConfirmation?.current ? customerScopeConfirmation(data, project, records) : ""}${(project && realScopeHistory(data, project)) || systemStatePanel({ title: "尚无导入与变更记录", reason: "上传范围资料或具名确认后，会在这里留下处理和版本记录。", primary: { label: "查看产品清单", attrs: 'data-customer-tab="products:products"' } })}`;
     document.querySelector('[data-customer-view-panel="products"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}</div>`)}
-      <section class="prod-page" aria-label="产品与设施">${scopeSummary}</section>
-      ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(!contributorOnly ? [["changes", "导入与变更记录"]] : [])], productTab, "产品与设施内部页面", "products")}
-      <section class="prod-page" aria-label="${productTab === "products" ? "年度产品" : productTab === "facilities" ? "生产设施与路线" : "导入与变更"}">${productContent}</section>`;
+      ${projectScopeWorkspace({ year, eyebrow: contributorOnly ? "我的关联范围" : "年度范围", headline: contributorOnly ? "与你的材料任务相关" : scopeConfirmation?.current ? "当前范围已确认" : scopeConfirmation ? "范围变更后待重新确认" : "范围仍在草稿中",
+        description: contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${scopeConfirmation.revision} 版由 ${scopeConfirmation.confirmedBy} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${scope.blockers.length} 项需要处理。` : "可在产品清单核对后具名确认。",
+        status: contributorOnly ? "只读 · 我的范围" : scopeLabel[0], statusTone: contributorOnly ? "locked" : scopeLabel[1],
+        counts: [[contributorOnly ? "相关产品" : "年度产品", products.length], ["不同 CN 编码", new Set(products.map((item) => item.cnCode)).size], [contributorOnly ? "相关设施" : "生产设施", facilities.length], ["生产关系", links.length]],
+        notice: scopeNotice, action: scopeAction, current: productTab, tabAttribute: "data-customer-tab", tabPrefix: "products:", content: productContent, includeChanges: !contributorOnly })}`;
     $("#customerProductScopeDialogBody").innerHTML = contributorOnly ? "" : customerProductScopeEditor(data, project, products);
 
     const dataReason = products.length && products.every((item) => item.cbamMethod === "EU_DEFAULT") ? "这些产品采用欧盟默认值。核对原产国和申报数量后，在下方锁定快照并测算；报关和数量凭证仍须留档。"
@@ -1134,16 +1144,42 @@
 
   // 04: the monitoring plan. Shared by the customer's delivery page and the expert page.
   const planStatus = { DRAFT: ["起草中", "warn"], IN_REVIEW: ["待复核", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
-  const planFrequency = { QUARTERLY: "每季度", ANNUAL: "每年" };
+  const planFrequency = { PER_BATCH: "每批", DAILY: "每日", MONTHLY: "每月", QUARTERLY: "每季度", ANNUAL: "每年", ON_CHANGE: "变更时" };
   const controlRecordTypes = { CALIBRATION_CERTIFICATE: "仪表校准证书", INTERNAL_REVIEW: "内部核对表", OUTSOURCED_CONTROL: "外协方控制记录",
     IT_CONTROL: "信息系统控制记录", CORRECTION_RECORD: "异常与纠正记录", OTHER: "其他控制记录" };
-  function monitoringPlanHtml(plan, { editable = false, projectId = "", evidenceLinks = [], assets = [], canLink = false } = {}) {
+  // These are review prompts under Annex II A.5(22), never claims that a control is in place.
+  const controlReviewPoints = {
+    MEASUREMENT: ["计量器具与计量点台账是否完整", "校准、使用前检查及溯源记录是否可查", "无法取得校准证明时，替代交叉验证及其局限是否记录"],
+    DATA_FLOW: ["原始单据到最终数值的传递步骤和责任人", "单位换算、汇总、分摊及人工转录的差错风险", "关键数值是否有独立来源可交叉核对"],
+    IT_SYSTEM: ["系统权限、输入校验和修改日志", "计算表或系统版本、测试与变更审批", "备份、恢复及数据完整性检查"],
+    DUTIES: ["录入、确认、复核和批准岗位是否分离", "岗位交接与代理人安排", "培训、能力及授权记录"],
+    REVIEW: ["产量、领用量、采购和库存是否按口径对账", "仪表读数与账单、外协数据与原始凭证是否交叉核对", "异常阈值、复核频次及具名结论"],
+    CORRECTION: ["缺失、超差和错误如何登记与追因", "保守替代数据的依据及后续补证", "更正前后值、影响范围和措施有效性验证"],
+    OUTSOURCED: ["外协方数据、工序和批次归属如何取得", "外协用能或产量分摊依据如何复核", "委托方确认、异常追证和原件留存"],
+    RECORDS: ["原件编号、保管位置和访问权限", "计划、图件、台账及计算表的版本关联", "保存期限、变更历史和核查调阅路径"],
+  };
+  const controlGroups = [["设备与系统", ["MEASUREMENT", "IT_SYSTEM"]], ["人员与数据", ["DATA_FLOW", "DUTIES", "REVIEW"]], ["异常与留痕", ["CORRECTION", "OUTSOURCED", "RECORDS"]]];
+  const controlTitles = { MEASUREMENT: "计量设备质量保证", DATA_FLOW: "数据流风险评估", IT_SYSTEM: "信息系统质量保证", DUTIES: "职责分离与人员能力",
+    REVIEW: "内部复核与数据验证", CORRECTION: "纠正与纠正措施", OUTSOURCED: "外包过程控制", RECORDS: "记录与文档版本管理" };
+  const controlReviewHtml = (code) => `<div class="plan-control__checks"><strong>需要核对的控制点</strong><ul>${(controlReviewPoints[code] || []).map((point) => `<li>${safe(point)}</li>`).join("")}</ul><small>核对点是编制提示，须以企业实际做法、适用性和证据为准。</small></div>`;
+  const missingControlFramework = () => `<div class="plan-control-framework"><div class="plan-control-framework__head"><h4>待建立的逐设施控制体系</h4><p>当前版本未逐设施登记以下 8 类控制。条目只说明下一版需要核对什么，不是本版已执行或已批准的措施。</p></div>
+    ${controlGroups.map(([group, codes]) => `<section class="plan-control-group"><h5>${group}</h5><div class="plan-control-list">${codes.map((code) => `<article class="plan-control"><div class="plan-control__head"><strong>${safe(controlTitles[code])}</strong>${statusChip("待编制", "warn")}</div><details class="plan-control__detail"><summary>查看需要核对的控制点</summary>${controlReviewHtml(code)}</details></article>`).join("")}</div></section>`).join("")}</div>`;
+  const planDataStages = [["SCOPE", "申报资料"], ["MATERIAL", "原料与前体"], ["PRODUCTION", "生产与合格品"],
+    ["FINISHED", "成品流转"], ["OUTSOURCING", "外协往返与用能"], ["ENERGY", "能源与计量"], ["OTHER", "其他监测项"]];
+  const planDataStage = (item) => item.stage || (item.dataItemCode === "SCOPE_DOCUMENTS" ? "SCOPE"
+    : ["PRECURSOR_T", "PRECURSOR_SEE"].includes(item.dataItemCode) ? "MATERIAL"
+    : item.dataItemCode === "PRODUCTION_T" ? "PRODUCTION"
+    : item.dataItemCode === "OUTSOURCED_GAS_NM3" ? "OUTSOURCING" : item.key?.endsWith("|FUEL") ? "ENERGY" : "OTHER");
+
+  function monitoringPlanHtml(plan, { editable = false, projectId = "", evidenceLinks = [], assets = [], canLink = false, sectionIds = null, showHead = true } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
-    const sections = plan.content.sections.map((section) => {
+    const sections = plan.content.sections.filter((section) => !sectionIds || sectionIds.includes(section.id)).map((section) => {
+      if (section.id === "annex") return ""; // Formal chapters have their own read-only view.
       if (section.id === "controls") {
         const facilities = [...new Map(section.items.map((item) => [item.facilityId, item.facilityName]))];
-        const cards = (facilityId) => section.items.filter((item) => item.facilityId === facilityId).map((item) => {
+        const cards = (facilityId, codes) => section.items.filter((item) => item.facilityId === facilityId && codes.includes(item.code)).map((item) => {
           const status = item.reviewed ? item.applicability === "NOT_APPLICABLE" ? "已说明不适用" : "已确认" : "待专家确认";
+          const reviewPoints = controlReviewHtml(item.code);
           if (!editable) {
             const links = evidenceLinks.filter((link) => link.planId === plan.id && link.controlKey === item.key);
             const choices = assets.filter((asset) => asset.projectId === projectId && asset.scanStatus === "CLEAN"
@@ -1159,12 +1195,14 @@
               <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>保存关联</button><p role="status"></p>
               ${choices.length ? "" : '<p class="muted">先到“数据与核算 → 材料与数据”上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
             return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
-            ${item.applicability === "NOT_APPLICABLE" ? `<p>不适用：${safe(item.reason)}</p>` : item.applicability === "APPLICABLE"
-              ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
-              : "<p>尚未判断适用性。</p>"}${item.applicability === "APPLICABLE" && plan.status === "SIGNED" ? `<div class="plan-control__records"><strong>执行证据索引</strong>${index}${form}<small>关联仅表示已归档，文件内容仍须由具名人员复核。</small></div>` : ""}</article>`;
+              <p class="plan-control__preview">${item.applicability === "NOT_APPLICABLE" ? `不适用：${safe(item.reason)}` : item.applicability === "APPLICABLE" ? safe(item.procedure) : "实际程序和适用性待核对"}</p>
+              <details class="plan-control__detail"><summary>查看控制程序与核对点</summary>${item.applicability === "APPLICABLE"
+                ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
+                : item.applicability === "NOT_APPLICABLE" ? `<p>不适用依据：${safe(item.reason)}</p>` : "<p>尚未判断适用性，不能视为已执行。</p>"}${reviewPoints}
+                ${item.applicability === "APPLICABLE" && plan.status === "SIGNED" ? `<div class="plan-control__records"><strong>执行证据索引</strong>${index}${form}<small>关联仅表示已归档，文件内容仍须由具名人员复核。</small></div>` : ""}</details></article>`;
           }
           return `<article class="plan-control" data-plan-control="${safe(item.key)}" data-plan-control-reviewed="${item.reviewed ? "true" : "false"}" data-original="${safe(JSON.stringify({ applicability: item.applicability, procedure: item.procedure, frequency: item.frequency, ownerRole: item.ownerRole, record: item.record, reason: item.reason }))}"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.reviewed ? "" : "warn")}</div>
-            <p>${safe(item.prompt)}</p><div class="plan-control__fields">
+            <p>${safe(item.prompt)}</p>${reviewPoints}<div class="plan-control__fields">
               <label>适用性<select name="applicability"><option value="UNDECIDED" ${item.applicability === "UNDECIDED" ? "selected" : ""}>待判断</option><option value="APPLICABLE" ${item.applicability === "APPLICABLE" ? "selected" : ""}>适用</option><option value="NOT_APPLICABLE" ${item.applicability === "NOT_APPLICABLE" ? "selected" : ""}>不适用</option></select></label>
               <label class="plan-control__wide">实际执行程序<textarea name="procedure" rows="2" maxlength="800" placeholder="说明企业实际怎样执行，不用模板代替事实">${safe(item.procedure)}</textarea></label>
               <label>频次或触发条件<input name="frequency" maxlength="120" value="${safe(item.frequency)}" placeholder="由企业实际程序确定"></label>
@@ -1173,44 +1211,228 @@
               <label class="plan-control__wide">不适用原因<input name="reason" maxlength="300" value="${safe(item.reason)}" placeholder="选择不适用时说明原因"></label></div>
             <button class="button button--secondary button--sm" type="button" data-plan-control-save="${safe(projectId)}">保存并确认本项</button></article>`;
         }).join("");
-        return `<section class="plan-section"><h4>${safe(section.title)}</h4><p>逐设施确认控制程序、责任岗位和留痕；建议频次不等于统一法定频率。变更须进入新修订版。</p>
-          ${facilities.map(([id, name]) => `<h5>${safe(name)}</h5><div class="plan-control-list">${cards(id)}</div>`).join("")}</section>`;
+        return `<section class="plan-section plan-section--controls"><h4>${safe(section.title)}</h4><p>以下 8 类是法规控制框架，具体核对点是编制提示，不代表企业已经执行。每座设施分别判断适用性、实际程序、责任岗位与记录。</p>
+          ${facilities.map(([id, name]) => { const facilityItems = section.items.filter((item) => item.facilityId === id); const reviewed = facilityItems.filter((item) => item.reviewed).length;
+            return `<section class="plan-control-facility"><div class="plan-control-facility__head"><h5>${safe(name)}</h5><span>${reviewed}/${facilityItems.length} 项已核对</span></div>
+              ${controlGroups.map(([label, codes]) => `<div class="plan-control-group"><h6>${label}</h6><div class="plan-control-list">${cards(id, codes)}</div></div>`).join("")}</section>`; }).join("")}</section>`;
+      }
+      if (["scope", "routes", "suppliers"].includes(section.id)) {
+        const labels = { scope: "年度范围与判断边界", routes: "逐设施生产路线", suppliers: "前体与供应商来源" };
+        const lineLabel = (line, index) => section.id === "scope" ? index ? "待专家核定" : "已登记范围" : section.id === "routes" ? line.includes(" 外协") ? "外协工序" : "生产关系" : "来源摘要";
+        const routeGroups = [];
+        if (section.id === "routes") for (const line of section.lines) {
+          const isFacility = line.includes("生产：") && !line.includes("外协");
+          if (isFacility || !routeGroups.length) routeGroups.push({ title: isFacility ? line.split("生产：")[0] : "其他产品路线", lines: [] });
+          routeGroups[routeGroups.length - 1].lines.push(line);
+        }
+        return `<section class="plan-section plan-section--structured"><div class="plan-section__heading"><div><small>${safe(labels[section.id])}</small><h4>${safe(section.title)}</h4></div><span>${section.lines.length} 条摘要</span></div>
+          ${section.id === "routes" ? `<div class="plan-route-groups">${routeGroups.map((group, index) => `<section class="plan-route-group"><div class="plan-route-group__head"><span>${String(index + 1).padStart(2, "0")}</span><h5>${safe(group.title)}</h5><small>${group.lines.length} 条路线事实</small></div><div class="plan-fact-list">${group.lines.map((line) => `<article class="plan-fact"><span>${safe(lineLabel(line, 0))}</span><p>${safe(line)}</p></article>`).join("")}</div></section>`).join("")}</div>`
+            : `<div class="plan-fact-list">${section.lines.map((line, index) => `<article class="plan-fact"><span>${safe(lineLabel(line, index))}</span><p>${safe(line)}</p></article>`).join("")}</div>`}</section>`;
       }
       if (section.id !== "data") return `<section class="plan-section"><h4>${safe(section.title)}</h4><ul>${section.lines.map((line) => `<li>${safe(line)}</li>`).join("")}</ul></section>`;
-      const rows = section.items.map((item) => editable
-        ? `<tr data-plan-item="${safe(item.key)}" data-original="${safe(JSON.stringify({ method: item.method, frequency: item.frequency, owner: item.owner || "", note: item.note || "" }))}"><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、"))}</small></td>
-            <td><textarea name="method" rows="2" maxlength="500">${safe(item.method)}</textarea></td>
-            <td><select name="frequency">${Object.entries(planFrequency).map(([key, label]) => `<option value="${key}" ${key === item.frequency ? "selected" : ""}>${label}</option>`).join("")}</select></td>
-            <td><input name="owner" maxlength="60" value="${safe(item.owner)}" placeholder="如：生产部"></td><td><input name="note" maxlength="300" value="${safe(item.note)}"></td>
-            <td><button class="text-button" type="button" data-plan-save="${safe(projectId)}">保存修改</button></td></tr>`
-        : `<tr><td>${safe(item.facilityName)}</td><td><strong>${safe(item.title)}</strong><small>${safe(item.documents.join("、") || "—")}</small></td><td>${safe(item.method)}</td>
-            <td>${safe(planFrequency[item.frequency])}</td><td>${safe(item.owner || "待指定")}</td><td>${safe(item.note || "")}</td></tr>`).join("");
-      return `<section class="plan-section"><h4>${safe(section.title)}</h4><div class="plan-table"><table class="data-table"><thead><tr><th>设施</th><th>材料与单据</th><th>方法</th><th>频率</th><th>负责人</th><th>备注</th>${editable ? "<th></th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+      if (!editable) return `<section class="plan-section"><h4>${safe(section.title)}</h4><p class="plan-data-note">实际来源和对账程序由企业提供事实、专家核定；“建议原件”不是已取得的证据。只有标为资料收集的项目会在签收后生成材料任务。</p>
+        ${planDataStages.map(([stage, label]) => { const group = section.items.filter((item) => planDataStage(item) === stage); return group.length ? `<div class="plan-data-group"><h5>${label} <span>${group.length} 项</span></h5><div class="plan-data-list">${group.map((item) =>
+          `<article class="plan-data-item"><div class="plan-data-item__head"><div><small>${safe(item.facilityName)} · ${item.request ? "资料收集" : "来源与核对"}</small><strong>${safe(item.title)}</strong></div><span>${safe(planFrequency[item.frequency] || item.frequency)}</span></div>
+          <div class="plan-data-item__summary"><div><small>实际数据来源</small><span>${safe(item.source || "待企业提供并由专家核对")}</span></div><div><small>责任岗位</small><span>${safe(item.owner || "待指定")}</span></div></div>
+          <div class="plan-data-item__summary"><div><small>交叉核对与差异处理</small><span>${safe(item.check || "待专家确定")}</span></div><div><small>建议原件</small><span>${safe((item.documents || []).join("、") || "需核对实际来源")}</span></div></div>
+          <details><summary>查看监测方法与备注</summary><p>${safe(item.method)}</p>${item.note ? `<p>备注：${safe(item.note)}</p>` : ""}</details></article>`).join("")}</div></div>` : ""; }).join("")}</section>`;
+      return `<section class="plan-section"><h4>修改数据来源与方法</h4><p class="plan-data-note">企业提交原始事实与单据；编制专家核定实际来源、参数方法和交叉核对规则。保存后提交独立复核。</p><div class="plan-data-editor">${section.items.map((item) =>
+        `<article data-plan-item="${safe(item.key)}" data-plan-title="${safe(item.title)}" data-original="${safe(JSON.stringify({ method: item.method, frequency: item.frequency, owner: item.owner || "", note: item.note || "", source: item.source || "", check: item.check || "" }))}"><div class="plan-data-editor__head"><div><small>${safe(item.facilityName)} · ${item.request ? "资料收集" : "来源与核对"}</small><strong>${safe(item.title)}</strong></div><span>${safe(planFrequency[item.frequency] || item.frequency)}</span></div>
+          <div class="plan-data-editor__fields"><label>实际数据来源<textarea name="source" rows="2" maxlength="300" placeholder="如：仓库系统的逐批入库记录；需说明单据编号和计量点">${safe(item.source || "")}</textarea></label><label>交叉核对与差异处理<textarea name="check" rows="2" maxlength="500" placeholder="如：月末与领用及库存盘点核对；异常由谁调查">${safe(item.check || "")}</textarea></label><label class="plan-data-editor__wide">监测方法<textarea name="method" rows="3" maxlength="500">${safe(item.method)}</textarea></label><label>频次<select name="frequency">${Object.entries(planFrequency).map(([key, label]) => `<option value="${key}" ${key === item.frequency ? "selected" : ""}>${label}</option>`).join("")}</select></label><label>责任岗位<input name="owner" maxlength="60" value="${safe(item.owner || "")}" placeholder="如：仓管 / 生产主管"></label><label class="plan-data-editor__wide">备注<input name="note" maxlength="300" value="${safe(item.note || "")}"></label></div><div class="plan-data-editor__actions"><small>建议原件：${safe((item.documents || []).join("、") || "需核对")}</small><button class="button button--secondary button--sm" type="button" data-plan-save="${safe(projectId)}">保存本项</button></div></article>`).join("")}</div></section>`;
     }).join("");
-    const comments = (plan.comments || []).map((item) => `<li><strong>${item.side === "LUMINO" ? "Lumino" : "企业"} · ${safe(item.author)} · ${safe(item.section)}</strong> <small>${safe(when(item.at))}</small><br>${safe(item.text)}</li>`).join("");
+    const comments = (plan.comments || []).map((item) => `<li><strong>${item.kind === "REVISION_REQUEST" ? "修订申请" : item.side === "LUMINO" ? "Lumino 批注" : "企业批注"} · ${safe(item.author)} · ${safe(item.section)}</strong> <small>${safe(when(item.at))}</small><br>${safe(item.text)}</li>`).join("");
     const [label, tone] = planStatus[plan.status];
-    return `<div class="plan-head">${statusChip(`第 ${plan.revision} 版 · ${label}`, tone)}<small>编制 ${safe(plan.preparedBy)}${plan.publishedAt ? ` · 发布 ${safe(when(plan.publishedAt))}` : ""}${plan.decidedAt ? ` · ${plan.status === "SIGNED" ? "签收" : "要求修改"} ${safe(plan.decidedBy)} ${safe(when(plan.decidedAt))}` : ""}${plan.current === false ? " · 年度范围已有改动" : ""}</small></div>
+    return `${showHead ? `<div class="plan-head">${statusChip(`第 ${plan.revision} 版 · ${label}`, tone)}<small>编制 ${safe(plan.preparedBy)}${plan.publishedAt ? ` · 发布 ${safe(when(plan.publishedAt))}` : ""}${plan.decidedAt ? ` · ${plan.status === "SIGNED" ? "签收" : "要求修改"} ${safe(plan.decidedBy)} ${safe(when(plan.decidedAt))}` : ""}${plan.current === false ? " · 年度范围已有改动" : ""}</small></div>` : ""}
       ${plan.decisionNote ? `<p class="estimate-review is-warn">修改要求：${safe(plan.decisionNote)}</p>` : ""}${sections}
-      ${comments ? `<section class="plan-section"><h4>批注</h4><ul class="verification-history">${comments}</ul></section>` : ""}`;
+      ${comments && (!sectionIds || sectionIds.includes("comments")) ? `<section class="plan-section"><h4>批注与修订申请</h4><ul class="verification-history">${comments}</ul></section>` : ""}`;
   }
 
-  function customerMonitoringPlanSection(data, project) {
+  function monitoringLedgerFormsHtml(plan) {
+    const forms = plan?.ledgerFormDrafts || [];
+    if (!forms.length) return "";
+    const facilities = [...new Set(forms.map((form) => form.facilityName))];
+    return `<section class="plan-ledger-forms" aria-label="监测台账字段与对账表">
+      <div class="plan-ledger-forms__head"><div><h3>监测台账与对账表</h3><p>按当前设施和数据链生成字段结构，供专家核定实际系统、计量点、记录责任与对账规则。空表不代表企业已经执行；原始记录仍在“材料与数据”上传和确认。</p></div><span>${forms.length} 张字段表 · ${facilities.length} 座设施</span></div>
+      <div class="plan-ledger-forms__list">${forms.map((form) => `<details class="plan-ledger-form"><summary><span class="plan-ledger-form__code">${safe(form.code)}</span><strong>${safe(form.title)}</strong><small>${safe(form.facilityName)}</small></summary>
+        <div class="plan-ledger-form__body"><p><strong>关联的数据项：</strong>${safe(form.dataItems.join("、"))}</p>
+        <div><strong>记录字段</strong><ol>${form.fields.map((field) => `<li>${safe(field)}</li>`).join("")}</ol></div>
+        <dl><div><dt>实际来源</dt><dd>${safe(form.sources.join("；") || "待企业提供、专家核定")}</dd></div><div><dt>交叉核对</dt><dd>${safe(form.checks.join("；") || "待专家核定")}</dd></div><div><dt>责任岗位</dt><dd>${safe(form.ownerRoles.join("、") || "待企业确认")}</dd></div></dl>
+        <p class="plan-ledger-form__note">字段模板尚未写入已批准的正式章节。专家应在数据项和对应正式章节中确认实际做法，再进入复核与企业确认。</p></div></details>`).join("")}</div></section>`;
+  }
+
+  function monitoringFlowHtml(plan) {
+    const routes = plan?.processFlowDraft || [];
+    if (!routes.length) return `<section class="plan-process-flow"><div class="plan-ledger-forms__head"><div><h3>工艺关系示意</h3><p>当前版本尚无可由年度范围生成的结构化路线。请核对上方文字摘要，并由专家关联受控边界图。</p></div></div></section>`;
+    return `<section class="plan-process-flow" aria-label="工艺关系示意图"><div class="plan-ledger-forms__head"><div><h3>工艺关系示意图 · 待核定</h3><p>依据本版年度范围绘制设施、投入、工序、产品和外协关系。计量点、排放点、工序先后及边界归属仍需对照现场资料核定；第 13 项的正式受控图件须另行上传并复核。</p></div><span>${routes.length} 条产品路线</span></div>
+      <div class="plan-process-flow__list">${routes.map((route, index) => `<figure class="plan-process-flow__route"><figcaption>${String(index + 1).padStart(2, "0")} · ${safe(route.facility)} → ${safe(route.product)}</figcaption>
+        <div class="plan-process-flow__nodes"><div class="plan-process-flow__node"><small>投入 / 前体</small><strong>${route.precursors.length ? safe(route.precursors.map((item) => `CN ${item.cnCode || "待补"}`).join("、")) : "投入待核对"}</strong></div>
+          <div class="plan-process-flow__node"><small>设施</small><strong>${safe(route.facility)}</strong><span>${safe(route.location || "地点待核对")}</span></div>
+          <div class="plan-process-flow__node"><small>工序摘要</small><strong>${safe(route.process)}</strong></div>
+          <div class="plan-process-flow__node"><small>产出</small><strong>${safe(route.product)}</strong><span>CN ${safe(route.cnCode || "待补")}</span></div></div>
+        ${route.outsourced.length ? `<div class="plan-process-flow__outsourced"><strong>外协节点 · 待核边界</strong>${route.outsourced.map((step) => `<span>${safe(step.step || "工序待核")} · ${safe(step.contractor || "承包方待核")}</span>`).join("")}</div>` : ""}</figure>`).join("")}</div></section>`;
+  }
+
+  // The 22 Annex II A.5 topics are a review map, not a claim that the current
+  // summary workbook contains a complete, approved monitoring plan.
+  const monitoringTopics = [
+    ["01", "版本、日期与批准", "version", "系统已有版本和具名决定；仍需正式批准页"],
+    ["02", "装置与生产工艺", "scope", "已带入设施名称；设备、工序和计量点待核对"],
+    ["03", "产品、CN 与功能单位", "scope", "已带入产品和 CN；功能单位、规格待补"],
+    ["04", "生产流程与路线", "scope", "已有关系摘要；流程边界待专家确认"],
+    ["05", "非 CBAM 商品", "scope", "待区分自产、转售及非本装置商品"],
+    ["06", "免费配额基准", "scope", "待专家确定适用基准和年度来源"],
+    ["07", "监测方法与计量系统", "method", "已有收集建议；逐参数方法待编制"],
+    ["08", "计算因子与取样", "method", "待登记因子、取样和适用依据"],
+    ["09", "排放源流", "method", "待逐工序列出源流与计量点"],
+    ["10", "计算或测量方法", "method", "待写公式、单位和数据源层级"],
+    ["11", "测量法排放源", "method", "待专家判断测量法是否适用及其依据"],
+    ["12", "原铝 PFC", "method", "待专家判断适用或说明不适用"],
+    ["13", "系统边界图", "scope", "待上传并确认受控图件"],
+    ["14", "前体来源与消耗", "scope", "已有前体线索；批次、用量和声明待核"],
+    ["15", "零税率燃料", "method", "待专家判断适用或说明不适用"],
+    ["16", "可测量热进出", "method", "待核对热量流或说明不适用"],
+    ["17", "厂内电力", "method", "待核对购入、自发自用及外送电量"],
+    ["18", "间接排放实际值证据", "method", "待判断适用性及数据证明路径"],
+    ["19", "进口电力实际值证据", "method", "待判断适用性及数据证明路径"],
+    ["20", "废气流", "method", "待判断适用或说明不适用"],
+    ["21", "碳捕集与封存", "method", "待判断适用或说明不适用"],
+    ["22", "质量控制体系", "quality", "已有逐设施控制项；执行记录和具名责任待核"],
+  ];
+  const monitoringTopicList = (group) => {
+    const topics = monitoringTopics.filter(([, , key]) => key === group);
+    const enterprise = new Set(["02", "03", "14", "17"]);
+    const joint = new Set(["04", "05", "13", "22"]);
+    return `<details class="plan-coverage" ${topics.length === 1 ? "open" : ""}><summary>查看 ${topics.length} 项要求与待核对内容</summary><div class="plan-topic-list" aria-label="监测计划内容核对清单">${topics.map(([number, title, , note]) =>
+      `<div class="plan-topic"><span class="plan-topic__number">${number}</span><strong>${title}</strong><small>${enterprise.has(number) ? "企业提供事实 · 专家核对" : joint.has(number) ? "企业与专家共同核对" : "专家判断与编制"} · ${note}</small></div>`).join("")}</div></details>`;
+  };
+  function monitoringAnnexHtml(plan, group, { editable = false, projectId = "", diagramFiles = [], audience = "customer", templateSuggestions = [] } = {}) {
+    const topics = monitoringTopics.filter(([, , key]) => key === group);
+    const items = plan?.content?.sections?.find((section) => section.id === "annex")?.items || [];
+    const chineseFirst = plan?.content?.languageWorkflow === "ZH_FIRST";
+    const textField = chineseFirst ? "chineseText" : "englishText";
+    const legacyMessage = audience === "expert"
+      ? "当前签收版没有结构化正式章节。请起草修订版，逐项核对企业事实并编制内容；旧版保持只读。"
+      : audience === "reviewer"
+        ? "当前签收版没有结构化正式章节。请等待编制专家提交修订版，再对实际内容和依据独立复核。"
+        : "当前版本没有结构化正式章节。这不是你漏填或未展开；请在“版本与交付”申请修订，由编制专家补齐、独立复核后再由企业签收。";
+    const rows = topics.map(([number, title, , prompt]) => {
+      const item = items.find((row) => row.number === Number(number));
+      const suggestion = editable && !item?.[textField] ? templateSuggestions.find((row) => row.number === Number(number)) : null;
+      const done = plan.annexReadiness?.missing?.every((row) => row.number !== Number(number));
+      const label = done ? item?.applicability === "NOT_APPLICABLE" ? "已说明不适用" : "已编制" : suggestion?.source === "ASSISTED" ? "中文候选待审" : suggestion ? "中文模板待审" : items.length ? "待补充与复核" : "旧版无正式章节";
+      const fileOptions = diagramFiles.map((file) => `<option value="${safe(file.id)}" ${file.id === item?.diagramEvidenceId ? "selected" : ""}>${safe(file.filename)} · ${safe(file.sha256?.slice(0, 12))}</option>`).join("");
+      return `<article class="plan-annex-row"><div class="plan-annex-row__head"><span>${number}</span><div><strong>${safe(title)}</strong><small>${safe(prompt)}</small></div>${statusChip(label, done ? "" : "warn")}${editable && item?.number !== 1 ? `<button class="text-button" type="button" data-plan-annex-open="${number}">修改</button>` : ""}</div>
+        <details class="plan-annex-row__detail"><summary>${suggestion ? suggestion.source === "ASSISTED" ? "查看中文候选" : "查看中文模板" : "查看本项内容"}</summary>${item?.number === 1 ? `<p>第 ${safe(plan.revision)} 版 · ${safe(plan.preparedBy || "待编制")} 编制${plan.reviewedBy ? ` · ${safe(plan.reviewedBy)} 复核` : ""}</p>` : item?.[textField] ? `<div class="plan-annex-row__body"><p lang="${chineseFirst ? "zh-CN" : "en"}">${safe(item[textField])}</p><small>判断依据：${safe(item.basis || "待补")} · 证据：${safe(item.evidence || "待补")}</small></div>` : suggestion ? `<div class="plan-annex-row__body"><strong>${suggestion.source === "ASSISTED" ? "依据原件生成的中文候选" : "基于已确认范围的中文模板"} · 尚未采用</strong><p>${safe(suggestion[textField])}</p>${suggestion.facts.length ? `<small>${suggestion.source === "ASSISTED" ? "原件定位" : "已带入的项目事实"}：${safe(suggestion.facts.join("；"))}</small>` : ""}</div>` : `<p class="muted">${items.length ? `尚未形成经专家编制的${chineseFirst ? "中文" : "英文"}内容。` : "此版本未编制结构化正式章节；旧版内容仍可在上方摘要查看。"}</p>`}</details>
+        ${editable && item?.number !== 1 ? `<dialog class="plan-annex-dialog" data-plan-annex-dialog="${number}" aria-label="修改 ${safe(title)}"><form data-plan-annex-form="${safe(projectId)}" data-number="${number}"><div class="plan-annex-dialog__head"><div><small>附件 II A.5 · ${number}</small><h3>${safe(title)}</h3></div><button class="button button--secondary button--sm" type="button" data-plan-annex-close>关闭</button></div><div class="plan-annex-dialog__body"><p>${safe(prompt)}。企业提供事实和原件，编制专家先用${chineseFirst ? "中文" : "英文"}写明适用性、方法与依据；候选建议不能直接成为批准内容。</p>
+          ${suggestion ? `<div class="plan-annex-dialog__template"><strong>${suggestion.source === "ASSISTED" ? "带原件定位的中文候选" : "范围中文模板"}已填入编辑区</strong><p>请核对原件、改写并删去待核标记，再选择适用性。保存才会形成专家草稿与修改记录；候选本身不计为已编制。</p>${suggestion.facts.length ? `<small>${suggestion.source === "ASSISTED" ? "原件定位" : "范围事实"}：${safe(suggestion.facts.join("；"))}</small>` : ""}<button class="button button--secondary button--sm" type="button" data-plan-template-reset>恢复候选文字</button></div>` : ""}
+          <label>适用性<select name="applicability"><option value="UNDECIDED" ${item.applicability === "UNDECIDED" ? "selected" : ""}>待判断</option><option value="APPLICABLE" ${item.applicability === "APPLICABLE" ? "selected" : ""}>适用</option>${item.conditional ? `<option value="NOT_APPLICABLE" ${item.applicability === "NOT_APPLICABLE" ? "selected" : ""}>不适用，须说明依据</option>` : ""}</select></label>
+          <label>${chineseFirst ? "中文确认稿" : "英文计划内容"} / 不适用说明<textarea name="${textField}" rows="8" maxlength="6000" placeholder="${chineseFirst ? "请写明实际装置、方法和边界；不适用时说明实际原因。" : "Describe the actual installation, method and scope in English."}" ${suggestion ? `data-plan-template-text="${safe(suggestion[textField])}"` : ""}>${safe(item[textField] || suggestion?.[textField] || "")}</textarea></label>
+          <label>法规或专业判断依据<textarea name="basis" rows="3" maxlength="2000" placeholder="写明适用规则、项目判断与仍需核实的问题。">${safe(item.basis || suggestion?.basis || "")}</textarea></label>
+          <label>企业事实与证据编号<textarea name="evidence" rows="3" maxlength="1000" placeholder="填写已核对的原件名称、版本和证据编号；仅有候选时请先核对。">${safe(item.evidence)}</textarea></label>
+          ${item.number === 13 ? `<label>受控边界图原件（PNG/JPEG）<select name="diagramEvidenceId"><option value="">尚未关联</option>${fileOptions}</select></label><small>图件须先在材料页上传并通过安全检查；生成正式计划时会校验哈希并嵌入当前原件。</small>` : ""}</div><div class="plan-annex-dialog__foot"><button class="button button--primary" type="submit">保存本项</button></div><p role="status"></p></form></dialog>` : ""}</article>`;
+    });
+    const completed = topics.filter(([number]) => plan.annexReadiness?.missing?.every((row) => row.number !== Number(number))).length;
+    const suggestions = topics.filter(([number]) => templateSuggestions.some((row) => row.number === Number(number) && !items.find((item) => item.number === Number(number))?.[textField])).length;
+    return `<section class="plan-annex"><div class="plan-annex__head"><h4>${chineseFirst ? "中文确认稿内容" : "旧版正式计划内容"}</h4><span>${completed}/${topics.length} 项已编制${suggestions ? ` · ${suggestions} 项中文候选待审` : ""}</span></div>${items.length ? "" : `<p class="plan-annex__legacy">${safe(legacyMessage)}${audience === "customer" && group !== "version" ? ' <button class="text-button" type="button" data-plan-go="versions">前往申请修订 →</button>' : ""}</p>`}<div class="plan-annex__list">${rows.join("")}</div></section>`;
+  }
+  const monitoringTab = (key, label, body, selected = false) => `<section class="plan-tab-panel" data-plan-panel="${key}" aria-label="${label}" ${selected ? "" : "hidden"}>${body}</section>`;
+  const monitoringTabs = (tabs) => `<nav class="cbam-section-tabs plan-tabs" aria-label="监测计划内部页面">${tabs.map(([key, label], index) =>
+    `<button type="button" data-plan-tab="${key}" class="${index ? "" : "is-active"}" aria-current="${index ? "false" : "page"}">${label}</button>`).join("")}</nav>`;
+
+  function monitoringDataChainCoverage(items) {
+    const has = (code) => items.some((item) => item.dataItemCode === code);
+    const state = (code, missing) => {
+      const found = items.filter((row) => row.dataItemCode === code);
+      return !found.length ? missing : found.every((item) => item.source && item.check)
+        ? "计划已写明来源与对账；执行证据仍需核验" : "已列为计划项；实际来源或对账规则待补";
+    };
+    const precursor = has("PRECURSOR_T");
+    const rows = [
+      ["01", "前体采购与入库", "逐批采购、到货、称重、供应商和库存入账", precursor ? state("RAW_RECEIPT", "尚无独立入库计划项；入库单只作为前体用量的备选原件") : "本版未列前体用量；先核对适用性"],
+      ["02", "前体领用与下料", "按产品、前体和生产批次记录实际领用", precursor ? state("PRECURSOR_T", "尚无领用计划项") : "本版未列前体用量；先核对适用性"],
+      ["03", "库存与物料平衡", "期初、期末、退料、边角料和在制品；对照入库、领用与产出", precursor ? state("RAW_BALANCE", "尚无独立库存与物料平衡计划项") : "本版未列前体用量；先核对适用性"],
+      ["04", "成品入库、产量与出库", "区分合格品产量、成品库存、发运及出口；按产品与 CN 核对", state("FINISHED_MOVEMENT", "已有产量汇总时，仍需独立核对成品出入库与出口")],
+      ["05", "外协往返与用能", "逐批发出、回厂、损耗与外协方计量或分摊证据", state("OUTSOURCED_MOVEMENT", has("OUTSOURCED_GAS_NM3") ? "已有用气项，但缺外协往返计划项" : "本版未列外协往返；核对是否存在相关工序")],
+      ["06", "电力与计量", "购电、自发自用、外送和计量设备证据", state("ELECTRICITY_FLOW", "尚无独立电力数据来源计划项；适用性待专家判断")],
+    ];
+    return `<section class="plan-data-chain" aria-label="业务数据链完整性"><div class="plan-data-chain__head"><div><small>计划方法覆盖检查</small><h4>从原料到成品的记录链</h4><p>逐环节检查计划是否写明来源和对账；这里不代表企业已采用某份案例表单，也不代表原始数据已取得。</p></div><span>按本版内容判断</span></div><div class="plan-data-chain__list">${rows.map(([number, title, purpose, gap]) => `<div class="plan-data-chain__row"><span>${number}</span><div><strong>${title}</strong><small>${purpose}</small></div><p>${gap}</p></div>`).join("")}</div></section>`;
+  }
+
+  function customerMonitoringPlanSection(data, project, responsibility = "") {
     const state = (data.monitoringPlan || []).find((item) => item.projectId === project?.id);
     const plan = state?.published;
-    if (!plan) return `<section class="panel verification-panel"><div class="panel-head"><h2>监测计划</h2></div><p class="workbench-quiet">${state?.drafting ? "Lumino 正在起草监测计划，发布后在这里审阅、批注和签收。" : "年度范围确认后，Lumino 会起草监测计划。"}</p></section>`;
+    const when = (value) => value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "";
     const roles = data.user?.roles || [];
-    const canSign = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) && plan.status === "PUBLISHED" && plan.current;
-    const sectionOptions = plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`).join("");
-    return `<section class="panel verification-panel" aria-labelledby="customerPlanTitle"><div class="panel-head"><div><h2 id="customerPlanTitle">监测计划</h2>
-        <small>说明本年度收集哪些材料、怎么收集、由谁负责。签收后系统按计划建立或沿用材料计划。</small></div></div>
-      ${monitoringPlanHtml(plan, { projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [],
-        canLink: !project.sealedAt && plan.status === "SIGNED" && plan.current && roles.some((role) => ["customer_admin", "customer_owner"].includes(role)) })}
-      ${!project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><label>批注位置<select name="section"><option>全文</option>${sectionOptions}</select></label>
-        <label>批注<textarea name="text" rows="2" maxlength="2000" required></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交批注</button></div></form>` : ""}
-      ${canSign ? `<form class="plan-decide" data-plan-decide="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><label>说明（要求修改时必填）<input name="note" maxlength="1000"></label>
-        <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-plan-decision="sign">以我的名义签收第 ${safe(plan.revision)} 版</button><button class="button button--secondary" type="button" data-plan-decision="request_changes">要求修改</button></div>
-        <p class="scope-candidate__feedback" role="status"></p></form>` : ""}
-    </section>`;
+    const canEdit = !project.sealedAt && roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
+    const canSign = canEdit && plan?.status === "PUBLISHED" && plan.current;
+    const source = `<section class="plan-source" aria-label="计划内容来源与分工"><div><small>01 · 企业事实</small><strong>客户直接维护与确认</strong><p>产品、CN、设施、前体和生产关系从年度范围带入；工艺、仪表、单据、岗位与实际控制做法仍须由企业核对。</p><button class="text-button" type="button" data-customer-view="products">查看产品与设施 →</button></div>
+      <div><small>02 · Agent 候选</small><strong>提取、整理、找缺口</strong><p>Agent 可从上传的资料中提出字段和证据候选。目前尚未把候选自动写入监测计划；任何建议都需具名人员采用。</p><button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button></div>
+      <div><small>03 · 专家判断</small><strong>方法、边界与批准</strong><p>Lumino 专家确定适用规则、源流、监测方法和例外处理；复核人审核。企业可对待签收版逐项批注、要求修订并签收。</p></div></section>`;
+    if (!plan) return `<div class="monitoring-plan-page" aria-labelledby="customerPlanTitle"><section class="panel monitoring-plan-page__summary"><div class="panel-head"><div><h2 id="customerPlanTitle">计划准备</h2><small>${state?.drafting ? "Lumino 正在起草；发布后可逐项核对。" : "年度范围确认后，由 Lumino 编制专家起草。"}</small></div></div></section>
+      ${monitoringTabs([["overview", "计划概览"], ["scope", "边界与路线"], ["methods", "数据与方法"], ["quality", "质量控制"], ["versions", "版本与交付"]])}
+      ${monitoringTab("overview", "计划概览", `<div class="plan-overview"><div><small>当前状态</small><h3>${state?.drafting ? "编制专家正在准备初稿" : "尚无已发布计划"}</h3><p>可先确认年度范围、补充生产事实和原始单据；计划发布后再逐项批注与签收。</p></div><div class="plan-overview__metrics"><span><strong>22</strong>项内容待核对</span></div></div>${responsibility}${source}<div class="plan-worklist"><h3>下一步</h3><p>企业维护产品与设施及实际做法；编制专家核定边界和监测方法，复核人批准后发布。</p></div>`, true)}
+      ${monitoringTab("scope", "边界与路线", `<div class="plan-tab-intro"><h3>待编制的范围与生产路线</h3><p>产品、设施和前体可先在年度范围维护；正式边界、功能单位和条件适用性待专家核定。</p><button class="text-button" type="button" data-customer-view="products">核对产品与设施 →</button></div>${monitoringTopicList("scope")}`)}
+      ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>待编制的监测方法</h3><p>企业可先准备计量记录、台账和单据；逐参数方法、因子、频次和责任人待具名编制。</p><button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button></div>${monitoringTopicList("method")}`)}
+      ${monitoringTab("quality", "质量控制", `<div class="plan-tab-intro"><h3>待核对的执行控制</h3><p>企业梳理校准、对账、人员分工、纠错及记录保存的实际做法；专家判断充分性。</p></div>${monitoringTopicList("quality")}`)}
+      ${monitoringTab("versions", "版本与交付", `<div class="plan-tab-intro"><h3>尚无可交付版本</h3><p>初稿、独立复核和企业签收均未完成；此处不会生成下载文件或沿用旧版。</p></div>${monitoringTopicList("version")}`)}</div>`;
+    const items = plan.content.sections.find((section) => section.id === "data")?.items || [];
+    const controls = plan.content.sections.find((section) => section.id === "controls")?.items || [];
+    const annualRecords = (data.records || []).filter((record) => record.projectId === project.id);
+    const annualProducts = annualRecords.filter((record) => record.kind === "product").length;
+    const annualFacilities = annualRecords.filter((record) => record.kind === "facility").length;
+    const revisions = state?.revisions?.length ? state.revisions : [{ revision: plan.revision, status: plan.status,
+      preparedBy: plan.preparedBy, reviewedBy: plan.reviewedBy, decidedBy: plan.decidedBy }];
+    const sectionOptions = [...monitoringTopics.map(([number, title]) => `<option>${safe(`A.5 ${number} · ${title}`)}</option>`),
+      ...plan.content.sections.map((section) => `<option>${safe(section.title)}</option>`),
+      ...items.map((item) => `<option>${safe(`数据项：${item.facilityName} · ${item.title}`)}</option>`),
+      ...controls.map((item) => `<option>${safe(`控制项：${item.facilityName} · ${item.title}`)}</option>`)].join("");
+    const status = plan.current === false ? ["范围已变更，待修订", "warn"] : (planStatus[plan.status] || ["待处理", "warn"]);
+    const actionNames = { "portal.monitoring_plan.draft": "起草版本", "portal.monitoring_plan.edit": "修改数据收集项", "portal.monitoring_plan.control.edit": "修改质量控制项", "portal.monitoring_plan.annex.edit": "编制正式计划章节",
+      "portal.monitoring_plan.submit_review": "提交复核", "portal.monitoring_plan.review.approve": "复核通过并发布", "portal.monitoring_plan.review.return": "复核退回",
+      "portal.monitoring_plan.comment": "提交批注", "portal.monitoring_plan.sign": "企业签收", "portal.monitoring_plan.request_changes": "企业要求修订",
+      "portal.monitoring_plan.request_revision": "签收后申请修订", "portal.monitoring_plan.translation.start": "建立英文译稿",
+      "portal.monitoring_plan.translation.edit": "修改英文译文", "portal.monitoring_plan.translation.submit": "提交中英对照复核",
+      "portal.monitoring_plan.translation.return": "中英对照复核退回", "portal.monitoring_plan.translation.approve": "中英对照复核通过" };
+    const fieldNames = { method: "收集方法", owner: "责任岗位", frequency: "频次", note: "备注", source: "实际数据来源", check: "交叉核对与差异处理", applicability: "适用性", procedure: "实际执行程序", ownerRole: "责任岗位", record: "形成的记录", reason: "不适用原因", chineseText: "中文确认稿", englishText: "英文计划内容", englishBasis: "英文判断依据", basis: "判断依据", evidence: "证据编号", diagramEvidenceId: "受控边界图" };
+    const itemNames = new Map([...items, ...controls].map((item) => [item.key, `${item.facilityName} · ${item.title}`]));
+    const history = (state?.events || []).filter((event) => actionNames[event.action]
+      && (!event.action.includes(".translation.") || state?.bilingual?.status === "APPROVED")).slice(0, 30).map((event) => {
+      const translationChange = event.action.includes(".translation.");
+      const changes = event.after && event.before ? Object.entries(event.after).filter(([key, value]) => value !== event.before[key]).map(([key, value]) =>
+        `<li>${safe(fieldNames[key] || key)}${translationChange ? "已修改" : `：${safe(event.before[key] || "未填写")} → ${safe(value || "未填写")}`}</li>`).join("") : "";
+      return `<li><strong>${safe(actionNames[event.action])}</strong>${event.key ? ` · ${safe(itemNames.get(event.key) || event.key)}` : ""}<small>${safe(event.actor)} · ${safe(when(event.at))}</small>${changes ? `<ul>${changes}</ul>` : event.after ? "" : `<small>${event.action.includes(".edit") ? "早期记录未保存字段差异" : ""}</small>`}</li>`;
+    }).join("");
+    const versions = revisions.map((row) => `<li>第 ${safe(row.revision)} 版 · ${safe(planStatus[row.status]?.[0] || row.status)} · 编制 ${safe(row.preparedBy || "待记录")}${row.reviewedBy ? ` · 复核 ${safe(row.reviewedBy)}` : ""}${row.decidedBy ? ` · 企业 ${safe(row.decidedBy)}` : ""}</li>`).join("");
+    const pastRevisionRequests = (state?.revisionRequests || []).filter((item) => item.revision !== plan.revision);
+    const revisionRequested = (plan.comments || []).some((item) => item.kind === "REVISION_REQUEST");
+    const currentNote = !plan.current ? "年度范围已改动，计划需要重新编制与签收" : plan.status === "PUBLISHED" ? "已发布，等待企业核对与签收" :
+      plan.status === "CHANGES_REQUESTED" ? "企业已要求修改，等待 Lumino 处理" : revisionRequested && !state?.drafting && !state?.reviewing ? "已签收；企业申请修订，等待 Lumino 处理" : "已签收；执行证据持续归档";
+    const tabNames = [["overview", "计划概览"], ["scope", "边界与路线"], ["methods", "数据与方法"], ["quality", "质量控制"], ["versions", "版本与交付"]];
+    const commentForm = !project.sealedAt && plan.status === "PUBLISHED" ? `<form class="plan-comment" data-plan-comment="${safe(project.id)}"><h3>补充事实或提出修改</h3><p>选择具体内容，说明实际做法、原始单据或需要专家重新判断的问题。批注不会直接改写已发布版。</p><label>对应内容<select name="section"><option>全文</option>${sectionOptions}</select></label>
+      <label>实际做法、来源或问题<textarea name="text" rows="3" maxlength="2000" placeholder="例如：一厂天然气由能源管理员按月汇总仪表读数，并与账单核对" required></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交给编制专家</button></div></form>` : "";
+    const decisionForm = canSign ? `<form class="plan-decide" data-plan-decide="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><label>要求修改时填写原因<input name="note" maxlength="1000"></label>
+      <div class="customer-portal__form-actions"><button class="button button--primary" type="button" data-plan-decision="sign">${plan.content.languageWorkflow === "ZH_FIRST" ? "确认第 " + safe(plan.revision) + " 版中文稿" : "签收第 " + safe(plan.revision) + " 版"}</button><button class="button button--secondary" type="button" data-plan-decision="request_changes">要求修订</button></div><p class="scope-candidate__feedback" role="status"></p></form>` : "";
+    const revisionForm = canEdit && plan.status === "SIGNED" ? `<form class="plan-comment" data-plan-revision="${safe(project.id)}" data-sha="${safe(plan.contentSha256)}"><h3>申请修订已签收计划</h3><p>原签收版保留为历史。请选择有变化的内容并写明实际事实、依据或错误；专家起草新版本，经独立复核后再由企业签收。</p><label>涉及内容<select name="section"><option>全文</option>${sectionOptions}</select></label>
+      <label>修订原因与实际情况<textarea name="text" rows="3" minlength="2" maxlength="2000" required placeholder="例如：一厂的原料入库与领用采用不同台账，需分别写明来源及核对方法"></textarea></label><div class="customer-portal__form-actions"><button class="button button--secondary button--sm" type="submit">提交修订申请</button></div><p class="scope-candidate__feedback" role="status"></p></form>` : "";
+    return `<div class="monitoring-plan-page" aria-labelledby="customerPlanTitle"><section class="panel monitoring-plan-page__summary"><div class="panel-head"><div><h2 id="customerPlanTitle">本年度监测计划</h2><small>按范围、监测方法和质量控制逐项核对；当前文件为监测计划摘要。</small></div>
+      <div class="monitoring-plan-page__actions">${statusChip(`第 ${plan.revision} 版 · ${status[0]}`, status[1])}</div></div></section>
+      ${plan.current === false ? '<p class="plan-revision-note">年度范围已变更；这一版只供历史查阅，须编制并签收与当前范围一致的新版本。</p>' : ""}
+      ${monitoringTabs(tabNames)}
+      ${monitoringTab("overview", "计划概览", `<div class="plan-overview"><div><small>当前版本 · ${safe(project.year)} 年度</small><h3>${safe(currentNote)}</h3><p>第 ${safe(plan.revision)} 版 · ${safe(plan.preparedBy)} 编制${plan.reviewedBy ? ` · ${safe(plan.reviewedBy)} 复核` : ""}。${plan.current ? "与当前年度范围一致。" : "与当前年度范围不一致。"}</p></div><div class="plan-overview__metrics"><span><strong>${annualProducts}</strong>项年度产品</span><span><strong>${annualFacilities}</strong>座生产设施</span><span><strong>${items.length}</strong>项数据方法</span><span><strong>${plan.annexReadiness?.done || 0}/22</strong>项正式内容</span></div></div>
+        ${controls.length ? "" : '<p class="plan-revision-note">本版尚无逐设施质量控制项；签收状态不代表该章节已完整。下次修订须由编制专家逐设施补齐并重新复核。</p>'}
+        <div class="plan-overview__delivery"><div><strong>${plan.content.languageWorkflow === "ZH_FIRST" ? "中文监测计划确认稿" : "旧版英文监测计划书"}</strong><p>${plan.status === "SIGNED" && plan.current && plan.annexReadiness?.done === 22 ? `本版已完成逐项编制、复核与企业确认；可在版本页下载。${state?.bilingual?.status === "APPROVED" ? "中英对照版已完成独立复核，可另行下载。" : "中英对照版仍待翻译与独立复核。"}` : `当前完成 ${plan.annexReadiness?.done || 0}/22 项；缺项、待复核或范围变更时不得作为正式计划交付。`}</p></div><button class="text-button" type="button" data-plan-go="versions">查看计划文件与版本 →</button></div>
+        ${state?.drafting || state?.reviewing ? `<p class="plan-revision-note">${state.drafting ? "新版正在由 Lumino 编制" : "新版正在复核"}；这里展示的仍是第 ${safe(plan.revision)} 版已发布内容。</p>` : ""}
+        ${responsibility}${source}<div class="plan-worklist"><div class="plan-worklist__head"><h3>现在需要处理</h3></div><ul class="plan-next-list"><li>企业核对装置、产品、前体、单据及实际执行做法；源资料可在相应页面修改。${plan.status === "PUBLISHED" ? "待签收版可在“版本与交付”逐项批注并要求修订。" : "已签收版可在“版本与交付”申请修订；原签收内容保持不变。"}</li><li>Lumino 编制专家先核对中文候选、数据方法和质量控制，复核人独立审核中文确认稿；企业确认后再准备中英对照版。</li><li>签收只确认这一版已发布内容；数据采集可同步进行，正式测算仍受版本门禁约束。</li></ul><button class="text-button" type="button" data-plan-go="versions">${canSign ? "前往审阅与签收" : "查看版本与交付状态"} →</button></div>` , true)}
+      ${monitoringTab("scope", "边界与路线", `<div class="plan-tab-intro"><h3>装置、产品与生产边界</h3><p>企业提供可核查的生产事实；专家判断 CBAM 边界、功能单位、非 CBAM 商品和基准。下方是当前摘要，未登记的内容保持“待补”，不从模板推定。</p><button class="text-button" type="button" data-customer-view="products">核对产品与设施 →</button>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
+        ${monitoringPlanHtml(plan, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}${monitoringFlowHtml(plan)}${monitoringAnnexHtml(plan, "scope")}`)}
+      ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>业务数据链与监测方法</h3><p>先核对每类原始事实如何形成，再看已发布版的收集方法。计划中提到某种单据，不代表该数据已单独采集、对账或获专家确认。</p><button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
+        ${monitoringDataChainCoverage(items)}
+        ${monitoringPlanHtml(plan, { sectionIds: ["data", "defaults", "quality"], showHead: false })}${monitoringLedgerFormsHtml(plan)}${monitoringAnnexHtml(plan, "method")}`)}
+      ${monitoringTab("quality", "质量控制", `<div class="plan-tab-intro"><h3>企业实际执行的控制</h3><p>逐设施核对计量、数据流、人员分工、复核、纠错及记录保存。企业说明真实程序并保留凭证；专家判断充分性和不适用依据。</p>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
+        ${controls.length ? `<div class="plan-quality-overview"><div><small>逐设施控制清单</small><strong>${controls.filter((item) => item.reviewed).length}/${controls.length} 项已核对</strong></div><div><small>覆盖设施</small><strong>${new Set(controls.map((item) => item.facilityId)).size} 座</strong></div><div><small>法定控制类别</small><strong>8 类</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality", "controls"], showHead: false, projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [], canLink: canEdit && plan.status === "SIGNED" && plan.current })}` : `<div class="plan-quality-overview"><div><small>逐设施控制项</small><strong>0 项</strong></div><div><small>法定控制类别</small><strong>8 类待核对</strong></div><div><small>当前版本</small><strong>需新修订</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality"], showHead: false })}${missingControlFramework()}`}${monitoringAnnexHtml(plan, "quality")}`)}
+      ${monitoringTab("versions", "版本与交付", `<div class="plan-tab-intro"><h3>审阅、修订与留存</h3><p>摘要供核对数据收集安排。当前先审阅中文确认稿；企业确认后，英文翻译须另行对照复核才可交付中英对照文件。${plan.status === "SIGNED" ? "已签收内容不可直接改写；修订申请由专家纳入新版本复核。" : ""}</p><button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}">${data.tenant?.isDemo ? "下载摘要预览" : "下载计划摘要"}</button>${!data.tenant?.isDemo && plan.status === "SIGNED" && plan.current && plan.annexReadiness?.done === 22 ? `<button class="button button--primary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}" data-plan-format="formal">${plan.content.languageWorkflow === "ZH_FIRST" ? "下载已确认中文计划" : "下载正式英文计划"}</button>${state?.bilingual?.status === "APPROVED" && state.bilingual.planId === plan.id ? `<button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}" data-plan-format="bilingual">下载已复核中英对照版</button>` : ""}` : ""}</div>
+        ${monitoringAnnexHtml(plan, "version")}${commentForm}${decisionForm}${revisionForm}${monitoringPlanHtml(plan, { sectionIds: ["comments"], showHead: false })}
+        <div class="plan-version-history"><h3>版本 · ${revisions.length}</h3><ul>${versions}</ul>${pastRevisionRequests.length ? `<h3>历史修订申请 · ${pastRevisionRequests.length}</h3><ul class="verification-history">${pastRevisionRequests.map((item) => `<li><strong>原第 ${safe(item.revision)} 版 · ${safe(item.author)} · ${safe(item.section)}</strong><small>${safe(when(item.at))}</small><br>${safe(item.text)}</li>`).join("")}</ul>` : ""}<h3>逐项修改记录</h3>${history ? `<ol class="plan-history">${history}</ol>` : "<p>此版本没有可用的逐项操作记录；旧版记录不补写或推断。</p>"}</div>`)}</div>`;
   }
 
   // 09: third-party verification. Shared by the customer's delivery page and the expert page.
@@ -1971,12 +2193,20 @@
     const contributors = (data.team || []).filter((member) => member.roles.includes("customer_contrib"));
     const questionRows = questions.map((item) => {
       const replaced = new Set((data.evidence || []).map((file) => file.supersedesEvidenceId).filter(Boolean));
-      const files = (data.evidence || []).filter((file) => file.materialRequestId === item.materialRequestId && file.scanStatus === "CLEAN" && !replaced.has(file.id));
-      return `<article class="verification-finding expert-question" id="customer-expert-question-${safe(item.id)}"><div class="scope-candidate__head">${statusChip({ OPEN: "待回复", ANSWERED: "专家待处理", CLOSED: "已处理" }[item.status], item.status === "OPEN" ? "warn" : "")}<strong>${safe(item.materialTitle)}</strong></div><p>${safe(item.openedBy)}：${safe(item.question)}</p>
+      const planMatch = /^【监测计划·第(\d+)版·(\d+)章】/.exec(item.question || "");
+      const canLinkProjectFile = planMatch && (data.user?.roles || []).some((role) => ["customer_admin", "customer_owner"].includes(role));
+      const files = (data.evidence || []).filter((file) => (file.materialRequestId === item.materialRequestId || canLinkProjectFile && file.projectId === project.id)
+        && file.scanStatus === "CLEAN" && !replaced.has(file.id));
+      const title = planMatch ? `监测计划 · 第 ${planMatch[1]} 版 · 第 ${Number(planMatch[2])} 章` : item.materialTitle;
+      const question = planMatch ? item.question.slice(planMatch[0].length) : item.question;
+      return { item, html: `<article class="verification-finding expert-question" id="customer-expert-question-${safe(item.id)}"><div class="scope-candidate__head">${statusChip({ OPEN: "待回复", ANSWERED: "专家待处理", CLOSED: "已处理" }[item.status], item.status === "OPEN" ? "warn" : "")}<strong>${safe(title)}</strong></div><p>${safe(item.openedBy)}：${safe(question)}</p>
         ${(item.history || []).length ? `<ul class="verification-history">${item.history.map((event) => `<li><strong>${event.kind === "ANSWER" ? "企业回复" : "专家结论"} · ${safe(event.actor)}</strong><br>${safe(event.text)}${event.evidenceId ? " · 已关联原件" : ""}</li>`).join("")}</ul>` : ""}
-        ${item.status !== "CLOSED" && canUpload ? `<div class="action-bar"><button class="text-button" type="button" data-customer-plan-upload="${safe(item.materialRequestId)}">${files.length ? "补充原件" : "上传所需原件"}</button></div><form class="expert-review-form" data-customer-expert-answer="${safe(item.id)}" data-project="${safe(project.id)}"><label>回复专家<textarea name="text" rows="2" minlength="2" maxlength="2000" required></textarea></label><label>关联已上传原件（如有）<select name="evidenceId"><option value="">仅文字回复</option>${files.map((file) => `<option value="${safe(file.id)}">${safe(file.filename)} · 第 ${safe(file.version)} 版</option>`).join("")}</select></label><div class="action-bar"><button class="button button--secondary button--sm" type="submit">提交回复</button></div><p role="status"></p></form>` : ""}</article>`;
-    }).join("");
-    const questionSection = questions.length ? `<section class="ds-card customer-portal__panel"><h2>专家逐项要材料 · ${questions.filter((item) => item.status === "OPEN").length} 项待回复</h2><p class="muted">原件上传到对应材料计划后，可在回复中关联；专家会记录处理结论。</p>${questionRows}</section>` : "";
+        ${item.status !== "CLOSED" && canUpload ? `<div class="action-bar"><button class="text-button" type="button" data-customer-plan-upload="${safe(item.materialRequestId)}">${files.length ? "补充原件" : "上传所需原件"}</button></div><form class="expert-review-form" data-customer-expert-answer="${safe(item.id)}" data-project="${safe(project.id)}"><label>回复专家<textarea name="text" rows="2" minlength="2" maxlength="2000" placeholder="说明实际情况、适用期间及资料出处；暂无法提供时写明原因。" required></textarea></label><label>关联已上传原件（如有）<select name="evidenceId"><option value="">仅文字回复</option>${files.map((file) => `<option value="${safe(file.id)}">${safe(file.filename)} · 第 ${safe(file.version)} 版</option>`).join("")}</select></label><div class="action-bar"><button class="button button--secondary button--sm" type="submit">提交本项回复</button></div><p role="status"></p></form>` : ""}</article>` };
+    });
+    const planQuestions = questions.filter((item) => item.question?.startsWith("【监测计划·第"));
+    const questionSection = questions.length ? `<section class="ds-card customer-portal__panel"><h2>专家核实单 · ${questions.filter((item) => item.status === "OPEN").length} 项待回复</h2><p class="muted">逐项说明实际情况。需要佐证时，点击“上传所需原件”，上传后在本项回复中关联；专家会核对并记录处理结论。</p>
+      ${planQuestions.length ? `<h3>监测计划 · ${planQuestions.filter((item) => item.status !== "CLOSED").length} 项待处理</h3>${questionRows.filter(({ item }) => item.question?.startsWith("【监测计划·第")).map(({ html }) => html).join("")}` : ""}
+      ${questions.length > planQuestions.length ? `<h3>其他材料问题</h3>${questionRows.filter(({ item }) => !item.question?.startsWith("【监测计划·第")).map(({ html }) => html).join("")}` : ""}</section>` : "";
     const currentCbam = (data.cbam || []).find((item) => item.projectId === project?.id);
     const defaultPaths = (data.defaultPaths || []).filter((item) => item.projectId === project?.id && item.snapshotId === currentCbam?.snapshots?.[0]?.id && item.estimateSha256 === currentCbam?.estimate?.sha256);
     const defaultSection = defaultPaths.length ? `<section class="ds-card customer-portal__panel"><h2>前体默认值路径判断</h2><p class="muted">这些判断绑定当前测算版本；若客户补充经核查的供应商声明，需要重新测算与复核。</p><ul class="verification-history">${defaultPaths.map((item) => `<li><strong>${safe(item.productName)} · CN ${safe(item.precursorCnCode)} · ${safe(item.precursorSupplier)}</strong> ${statusChip(item.decision === "APPROVED" ? "复核通过" : item.decision === "RETURNED" ? "复核退回" : "待复核", item.decision === "APPROVED" ? "" : "warn")}<br>${safe(item.proposedBy)}：${safe(item.reason)}${item.reviewedBy ? `<br>${safe(item.reviewedBy)}：${safe(item.note || (item.decision === "APPROVED" ? "复核通过" : "退回"))}` : ""}</li>`).join("")}</ul></section>` : "";

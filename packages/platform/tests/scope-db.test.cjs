@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { Client } = require("pg");
 
 // Extraction workers claim jobs globally, so this file owns a database of its own.
@@ -15,6 +17,7 @@ const password = `Scope-${suffix}-2026!`;
 const objects = new Map();
 const store = { put: async (key, bytes) => { objects.set(key, Buffer.from(bytes)); }, get: async (key) => objects.get(key) };
 const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==", "base64");
 const query = async (sql, values) => (await db.withClient((client) => client.query(sql, values))).rows;
 
 async function admin(sql) {
@@ -65,6 +68,18 @@ async function upload(who, content = DOC, declared = "CUSTOMS_EXPORT") {
   await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
   assert.equal((await processParseJob(db, store)).status, "SUCCEEDED");
   return reserved;
+}
+
+async function uploadBoundaryDiagram(who) {
+  const reserved = await db.reservePortalEvidence(who.session, { materialRequestId: who.requestId,
+    filename: "controlled-boundary.png", mediaType: "image/png", byteLength: tinyPng.length, sha256: sha(tinyPng) });
+  objects.set(reserved.objectKey, tinyPng);
+  await db.setPortalEvidenceStatus(who.session, reserved.id, "STORED");
+  const job = await db.claimEvidenceScanJob();
+  await db.finishEvidenceScanJob({ jobId: job.id, attempt: job.attempt, status: "CLEAN" });
+  // Drain this diagram's parse job so later document fixtures claim their own jobs.
+  await processParseJob(db, store);
+  return reserved.id;
 }
 
 async function propose(who, items = ITEMS) {
@@ -248,21 +263,68 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
       assert.equal(saved.reviewed, true);
     }
   };
+  const confirmAnnex = async (diagramEvidenceId) => {
+    const annex = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "annex").items;
+    assert.equal(annex.length, 22);
+    for (const item of annex.filter((row) => row.number !== 1)) {
+      await db.updateMonitoringPlanAnnex(expert, { projectId, number: item.number,
+        applicability: item.conditional ? "NOT_APPLICABLE" : "APPLICABLE",
+        chineseText: "企业与复核人员已核对本项目实际监测方法、数据来源、生产边界和原始记录，并确认本章适用性。",
+        basis: "Site-specific reviewed decision", evidence: "Original record E-01",
+        diagramEvidenceId: item.number === 13 ? diagramEvidenceId : "" });
+    }
+  };
 
   // No plan before the scope is confirmed.
   await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED" });
   await db.confirmScope(who.session, { projectId, expectedSha256: (await scopeNow()).sha256 });
   assert.equal((await db.draftMonitoringPlan(expert, { projectId })).created, true);
   assert.equal((await db.draftMonitoringPlan(expert, { projectId })).created, false);
-  let plan = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  const expertDraft = await db.expertMonitoringPlan(expert, projectId);
+  assert.equal(expertDraft.templateSuggestions.length, 21);
+  assert.match(expertDraft.templateSuggestions.find((item) => item.number === 14).facts.join(" "), /贸易商甲/);
+  let plan = expertDraft.latest;
   const items = plan.content.sections.find((section) => section.id === "data").items;
-  assert.deepEqual(items.map((item) => item.dataItemCode), ["OUTSOURCED_GAS_NM3", "PRODUCTION_T", "PRECURSOR_T", "PRECURSOR_SEE", null]);
-  assert.equal(plan.content.version, 2);
+  for (const code of ["OUTSOURCED_MOVEMENT", "OUTSOURCED_GAS_NM3", "RAW_RECEIPT", "PRECURSOR_T", "RAW_BALANCE",
+    "PRODUCTION_T", "FINISHED_MOVEMENT", "PRECURSOR_SEE", "ELECTRICITY_FLOW"]) assert.ok(items.some((item) => item.dataItemCode === code), code);
+  assert.ok(items.filter((item) => ["RAW_RECEIPT", "RAW_BALANCE", "FINISHED_MOVEMENT", "OUTSOURCED_MOVEMENT", "ELECTRICITY_FLOW"].includes(item.dataItemCode))
+    .every((item) => item.request === false), "source and reconciliation items must not create duplicate quantity requests");
+  assert.equal(plan.content.version, 3);
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
   assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
 
-  await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 王工", frequency: "ANNUAL" });
+  await upload(who);
+  await query("UPDATE tenants SET agent_enabled = true WHERE id = $1", [who.session.tenantId]);
+  const manifest = await db.prepareMonitoringPlanSourceManifest(expert, { projectId });
+  const agentJob = (await query(`INSERT INTO monitoring_plan_agent_jobs
+    (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model, status, created_by)
+    VALUES ($1,$2,$3,$4,2,'test-review-1','stub','stub','SUCCEEDED',$5) RETURNING id`,
+  [who.session.tenantId, projectId, plan.id, manifest.id, expert.userId]))[0];
+  await assert.rejects(db.reviewMonitoringPlanAgentJob(reviewer, { projectId, jobId: agentJob.id, decision: "ACCEPTED" }),
+    { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "DISCARDED" }),
+    { code: "VALIDATION_FAILED" });
+  await db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "ACCEPTED", note: "已核对来源" });
+  assert.deepEqual((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].review.decision, "ACCEPTED");
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, true);
+  assert.equal((await db.expertMonitoringPlan(reviewer, projectId)).agentJobs.length, 0, "candidate remains preparer-only");
+
+  const originalOwner = items.find((item) => item.dataItemCode === "PRODUCTION_T").owner;
+  await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",
+    source: "生产系统逐批合格品记录", check: "与成品入库、出库及库存变化核对" });
+  await assert.rejects(db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "ACCEPTED" }),
+    { code: "REVISION_CONFLICT" }, "a changed plan cannot adopt the old candidate");
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, false);
   await confirmControls();
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
+  const diagramEvidenceId = await uploadBoundaryDiagram(who);
+  await confirmAnnex(diagramEvidenceId);
+  const verification = await db.askForMaterial(expert, { projectId, materialRequestId: who.requestId,
+    question: `【监测计划·第${plan.revision}版·02章】请确认一厂主要设备与计量点。` });
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /企业核实问题/ });
+  await db.answerMaterialQuestion(who.session, { projectId, questionId: verification.id, text: "已核对设备与计量点，详见范围原件。" });
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /企业核实问题/ });
+  await db.closeMaterialQuestion(expert, { projectId, questionId: verification.id, text: "已核对企业答复与当前范围原件。" });
   await db.publishMonitoringPlan(expert, { projectId });
   let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.status, "IN_REVIEW");
@@ -287,6 +349,14 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const firstPublishedId = plan.id;
   assert.deepEqual([plan.reviewedBy, plan.independentReview], ["复核员", true]);
   await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [plan.id]), /immutable/);
+  const publicState = await customerView();
+  assert.deepEqual(publicState.revisions.map((row) => row.revision), [1]);
+  const itemEdit = publicState.events.find((event) => event.action === "portal.monitoring_plan.edit" && event.before?.owner !== event.after?.owner);
+  assert.deepEqual([itemEdit.before.owner, itemEdit.after.owner], [originalOwner, "生产部 · 李工"]);
+  assert.deepEqual([itemEdit.after.source, itemEdit.after.check], ["生产系统逐批合格品记录", "与成品入库、出库及库存变化核对"]);
+  const workbook = await db.monitoringPlanFile(who.session, { projectId });
+  assert.match(workbook.filename, /监测计划摘要-2026-第1版\.xlsx/);
+  assert.equal(workbook.bytes.subarray(0, 4).toString("hex"), "504b0304");
 
   // Both sides comment; asking for changes needs a reason; the next draft keeps edits.
   await db.commentMonitoringPlan(who.session, { projectId, section: "4 · 供应商与前体", text: "贸易商甲可能不提供排放数据，有没有备选？" });
@@ -296,7 +366,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.commentMonitoringPlan(who.session, { projectId, text: "已决定后不能再批注" }), { code: "VALIDATION_FAILED" });
   await db.draftMonitoringPlan(expert, { projectId });
   const kept = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "data").items.find((item) => item.dataItemCode === "PRODUCTION_T");
-  assert.deepEqual([kept.owner, kept.frequency], ["生产部 · 王工", "ANNUAL"]);
+  assert.deepEqual([kept.owner, kept.frequency, kept.source, kept.check],
+    ["生产部 · 李工", "ANNUAL", "生产系统逐批合格品记录", "与成品入库、出库及库存变化核对"]);
   const reusedControl = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "controls").items[0];
   assert.ok(reusedControl.procedure && !reusedControl.reviewed, "a revision carries the text but requires fresh review");
   await confirmControls();
@@ -313,6 +384,54 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.decideMonitoringPlan({ ...who.session, userId: account.user.id, email }, { projectId, decision: "sign", expectedSha256: plan.contentSha256 }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
   const signed = await db.decideMonitoringPlan(who.session, { projectId, decision: "sign", expectedSha256: plan.contentSha256 });
+  const formal = await db.monitoringPlanFile(who.session, { projectId, format: "formal" }, { readEvidence: store.get });
+  assert.match(formal.filename, /CBAM-Monitoring-Plan-2026-v2-zh-confirmed\.docx/);
+  assert.equal(formal.bytes.subarray(0, 4).toString("hex"), "504b0304");
+  await assert.rejects(db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.startMonitoringPlanBilingual(reviewer, { projectId }), { code: "CAPABILITY_FORBIDDEN" });
+  assert.equal((await db.startMonitoringPlanBilingual(expert, { projectId })).created, true);
+  assert.equal((await db.startMonitoringPlanBilingual(expert, { projectId })).created, false);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).bilingual.progress.done, 0);
+  assert.equal((await customerView()).bilingual, null, "unreviewed translation stays private");
+  assert.equal((await customerView()).events.some((event) => event.action.includes(".translation.")), false);
+  await query("UPDATE tenants SET agent_enabled = true WHERE id = $1", [who.session.tenantId]);
+  let prompt = "";
+  await db.suggestMonitoringPlanTranslation(expert, { projectId, number: 2 }, { config: {
+    key: "test", base: "https://aiberm.com/v1", model: "test-model", provider: "aiberm.com", maxTokens: 2200 },
+  fetchImpl: async (_url, init) => { prompt = JSON.parse(init.body).messages[0].content; return { ok: true, json: async () => ({
+    choices: [{ message: { content: JSON.stringify({ englishText: "This is a candidate English translation for chapter two based on the accepted Chinese text.",
+      englishBasis: "Reviewed source basis from the signed chapter." }) } }], usage: { prompt_tokens: 111, completion_tokens: 42 } }) }; } });
+  assert.match(prompt, /中文正文/);
+  assert.doesNotMatch(prompt, /出口货物报关单 2026-03-12/);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).bilingual.suggestions["2"].model, "test-model");
+  assert.equal((await customerView()).bilingual, null, "Agent candidate stays private");
+  await assert.rejects(db.submitMonitoringPlanBilingual(expert, { projectId }), { code: "VALIDATION_FAILED" });
+  await assert.rejects(db.updateMonitoringPlanTranslation(reviewer, { projectId, number: 2, englishText: "Wrong role" }), { code: "CAPABILITY_FORBIDDEN" });
+  for (let number = 2; number <= 22; number += 1) await db.updateMonitoringPlanTranslation(expert, { projectId, number,
+    englishText: `The confirmed Chinese source for chapter ${number} was compared with the original records and the applicable boundary.`,
+    englishBasis: "Site-specific reviewed basis and evidence." });
+  const translation = await db.submitMonitoringPlanBilingual(expert, { projectId });
+  await assert.rejects(db.updateMonitoringPlanTranslation(expert, { projectId, number: 2, englishText: "Changed after submission" }), { code: "CONFLICT" });
+  await assert.rejects(db.reviewMonitoringPlanBilingual(expert, { projectId, expectedSha256: translation.translationSha256,
+    decision: "APPROVED" }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.reviewMonitoringPlanBilingual(reviewer, { projectId, expectedSha256: "0".repeat(64),
+    decision: "APPROVED" }), { code: "CONFLICT" });
+  await db.reviewMonitoringPlanBilingual(reviewer, { projectId, expectedSha256: translation.translationSha256,
+    decision: "RETURNED", note: "请核对第 2 章术语" });
+  assert.equal((await customerView()).bilingual, null);
+  await db.updateMonitoringPlanTranslation(expert, { projectId, number: 2,
+    englishText: "The second chapter follows the signed Chinese source and its verified installation boundary.",
+    englishBasis: "Checked against the signed Chinese source." });
+  const resubmitted = await db.submitMonitoringPlanBilingual(expert, { projectId });
+  await db.reviewMonitoringPlanBilingual(reviewer, { projectId, expectedSha256: resubmitted.translationSha256,
+    decision: "APPROVED", note: "逐章对照中文来源与证据编号" });
+  const approved = (await customerView()).bilingual;
+  assert.deepEqual([approved.status, approved.progress.done, approved.reviewedBy], ["APPROVED", 21, "复核员"]);
+  assert.equal((await customerView()).events.some((event) => event.action === "portal.monitoring_plan.translation.approve"), true);
+  await assert.rejects(db.updateMonitoringPlanTranslation(expert, { projectId, number: 2, englishText: "Changed after approval" }), { code: "CONFLICT" });
+  const bilingualFile = await db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get });
+  assert.match(bilingualFile.filename, /v2-zh-en-reviewed\.docx/);
+  assert.equal(bilingualFile.bytes.subarray(0, 4).toString("hex"), "504b0304");
   const quarters = db.quartersSoFar(2026);
   // Production annual by edit, precursor quarterly, supplier and contractor annual; fuel creates none.
   assert.equal(signed.createdRequests, 1 + quarters + 1 + 1);
@@ -323,6 +442,19 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const view = await customerView();
   assert.deepEqual([view.signed.revision, view.signed.current, view.signed.decidedBy], [2, true, "协调人"]);
   assert.deepEqual(view.published.comments.length, 0, "comments belong to their revision");
+  await assert.rejects(db.commentMonitoringPlan(who.session, { projectId, section: "数据与方法", text: "原料入库与领用需分开",
+    revisionRequest: true, expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
+  await db.commentMonitoringPlan(who.session, { projectId, section: "数据与方法", text: "原料入库与领用需分开",
+    revisionRequest: true, expectedSha256: plan.contentSha256 });
+  const revisionView = await customerView();
+  assert.equal(revisionView.published.status, "SIGNED", "revision request must not rewrite the signed plan");
+  assert.deepEqual([revisionView.published.comments[0].kind, revisionView.published.comments[0].text],
+    ["REVISION_REQUEST", "原料入库与领用需分开"]);
+  assert.deepEqual([revisionView.revisionRequests[0].revision, revisionView.revisionRequests[0].text],
+    [2, "原料入库与领用需分开"]);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).published.comments[0].kind, "REVISION_REQUEST");
+  await assert.rejects(db.commentMonitoringPlan({ ...who.session, userId: account.user.id, email }, { projectId,
+    text: "无权申请修订", revisionRequest: true, expectedSha256: plan.contentSha256 }), { code: "RESOURCE_NOT_FOUND" });
 
   // An execution record is attached to one signed control and one immutable
   // asset version. A mere upload does not assert that its contents were verified.
@@ -455,16 +587,115 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await customerView()).signed.current, false);
   const allActions = (await query("SELECT action FROM audit_events WHERE tenant_id = $1 AND action LIKE 'portal.monitoring_plan.%' ORDER BY id", [who.session.tenantId])).map((row) => row.action);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.control.edit").length, 16);
-  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence"].includes(action));
-  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.edit").length, 22);
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.suggest").length, 1);
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.approve").length, 1);
+  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit"].includes(action)
+    && !action.startsWith("portal.monitoring_plan.translation."));
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
-    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign",
+    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign", "portal.monitoring_plan.request_revision",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding",
     "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve"]);
+});
+
+test("assigned preparer can revise yearly scope with audit and stale-version protection, reviewer cannot", async () => {
+  const who = await tenant("expert-scope");
+  const product = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product",
+    record: { name: "热镀锌钢板", cnCode: "72104900", precursors: [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "甲钢厂", country: "中国" }] } });
+  const link = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link",
+    record: { productId: product.id, facilityId: who.facility.id, outsourced: [] } });
+  const staffPassword = `ScopeEdit-${suffix}-2026!`;
+  const previous = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `scope-edit-${suffix}@lumino.tech:${staffPassword}:expert:编制专家,scope-review-${suffix}@lumino.tech:${staffPassword}:reviewer:复核专家`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = previous;
+  const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `scope-edit-${suffix}@lumino.tech`, password: staffPassword })).token);
+  const reviewer = await db.resolveExpertSession((await db.authenticateStaff({ email: `scope-review-${suffix}@lumino.tech`, password: staffPassword })).token);
+  await db.assignExpert({ staffEmail: `scope-edit-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+    SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [who.project.id, reviewer.userId]);
+  const initial = (await db.portalScope(who.session)).find((item) => item.projectId === who.project.id);
+  await db.confirmScope(who.session, { projectId: who.project.id, expectedSha256: initial.sha256 });
+  const changed = await db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: product.id, kind: "product",
+    expectedScopeSha256: initial.sha256, changeReason: "核对产品原件后更正内部名称", record: { ...product, name: "热镀锌钢板 A" } });
+  assert.equal(changed.record.name, "热镀锌钢板 A");
+  assert.equal(changed.scope.confirmation.current, false, "enterprise must confirm the new scope");
+  await assert.rejects(db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: product.id, kind: "product",
+    expectedScopeSha256: initial.sha256, changeReason: "再次修改产品内部名称", record: { ...product, name: "旧版本误改" } }), { code: "CONFLICT" });
+  await assert.rejects(db.reviseExpertScopeRecord(reviewer, { projectId: who.project.id, recordId: who.facility.id, kind: "facility",
+    expectedScopeSha256: changed.scope.sha256, changeReason: "复核人不得修改企业范围", record: { name: "二厂", location: "上海" } }), { code: "CAPABILITY_FORBIDDEN" });
+  const facility = await db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: who.facility.id, kind: "facility",
+    expectedScopeSha256: changed.scope.sha256, changeReason: "按设施资料更正所在地", record: { name: "一厂", location: "佛山" } });
+  await db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: link.id, kind: "production_link",
+    expectedScopeSha256: facility.scope.sha256, changeReason: "按工艺流程补充本厂生产步骤", record: { productId: product.id, facilityId: who.facility.id,
+      processSummary: "酸洗、冷轧、外协热镀锌", outsourced: [{ step: "GALVANIZING", contractor: "丁镀锌厂", energy: "NATURAL_GAS" }] } });
+  const edits = await query("SELECT payload FROM audit_events WHERE action = 'portal.expert.scope.record.update' AND tenant_id = $1 ORDER BY id", [who.session.tenantId]);
+  assert.equal(edits.length, 3);
+  assert.equal(edits[0].payload.before.name, "热镀锌钢板");
+  await upload(who);
+  const expertDetail = await db.expertProject(expert, who.project.id, { assignmentRole: "EXPERT" });
+  const reviewerDetail = await db.expertProject(reviewer, who.project.id, { assignmentRole: "REVIEWER" });
+  assert.equal(expertDetail.scopeHistory.filter((item) => item.title.includes("修订")).length, 3);
+  assert.equal(reviewerDetail.scopeHistory.filter((item) => item.title.includes("修订")).length, 3);
+  assert.ok(expertDetail.scopeHistory.some((item) => item.title.includes("年度范围第 1 版确认") && item.state === "历史版本"));
+  assert.ok(reviewerDetail.scopeHistory.some((item) => item.title.includes("原件 · scope.txt") && item.state === "文本已解析"));
+  const customerHistory = await db.portalScopeChangeLog(who.session);
+  assert.equal(customerHistory.filter((item) => item.action === "portal.expert.scope.record.update").length, 3);
+});
+
+test("assigned preparer uploads a plan source with staff attribution; reviewer cannot upload", async () => {
+  const who = await tenant("expert-plan-source");
+  const staffPassword = `PlanSource-${suffix}-2026!`;
+  const previousStaff = process.env.STAFF_USERS;
+  const previousAuth = process.env.PORTAL_AUTH_ENABLED;
+  process.env.STAFF_USERS = `source-edit-${suffix}@lumino.tech:${staffPassword}:expert:王晨,source-review-${suffix}@lumino.tech:${staffPassword}:reviewer:刘洋`;
+  process.env.PORTAL_AUTH_ENABLED = "1";
+  try {
+    await db.provisionStaffFromEnv();
+    const expertLogin = await db.authenticateStaff({ email: `source-edit-${suffix}@lumino.tech`, password: staffPassword });
+    const reviewerLogin = await db.authenticateStaff({ email: `source-review-${suffix}@lumino.tech`, password: staffPassword });
+    const expert = await db.resolveExpertSession(expertLogin.token);
+    const reviewer = await db.resolveExpertSession(reviewerLogin.token);
+    await db.assignExpert({ staffEmail: expert.email, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+    await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+      SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [who.project.id, reviewer.userId]);
+    const { createPortalEvidenceHandler } = await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-evidence.js")).href);
+    const handler = createPortalEvidenceHandler(() => store, () => true);
+    const call = async (token, body) => {
+      const response = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; },
+        setHeader() { return this; }, end(value) { this.body = value; return this; } };
+      await handler({ method: "POST", query: { as: "expert" }, headers: { authorization: `Bearer ${token}` }, body }, response);
+      return response;
+    };
+    const bytes = Buffer.from("一厂计量设备清单 2026 年\n天然气总表 G-01，校准记录待客户确认\n", "utf8");
+    const body = { projectId: who.project.id, materialRequestId: who.requestId,
+      filename: "计量设备清单.txt", declaredDocumentType: "METER_RECORD", base64: bytes.toString("base64") };
+    assert.equal((await call(reviewerLogin.token, body)).statusCode, 403);
+    assert.equal((await call("invalid", body)).statusCode, 401);
+    const uploaded = await call(expertLogin.token, body);
+    assert.equal(uploaded.statusCode, 201, uploaded.body);
+    const evidence = JSON.parse(uploaded.body).data.evidence;
+    assert.equal(evidence.scanStatus, "QUEUED");
+    const [actor] = await query(`SELECT e.created_by, e.expert_uploaded_by, a.created_by AS asset_created_by,
+      a.expert_uploaded_by AS asset_expert, v.created_by AS version_created_by, v.expert_uploaded_by AS version_expert
+      FROM portal_evidence e JOIN enterprise_assets a ON a.source_evidence_id = e.id
+      JOIN enterprise_asset_versions v ON v.asset_id = a.id WHERE e.id = $1`, [evidence.id]);
+    assert.deepEqual([actor.created_by, actor.expert_uploaded_by, actor.asset_created_by, actor.asset_expert,
+      actor.version_created_by, actor.version_expert], [null, expert.userId, null, expert.userId, null, expert.userId]);
+    assert.equal((await call(expertLogin.token, body)).statusCode, 409);
+    const plan = await db.expertMonitoringPlan(expert, who.project.id);
+    assert.equal(plan.sourceInventory.find((item) => item.id === evidence.id).uploadedByExpert, "王晨");
+    assert.equal(plan.sourceInventory.find((item) => item.id === evidence.id).status, "UNSAFE_OR_PENDING");
+    assert.equal((await query("SELECT status FROM evidence_processing_jobs WHERE evidence_id = $1 AND stage = 'SCAN'", [evidence.id]))[0].status, "QUEUED");
+  } finally {
+    if (previousStaff === undefined) delete process.env.STAFF_USERS; else process.env.STAFF_USERS = previousStaff;
+    if (previousAuth === undefined) delete process.env.PORTAL_AUTH_ENABLED; else process.env.PORTAL_AUTH_ENABLED = previousAuth;
+  }
 });
 
 test("default-only project locks a named method without a facility, then invalidates its old snapshot on change", async () => {
@@ -499,6 +730,8 @@ test("default-only project locks a named method without a facility, then invalid
   await db.draftMonitoringPlan(expert, { projectId: project.id });
   const planDraft = (await db.expertMonitoringPlan(expert, project.id)).latest;
   assert.deepEqual(planDraft.content.sections.find((section) => section.id === "controls").items, [], "default-only plan has no installation control form");
+  // This scenario verifies the already-issued summary workflow; the new formal A.5 gate is exercised above.
+  await query("UPDATE monitoring_plans SET content = jsonb_set(content, '{version}', '2'::jsonb) WHERE id = $1", [planDraft.id]);
   await db.publishMonitoringPlan(expert, { projectId: project.id });
   const planPending = (await db.expertMonitoringPlan(reviewer, project.id)).latest;
   await db.reviewMonitoringPlan(reviewer, { projectId: project.id, planId: planPending.id, expectedSha256: planPending.contentSha256, decision: "APPROVED" });

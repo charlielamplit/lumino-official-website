@@ -472,9 +472,22 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
   if (supersedesEvidenceId !== null && !/^[0-9a-f-]{36}$/i.test(String(supersedesEvidenceId))) {
     throw portalError("VALIDATION_FAILED", 400, "被替代文件标识不正确");
   }
+  const expertProjectId = options.expertProjectId || null;
+  if (expertProjectId && supersedesEvidenceId) throw portalError("VALIDATION_FAILED", 400, "专家补充原件不能替换企业上传的文件");
   return withTransaction(async (client) => {
     const request = (await client.query(
-      `SELECT r.project_id, r.payload->>'dataItemCode' AS item FROM portal_project_records r
+      expertProjectId ? `SELECT r.project_id, r.payload->>'dataItemCode' AS item FROM portal_project_records r
+       JOIN portal_annual_projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id
+       JOIN tenants t ON t.id = r.tenant_id
+       JOIN service_assignments a ON a.project_id = r.project_id AND a.tenant_id = r.tenant_id
+         AND a.staff_user_id = $3 AND a.role = 'EXPERT' AND a.revoked_at IS NULL
+       JOIN users u ON u.id = a.staff_user_id
+       WHERE r.id = $1 AND r.tenant_id = $2 AND r.project_id = $4
+         AND r.kind = 'material_request' AND r.payload->>'status' = 'DRAFT'
+         AND r.payload->>'dataItemCode' = 'SCOPE_DOCUMENTS'
+         AND p.status IN ('SETUP_DRAFT', 'ACTIVE') AND p.sealed_at IS NULL
+         AND NOT t.is_demo AND t.archived_at IS NULL AND u.is_active
+       FOR UPDATE OF r` : `SELECT r.project_id, r.payload->>'dataItemCode' AS item FROM portal_project_records r
        JOIN enterprise_asset_taxonomy taxonomy ON taxonomy.data_item_code = r.payload->>'dataItemCode'
        JOIN portal_annual_projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id
        JOIN tenants t ON t.id = r.tenant_id
@@ -487,7 +500,8 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
          AND m.roles && $4::text[]
          AND (m.roles && ARRAY['customer_admin','customer_owner']::text[]
            OR r.payload->>'assigneeUserId' = $3::text) FOR UPDATE OF r`,
-      [materialRequestId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"], Object.keys(DATA_ITEMS)],
+      expertProjectId ? [materialRequestId, session.tenantId, session.userId, expertProjectId]
+        : [materialRequestId, session.tenantId, session.userId, ["customer_admin", "customer_owner", "customer_contrib"], Object.keys(DATA_ITEMS)],
     )).rows[0];
     if (!request) throw portalError("RESOURCE_NOT_FOUND", 404, "材料计划不存在或当前账号无权上传");
     // The same file twice would be filed and read twice; a correction names the file it replaces.
@@ -525,16 +539,17 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
     const objectKey = `portal-evidence/${session.tenantId}/${request.project_id}/${materialRequestId}/${evidenceId}`;
     const row = (await client.query(
       `INSERT INTO portal_evidence (id, tenant_id, project_id, material_request_id, version, object_key,
-         filename, media_type, byte_length, sha256, created_by, declared_document_type, supersedes_evidence_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         filename, media_type, byte_length, sha256, created_by, expert_uploaded_by, declared_document_type, supersedes_evidence_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        RETURNING id, project_id, material_request_id, version, object_key, filename, media_type,
                  byte_length, sha256, declared_document_type, supersedes_evidence_id`,
-      [evidenceId, session.tenantId, request.project_id, materialRequestId, version, objectKey, filename, mediaType, byteLength, sha256, session.userId, declaredDocumentType, supersedesEvidenceId],
+      [evidenceId, session.tenantId, request.project_id, materialRequestId, version, objectKey, filename, mediaType, byteLength, sha256,
+        expertProjectId ? null : session.userId, expertProjectId ? session.userId : null, declaredDocumentType, supersedesEvidenceId],
     )).rows[0];
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, 'portal.evidence.reserve', 'portal_evidence', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, evidenceId, JSON.stringify({ materialRequestId, uploadOrder: version, sha256, byteLength, declaredDocumentType, supersedesEvidenceId, requestId })],
+      [session.tenantId, session.userId, session.email, evidenceId, JSON.stringify({ materialRequestId, uploadOrder: version, sha256, byteLength, declaredDocumentType, supersedesEvidenceId, expertUpload: Boolean(expertProjectId), requestId })],
     );
     return { id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id, version: row.version,
       objectKey: row.object_key, filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256,
@@ -545,9 +560,21 @@ async function reservePortalEvidence(session, { materialRequestId, filename, med
 async function setPortalEvidenceStatus(session, evidenceId, status, requestId = null, options = {}) {
   if (!session?.userId || !session.tenantId) throw portalError("AUTH_REQUIRED", 401, "请先登录");
   if (!["STORED", "FAILED"].includes(status)) throw portalError("VALIDATION_FAILED", 400, "证据状态不正确");
+  const expertProjectId = options.expertProjectId || null;
   return withTransaction(async (client) => {
     const row = (await client.query(
-      `UPDATE portal_evidence e SET status = $4, stored_at = CASE WHEN $4 = 'STORED' THEN now() ELSE NULL END
+      expertProjectId ? `UPDATE portal_evidence e SET status = $4, stored_at = CASE WHEN $4 = 'STORED' THEN now() ELSE NULL END
+       FROM portal_project_records r, service_assignments a, users u
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.expert_uploaded_by = $3 AND e.status = 'PENDING'
+         AND e.project_id = $5 AND r.id = e.material_request_id AND r.tenant_id = e.tenant_id
+         AND r.project_id = e.project_id AND r.kind = 'material_request'
+         AND r.payload->>'dataItemCode' = 'SCOPE_DOCUMENTS'
+         AND a.project_id = e.project_id AND a.tenant_id = e.tenant_id
+         AND a.staff_user_id = $3 AND a.role = 'EXPERT' AND a.revoked_at IS NULL
+         AND u.id = $3 AND u.is_active
+       RETURNING e.id, e.project_id, e.material_request_id, e.version, e.filename, e.media_type,
+                 e.byte_length, e.sha256, e.stored_at, e.declared_document_type, e.supersedes_evidence_id`
+        : `UPDATE portal_evidence e SET status = $4, stored_at = CASE WHEN $4 = 'STORED' THEN now() ELSE NULL END
        FROM portal_project_records r, tenant_memberships m, users u
        WHERE e.id = $1 AND e.tenant_id = $2 AND e.created_by = $3 AND e.status = 'PENDING'
          AND r.id = e.material_request_id AND r.tenant_id = e.tenant_id
@@ -557,16 +584,17 @@ async function setPortalEvidenceStatus(session, evidenceId, status, requestId = 
            OR ('customer_contrib' = ANY(m.roles) AND r.payload->>'assigneeUserId' = $3::text))
        RETURNING e.id, e.project_id, e.material_request_id, e.version, e.filename, e.media_type,
                  e.byte_length, e.sha256, e.stored_at, e.declared_document_type, e.supersedes_evidence_id`,
-      [evidenceId, session.tenantId, session.userId, status],
+      expertProjectId ? [evidenceId, session.tenantId, session.userId, status, expertProjectId]
+        : [evidenceId, session.tenantId, session.userId, status],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "待上传文件不存在");
     let asset = null;
     if (status === "STORED") {
       const inserted = (await client.query(
         `INSERT INTO enterprise_assets (tenant_id, asset_type, source_evidence_id, project_id,
-           material_request_id, facility_record_id, requested_period, created_by, created_at)
+           material_request_id, facility_record_id, requested_period, created_by, expert_uploaded_by, created_at)
          SELECT e.tenant_id, 'EVIDENCE', e.id, e.project_id, e.material_request_id,
-                (r.payload->>'facilityId')::uuid, r.payload->>'period', e.created_by, e.stored_at
+                (r.payload->>'facilityId')::uuid, r.payload->>'period', e.created_by, e.expert_uploaded_by, e.stored_at
          FROM portal_evidence e
          JOIN portal_project_records r ON r.id = e.material_request_id
            AND r.tenant_id = e.tenant_id AND r.project_id = e.project_id
@@ -582,9 +610,9 @@ async function setPortalEvidenceStatus(session, evidenceId, status, requestId = 
       if (!asset) throw portalError("DEPENDENCY_UNAVAILABLE", 503, "证据分类字典不可用");
       const version = (await client.query(
         `INSERT INTO enterprise_asset_versions (tenant_id, asset_id, revision, class_code,
-           classification_status, classification_source, declared_document_type, created_by)
+           classification_status, classification_source, declared_document_type, created_by, expert_uploaded_by)
          SELECT a.tenant_id, a.id, 1, taxonomy.class_code, 'PROPOSED', 'MATERIAL_REQUEST',
-                e.declared_document_type, e.created_by
+                e.declared_document_type, e.created_by, e.expert_uploaded_by
          FROM enterprise_assets a
          JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = a.tenant_id
          JOIN portal_project_records r ON r.id = a.material_request_id AND r.tenant_id = a.tenant_id
@@ -607,7 +635,7 @@ async function setPortalEvidenceStatus(session, evidenceId, status, requestId = 
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
        VALUES ($1, $2, $3, $4, 'portal_evidence', $5, $6::jsonb)`,
-      [session.tenantId, session.userId, session.email, `portal.evidence.${status.toLowerCase()}`, evidenceId, JSON.stringify({ requestId })],
+      [session.tenantId, session.userId, session.email, `${expertProjectId ? "expert" : "portal"}.evidence.${status.toLowerCase()}`, evidenceId, JSON.stringify({ requestId })],
     );
     return { id: row.id, projectId: row.project_id, materialRequestId: row.material_request_id, version: row.version,
       filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256, storedAt: row.stored_at,
@@ -1231,19 +1259,21 @@ async function removePortalProductRecord(session, { recordId, requestId = null }
   }
 }
 
-async function updateRecordWith(client, session, { recordId, kind, record, changeReason = null, requestId = null }) {
+async function updateRecordWith(client, session, { recordId, kind, record, changeReason = null, requestId = null, editor = "customer", expectedProjectId = null }) {
   let payload = validatedRecord(kind, record);
   {
     const found = (await client.query(
       "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = $3",
       [recordId, session.tenantId, kind],
     )).rows[0];
-    if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+    if (!found || (expectedProjectId && found.project_id !== expectedProjectId)) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
     // Lock the project before the record, matching adoption and the annual seal.
     // The seal trigger also reads this row, so the reverse order can deadlock.
     const project = (await client.query("SELECT status, to_jsonb(portal_annual_projects)->>'sealed_at' AS sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id])).rows[0];
     if (!project || !["SETUP_DRAFT", "ACTIVE"].includes(project.status) || project.sealed_at) throw portalError("FORBIDDEN_ROLE", 403, "当前年度已封存或不能修改");
     changeReason = scopeChangeReason(project.status, changeReason);
+    if (editor === "expert" && (!(["product", "facility", "production_link"].includes(kind)) || !changeReason || changeReason.length < 10))
+      throw portalError("VALIDATION_FAILED", 400, "专家修订须说明原因（10–500 字）");
     const before = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0]?.payload;
     if (!before) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
     if (kind === "product") {
@@ -1290,23 +1320,28 @@ async function updateRecordWith(client, session, { recordId, kind, record, chang
     }
     const row = (await client.query(
       `UPDATE portal_project_records r SET payload = $4::jsonb
-       FROM portal_annual_projects p, tenant_memberships m, tenants t, users u
+       FROM portal_annual_projects p, tenants t, users u
        WHERE r.id = $1 AND r.tenant_id = $2 AND r.project_id = p.id
          AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
          AND (to_jsonb(p)->>'sealed_at') IS NULL
-         AND r.kind = $3 AND m.tenant_id = $2 AND m.user_id = $5
+         AND r.kind = $3
          AND t.id = $2 AND NOT t.is_demo AND t.archived_at IS NULL
          AND u.id = $5 AND u.is_active AND u.archived_at IS NULL
-         AND m.is_active AND m.archived_at IS NULL AND m.roles && $6::text[]
+         AND ${editor === "expert" ? `EXISTS (SELECT 1 FROM service_assignments a WHERE a.tenant_id = $2 AND a.project_id = r.project_id
+           AND a.staff_user_id = $5 AND a.role = 'EXPERT' AND a.revoked_at IS NULL)` : `EXISTS (SELECT 1 FROM tenant_memberships m
+           WHERE m.tenant_id = $2 AND m.user_id = $5 AND m.is_active AND m.archived_at IS NULL AND m.roles && $6::text[])`}
        RETURNING r.id, r.project_id, r.kind, r.payload, r.created_at`,
-      [recordId, session.tenantId, kind, JSON.stringify(payload), session.userId, ["customer_admin", "customer_owner"]],
+      editor === "expert" ? [recordId, session.tenantId, kind, JSON.stringify(payload), session.userId]
+        : [recordId, session.tenantId, kind, JSON.stringify(payload), session.userId, ["customer_admin", "customer_owner"]],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
-    await reviseMaster(client, { id: row.id, tenantId: session.tenantId, projectId: row.project_id, kind, payload, userId: session.userId });
+    // Expert revisions belong to this year until the enterprise confirms them; do not silently revise the reusable master.
+    if (editor !== "expert") await reviseMaster(client, { id: row.id, tenantId: session.tenantId, projectId: row.project_id, kind, payload, userId: session.userId });
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
-       VALUES ($1, $2, $3, 'portal.project.record.update', 'portal_project_record', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId: row.project_id, kind, changeReason, before, after: payload, requestId })],
+       VALUES ($1, $2, $3, $6, 'portal_project_record', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId: row.project_id, kind, changeReason, before, after: payload, requestId }),
+        editor === "expert" ? "portal.expert.scope.record.update" : "portal.project.record.update"],
     );
     return { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at };
   }

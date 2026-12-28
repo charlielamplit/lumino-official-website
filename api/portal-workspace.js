@@ -1,9 +1,12 @@
 import { platformDb } from "./_lib/platform-db.js";
 import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib/platform-api-response.js";
 import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
+import { createCosEvidenceStore } from "./_lib/portal-evidence-cos.js";
 import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 import energyExtraction from "../packages/platform/energy-extraction.js";
+import monitoringPlanAgent from "../packages/platform/monitoring-plan-agent.js";
+import monitoringPlanAgentJob from "../packages/platform/monitoring-plan-agent-job.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
 import { askExpertAgent, cleanChecks, EXPERT_TASKS, rulesAnswer } from "./_lib/expert-agent-ask.js";
@@ -24,9 +27,9 @@ function agentExtraction(session) {
 }
 
 // filename* carries the full name; the plain name is for clients that ignore it.
-function sendFile(response, { bytes, filename, asciiName = "cbam-deliverable.xlsx" }) {
+function sendFile(response, { bytes, filename, asciiName = "cbam-deliverable.xlsx", contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }) {
   response.statusCode = 200;
-  response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  response.setHeader("Content-Type", contentType);
   response.setHeader("Content-Disposition", `attachment; filename="${asciiName.replace(/[^A-Za-z0-9._-]/g, "")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
   response.setHeader("Cache-Control", "no-store");
   response.end(bytes);
@@ -96,13 +99,18 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.export === "deliverable") {
         return sendFile(response, await platformDb.cbamDeliverable(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
+      if (request.method === "GET" && request.query?.export === "monitoring_plan") {
+        return sendFile(response, await platformDb.monitoringPlanFile(staff, { projectId: request.query?.projectId, asExpert: true,
+          format: request.query?.format || "summary" }, { readEvidence: async (key) => (await createCosEvidenceStore()).get(key) }));
+      }
       if (request.method === "GET" && request.query?.export === "verification") {
         return sendFile(response, await platformDb.verificationPackage(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
         return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), ...await platformDb.expertJudgements(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
-          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
+          capabilities: { evidenceUpload: evidenceConfigured() },
+          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId, { assignmentRole: request.query?.assignmentRole }) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
       // #244: the expert's Agent. Same access as the review page; the model only where the
@@ -137,6 +145,21 @@ export default async function handler(request, response) {
           samePersonReason: request.body?.samePersonReason ?? null, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
       }
+      if (request.method === "PATCH" && request.body?.operation === "revise_expert_scope_record") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.reviseExpertScopeRecord(staff, { projectId: body.projectId, recordId: body.recordId,
+          kind: body.kind, record: body.record, changeReason: body.changeReason, expectedScopeSha256: body.expectedScopeSha256, requestId }), { requestId });
+      }
+      if (request.method === "PATCH" && request.body?.operation === "generate_plan_agent_topic") {
+        if (!evidenceConfigured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+        const body = request.body;
+        const job = await platformDb.enqueueMonitoringPlanAgentTopic(staff, { projectId: body.projectId, topicNumber: body.topicNumber, requestId });
+        if (job.status !== "QUEUED") return sendSuccess(response, { job, generation: null }, { requestId });
+        const extractor = energyExtraction.createModelExtractor(monitoringPlanAgent.config());
+        const generation = await monitoringPlanAgentJob.processMonitoringPlanAgentJob(platformDb,
+          await createCosEvidenceStore(), extractor, { jobId: job.id });
+        return sendSuccess(response, { job, generation }, { requestId });
+      }
       if (request.method === "PATCH") {
         const body = request.body || {};
         const projectId = body.projectId;
@@ -144,6 +167,8 @@ export default async function handler(request, response) {
           : body.operation === "issue_verifier_invite" ? await platformDb.issueVerifierInvite(staff, { projectId,
             caseId: body.caseId, email: body.email, requestId })
           : body.operation === "close_material_question" ? await platformDb.closeMaterialQuestion(staff, { projectId, questionId: body.questionId, text: body.text, requestId })
+          : body.operation === "review_plan_agent_job" ? await platformDb.reviewMonitoringPlanAgentJob(staff, { projectId, jobId: body.jobId,
+            decision: body.decision, note: body.note, requestId })
           : body.operation === "propose_default_path" ? await platformDb.proposeDefaultPath(staff, { projectId, snapshotId: body.snapshotId,
             estimateSha256: body.estimateSha256, productRecordId: body.productRecordId, facilityRecordId: body.facilityRecordId,
             precursorIndex: body.precursorIndex, reason: body.reason, requestId })
@@ -155,9 +180,22 @@ export default async function handler(request, response) {
               kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
               : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
                 : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "prepare_plan_sources" ? await platformDb.prepareMonitoringPlanSourceManifest(staff, { projectId, requestId })
+                  : body.operation === "start_plan_bilingual" ? await platformDb.startMonitoringPlanBilingual(staff, { projectId, requestId })
+                  : body.operation === "suggest_plan_translation" ? await platformDb.suggestMonitoringPlanTranslation(staff, {
+                    projectId, number: body.number, requestId })
+                  : body.operation === "update_plan_translation" ? await platformDb.updateMonitoringPlanTranslation(staff, {
+                    projectId, number: body.number, englishText: body.englishText, englishBasis: body.englishBasis, requestId })
+                  : body.operation === "submit_plan_bilingual" ? await platformDb.submitMonitoringPlanBilingual(staff, { projectId, requestId })
+                  : body.operation === "review_plan_bilingual" ? await platformDb.reviewMonitoringPlanBilingual(staff, {
+                    projectId, expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, requestId })
+                  : body.operation === "enqueue_plan_agent_topic" ? await platformDb.enqueueMonitoringPlanAgentTopic(staff, { projectId, topicNumber: body.topicNumber, requestId })
                   : body.operation === "prepare_estimate" ? await platformDb.prepareEstimate(staff, { projectId, snapshotId: body.snapshotId,
                     estimateSha256: body.estimateSha256, requestId })
-                  : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, requestId })
+                  : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, source: body.source, check: body.check, requestId })
+                    : body.operation === "update_plan_annex" ? await platformDb.updateMonitoringPlanAnnex(staff, { projectId, number: body.number,
+                      applicability: body.applicability, chineseText: body.chineseText, englishText: body.englishText, basis: body.basis,
+                      evidence: body.evidence, diagramEvidenceId: body.diagramEvidenceId, requestId })
                     : body.operation === "update_plan_control" ? await platformDb.updateMonitoringPlanControl(staff, { projectId, key: body.key,
                       applicability: body.applicability, procedure: body.procedure, frequency: body.frequency,
                       ownerRole: body.ownerRole, record: body.record, reason: body.reason, requestId })
@@ -263,6 +301,10 @@ export default async function handler(request, response) {
     }
     if (request.method === "GET" && request.query?.export === "deliverable") {
       return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
+    }
+    if (request.method === "GET" && request.query?.export === "monitoring_plan") {
+      return sendFile(response, await platformDb.monitoringPlanFile(session, { projectId: request.query?.projectId,
+        format: request.query?.format || "summary" }, { readEvidence: async (key) => (await createCosEvidenceStore()).get(key) }));
     }
     if (request.method === "GET" && request.query?.export === "quarter_export_pack") {
       return sendFile(response, await platformDb.quarterExportPackFile(session, { versionId: request.query?.versionId, requestId }));
@@ -416,6 +458,11 @@ export default async function handler(request, response) {
       }
       if (request.body?.operation === "comment_plan") {
         return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
+      }
+      if (request.body?.operation === "request_plan_revision") {
+        return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId,
+          section: request.body?.section, text: request.body?.text, revisionRequest: true,
+          expectedSha256: request.body?.expectedSha256, requestId }), { requestId });
       }
       if (request.body?.operation === "link_control_evidence") {
         const body = request.body;

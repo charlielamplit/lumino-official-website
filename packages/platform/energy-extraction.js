@@ -210,12 +210,22 @@ function createModelExtractor(config, fetchImpl = fetch) {
         upstream = await fetchImpl(`${config.base}/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }] }),
+          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }],
+            ...(config.maxTokens ? { max_tokens: config.maxTokens, stream: false } : {}) }),
           redirect: "error",
           signal: AbortSignal.timeout(60_000),
         });
       } catch { throw Object.assign(new Error("provider unreachable"), { code: "PROVIDER_UNAVAILABLE", retryable: true }); }
       if (!upstream.ok) {
+        // Aiberm may return 401 with this message when the token's own quota
+        // or the account balance is insufficient. The API key can still be valid.
+        if (upstream.status === 401 || upstream.status === 402) {
+          let providerError = null;
+          try { providerError = await upstream.json(); } catch { /* preserve the generic rejection */ }
+          if (/insufficient\s+balance/i.test(String(providerError?.error?.message || ""))) {
+            throw Object.assign(new Error("provider quota unavailable"), { code: "PROVIDER_QUOTA_REJECTED", retryable: false });
+          }
+        }
         const retryable = upstream.status === 429 || upstream.status >= 500;
         throw Object.assign(new Error("provider error"), { code: retryable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_REJECTED", retryable });
       }
