@@ -12,6 +12,8 @@ const { precursorKey } = require("../product-variants.js");
 const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
+const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
+const { processFlowDraft } = require("../monitoring-plan-flow.js");
 const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
 const { translationProgress, translationSha } = require("../monitoring-plan-bilingual.js");
 const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
@@ -49,8 +51,10 @@ async function planState(client, tenantId, projectId) {
      WHERE m.tenant_id = $1 AND m.project_id = $2 ORDER BY m.revision DESC LIMIT 10`, [tenantId, projectId],
   )).rows;
   if (!rows.length) return { latest: null, published: null, signed: null, revisions: [], revisionRequests: [], events: [], scopeSha256: (await scopeContent(client, tenantId, projectId)).sha256 };
-  const { sha256: scopeSha256 } = await scopeContent(client, tenantId, projectId);
+  const { sha256: scopeSha256, content: currentScope } = await scopeContent(client, tenantId, projectId);
   const view = (row, withComments) => row && ({ id: row.id, revision: row.revision, status: row.status, content: row.content, contentSha256: row.content_sha256,
+    ledgerFormDrafts: ledgerFormDrafts(row.content),
+    processFlowDraft: row.scope_sha256 === scopeSha256 ? processFlowDraft(currentScope) : [],
     annexReadiness: annexReadiness(row.content),
     preparedBy: row.prepared_by_name, preparedAt: row.prepared_at, publishedBy: row.published_by_name, publishedAt: row.published_at, decidedBy: row.decided_by_name,
     decidedAt: row.decided_at, decisionNote: row.decision_note, current: row.scope_sha256 === scopeSha256, comments: withComments,

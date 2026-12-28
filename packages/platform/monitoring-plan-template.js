@@ -8,6 +8,18 @@ const short = (value) => String(value ?? "").trim().slice(0, 160);
 const list = (values) => values.filter(Boolean).slice(0, 12);
 const joined = (values) => list(values).join("、") || "尚未登记";
 
+function qualityControlDraft(facilities, data, controls) {
+  const sites = joined(facilities.map((facility) => short(facility.name)));
+  const streams = joined([...new Set(data.map((item) => short(item.title)).filter(Boolean))]);
+  return `本计划的质量控制按设施分别执行，覆盖 ${sites}。纳入核对的数据链包括 ${streams}。各项原始记录按设施、产品、批次或期间标识，与计划中的数据来源、计量位置及责任岗位保持对应。
+一、计量设备质量保证。逐设施建立计量器具清单，记录设备编号、位置、所测参数、量程、读数规则、检定或校准状态及有效期。原料和成品重量须核对实际称量方式；如使用地磅，应记录地磅编号、称重单、校验或检定文件，并核对皮重、净重与台账数量。燃气、电力及其他能源须核对表计编号、安装位置、起止读数、倍率、温压基准与账单。[[请企业逐设施确认实际使用的表计、地磅和其他监测设备；未使用的设备不得写成既有事实。]]
+二、数据流与风险。原件形成后，按录入、汇总、计算和审批顺序保留版本与责任岗位。采购、入库、领用、退料、期末库存分别记账；合格品产量、入库、出库和出口分别记录。按月或批次交叉核对物料、能源、产量及外协往返，差异须查明原因并保留处理记录。[[请核定各设施实际对账周期、差异触发条件和处理人。]]
+三、信息系统与职责。记录原始系统、导出文件、权限、备份及修订轨迹；数据录入、复核和批准由具名岗位承担，变更保留修改前后数值、原因和批准记录。[[请确认使用的系统、岗位分工及备份和权限控制。]]
+四、内部复核与纠错。复核人员抽查原始凭证、表计或称重记录、计算公式、单位换算和跨表一致性。发现缺月、重复、错分设施、异常读数或版本冲突时，登记问题、追溯原件、修正数据并复核修正结果；不能直接以零或估计值替代。[[请确认复核频次、抽查样本、纠错流程和保留的记录。]]
+五、外协与记录保存。外协的发出、回厂、损耗和用能按产品批次与承包方记录，核对双方单据及分摊依据。原件、校准文件、台账、复核和纠错记录按受控版本归档，能追溯到最终报告数值。[[请确认外协适用性、证据获取方式、保存位置及版本责任岗位。]]
+本章按 ${controls.length} 项逐设施控制逐一审查。上述未核实项须由专家对照企业实际程序、设备清单和原件修订后，才可写入中文确认稿。`;
+}
+
 function planTemplateSuggestions(scope, plan) {
   if (!scope || !plan) return [];
   const year = short(plan.year);
@@ -49,7 +61,7 @@ function planTemplateSuggestions(scope, plan) {
     19: ["如涉及进口电力实际排放，应说明电力来源、数量、因子及适用条件的证据。[[请判断适用性并核对来源专属证据。]]", facilityFacts],
     20: ["如涉及废气的产生、使用、转移或外送，应按工序和计量点追踪。[[请核对废气流是否存在，记录数量、能量含量和分配方法，或说明不适用。]]", facilityFacts],
     21: ["只有装置实际存在且有证据支持时，才说明碳捕集、封存或利用过程。[[请核对设备与转移是否存在，记录法规和计量依据。]]", facilityFacts],
-    22: [`质量控制体系应覆盖计量保证、数据流、信息系统、职责分离、内部复核、纠错、外协和记录保管。当前计划列有 ${controls.length} 项逐设施控制。[[请逐项核对实际程序、责任岗位、频次、留存记录及独立复核。]]`, controlFacts],
+    22: [qualityControlDraft(facilities, data, controls), controlFacts],
   };
   return TOPICS.filter(([number]) => number !== 1).map(([number]) => ({ number,
     chineseText: templates[number][0], facts: list(templates[number][1]) }));

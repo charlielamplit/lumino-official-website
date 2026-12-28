@@ -16,6 +16,7 @@ const { compileAssistedReview } = require("../../packages/platform/monitoring-pl
 
 const digest = (kind, value) => crypto.createHash(kind).update(value).digest("hex");
 const fail = (code) => Object.assign(new Error(code), { code });
+const PROMPT_VERSION = "codex-assisted-review-3-zh";
 const [filePath, projectId, expectedManifestSha, mode] = process.argv.slice(2);
 if (!filePath || !/^[0-9a-f-]{36}$/i.test(projectId || "") || !/^[0-9a-f]{64}$/i.test(expectedManifestSha || "")
   || !["--check", "--apply"].includes(mode)) throw fail("ASSISTED_IMPORT_ARGUMENTS_INVALID");
@@ -82,20 +83,20 @@ try {
     for (const topic of compiled.topics) {
       const existing = (await client.query(
         `SELECT id FROM monitoring_plan_agent_jobs WHERE source_manifest_id = $1 AND topic_number = $2
-         AND prompt_version = 'codex-assisted-review-2-zh' AND provider = 'codex-session'`,
-        [saved.id, topic.number],
+         AND prompt_version = $3 AND provider = 'codex-session'`,
+        [saved.id, topic.number, PROMPT_VERSION],
       )).rows[0];
       if (existing) throw fail("ASSISTED_REVIEW_ALREADY_IMPORTED");
       const job = (await client.query(
         `INSERT INTO monitoring_plan_agent_jobs
          (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model,
           status, attempts, questions, source_line_count, usage, draft_suggestion, created_by, finished_at)
-         VALUES ($1,$2,$3,$4,$5,'codex-assisted-review-2-zh','codex-session','chatgpt-session',
+         VALUES ($1,$2,$3,$4,$5,$11,'codex-session','chatgpt-session',
           $6,1,$7::jsonb,$8,$9::jsonb,$10::jsonb,NULL,now()) RETURNING id`,
         [project.tenant_id, projectId, plan.id, saved.id, topic.number, topic.status,
           JSON.stringify(topic.questions), compiled.sourceLineCount,
           JSON.stringify({ externalAibermTokens: 0, packageSha256: digest("sha256", inputBytes) }),
-          JSON.stringify(topic.draftSuggestion)],
+          JSON.stringify(topic.draftSuggestion), PROMPT_VERSION],
       )).rows[0];
       for (const item of topic.items) await client.query(
         `INSERT INTO monitoring_plan_agent_candidates
@@ -111,7 +112,7 @@ try {
        VALUES ($1,NULL,NULL,'portal.monitoring_plan.assisted_import','monitoring_plan',$2,$3::jsonb)`,
       [project.tenant_id, plan.id, JSON.stringify({ projectId, revision: plan.revision,
         origin: "Codex 本地辅助起草", manifestSha256: saved.manifest_sha256,
-        packageSha256: digest("sha256", inputBytes), imported })],
+        packageSha256: digest("sha256", inputBytes), promptVersion: PROMPT_VERSION, imported })],
     );
     await client.query("COMMIT");
     console.log(JSON.stringify({ mode: "applied", manifest: saved.manifest_sha256.slice(0, 12), imported }));

@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const { draftPlan, editControl } = require("../monitoring-plan.js");
 const { TOPICS, editAnnexItem, annexReadiness } = require("../monitoring-plan-annex.js");
 const { planTemplateSuggestions } = require("../monitoring-plan-template.js");
+const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
+const { processFlowDraft } = require("../monitoring-plan-flow.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 
 const diagramId = "12345678-1234-1234-1234-123456789abc";
@@ -25,11 +27,41 @@ test("confirmed scope produces 21 reviewable chapter templates without completin
   assert.equal(suggestions.length, 21);
   assert.match(suggestions.find((item) => item.number === 3).chineseText, /72091690/);
   assert.match(suggestions.find((item) => item.number === 14).facts.join(" "), /Supplier A/);
+  const quality = suggestions.find((item) => item.number === 22).chineseText;
+  assert.match(quality, /Plant 1/);
+  assert.match(quality, /地磅编号|表计编号/);
+  assert.match(quality, /采购、入库、领用、退料/);
+  assert.doesNotMatch(quality, /建议/);
   assert.ok(suggestions.every((item) => item.chineseText.includes("[[")));
   assert.equal(annexReadiness(content).done, 1);
   editAnnexItem(content, 3, { applicability: "APPLICABLE", chineseText: suggestions.find((item) => item.number === 3).chineseText,
     basis: "Confirmed annual scope", evidence: "E-01" });
   assert.equal(annexReadiness(content).done, 1, "unresolved template markers cannot pass the review gate");
+});
+
+test("ledger forms follow actual data chains and leave unverified equipment unclaimed", () => {
+  const content = draftPlan({ products: [{ id: "p1", name: "Steel", cnCode: "72091690", cbamMethod: "ACTUAL",
+    precursors: [{ cnCode: "72083900", sourcing: "PURCHASED", supplier: "Supplier A" }] }],
+  facilities: [{ id: "f1", name: "Plant 1", location: "Foshan" }],
+  links: [{ facilityId: "f1", productId: "p1", outsourced: [] }] }, { year: 2026 });
+  const forms = ledgerFormDrafts(content);
+  assert.ok(forms.some((form) => form.code === "M1" && form.fields.includes("称重/验收凭证")));
+  assert.ok(forms.some((form) => form.code === "M7" && form.fields.includes("仪表/地磅编号")));
+  assert.ok(forms.some((form) => form.code === "M8" && form.fields.includes("差异及原因")));
+  assert.ok(!forms.some((form) => form.code === "M5"), "no outsourced records without an outsourced route");
+  assert.ok(!forms.some((form) => form.code === "M9"), "no traded goods form without a matching scope item");
+  assert.equal(forms.find((form) => form.code === "M7").sources.length, 0);
+});
+
+test("process sketch follows the confirmed facility-product links without adding meter claims", () => {
+  const routes = processFlowDraft({ products: [{ id: "p1", name: "冷轧钢板", cnCode: "72091690",
+    precursors: [{ cnCode: "72083900", supplier: "甲钢厂" }] }],
+  facilities: [{ id: "f1", name: "一厂", location: "佛山" }],
+  links: [{ facilityId: "f1", productId: "p1", processSummary: "冷轧、检验", outsourced: [] }] });
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].process, "冷轧、检验");
+  assert.equal(routes[0].precursors[0].cnCode, "72083900");
+  assert.ok(!Object.hasOwn(routes[0], "meters"));
 });
 
 test("22 plan sections require a project decision and a controlled boundary diagram", () => {
