@@ -57,12 +57,14 @@ function realOverviewProgress(progress, summary, selected = null) {
   const currentTitle = summary?.phaseTitle || progress?.phases?.current?.title || "";
   const currentIndex = REAL_OVERVIEW_PHASES.findIndex(([title]) => title === currentTitle);
   const active = !available ? -1 : currentIndex >= 0 ? currentIndex : done < 5 ? done : -1;
-  const rows = REAL_OVERVIEW_PHASES.map(([title, , core], index) => {
+  const phases = REAL_OVERVIEW_PHASES.map(([title, , core], index) => {
     const state = !available ? "待同步" : index < done ? "已完成" : index === active ? "进行中" : "未开始";
     const tone = !available ? "locked" : index < done ? "" : index === active ? "warn" : "locked";
-    return `<li><button class="cbam-overview__phase${index === active ? " is-current" : ""}${index === selected ? " is-selected" : ""}" type="button" data-real-road="${index}" data-customer-view="roadmap" aria-label="查看阶段 ${index + 1}：${safe(title)}，${state}"${index === active ? ' aria-current="step"' : ""}${selected !== null ? ` aria-pressed="${index === selected}"` : ""}><small>${String(index + 1).padStart(2, "0")}</small><strong>${safe(title)}</strong>${statusChip(state, tone)}${selected !== null ? `<span class="cbam-overview__phase-core">${safe(core)}</span>` : ""}</button></li>`;
-  }).join("");
-  return `<section class="ds-card cbam-overview__progress" aria-label="全年五阶段进度"><header class="ds-card__head"><div><h2>全年进度</h2><span>${available ? `${Math.min(done, 5)}/5 阶段已完成${currentTitle ? ` · 当前：${safe(currentTitle)}` : ""}` : "企业进度待同步"}</span></div><button class="text-button" type="button" data-customer-view="roadmap">查看完整流程 →</button></header><ol>${rows}</ol></section>`;
+    return { title, status: state, tone, current: index === active, selected: index === selected, selectable: selected !== null,
+      detail: selected !== null ? core : "", actionAttrs: `data-real-road="${index}" data-customer-view="roadmap"` };
+  });
+  return cbamProjectPhaseRail({ phases, summary: available ? `${Math.min(done, 5)}/5 阶段已完成${currentTitle ? ` · 当前：${currentTitle}` : ""}` : "企业进度待同步",
+    actionAttrs: 'data-customer-view="roadmap"' });
 }
 
 // The project overview states the yearly facts first, then the parallel work and its delivery gates.
