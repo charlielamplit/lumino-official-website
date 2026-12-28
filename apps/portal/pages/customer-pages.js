@@ -1006,6 +1006,18 @@
       <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${periodPanel}${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>${supplierHint}</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
   }
 
+  // One yearly scope workspace for customers and assigned staff. Callers supply
+  // only their authorized data and actions; the section structure stays shared.
+  function projectScopeWorkspace({ year, eyebrow = "年度范围", headline, description, status, statusTone = "", counts, notice = "", action = "", current = "products", tabAttribute, tabPrefix = "", content, includeChanges = true }) {
+    const tabs = [["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(includeChanges ? [["changes", "导入与变更记录"]] : [])];
+    return `<section class="prod-page" aria-label="产品与设施"><section class="panel prod-scope-summary" aria-label="${safe(year)} 年度范围摘要">
+      <div class="prod-scope-summary__lead"><div><small>${safe(eyebrow)} · ${safe(year)}</small><strong>${safe(headline)}</strong><span>${safe(description)}</span></div>${statusChip(status, statusTone)}</div>
+      <dl class="prod-scope-summary__counts">${counts.map(([label, value]) => `<div><dt>${safe(label)}</dt><dd>${safe(value)}</dd></div>`).join("")}</dl>
+      ${action}${notice}</section></section>
+      <nav class="cbam-section-tabs" aria-label="产品与设施内部页面">${tabs.map(([id, label]) => `<button type="button" class="${current === id ? "is-active" : ""}" ${tabAttribute}="${safe(tabPrefix + id)}" aria-current="${current === id ? "page" : "false"}">${safe(label)}</button>`).join("")}</nav>
+      <section class="prod-page" aria-label="${current === "products" ? "年度产品" : current === "facilities" ? "生产设施与路线" : "导入与变更"}">${content}</section>`;
+  }
+
   function renderTenantCbamDetails(data, project, records, counts, productTab, dataTab) {
     const org = safe(data.tenant.name);
     const year = safe(project?.year || "待建立");
@@ -1045,13 +1057,9 @@
       </section></div>`;
 
     const pendingScope = (data.scope?.candidates || []).filter((item) => item.projectId === project?.id && item.status === "READY_FOR_REVIEW");
-    const scopeSummary = `<section class="panel prod-scope-summary" aria-label="${safe(year)} 年度范围摘要">
-      <div class="prod-scope-summary__lead"><div><small>${contributorOnly ? "我的关联范围" : "年度范围"} · ${year}</small><strong>${contributorOnly ? "与你的材料任务相关" : scopeConfirmation?.current ? "当前范围已确认" : scopeConfirmation ? "范围变更后待重新确认" : "范围仍在草稿中"}</strong>
-        <span>${contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${safe(scopeConfirmation.revision)} 版由 ${safe(scopeConfirmation.confirmedBy)} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${safe(scope.blockers.length)} 项需要处理。` : "可在产品清单核对后具名确认。"}</span></div>${statusChip(contributorOnly ? "只读 · 我的范围" : scopeLabel[0], contributorOnly ? "locked" : scopeLabel[1])}</div>
-      <dl class="prod-scope-summary__counts"><div><dt>${contributorOnly ? "相关产品" : "年度产品"}</dt><dd>${products.length}</dd></div><div><dt>不同 CN 编码</dt><dd>${new Set(products.map((item) => item.cnCode)).size}</dd></div><div><dt>${contributorOnly ? "相关设施" : "生产设施"}</dt><dd>${facilities.length}</dd></div><div><dt>生产关系</dt><dd>${links.length}</dd></div></dl>
-      ${!contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : ""}
-      ${!contributorOnly && project?.status === "ACTIVE" && !project.sealedAt ? `<p class="prod-scope-summary__impact">已启动年度如需纠正产品、设施或生产路线，${realIsEditor(data) ? "请从清单修改并说明原因；保存后按影响重新确认范围及下游版本。" : "由企业管理员或项目负责人修订并重新确认受影响版本。"}有业务引用的产品不能直接删除。</p>` : ""}
-      ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}</section>`;
+    const scopeAction = !contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : "";
+    const scopeNotice = `${!contributorOnly && project?.status === "ACTIVE" && !project.sealedAt ? `<p class="prod-scope-summary__impact">已启动年度如需纠正产品、设施或生产路线，${realIsEditor(data) ? "请从清单修改并说明原因；保存后按影响重新确认范围及下游版本。" : "由企业管理员或项目负责人修订并重新确认受影响版本。"}有业务引用的产品不能直接删除。</p>` : ""}
+      ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}`;
     const calculationCurrent = Boolean(cbam?.estimate && cbam.snapshots?.[0]?.current);
     const calculationState = contributorOnly ? "由项目负责人查看" : !cbam?.estimate ? "待核算" : !calculationCurrent ? "输入已变化，待重算"
       : cbam.review?.current && cbam.review.decision === "APPROVED" ? "专家已复核" : "内部测算，待复核";
@@ -1097,9 +1105,11 @@
         : `${!contributorOnly && scopeConfirmation?.current ? customerScopeConfirmation(data, project, records) : ""}${(project && realScopeHistory(data, project)) || systemStatePanel({ title: "尚无导入与变更记录", reason: "上传范围资料或具名确认后，会在这里留下处理和版本记录。", primary: { label: "查看产品清单", attrs: 'data-customer-tab="products:products"' } })}`;
     document.querySelector('[data-customer-view-panel="products"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}</div>`)}
-      <section class="prod-page" aria-label="产品与设施">${scopeSummary}</section>
-      ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(!contributorOnly ? [["changes", "导入与变更记录"]] : [])], productTab, "产品与设施内部页面", "products")}
-      <section class="prod-page" aria-label="${productTab === "products" ? "年度产品" : productTab === "facilities" ? "生产设施与路线" : "导入与变更"}">${productContent}</section>`;
+      ${projectScopeWorkspace({ year, eyebrow: contributorOnly ? "我的关联范围" : "年度范围", headline: contributorOnly ? "与你的材料任务相关" : scopeConfirmation?.current ? "当前范围已确认" : scopeConfirmation ? "范围变更后待重新确认" : "范围仍在草稿中",
+        description: contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${scopeConfirmation.revision} 版由 ${scopeConfirmation.confirmedBy} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${scope.blockers.length} 项需要处理。` : "可在产品清单核对后具名确认。",
+        status: contributorOnly ? "只读 · 我的范围" : scopeLabel[0], statusTone: contributorOnly ? "locked" : scopeLabel[1],
+        counts: [[contributorOnly ? "相关产品" : "年度产品", products.length], ["不同 CN 编码", new Set(products.map((item) => item.cnCode)).size], [contributorOnly ? "相关设施" : "生产设施", facilities.length], ["生产关系", links.length]],
+        notice: scopeNotice, action: scopeAction, current: productTab, tabAttribute: "data-customer-tab", tabPrefix: "products:", content: productContent, includeChanges: !contributorOnly })}`;
     $("#customerProductScopeDialogBody").innerHTML = contributorOnly ? "" : customerProductScopeEditor(data, project, products);
 
     const dataReason = products.length && products.every((item) => item.cbamMethod === "EU_DEFAULT") ? "这些产品采用欧盟默认值。核对原产国和申报数量后，在下方锁定快照并测算；报关和数量凭证仍须留档。"
@@ -1338,6 +1348,31 @@
       ${comments && (!sectionIds || sectionIds.includes("comments")) ? `<section class="plan-section"><h4>批注与修订申请</h4><ul class="verification-history">${comments}</ul></section>` : ""}`;
   }
 
+  function monitoringLedgerFormsHtml(plan) {
+    const forms = plan?.ledgerFormDrafts || [];
+    if (!forms.length) return "";
+    const facilities = [...new Set(forms.map((form) => form.facilityName))];
+    return `<section class="plan-ledger-forms" aria-label="监测台账字段与对账表">
+      <div class="plan-ledger-forms__head"><div><h3>监测台账与对账表</h3><p>按当前设施和数据链生成字段结构，供专家核定实际系统、计量点、记录责任与对账规则。空表不代表企业已经执行；原始记录仍在“材料与数据”上传和确认。</p></div><span>${forms.length} 张字段表 · ${facilities.length} 座设施</span></div>
+      <div class="plan-ledger-forms__list">${forms.map((form) => `<details class="plan-ledger-form"><summary><span class="plan-ledger-form__code">${safe(form.code)}</span><strong>${safe(form.title)}</strong><small>${safe(form.facilityName)}</small></summary>
+        <div class="plan-ledger-form__body"><p><strong>关联的数据项：</strong>${safe(form.dataItems.join("、"))}</p>
+        <div><strong>记录字段</strong><ol>${form.fields.map((field) => `<li>${safe(field)}</li>`).join("")}</ol></div>
+        <dl><div><dt>实际来源</dt><dd>${safe(form.sources.join("；") || "待企业提供、专家核定")}</dd></div><div><dt>交叉核对</dt><dd>${safe(form.checks.join("；") || "待专家核定")}</dd></div><div><dt>责任岗位</dt><dd>${safe(form.ownerRoles.join("、") || "待企业确认")}</dd></div></dl>
+        <p class="plan-ledger-form__note">字段模板尚未写入已批准的正式章节。专家应在数据项和对应正式章节中确认实际做法，再进入复核与企业确认。</p></div></details>`).join("")}</div></section>`;
+  }
+
+  function monitoringFlowHtml(plan) {
+    const routes = plan?.processFlowDraft || [];
+    if (!routes.length) return `<section class="plan-process-flow"><div class="plan-ledger-forms__head"><div><h3>工艺关系示意</h3><p>当前版本尚无可由年度范围生成的结构化路线。请核对上方文字摘要，并由专家关联受控边界图。</p></div></div></section>`;
+    return `<section class="plan-process-flow" aria-label="工艺关系示意图"><div class="plan-ledger-forms__head"><div><h3>工艺关系示意图 · 待核定</h3><p>依据本版年度范围绘制设施、投入、工序、产品和外协关系。计量点、排放点、工序先后及边界归属仍需对照现场资料核定；第 13 项的正式受控图件须另行上传并复核。</p></div><span>${routes.length} 条产品路线</span></div>
+      <div class="plan-process-flow__list">${routes.map((route, index) => `<figure class="plan-process-flow__route"><figcaption>${String(index + 1).padStart(2, "0")} · ${safe(route.facility)} → ${safe(route.product)}</figcaption>
+        <div class="plan-process-flow__nodes"><div class="plan-process-flow__node"><small>投入 / 前体</small><strong>${route.precursors.length ? safe(route.precursors.map((item) => `CN ${item.cnCode || "待补"}`).join("、")) : "投入待核对"}</strong></div>
+          <div class="plan-process-flow__node"><small>设施</small><strong>${safe(route.facility)}</strong><span>${safe(route.location || "地点待核对")}</span></div>
+          <div class="plan-process-flow__node"><small>工序摘要</small><strong>${safe(route.process)}</strong></div>
+          <div class="plan-process-flow__node"><small>产出</small><strong>${safe(route.product)}</strong><span>CN ${safe(route.cnCode || "待补")}</span></div></div>
+        ${route.outsourced.length ? `<div class="plan-process-flow__outsourced"><strong>外协节点 · 待核边界</strong>${route.outsourced.map((step) => `<span>${safe(step.step || "工序待核")} · ${safe(step.contractor || "承包方待核")}</span>`).join("")}</div>` : ""}</figure>`).join("")}</div></section>`;
+  }
+
   // The 22 Annex II A.5 topics are a review map, not a claim that the current
   // summary workbook contains a complete, approved monitoring plan.
   const monitoringTopics = [
@@ -1492,14 +1527,14 @@
         ${state?.drafting || state?.reviewing ? `<p class="plan-revision-note">${state.drafting ? "新版正在由 Lumino 编制" : "新版正在复核"}；这里展示的仍是第 ${safe(plan.revision)} 版已发布内容。</p>` : ""}
         ${responsibility}${source}<div class="plan-worklist"><div class="plan-worklist__head"><h3>现在需要处理</h3></div><ul class="plan-next-list"><li>企业核对装置、产品、前体、单据及实际执行做法；源资料可在相应页面修改。${plan.status === "PUBLISHED" ? "待签收版可在“版本与交付”逐项批注并要求修订。" : "已签收版可在“版本与交付”申请修订；原签收内容保持不变。"}</li><li>Lumino 编制专家先核对中文候选、数据方法和质量控制，复核人独立审核中文确认稿；企业确认后再准备中英对照版。</li><li>签收只确认这一版已发布内容；数据采集可同步进行，正式测算仍受版本门禁约束。</li></ul><button class="text-button" type="button" data-plan-go="versions">${canSign ? "前往审阅与签收" : "查看版本与交付状态"} →</button></div>` , true)}
       ${monitoringTab("scope", "边界与路线", `<div class="plan-tab-intro"><h3>装置、产品与生产边界</h3><p>企业提供可核查的生产事实；专家判断 CBAM 边界、功能单位、非 CBAM 商品和基准。下方是当前摘要，未登记的内容保持“待补”，不从模板推定。</p><button class="text-button" type="button" data-customer-view="products">核对产品与设施 →</button>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
-        ${monitoringPlanHtml(plan, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}${monitoringAnnexHtml(plan, "scope")}`)}
+        ${monitoringPlanHtml(plan, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}${monitoringFlowHtml(plan)}${monitoringAnnexHtml(plan, "scope")}`)}
       ${monitoringTab("methods", "数据与方法", `<div class="plan-tab-intro"><h3>业务数据链与监测方法</h3><p>先核对每类原始事实如何形成，再看已发布版的收集方法。计划中提到某种单据，不代表该数据已单独采集、对账或获专家确认。</p><button class="text-button" type="button" data-customer-view="data-calculation">查看材料与数据 →</button>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
         ${plan.status === "SIGNED" && missingBusinessItems.length ? `<div class="plan-method-gap"><strong>本版计划尚未包含逐行业务台账</strong><p>已签收的第 ${safe(plan.revision)} 版缺少${safe(missingBusinessItems.length)}类原料或成品流转计划项。旧版不自动补写；请由项目负责人和编制专家按版本流程修订、复核并重新签收，之后可在对应证据链中核对 Agent 候选或人工逐行登记。</p></div>` : ""}
         <div class="plan-method-overview"><div><small>计划数据项</small><strong>${items.length}</strong></div><div><small>资料收集项</small><strong>${items.filter((item) => item.request).length}</strong></div><div><small>来源或核对待补</small><strong>${items.filter((item) => !item.source || !item.check).length}</strong></div></div>
         ${monitoringDataChainCoverage(items)}
         ${monitoringPlanHtml(plan, { sectionIds: ["data"], showHead: false, workspace: data, project, canLink: canEdit && plan.status === "SIGNED" && plan.current })}
         <details class="plan-method-appendix"><summary>其他方法与质量说明</summary>${monitoringPlanHtml(plan, { sectionIds: ["defaults", "quality"], showHead: false })}</details>
-        ${monitoringAnnexHtml(plan, "method")}`)}
+        ${monitoringLedgerFormsHtml(plan)}${monitoringAnnexHtml(plan, "method")}`)}
       ${monitoringTab("quality", "质量控制", `<div class="plan-tab-intro"><h3>企业实际执行的控制</h3><p>逐设施核对计量、数据流、人员分工、复核、纠错及记录保存。企业说明真实程序并保留凭证；专家判断充分性和不适用依据。</p>${plan.status === "PUBLISHED" ? '<button class="text-button" type="button" data-plan-go="versions">提出计划修改 →</button>' : ""}</div>
         ${controls.length ? `<div class="plan-quality-overview"><div><small>逐设施控制清单</small><strong>${controls.filter((item) => item.reviewed).length}/${controls.length} 项已核对</strong></div><div><small>覆盖设施</small><strong>${new Set(controls.map((item) => item.facilityId)).size} 座</strong></div><div><small>法定控制类别</small><strong>8 类</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality", "controls"], showHead: false, projectId: project.id, evidenceLinks: state?.evidenceLinks || [], assets: data.assets || [], canLink: canEdit && plan.status === "SIGNED" && plan.current })}` : `<div class="plan-quality-overview"><div><small>逐设施控制项</small><strong>0 项</strong></div><div><small>法定控制类别</small><strong>8 类待核对</strong></div><div><small>当前版本</small><strong>需新修订</strong></div></div>${monitoringPlanHtml(plan, { sectionIds: ["quality"], showHead: false })}${missingControlFramework()}`}${monitoringAnnexHtml(plan, "quality")}`)}
       ${monitoringTab("versions", "版本与交付", `<div class="plan-tab-intro"><h3>审阅、修订与留存</h3><p>摘要供核对数据收集安排。当前先审阅中文确认稿；企业确认后，英文翻译须另行对照复核才可交付中英对照文件。${plan.status === "SIGNED" ? "已签收内容不可直接改写；修订申请由专家纳入新版本复核。" : ""}</p><button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}">${data.tenant?.isDemo ? "下载摘要预览" : "下载计划摘要"}</button>${!data.tenant?.isDemo && plan.status === "SIGNED" && plan.current && plan.annexReadiness?.done === 22 ? `<button class="button button--primary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}" data-plan-format="formal">${plan.content.languageWorkflow === "ZH_FIRST" ? "下载已确认中文计划" : "下载正式英文计划"}</button>${state?.bilingual?.status === "APPROVED" && state.bilingual.planId === plan.id ? `<button class="button button--secondary button--sm" type="button" data-monitoring-plan-download="${safe(project.id)}" data-plan-format="bilingual">下载已复核中英对照版</button>` : ""}` : ""}</div>

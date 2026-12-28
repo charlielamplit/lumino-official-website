@@ -186,6 +186,52 @@ async function expertProject(staff, projectId, options = {}) {
   const cbam = (await portalCbam({ userId: staff.userId, tenantId: found.tenant_id, isDemo: false }, options)).find((item) => item.projectId === projectId) || null;
   const scope = await withClient((client) => scopeState(client, found.tenant_id, projectId), options);
   const { content } = await withClient((client) => scopeContent(client, found.tenant_id, projectId), options);
+  const scopeHistory = await withClient(async (client) => {
+    const confirmations = (await client.query(
+      `SELECT c.revision, c.content_sha256, c.confirmed_at, u.name AS actor
+       FROM scope_confirmations c LEFT JOIN users u ON u.id = c.confirmed_by
+       WHERE c.tenant_id = $1 AND c.project_id = $2 ORDER BY c.confirmed_at DESC LIMIT 30`,
+      [found.tenant_id, projectId],
+    )).rows.map((row) => ({ at: row.confirmed_at, title: `年度范围第 ${row.revision} 版确认`,
+      detail: `${row.actor || "已停用账号"} 具名确认`, state: row.content_sha256 === scope.sha256 ? "当前版本" : "历史版本" }));
+    const changes = (await client.query(
+      `SELECT a.action, a.created_at, a.payload, u.name AS actor FROM audit_events a
+       LEFT JOIN users u ON u.id = a.actor_user_id
+       WHERE a.tenant_id = $1 AND a.payload->>'projectId' = $2
+         AND a.action = ANY($3::text[]) AND a.payload->>'changeReason' IS NOT NULL
+       ORDER BY a.created_at DESC LIMIT 80`,
+      [found.tenant_id, projectId, ["portal.project.record.create", "portal.project.record.update", "portal.project.products.add", "portal.project.masters.reuse", "portal.project.master.adopt", "portal.expert.scope.record.update"]],
+    )).rows.map((row) => ({ at: row.created_at,
+      title: `${({ product: "产品", facility: "生产设施", production_link: "生产路线" })[row.payload.kind] || "年度范围"}修订`,
+      detail: `${row.actor || "已停用账号"} · 原因：${row.payload.changeReason}`, state: "已记录" }));
+    const candidates = (await client.query("SELECT to_regclass('scope_candidates') IS NOT NULL AS ready")).rows[0].ready
+      ? (await client.query(
+        `SELECT c.kind, c.proposal, c.status, c.created_at, c.decided_at, e.filename, u.name AS actor
+         FROM scope_candidates c JOIN portal_evidence e ON e.id = c.evidence_id AND e.tenant_id = c.tenant_id
+         LEFT JOIN users u ON u.id = c.decided_by
+         WHERE c.tenant_id = $1 AND c.project_id = $2 AND c.status <> 'SUPERSEDED'
+         ORDER BY c.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
+      )).rows.map((row) => ({ at: row.decided_at || row.created_at,
+        title: `${({ PRODUCT: "产品", PRECURSOR: "前体", OUTSOURCED_STEP: "外协工序" })[row.kind] || "范围"}候选 · ${row.proposal?.name || "待核对"}`,
+        detail: `来自 ${row.filename}${row.actor ? ` · ${row.actor} 处理` : ""}`,
+        state: ({ READY_FOR_REVIEW: "待核对", ACCEPTED: "已采用", REJECTED: "未采用" })[row.status] || "处理中" })) : [];
+    const files = (await client.query(
+      `SELECT e.filename, e.created_at, scan.status AS scan_status, parse.status AS parse_status
+       FROM portal_evidence e JOIN portal_project_records r ON r.id = e.material_request_id
+         AND r.tenant_id = e.tenant_id AND r.project_id = e.project_id
+       LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
+       LEFT JOIN LATERAL (SELECT status FROM evidence_parse_jobs
+                          WHERE tenant_id = $1 AND evidence_id = e.id
+                          ORDER BY created_at DESC, id DESC LIMIT 1) parse ON true
+       WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.status = 'STORED'
+         AND r.kind = 'material_request' AND r.payload->>'dataItemCode' = 'SCOPE_DOCUMENTS'
+       ORDER BY e.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
+    )).rows.map((row) => ({ at: row.created_at, title: `原件 · ${row.filename}`,
+      detail: "上传资料只作为候选来源；采用后才改变年度范围。",
+      state: row.scan_status === "FAILED" ? "安全检查失败" : row.scan_status !== "CLEAN" ? "安全检查中"
+        : row.parse_status === "FAILED" ? "文件解析失败" : row.parse_status === "SUCCEEDED" ? "文本已解析" : "文件解析中" }));
+    return [...confirmations, ...changes, ...candidates, ...files].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  }, options);
   const reviews = await withClient(async (client) => (await client.query(
     `SELECT decision, comment, reviewer_name, created_at, snapshot_id, estimate_sha256 FROM cbam_reviews WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at DESC, id DESC LIMIT 20`,
     [found.tenant_id, projectId],
@@ -204,7 +250,7 @@ async function expertProject(staff, projectId, options = {}) {
   )).rows.map((row) => ({ id: row.id, dataItemCode: row.data_item_code, ncv: row.ncv_gj, ef: row.ef_t_per_gj,
     source: row.source, proposer: row.proposer_name, proposedBy: row.proposed_by, decision: row.decision,
     note: row.note, reviewer: row.reviewer_name, samePersonReason: row.same_person_reason })), options);
-  return { projectId, assignmentRole: found.assignment_role, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews, facts, fuelReference: REFERENCE, factorProposals };
+  return { projectId, assignmentRole: found.assignment_role, tenantName: found.tenant_name, year: String(found.service_year), scope, scopeHistory, content, cbam, reviews, facts, fuelReference: REFERENCE, factorProposals };
 }
 
 async function reviseExpertScopeRecord(staff, { projectId, recordId, kind, record, changeReason, expectedScopeSha256, requestId = null } = {}, options = {}) {

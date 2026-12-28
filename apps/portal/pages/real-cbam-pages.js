@@ -727,6 +727,7 @@ function realScopeHistory(data, project) {
   const changeLabels = {
     "portal.project.record.create": "新增范围记录",
     "portal.project.record.update": "修改范围记录",
+    "portal.expert.scope.record.update": "专家修订范围记录",
     "portal.project.products.add": "批量加入产品",
     "portal.project.masters.reuse": "带入企业主档",
     "portal.project.master.adopt": "采用主档新版本",
