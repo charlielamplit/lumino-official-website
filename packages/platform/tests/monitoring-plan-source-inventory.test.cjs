@@ -16,7 +16,8 @@ test("only a current clean and matching derivative is ready for plan drafting", 
   assert.equal(sourceStatus({ ...base, replaced: true }), "HISTORICAL");
   assert.equal(sourceStatus({ ...base, voided: true }), "HISTORICAL");
   assert.deepEqual(sourceInventory([base])[0], { id: "evidence", filename: "ledger.pdf", documentType: "USAGE_LEDGER",
-    materialCode: null, sha256: "a".repeat(64), status: "PARSED_CURRENT", parseStatus: null, derivativeId: "derivative" });
+    materialCode: null, uploadedByExpert: null, sha256: "a".repeat(64), status: "PARSED_CURRENT", parseStatus: null, derivativeId: "derivative" });
+  assert.equal(sourceInventory([{ ...base, expert_uploaded_by_name: "王晨" }])[0].uploadedByExpert, "王晨");
 });
 
 test("source manifest is stable, includes only current matching derivatives, and records unreadable originals", () => {
