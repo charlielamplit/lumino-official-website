@@ -21,6 +21,8 @@ const renderExpert = vm.runInNewContext(`${source}\n${expertSource}\nexpertPlan`
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 const renderExpertSteps = vm.runInNewContext(`${source}\n${expertSource}\nexpertSteps`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
+const renderExpertMaterialQuestions = vm.runInNewContext(`${source}\n${expertSource}\nexpertMaterialQuestions`,
+  { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 
 test("customer plan has five focused tabs and labels the current file as a summary", () => {
   const content = draftPlan(scope, { year: 2026 });
@@ -215,6 +217,7 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
   assert.match(expert, /设施清单.xlsx · S1R2/);
   assert.match(expert, /data-plan-topic="2"/);
   assert.match(expert, /企业核实单 · 第 2 版/);
+  assert.match(expert, /class="plan-verification__group" open><summary><strong>02 · 装置与生产工艺/);
   assert.match(expert, /专家待筛选/);
   assert.doesNotMatch(expert, /data-plan-agent-enqueue=/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
@@ -238,6 +241,15 @@ test("expert can send reviewed plan questions through the existing customer evid
   assert.match(answered, /待专家处理/);
   assert.match(answered, /data-expert-question-close="question-1"/);
   assert.equal((answered.match(/name="planVerificationQuestion"/g) || []).length, 1, "sent question cannot be selected again");
+});
+
+test("plan verification questions stay in the plan workbench instead of the generic material queue", () => {
+  const html = renderExpertMaterialQuestions({ assignmentRole: "EXPERT", projectId: "project-1", questions: [
+    { question: "【监测计划·第2版·02章】请确认设备清单。", status: "OPEN" },
+    { question: "请提供供应商声明。", status: "OPEN", materialTitle: "前体资料", openedBy: "王晨" },
+  ] });
+  assert.doesNotMatch(html, /请确认设备清单/);
+  assert.match(html, /请提供供应商声明/);
 });
 
 test("local assisted plan draft is labelled and remains separate from approved content", () => {

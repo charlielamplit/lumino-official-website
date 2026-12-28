@@ -8339,7 +8339,12 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-agent-workbench__head small { color: var(--muted); }
 .plan-agent-workbench__head h4 { margin-top: 4px; }
 .plan-verification { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
-.plan-verification__rows { margin-top: 16px; border-top: 1px solid var(--line); }
+.plan-verification__groups { display: grid; gap: 8px; margin-top: 16px; }
+.plan-verification__group { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface, #fff); }
+.plan-verification__group > summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; }
+.plan-verification__group > summary span { color: var(--muted); font-size: .9em; }
+.plan-verification__group > summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.plan-verification__rows { padding: 0 16px 4px; border-top: 1px solid var(--line); }
 .plan-verification__row { display: grid; grid-template-columns: 145px minmax(0, 1fr) minmax(175px, 240px); gap: 12px 20px; align-items: start; padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
 .plan-verification__row > div:first-child { display: grid; justify-items: start; gap: 6px; }
 .plan-verification__row p { color: var(--ink); overflow-wrap: anywhere; }
@@ -8352,6 +8357,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
   .plan-agent-workbench { grid-template-columns: minmax(0, 1fr); }
   .plan-agent-outline { position: static; display: flex; overflow-x: auto; }
   .plan-agent-outline button { min-width: 185px; }
+  .plan-verification__group > summary { align-items: start; flex-wrap: wrap; }
   .plan-verification__row { grid-template-columns: minmax(0, 1fr); }
 }
 .plan-overview__delivery { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; margin-top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
