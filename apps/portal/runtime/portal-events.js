@@ -293,6 +293,7 @@
     syncCustomerBell(project);
     $("#agentRuntimeLayer").hidden = true;
     $("#agentRuntimeLayer").replaceChildren();
+    document.body.classList.remove("expert-agent-open");
     const inCbam = REAL_CBAM_VIEWS.has(view) || view === "setup" || view === "new-year";
     const railItems = customerGlobalNav.map(([demoPage, icon, label, short]) => [({ workbench: "home", "shared-tasks": "tasks", "shared-files": "assets", "shared-deliverables": "deliverables" })[demoPage], icon, label, short]);
     const customerRailButton = ([target, icon, label, short]) => railButton(target, icon, label, {

@@ -77,7 +77,10 @@ test("a reviewer-only colleague lands in the expert workbench, named as reviewer
 
 test("expert opens a cross-customer project list before any project detail", () => {
   const main = { innerHTML: "" };
-  const context = { document: { addEventListener() {} }, $: () => main, state: { page: "cbam-reviews" },
+  const agentSlot = { innerHTML: "" };
+  const agentLayer = { hidden: true, className: "", innerHTML: "" };
+  const context = { document: { addEventListener() {}, body: { classList: { toggle() {} } } },
+    $: (selector) => ({ "#main": main, "#agentTopbarSlot": agentSlot, "#agentRuntimeLayer": agentLayer })[selector], state: { page: "cbam-reviews" },
     pageHeader: (eyebrow, title, action) => `<header>${title}${action}</header>`, safe: String, statusChip: (label) => label };
   vm.runInNewContext(`${read("pages/role-pages.js")}\nglobalThis.check = { expertReview, renderExpertReviews };`, context);
   context.check.expertReview.projects = [
@@ -90,6 +93,8 @@ test("expert opens a cross-customer project list before any project detail", () 
   assert.match(main.innerHTML, /乙企业/);
   assert.doesNotMatch(main.innerHTML, /返回项目列表|项目工作内容/);
   assert.equal(context.check.expertReview.selected, null);
+  assert.equal(agentSlot.innerHTML, "", "the Agent entry requires a selected project");
+  assert.equal(agentLayer.hidden, true);
 });
 
 test("every monitoring plan status has a label, and the next year follows the year rule", () => {
