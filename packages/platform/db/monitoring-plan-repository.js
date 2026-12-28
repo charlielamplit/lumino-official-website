@@ -518,18 +518,25 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
   const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
   const agentJobs = jobsReady && found.assignment_role === "EXPERT" && state?.latest ? (await client.query(
     `SELECT j.id, j.topic_number, j.status, j.error_code, j.questions, j.source_line_count, j.created_at, j.finished_at,
-            j.provider, j.model, j.draft_suggestion,
+            s.manifest_sha256,
+            j.provider, j.model, j.draft_suggestion, review.payload AS review, review.reviewed_at, review.reviewer,
             coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'fact', c.fact, 'quote', c.quote,
               'evidenceId', c.evidence_id, 'sourceRef', c.source_ref, 'locator', c.locator, 'filename', e.filename)
               ORDER BY c.created_at, c.id) FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS candidates
-     FROM monitoring_plan_agent_jobs j LEFT JOIN monitoring_plan_agent_candidates c ON c.job_id = j.id
+     FROM monitoring_plan_agent_jobs j JOIN monitoring_plan_source_manifests s ON s.id = j.source_manifest_id
+     LEFT JOIN monitoring_plan_agent_candidates c ON c.job_id = j.id
      LEFT JOIN portal_evidence e ON e.id = c.evidence_id
+     LEFT JOIN LATERAL (SELECT a.payload, a.created_at AS reviewed_at, u.name AS reviewer FROM audit_events a
+       LEFT JOIN users u ON u.id = a.actor_user_id WHERE a.entity_type = 'monitoring_plan_agent_job' AND a.entity_id = j.id::text
+       AND a.action = 'portal.monitoring_plan.agent.review' ORDER BY a.created_at DESC, a.id DESC LIMIT 1) review ON true
      WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3
        AND NOT (j.provider = 'codex-session' AND j.prompt_version = 'codex-assisted-review-1')
-     GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT 20`,
+     GROUP BY j.id, s.manifest_sha256, review.payload, review.reviewed_at, review.reviewer ORDER BY j.created_at DESC, j.id DESC LIMIT 20`,
     [found.tenant_id, projectId, state.latest.id],
   )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
     provider: row.provider, model: row.model, draftSuggestion: row.draft_suggestion,
+    current: Boolean(inputCurrent && state.latest.status === "DRAFT" && row.manifest_sha256 === latestInput.manifest_sha256),
+    review: row.review ? { decision: row.review.decision, note: row.review.note, reviewedAt: row.reviewed_at, reviewer: row.reviewer } : null,
     questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
     candidates: row.candidates })) : [];
   return { ...state, agentEnabled, agentAvailable, agentJobs, templateSuggestions, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,

@@ -1231,19 +1231,21 @@ async function removePortalProductRecord(session, { recordId, requestId = null }
   }
 }
 
-async function updateRecordWith(client, session, { recordId, kind, record, changeReason = null, requestId = null }) {
+async function updateRecordWith(client, session, { recordId, kind, record, changeReason = null, requestId = null, editor = "customer", expectedProjectId = null }) {
   let payload = validatedRecord(kind, record);
   {
     const found = (await client.query(
       "SELECT project_id FROM portal_project_records WHERE id = $1 AND tenant_id = $2 AND kind = $3",
       [recordId, session.tenantId, kind],
     )).rows[0];
-    if (!found) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
+    if (!found || (expectedProjectId && found.project_id !== expectedProjectId)) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
     // Lock the project before the record, matching adoption and the annual seal.
     // The seal trigger also reads this row, so the reverse order can deadlock.
     const project = (await client.query("SELECT status, to_jsonb(portal_annual_projects)->>'sealed_at' AS sealed_at FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [found.project_id])).rows[0];
     if (!project || !["SETUP_DRAFT", "ACTIVE"].includes(project.status) || project.sealed_at) throw portalError("FORBIDDEN_ROLE", 403, "当前年度已封存或不能修改");
     changeReason = scopeChangeReason(project.status, changeReason);
+    if (editor === "expert" && (!(["product", "facility", "production_link"].includes(kind)) || !changeReason || changeReason.length < 10))
+      throw portalError("VALIDATION_FAILED", 400, "专家修订须说明原因（10–500 字）");
     const before = (await client.query("SELECT payload FROM portal_project_records WHERE id = $1 FOR UPDATE", [recordId])).rows[0]?.payload;
     if (!before) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
     if (kind === "product") {
@@ -1290,23 +1292,28 @@ async function updateRecordWith(client, session, { recordId, kind, record, chang
     }
     const row = (await client.query(
       `UPDATE portal_project_records r SET payload = $4::jsonb
-       FROM portal_annual_projects p, tenant_memberships m, tenants t, users u
+       FROM portal_annual_projects p, tenants t, users u
        WHERE r.id = $1 AND r.tenant_id = $2 AND r.project_id = p.id
          AND p.tenant_id = $2 AND p.status IN ('SETUP_DRAFT', 'ACTIVE')
          AND (to_jsonb(p)->>'sealed_at') IS NULL
-         AND r.kind = $3 AND m.tenant_id = $2 AND m.user_id = $5
+         AND r.kind = $3
          AND t.id = $2 AND NOT t.is_demo AND t.archived_at IS NULL
          AND u.id = $5 AND u.is_active AND u.archived_at IS NULL
-         AND m.is_active AND m.archived_at IS NULL AND m.roles && $6::text[]
+         AND ${editor === "expert" ? `EXISTS (SELECT 1 FROM service_assignments a WHERE a.tenant_id = $2 AND a.project_id = r.project_id
+           AND a.staff_user_id = $5 AND a.role = 'EXPERT' AND a.revoked_at IS NULL)` : `EXISTS (SELECT 1 FROM tenant_memberships m
+           WHERE m.tenant_id = $2 AND m.user_id = $5 AND m.is_active AND m.archived_at IS NULL AND m.roles && $6::text[])`}
        RETURNING r.id, r.project_id, r.kind, r.payload, r.created_at`,
-      [recordId, session.tenantId, kind, JSON.stringify(payload), session.userId, ["customer_admin", "customer_owner"]],
+      editor === "expert" ? [recordId, session.tenantId, kind, JSON.stringify(payload), session.userId]
+        : [recordId, session.tenantId, kind, JSON.stringify(payload), session.userId, ["customer_admin", "customer_owner"]],
     )).rows[0];
     if (!row) throw portalError("RESOURCE_NOT_FOUND", 404, "记录不存在或无法修改");
-    await reviseMaster(client, { id: row.id, tenantId: session.tenantId, projectId: row.project_id, kind, payload, userId: session.userId });
+    // Expert revisions belong to this year until the enterprise confirms them; do not silently revise the reusable master.
+    if (editor !== "expert") await reviseMaster(client, { id: row.id, tenantId: session.tenantId, projectId: row.project_id, kind, payload, userId: session.userId });
     await client.query(
       `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
-       VALUES ($1, $2, $3, 'portal.project.record.update', 'portal_project_record', $4, $5::jsonb)`,
-      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId: row.project_id, kind, changeReason, before, after: payload, requestId })],
+       VALUES ($1, $2, $3, $6, 'portal_project_record', $4, $5::jsonb)`,
+      [session.tenantId, session.userId, session.email, row.id, JSON.stringify({ projectId: row.project_id, kind, changeReason, before, after: payload, requestId }),
+        editor === "expert" ? "portal.expert.scope.record.update" : "portal.project.record.update"],
     );
     return { id: row.id, projectId: row.project_id, kind: row.kind, ...row.payload, createdAt: row.created_at };
   }

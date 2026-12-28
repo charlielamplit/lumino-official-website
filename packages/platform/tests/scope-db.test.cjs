@@ -291,9 +291,28 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
   assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
 
+  await upload(who);
+  await query("UPDATE tenants SET agent_enabled = true WHERE id = $1", [who.session.tenantId]);
+  const manifest = await db.prepareMonitoringPlanSourceManifest(expert, { projectId });
+  const agentJob = (await query(`INSERT INTO monitoring_plan_agent_jobs
+    (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model, status, created_by)
+    VALUES ($1,$2,$3,$4,2,'test-review-1','stub','stub','SUCCEEDED',$5) RETURNING id`,
+  [who.session.tenantId, projectId, plan.id, manifest.id, expert.userId]))[0];
+  await assert.rejects(db.reviewMonitoringPlanAgentJob(reviewer, { projectId, jobId: agentJob.id, decision: "ACCEPTED" }),
+    { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "DISCARDED" }),
+    { code: "VALIDATION_FAILED" });
+  await db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "ACCEPTED", note: "已核对来源" });
+  assert.deepEqual((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].review.decision, "ACCEPTED");
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, true);
+  assert.equal((await db.expertMonitoringPlan(reviewer, projectId)).agentJobs.length, 0, "candidate remains preparer-only");
+
   const originalOwner = items.find((item) => item.dataItemCode === "PRODUCTION_T").owner;
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",
     source: "生产系统逐批合格品记录", check: "与成品入库、出库及库存变化核对" });
+  await assert.rejects(db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "ACCEPTED" }),
+    { code: "REVISION_CONFLICT" }, "a changed plan cannot adopt the old candidate");
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, false);
   await confirmControls();
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
   const diagramEvidenceId = await uploadBoundaryDiagram(who);
@@ -571,7 +590,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.approve").length, 1);
   const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit"].includes(action)
     && !action.startsWith("portal.monitoring_plan.translation."));
-  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign", "portal.monitoring_plan.request_revision",
@@ -580,6 +599,42 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve"]);
+});
+
+test("assigned preparer can revise yearly scope with audit and stale-version protection, reviewer cannot", async () => {
+  const who = await tenant("expert-scope");
+  const product = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "product",
+    record: { name: "热镀锌钢板", cnCode: "72104900", precursors: [{ cnCode: "72085120", sourcing: "PURCHASED", supplier: "甲钢厂", country: "中国" }] } });
+  const link = await db.createPortalProjectRecord(who.session, { projectId: who.project.id, kind: "production_link",
+    record: { productId: product.id, facilityId: who.facility.id, outsourced: [] } });
+  const staffPassword = `ScopeEdit-${suffix}-2026!`;
+  const previous = process.env.STAFF_USERS;
+  process.env.STAFF_USERS = `scope-edit-${suffix}@lumino.tech:${staffPassword}:expert:编制专家,scope-review-${suffix}@lumino.tech:${staffPassword}:reviewer:复核专家`;
+  await db.provisionStaffFromEnv();
+  process.env.STAFF_USERS = previous;
+  const expert = await db.resolveExpertSession((await db.authenticateStaff({ email: `scope-edit-${suffix}@lumino.tech`, password: staffPassword })).token);
+  const reviewer = await db.resolveExpertSession((await db.authenticateStaff({ email: `scope-review-${suffix}@lumino.tech`, password: staffPassword })).token);
+  await db.assignExpert({ staffEmail: `scope-edit-${suffix}@lumino.tech`, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+  await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+    SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [who.project.id, reviewer.userId]);
+  const initial = (await db.portalScope(who.session)).find((item) => item.projectId === who.project.id);
+  await db.confirmScope(who.session, { projectId: who.project.id, expectedSha256: initial.sha256 });
+  const changed = await db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: product.id, kind: "product",
+    expectedScopeSha256: initial.sha256, changeReason: "核对产品原件后更正内部名称", record: { ...product, name: "热镀锌钢板 A" } });
+  assert.equal(changed.record.name, "热镀锌钢板 A");
+  assert.equal(changed.scope.confirmation.current, false, "enterprise must confirm the new scope");
+  await assert.rejects(db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: product.id, kind: "product",
+    expectedScopeSha256: initial.sha256, changeReason: "再次修改产品内部名称", record: { ...product, name: "旧版本误改" } }), { code: "CONFLICT" });
+  await assert.rejects(db.reviseExpertScopeRecord(reviewer, { projectId: who.project.id, recordId: who.facility.id, kind: "facility",
+    expectedScopeSha256: changed.scope.sha256, changeReason: "复核人不得修改企业范围", record: { name: "二厂", location: "上海" } }), { code: "CAPABILITY_FORBIDDEN" });
+  const facility = await db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: who.facility.id, kind: "facility",
+    expectedScopeSha256: changed.scope.sha256, changeReason: "按设施资料更正所在地", record: { name: "一厂", location: "佛山" } });
+  await db.reviseExpertScopeRecord(expert, { projectId: who.project.id, recordId: link.id, kind: "production_link",
+    expectedScopeSha256: facility.scope.sha256, changeReason: "按工艺流程补充本厂生产步骤", record: { productId: product.id, facilityId: who.facility.id,
+      processSummary: "酸洗、冷轧、外协热镀锌", outsourced: [{ step: "GALVANIZING", contractor: "丁镀锌厂", energy: "NATURAL_GAS" }] } });
+  const edits = await query("SELECT payload FROM audit_events WHERE action = 'portal.expert.scope.record.update' AND tenant_id = $1 ORDER BY id", [who.session.tenantId]);
+  assert.equal(edits.length, 3);
+  assert.equal(edits[0].payload.before.name, "热镀锌钢板");
 });
 
 test("default-only project locks a named method without a facility, then invalidates its old snapshot on change", async () => {

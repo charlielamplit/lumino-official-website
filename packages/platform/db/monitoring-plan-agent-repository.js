@@ -67,6 +67,33 @@ async function enqueueMonitoringPlanAgentTopic(expert, { projectId, topicNumber,
   }, options);
 }
 
+async function reviewMonitoringPlanAgentJob(expert, { projectId, jobId, decision, note = null, requestId = null } = {}, options = {}) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(jobId || "")) || !["ACCEPTED", "DISCARDED"].includes(decision))
+    throw fail("VALIDATION_FAILED", 400, "请选择要审查的候选和处理结果");
+  const reason = String(note || "").replace(/\s+/g, " ").trim();
+  if (reason.length > 500 || (decision === "DISCARDED" && reason.length < 2)) throw fail("VALIDATION_FAILED", 400, "舍弃候选时请说明原因（2–500 字）");
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const row = (await client.query(
+      `SELECT j.id, j.status, m.status AS plan_status, m.id AS plan_id, m.tenant_id, m.project_id, m.revision,
+              m.scope_sha256, m.content, s.manifest_sha256
+       FROM monitoring_plan_agent_jobs j JOIN monitoring_plans m ON m.id = j.plan_id
+       JOIN monitoring_plan_source_manifests s ON s.id = j.source_manifest_id
+       WHERE j.id = $1 AND j.project_id = $2 AND j.tenant_id = $3 FOR UPDATE OF j`, [jobId, projectId, found.tenant_id],
+    )).rows[0];
+    if (!row) throw fail("RESOURCE_NOT_FOUND", 404, "候选不存在或不属于当前项目");
+    if (row.status !== "SUCCEEDED" || !(await currentInput(client, { id: row.plan_id, tenant_id: row.tenant_id, project_id: row.project_id,
+      revision: row.revision, scope_sha256: row.scope_sha256, content: row.content, status: row.plan_status }, row)))
+      throw fail("REVISION_CONFLICT", 409, "候选来源或计划已变化，请刷新并重新生成");
+    const event = (await client.query(
+      `INSERT INTO audit_events (tenant_id, actor_user_id, actor_email_snapshot, action, entity_type, entity_id, payload)
+       VALUES ($1,$2,$3,'portal.monitoring_plan.agent.review','monitoring_plan_agent_job',$4,$5::jsonb) RETURNING created_at`,
+      [found.tenant_id, expert.userId, expert.email || null, jobId, JSON.stringify({ projectId, decision, note: reason || null, requestId })],
+    )).rows[0];
+    return { jobId, decision, note: reason || null, reviewedAt: event.created_at };
+  }, options);
+}
+
 async function claimMonitoringPlanAgentJob(model, options = {}) {
   return withTransaction(async (client) => {
     await client.query(
@@ -175,4 +202,4 @@ async function finishMonitoringPlanAgentJob({ jobId, attempt, status, errorCode 
   }, options);
 }
 
-module.exports = { enqueueMonitoringPlanAgentTopic, claimMonitoringPlanAgentJob, monitoringPlanAgentJobCurrent, finishMonitoringPlanAgentJob };
+module.exports = { enqueueMonitoringPlanAgentTopic, reviewMonitoringPlanAgentJob, claimMonitoringPlanAgentJob, monitoringPlanAgentJobCurrent, finishMonitoringPlanAgentJob };
