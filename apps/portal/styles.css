@@ -8344,6 +8344,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-agent-review .plan-source-review__coverage details li small { max-width: 42%; overflow-wrap: anywhere; }
 .plan-agent-review__draft { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface, #fff); }
 .plan-agent-review__draft p { margin: 12px 0 0; overflow-wrap: anywhere; }
+.plan-agent-review__draft p[lang="zh-CN"] { white-space: pre-wrap; line-height: 1.75; }
 .plan-agent-review__draft p[lang="en"] { color: var(--ink); line-height: 1.7; }
 .plan-agent-workbench { display: grid; grid-template-columns: minmax(205px, 245px) minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 20px; }
 .plan-agent-outline { display: grid; gap: 4px; position: sticky; top: 20px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
