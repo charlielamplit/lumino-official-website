@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { Client } = require("pg");
 
 // Extraction workers claim jobs globally, so this file owns a database of its own.
@@ -644,6 +646,56 @@ test("assigned preparer can revise yearly scope with audit and stale-version pro
   assert.ok(reviewerDetail.scopeHistory.some((item) => item.title.includes("原件 · scope.txt") && item.state === "文本已解析"));
   const customerHistory = await db.portalScopeChangeLog(who.session);
   assert.equal(customerHistory.filter((item) => item.action === "portal.expert.scope.record.update").length, 3);
+});
+
+test("assigned preparer uploads a plan source with staff attribution; reviewer cannot upload", async () => {
+  const who = await tenant("expert-plan-source");
+  const staffPassword = `PlanSource-${suffix}-2026!`;
+  const previousStaff = process.env.STAFF_USERS;
+  const previousAuth = process.env.PORTAL_AUTH_ENABLED;
+  process.env.STAFF_USERS = `source-edit-${suffix}@lumino.tech:${staffPassword}:expert:王晨,source-review-${suffix}@lumino.tech:${staffPassword}:reviewer:刘洋`;
+  process.env.PORTAL_AUTH_ENABLED = "1";
+  try {
+    await db.provisionStaffFromEnv();
+    const expertLogin = await db.authenticateStaff({ email: `source-edit-${suffix}@lumino.tech`, password: staffPassword });
+    const reviewerLogin = await db.authenticateStaff({ email: `source-review-${suffix}@lumino.tech`, password: staffPassword });
+    const expert = await db.resolveExpertSession(expertLogin.token);
+    const reviewer = await db.resolveExpertSession(reviewerLogin.token);
+    await db.assignExpert({ staffEmail: expert.email, tenantSlug: who.slug, year: 2026, assignedBy: "测试" });
+    await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+      SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [who.project.id, reviewer.userId]);
+    const { createPortalEvidenceHandler } = await import(pathToFileURL(path.resolve(__dirname, "../../../api/portal-evidence.js")).href);
+    const handler = createPortalEvidenceHandler(() => store, () => true);
+    const call = async (token, body) => {
+      const response = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; },
+        setHeader() { return this; }, end(value) { this.body = value; return this; } };
+      await handler({ method: "POST", query: { as: "expert" }, headers: { authorization: `Bearer ${token}` }, body }, response);
+      return response;
+    };
+    const bytes = Buffer.from("一厂计量设备清单 2026 年\n天然气总表 G-01，校准记录待客户确认\n", "utf8");
+    const body = { projectId: who.project.id, materialRequestId: who.requestId,
+      filename: "计量设备清单.txt", declaredDocumentType: "METER_RECORD", base64: bytes.toString("base64") };
+    assert.equal((await call(reviewerLogin.token, body)).statusCode, 403);
+    assert.equal((await call("invalid", body)).statusCode, 401);
+    const uploaded = await call(expertLogin.token, body);
+    assert.equal(uploaded.statusCode, 201, uploaded.body);
+    const evidence = JSON.parse(uploaded.body).data.evidence;
+    assert.equal(evidence.scanStatus, "QUEUED");
+    const [actor] = await query(`SELECT e.created_by, e.expert_uploaded_by, a.created_by AS asset_created_by,
+      a.expert_uploaded_by AS asset_expert, v.created_by AS version_created_by, v.expert_uploaded_by AS version_expert
+      FROM portal_evidence e JOIN enterprise_assets a ON a.source_evidence_id = e.id
+      JOIN enterprise_asset_versions v ON v.asset_id = a.id WHERE e.id = $1`, [evidence.id]);
+    assert.deepEqual([actor.created_by, actor.expert_uploaded_by, actor.asset_created_by, actor.asset_expert,
+      actor.version_created_by, actor.version_expert], [null, expert.userId, null, expert.userId, null, expert.userId]);
+    assert.equal((await call(expertLogin.token, body)).statusCode, 409);
+    const plan = await db.expertMonitoringPlan(expert, who.project.id);
+    assert.equal(plan.sourceInventory.find((item) => item.id === evidence.id).uploadedByExpert, "王晨");
+    assert.equal(plan.sourceInventory.find((item) => item.id === evidence.id).status, "UNSAFE_OR_PENDING");
+    assert.equal((await query("SELECT status FROM evidence_processing_jobs WHERE evidence_id = $1 AND stage = 'SCAN'", [evidence.id]))[0].status, "QUEUED");
+  } finally {
+    if (previousStaff === undefined) delete process.env.STAFF_USERS; else process.env.STAFF_USERS = previousStaff;
+    if (previousAuth === undefined) delete process.env.PORTAL_AUTH_ENABLED; else process.env.PORTAL_AUTH_ENABLED = previousAuth;
+  }
 });
 
 test("default-only project locks a named method without a facility, then invalidates its old snapshot on change", async () => {

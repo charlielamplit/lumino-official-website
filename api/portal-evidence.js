@@ -73,13 +73,29 @@ export function createPortalEvidenceHandler(storeFactory = createCosEvidenceStor
   if (process.env.PORTAL_AUTH_ENABLED !== "1") return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
   try {
     platformDb.assertPostgresMode();
-    // A Lumino expert opens an original of a project assigned to them (read-only, recorded).
-    if (request.method === "GET" && request.query?.as === "expert") {
+    // Assigned staff may read originals; only the preparer may add a plan source.
+    if (request.query?.as === "expert" && ["GET", "POST"].includes(request.method)) {
       const staff = await platformDb.resolveExpertSession(bearerToken(request));
       if (!staff) return sendError(response, "AUTH_REQUIRED", { requestId });
       if (!configured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
-      const evidence = await platformDb.expertEvidence(staff, request.query?.evidenceId, requestId);
-      return sendOriginal(response, await storeFactory(), evidence, requestId);
+      if (request.method === "GET") {
+        const evidence = await platformDb.expertEvidence(staff, request.query?.evidenceId, requestId);
+        return sendOriginal(response, await storeFactory(), evidence, requestId);
+      }
+      const projectId = request.body?.projectId;
+      const { filename, bytes, mediaType, sha256 } = parseUpload(request.body);
+      const reserved = await platformDb.reserveExpertEvidence(staff, { projectId,
+        materialRequestId: request.body?.materialRequestId, filename, mediaType, byteLength: bytes.length, sha256,
+        declaredDocumentType: request.body?.declaredDocumentType, requestId });
+      const store = await storeFactory();
+      try { await store.put(reserved.objectKey, bytes, mediaType); }
+      catch (error) {
+        await platformDb.setExpertEvidenceStatus(staff, projectId, reserved.id, "FAILED", requestId);
+        console.error("[portal-evidence] expert upload failed", { requestId, code: error?.code || "unknown" });
+        return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+      }
+      const evidence = await platformDb.setExpertEvidenceStatus(staff, projectId, reserved.id, "STORED", requestId);
+      return sendSuccess(response, { evidence }, { requestId, httpStatus: 201 });
     }
     const session = await platformDb.resolvePortalSession(bearerToken(request));
     if (!session) return sendError(response, "AUTH_REQUIRED", { requestId });

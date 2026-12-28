@@ -3,7 +3,7 @@
   // Real Lumino experts: the customer projects assigned to them, with the confirmed
   // scope, the snapshot inputs and the internal estimate, and one decision per estimate.
   const expertReview = { projects: null, detail: null, selected: null, section: "overview", scopeTab: "products", dataSection: "evidence", planTopic: 2,
-    agentOpen: false, agentMode: "ask", agentHistory: [], error: "", loading: false };
+    agentOpen: false, agentMode: "ask", agentHistory: [], sourceUploadNotice: "", error: "", loading: false };
   // States where the next step is the expert's own ("待你处理"); the rest wait on the customer.
   const EXPERT_ACTION = ["FINDINGS", "MATERIAL_ANSWER", "DEFAULT_REVIEW", "DEFAULT_PATH", "FACTORS", "APPROVER_RETURN", "REVIEW", "PLAN_REVIEW", "PLAN", "PLAN_REVISE"];
   async function expertApi(query, init = {}) {
@@ -12,6 +12,14 @@
     const body = await response.json().catch(() => ({}));
     if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || "请求失败"), { code: body.error?.code });
     return body.data;
+  }
+  async function expertEvidenceApi(body) {
+    const token = LuminoAuthStore.getItem("lumino-staff-session-token") || "";
+    const response = await fetch("/api/portal-evidence?as=expert", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body), cache: "no-store" });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.ok === false) throw Object.assign(new Error(result.error?.message || "上传失败，请稍后重试。"), { code: result.error?.code });
+    return result.data;
   }
   async function loadExpertReview(selection = expertReview.selected) {
     expertReview.loading = true;
@@ -120,11 +128,16 @@
     const sourcePanel = `<section class="plan-source-review" aria-label="监测计划起草依据"><div><h4>起草依据与原件状态</h4><p>已确认范围：${safe(d.content?.products?.length || 0)} 项产品、${safe(d.content?.facilities?.length || 0)} 座设施。当前项目有 ${currentSources.length} 份原件，其中 ${parsedSources.length} 份文本已解析。解析可用不代表 Agent 已读取或专家已采用。</p></div>
       ${state?.sourceInventoryTruncated ? '<p class="is-warn">原件超过 200 份，仅显示最新的 200 份；生成前必须核对完整清单。</p>' : ""}
       ${preparedSources ? `<p class="${preparedSources.current ? "" : "is-warn"}">原件输入清单 · ${preparedSources.current ? "与当前草稿及资料一致" : "已过期，需重新固定"}；${safe(preparedSources.readableCount)} 份解析件可供后续任务核验，${safe(preparedSources.unreadableCount)} 份暂不可读。清单编号 ${safe(preparedSources.sha256.slice(0, 12))}。${agentJobs.length ? `已有 ${agentJobs.length} 项 Agent 任务，结果见下方。` : "尚未运行 Agent。"}</p>` : '<p>尚未固定本版原件输入清单；当前没有监测计划 Agent 生成记录。</p>'}
-      ${canPrepare && latest?.status === "DRAFT" ? state?.agentEnabled ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-plan-sources="${safe(d.projectId)}">${preparedSources?.current ? "重新核对输入清单" : "固定本版原件输入清单"}</button></div>` : '<p>企业尚未授权 Agent 处理项目资料；可继续人工核对和编制。</p>' : ""}
+      ${canPrepare && latest?.status === "DRAFT" ? `${d.capabilities?.evidenceUpload && scopeMaterial ? `<form class="plan-source-upload" data-expert-source-upload="${safe(d.projectId)}" data-material-request="${safe(scopeMaterial.id)}">
+        <div class="plan-source-upload__intro"><strong>补充原件</strong><p>核对发现缺项时，可上传客户提供的资料。先选择资料类别；文件通过安全检查和解析后，再重新核对输入清单。</p></div>
+        <div class="plan-source-upload__controls"><label>资料类别<select name="declaredDocumentType" required><option value="">请选择资料类别</option>${Object.entries(sourceTypes).filter(([code]) => code !== "UNCLASSIFIED").map(([code, label]) => `<option value="${safe(code)}">${safe(label)}</option>`).join("")}<option value="UNCLASSIFIED">暂不确定类别</option></select></label>
+          <div class="plan-source-upload__drop" data-expert-source-drop><label class="file-pick"><input type="file" name="evidenceFile" accept=".pdf,.xlsx,.jpg,.jpeg,.png,.txt,.csv" multiple required><span class="button button--secondary button--sm">选择文件</span></label><span data-expert-source-files>或将文件拖到这里 · 每份不超过 3 MiB</span></div>
+          <button class="button button--primary button--sm" type="submit">上传补充原件</button></div><p class="plan-source-upload__feedback" data-expert-source-feedback role="status" aria-live="polite">${safe(expertReview.sourceUploadNotice)}</p></form>` : '<p class="is-warn">当前无法由专家上传原件；请在企业核实单中向客户索取，或请项目管理员检查上传服务与年度范围资料计划。</p>'}
+        ${state?.agentEnabled ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-plan-sources="${safe(d.projectId)}">${preparedSources?.current ? "重新核对输入清单" : "固定本版原件输入清单"}</button></div>` : '<p>企业尚未授权 Agent 处理项目资料；可继续人工核对和编制。</p>'}` : ""}
       <div class="plan-source-review__coverage"><strong>资料类别核对</strong><ul>${sourceCoverage.map((group) => `<li><span>${safe(group.label)}</span><small>${group.found.length ? `已见 ${safe(group.found.join("、"))}` : "未见对应类别原件"}${group.missing.length && group.found.length ? `；未见 ${safe(group.missing.join("、"))}` : ""}</small></li>`).join("")}</ul><p><small>按上传时所选类别提示，不能据此认定资料完整；需核对原文期间、设施、批次和执行程序。</small></p></div>
       <details><summary>查看逐份原件与处理状态</summary><p>这里显示文件解析状态；章节候选与专家审查状态见下方“起草候选”。</p>${sources.length ? `<ul>${sources.slice(0, 30).map((item) => {
         const citations = agentJobs.flatMap((job) => job.candidates || []).filter((candidate) => candidate.evidenceId === item.id).length;
-        return `<li><span><strong>${safe(sourceTypes[item.documentType] || item.documentType)}</strong> · ${safe(item.filename)}</span><small>${safe(sourceStates[item.status] || item.status)}${citations ? ` · ${citations} 条候选线索引用` : ""}</small></li>`;
+        return `<li><span><strong>${safe(sourceTypes[item.documentType] || item.documentType)}</strong> · ${safe(item.filename)}${item.uploadedByExpert ? ` <small>· ${safe(item.uploadedByExpert)} 补充</small>` : ""}</span><small>${safe(sourceStates[item.status] || item.status)}${citations ? ` · ${citations} 条候选线索引用` : ""}</small></li>`;
       }).join("")}</ul>${sources.length > 30 ? `<p>页面仅显示最新 30 份；固定清单时会核对本项目全部当前原件。</p>` : ""}` : '<p>当前没有项目原件。请先向客户提出具体资料要求；不要从空白或文件名生成正式章节。</p>'}</details></section>`;
     const verificationGroups = agentTopics.map(([number, title]) => ({ number, title,
       items: verificationItems.filter((item) => item.number === number) })).filter((group) => group.items.length);
@@ -592,7 +605,7 @@
     const planTopic = event.target.closest("[data-plan-topic]");
     if (planTopic) { expertReview.planTopic = Number(planTopic.dataset.planTopic); renderExpertReviews(); return; }
     const open = event.target.closest("[data-expert-open]");
-    if (open && open.dataset.expertOpen !== expertReview.selected) { expertReview.section = "overview"; expertReview.scopeTab = "products"; expertReview.dataSection = "evidence"; expertReview.agentOpen = false; expertReview.agentMode = "ask"; expertReview.agentHistory = []; expertReview.selected = open.dataset.expertOpen; await loadExpertReview(open.dataset.expertOpen); }
+    if (open && open.dataset.expertOpen !== expertReview.selected) { expertReview.section = "overview"; expertReview.scopeTab = "products"; expertReview.dataSection = "evidence"; expertReview.agentOpen = false; expertReview.agentMode = "ask"; expertReview.agentHistory = []; expertReview.sourceUploadNotice = ""; expertReview.selected = open.dataset.expertOpen; await loadExpertReview(open.dataset.expertOpen); }
   });
   document.addEventListener("keydown", (event) => {
     if (!expertReview.agentOpen) return;
@@ -616,6 +629,76 @@
       if (body.operation === "review_plan_agent_job") toast("本章候选审查结果已记录。可继续编制正式章节。"); }
     catch (error) { if (feedback) feedback.textContent = error.message; buttons.forEach((item) => { item.disabled = false; }); }
   };
+  const sourceFileLabel = (form) => {
+    const files = [...(form.elements.evidenceFile.files || [])];
+    form.querySelector("[data-expert-source-files]").textContent = files.length ? `${files.length} 份待上传：${files.map((file) => file.name).join("、")}` : "或将文件拖到这里 · 每份不超过 3 MiB";
+  };
+  document.addEventListener("change", (event) => {
+    const form = event.target.closest("[data-expert-source-upload]");
+    if (form && event.target.name === "evidenceFile") sourceFileLabel(form);
+  });
+  document.addEventListener("dragover", (event) => {
+    const zone = event.target.closest("[data-expert-source-drop]");
+    if (!zone) return;
+    event.preventDefault();
+    zone.classList.add("is-dragging");
+  });
+  document.addEventListener("dragleave", (event) => {
+    const zone = event.target.closest("[data-expert-source-drop]");
+    if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove("is-dragging");
+  });
+  document.addEventListener("drop", (event) => {
+    const zone = event.target.closest("[data-expert-source-drop]");
+    if (!zone) return;
+    event.preventDefault();
+    zone.classList.remove("is-dragging");
+    const input = zone.querySelector('input[type="file"]');
+    if (event.dataTransfer?.files?.length) { input.files = event.dataTransfer.files; input.dispatchEvent(new Event("change", { bubbles: true })); }
+  });
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-expert-source-upload]");
+    if (!form) return;
+    event.preventDefault();
+    void (async () => {
+      const feedback = form.querySelector("[data-expert-source-feedback]");
+      const button = form.querySelector('button[type="submit"]');
+      const files = [...(form.elements.evidenceFile.files || [])];
+      if (!files.length) { feedback.textContent = "请先选择文件。"; return; }
+      if (!form.elements.declaredDocumentType.value) { feedback.textContent = "请先选择资料类别。"; form.elements.declaredDocumentType.focus(); return; }
+      if (files.length > 20) { feedback.textContent = "一次最多上传 20 份，请分批选择。"; return; }
+      const skipped = []; let sent = 0;
+      button.disabled = true;
+      try {
+        for (const [index, file] of files.entries()) {
+          if (file.size < 1 || file.size > 3145728 || !/\.(pdf|xlsx|jpe?g|png|txt|csv)$/i.test(file.name)) {
+            skipped.push(`${file.name}（须为不超过 3 MiB 的 PDF、XLSX、JPG、PNG、TXT 或 CSV）`); continue;
+          }
+          if (/\.(txt|csv)$/i.test(file.name) && !(await file.text()).replace(/^\uFEFF/, "").trim()) {
+            skipped.push(`${file.name}（文件没有内容）`); continue;
+          }
+          feedback.textContent = `正在上传 ${index + 1}/${files.length}：${file.name}…`;
+          const base64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(",", 2)[1] || "");
+            reader.onerror = () => reject(new Error("无法读取文件，请重试。"));
+            reader.readAsDataURL(file);
+          });
+          try {
+            await expertEvidenceApi({ projectId: form.dataset.expertSourceUpload, materialRequestId: form.dataset.materialRequest,
+              filename: file.name, base64, declaredDocumentType: form.elements.declaredDocumentType.value });
+            sent += 1;
+          } catch (error) {
+            skipped.push(`${file.name}（${error.code === "REVISION_CONFLICT" ? "同一文件已上传" : error.code === "RATE_LIMITED" ? "今日上传次数已达上限" : error.message}）`);
+            if (error.code === "RATE_LIMITED") break;
+          }
+        }
+        expertReview.sourceUploadNotice = `${sent ? `已上传 ${sent} 份，等待安全检查与解析；完成后重新核对输入清单，再生成章节候选。` : "没有文件上传成功。"}${skipped.length ? `未上传 ${skipped.length} 份：${skipped.join("；")}` : ""}`;
+        if (sent) await loadExpertReview();
+        else feedback.textContent = expertReview.sourceUploadNotice;
+      } catch (error) { feedback.textContent = error.message || "上传失败，请重试。"; }
+      finally { button.disabled = false; }
+    })();
+  });
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-plan-agent-review]");
     if (!form) return;

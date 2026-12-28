@@ -469,6 +469,7 @@ async function registerMonitoringControlEvidence(session, { projectId, planId, c
 async function monitoringPlanSourceRows(client, tenantId, projectId, limit = null) {
   return (await client.query(
     `SELECT e.id, e.filename, e.declared_document_type, e.sha256,
+            uploader.name AS expert_uploaded_by_name,
             r.payload->>'dataItemCode' AS data_item_code,
             scan.status AS scan_status, scan.source_sha256 AS scan_sha256,
             parse.status AS parse_status, derivative.id AS derivative_id, derivative.sha256 AS derivative_sha256,
@@ -478,6 +479,7 @@ async function monitoringPlanSourceRows(client, tenantId, projectId, limit = nul
             EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = e.tenant_id AND v.evidence_id = e.id) AS voided
      FROM portal_evidence e
      JOIN portal_project_records r ON r.id = e.material_request_id AND r.tenant_id = e.tenant_id AND r.project_id = e.project_id
+     LEFT JOIN users uploader ON uploader.id = e.expert_uploaded_by
      LEFT JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN'
      LEFT JOIN LATERAL (SELECT status FROM evidence_parse_jobs p WHERE p.tenant_id = e.tenant_id
        AND p.evidence_id = e.id ORDER BY p.created_at DESC, p.id DESC LIMIT 1) parse ON true

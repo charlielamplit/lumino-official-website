@@ -109,6 +109,7 @@ export default async function handler(request, response) {
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
         return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), ...await platformDb.expertJudgements(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
+          capabilities: { evidenceUpload: evidenceConfigured() },
           monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId, { assignmentRole: request.query?.assignmentRole }) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
