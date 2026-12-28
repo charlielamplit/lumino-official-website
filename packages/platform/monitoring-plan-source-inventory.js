@@ -13,7 +13,8 @@ function sourceStatus(row) {
 
 function sourceInventory(rows) {
   return rows.map((row) => ({ id: row.id, filename: row.filename, documentType: row.declared_document_type,
-    materialCode: row.data_item_code || null, sha256: row.sha256, status: sourceStatus(row),
+    materialCode: row.data_item_code || null, uploadedByExpert: row.expert_uploaded_by_name || null,
+    sha256: row.sha256, status: sourceStatus(row),
     parseStatus: row.parse_status || null, derivativeId: sourceStatus(row) === "PARSED_CURRENT" ? row.derivative_id : null }));
 }
 

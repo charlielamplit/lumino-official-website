@@ -5,7 +5,7 @@ const { resolveSession } = require("./identity-repository");
 const { portalCbam } = require("./service-binding-repository");
 const { portalUsage } = require("./extraction-repository");
 const { scopeState, scopeContent } = require("./scope-repository");
-const { updateRecordWith } = require("./portal-repository");
+const { updateRecordWith, reservePortalEvidence, setPortalEvidenceStatus } = require("./portal-repository");
 const { buildDeliverable } = require("../cbam-deliverable.js");
 const { REFERENCE, FACTOR_ITEMS } = require("../fuel-factors.js");
 
@@ -291,6 +291,18 @@ async function expertEvidence(staff, evidenceId, requestId = null, options = {})
     );
     return { id: row.id, objectKey: row.object_key, filename: row.filename, mediaType: row.media_type, byteLength: row.byte_length, sha256: row.sha256 };
   }, options);
+}
+
+async function reserveExpertEvidence(staff, { projectId, ...upload } = {}, options = {}) {
+  const found = await withClient((client) => assignment(client, staff, projectId), options);
+  return reservePortalEvidence({ ...staff, tenantId: found.tenant_id }, upload,
+    { ...options, expertProjectId: projectId });
+}
+
+async function setExpertEvidenceStatus(staff, projectId, evidenceId, status, requestId = null, options = {}) {
+  const found = await withClient((client) => assignment(client, staff, projectId), options);
+  return setPortalEvidenceStatus({ ...staff, tenantId: found.tenant_id }, evidenceId, status, requestId,
+    { ...options, expertProjectId: projectId });
 }
 
 // The assigned preparer freezes the exact estimate they have checked.
@@ -718,4 +730,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { planSignedForScope, proposeFuelFactor, reviewFuelFactor, prepareEstimate, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, reviewerAssignment, assignedStaffProject, samePersonReason, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviseExpertScopeRecord, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };
+module.exports = { planSignedForScope, proposeFuelFactor, reviewFuelFactor, prepareEstimate, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, reviewerAssignment, assignedStaffProject, samePersonReason, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviseExpertScopeRecord, expertEvidence, reserveExpertEvidence, setExpertEvidenceStatus, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };

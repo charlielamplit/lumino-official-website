@@ -157,6 +157,21 @@ test("expert plan opens in reading mode with separate data and control editors",
   assert.match(signed, /起草监测计划修订版/);
 });
 
+test("assigned preparer can add source files in the plan while reviewer cannot", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const detail = { projectId: "project-1", scope: { confirmation: { current: true } },
+    capabilities: { evidenceUpload: true }, materialRequests: [{ id: "material-1", dataItemCode: "SCOPE_DOCUMENTS" }],
+    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content }, events: [] } };
+  const expert = renderExpert({ ...detail, assignmentRole: "EXPERT" });
+  assert.match(expert, /data-expert-source-upload="project-1"/);
+  assert.match(expert, /data-material-request="material-1"/);
+  assert.match(expert, /data-expert-source-drop/);
+  assert.match(expert, /上传补充原件/);
+  assert.match(expert, /重新核对输入清单|固定本版原件输入清单/);
+  const reviewer = renderExpert({ ...detail, assignmentRole: "REVIEWER" });
+  assert.doesNotMatch(reviewer, /data-expert-source-upload=/);
+});
+
 test("bilingual work starts after Chinese acceptance, stays private until review, then offers delivery", () => {
   const content = draftPlan(scope, { year: 2026 });
   const signed = { id: "plan-2", revision: 2, status: "SIGNED", current: true, content, contentSha256: "a".repeat(64),
