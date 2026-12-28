@@ -147,7 +147,7 @@ async function answerMaterialQuestion(session, { projectId, questionId, text, ev
     const member = await customer(client, session, projectId, ["customer_admin", "customer_owner", "customer_contrib"]);
     await requireSchema(client);
     const question = (await client.query(
-      `SELECT q.material_request_id, r.payload->>'assigneeUserId' AS assignee_user_id
+      `SELECT q.material_request_id, q.question, r.payload->>'assigneeUserId' AS assignee_user_id
        FROM expert_material_questions q JOIN portal_project_records r ON r.id = q.material_request_id AND r.tenant_id = q.tenant_id
        WHERE q.id = $1 AND q.tenant_id = $2 AND q.project_id = $3 FOR UPDATE OF q`, [questionId, member.tenant_id, projectId],
     )).rows[0];
@@ -155,13 +155,17 @@ async function answerMaterialQuestion(session, { projectId, questionId, text, ev
       throw fail("RESOURCE_NOT_FOUND", 404, "问题不存在或不属于你");
     if ((await client.query("SELECT 1 FROM expert_material_events WHERE question_id = $1 AND kind = 'CLOSED'", [questionId])).rowCount)
       throw fail("CONFLICT", 409, "问题已关闭");
+    const projectEvidence = question.question.startsWith("【监测计划·第")
+      && member.roles.some((role) => ["customer_admin", "customer_owner"].includes(role));
     if (evidenceId && !(await client.query(
       `SELECT 1 FROM portal_evidence e JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.stage = 'SCAN'
          AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
-       WHERE e.id = $1 AND e.tenant_id = $2 AND e.material_request_id = $3 AND e.status = 'STORED'
-         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')`,
-      [evidenceId, member.tenant_id, question.material_request_id],
-    )).rowCount) throw fail("RESOURCE_NOT_FOUND", 404, "请选择该材料计划中已通过安全检查的当前原件");
+       WHERE e.id = $1 AND e.tenant_id = $2 AND e.status = 'STORED'
+         AND (e.material_request_id = $3 OR ($4::boolean AND e.project_id = $5))
+         AND NOT EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.supersedes_evidence_id = e.id AND newer.status = 'STORED')
+         AND NOT EXISTS (SELECT 1 FROM evidence_voids voided WHERE voided.evidence_id = e.id)`,
+      [evidenceId, member.tenant_id, question.material_request_id, projectEvidence, projectId],
+    )).rowCount) throw fail("RESOURCE_NOT_FOUND", 404, "请选择本项目已通过安全检查的当前原件");
     const row = (await client.query(
       `INSERT INTO expert_material_events (tenant_id, question_id, kind, text, evidence_id, actor_user_id, actor_name)
        VALUES ($1,$2,'ANSWER',$3,$4,$5,$6) RETURNING id`,

@@ -8327,6 +8327,33 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-agent-review__draft { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface, #fff); }
 .plan-agent-review__draft p { margin: 12px 0 0; overflow-wrap: anywhere; }
 .plan-agent-review__draft p[lang="en"] { color: var(--ink); line-height: 1.7; }
+.plan-agent-workbench { display: grid; grid-template-columns: minmax(205px, 245px) minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 20px; }
+.plan-agent-outline { display: grid; gap: 4px; position: sticky; top: 20px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.plan-agent-outline button { display: grid; gap: 4px; width: 100%; padding: 11px 12px; text-align: left; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.plan-agent-outline button:hover, .plan-agent-outline button.is-active { background: var(--surface-subtle); }
+.plan-agent-outline button.is-active { box-shadow: inset 3px 0 var(--green); }
+.plan-agent-outline button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.plan-agent-outline small { color: var(--muted); }
+.plan-agent-workbench__body { min-width: 0; }
+.plan-agent-workbench__head, .plan-verification__head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.plan-agent-workbench__head small { color: var(--muted); }
+.plan-agent-workbench__head h4 { margin-top: 4px; }
+.plan-verification { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.plan-verification__rows { margin-top: 16px; border-top: 1px solid var(--line); }
+.plan-verification__row { display: grid; grid-template-columns: 145px minmax(0, 1fr) minmax(175px, 240px); gap: 12px 20px; align-items: start; padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
+.plan-verification__row > div:first-child { display: grid; justify-items: start; gap: 6px; }
+.plan-verification__row p { color: var(--ink); overflow-wrap: anywhere; }
+.plan-verification__row small { color: var(--muted); line-height: 1.5; }
+.plan-verification__check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.plan-verification__check input { accent-color: var(--green); width: 18px; height: 18px; }
+.plan-verification .expert-review-form { display: grid; gap: 8px; }
+.plan-verification .expert-review-form textarea { width: 100%; min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 8px 10px; font: inherit; }
+@media (max-width: 900px) {
+  .plan-agent-workbench { grid-template-columns: minmax(0, 1fr); }
+  .plan-agent-outline { position: static; display: flex; overflow-x: auto; }
+  .plan-agent-outline button { min-width: 185px; }
+  .plan-verification__row { grid-template-columns: minmax(0, 1fr); }
+}
 .plan-overview__delivery { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; margin-top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .plan-overview__delivery strong { display: block; margin-bottom: 4px; }
 .plan-overview__delivery p { margin: 0; color: var(--muted); line-height: 1.6; }
@@ -8612,6 +8639,16 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-agent { padding-bottom: 20px; }
 .expert-agent > :last-child:not(.panel-head) { margin-bottom: 0; }
 .expert-agent .action-bar { flex-wrap: wrap; }
+.expert-agent__workflows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 4px; border-bottom: 1px solid var(--line); }
+.expert-agent__workflows > div { min-width: 0; padding: 18px 18px 20px 0; }
+.expert-agent__workflows > div + div { padding-left: 18px; border-left: 1px solid var(--line); }
+.expert-agent__workflows h3 { margin: 0 0 6px; font-size: var(--type-body); }
+.expert-agent__workflows p { margin: 0; color: var(--muted); line-height: 1.55; }
+.expert-agent__workflows .action-bar { margin-top: 12px; }
+.expert-agent__plan-actions { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.expert-agent__plan-actions label { display: grid; gap: 5px; min-width: min(100%, 220px); }
+.expert-agent__plan-actions select { width: 100%; }
+@media (max-width: 900px) { .expert-agent__workflows { grid-template-columns: minmax(0, 1fr); } .expert-agent__workflows > div, .expert-agent__workflows > div + div { padding: 16px 0; border-left: 0; } .expert-agent__workflows > div + div { border-top: 1px solid var(--line); } }
 .expert-agent__ask { display: grid; gap: 8px; margin-top: 20px; }
 .expert-agent__ask label { color: var(--muted); font-size: .8125rem; }
 .expert-agent__composer { min-width: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--white); }

@@ -298,6 +298,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
   const diagramEvidenceId = await uploadBoundaryDiagram(who);
   await confirmAnnex(diagramEvidenceId);
+  const verification = await db.askForMaterial(expert, { projectId, materialRequestId: who.requestId,
+    question: `【监测计划·第${plan.revision}版·02章】请确认一厂主要设备与计量点。` });
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /企业核实问题/ });
+  await db.answerMaterialQuestion(who.session, { projectId, questionId: verification.id, text: "已核对设备与计量点，详见范围原件。" });
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /企业核实问题/ });
+  await db.closeMaterialQuestion(expert, { projectId, questionId: verification.id, text: "已核对企业答复与当前范围原件。" });
   await db.publishMonitoringPlan(expert, { projectId });
   let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.status, "IN_REVIEW");

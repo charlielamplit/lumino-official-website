@@ -1575,11 +1575,17 @@ test("expert asks for one material, customer links its original, and default pat
   assert.equal((await db.portalExpertJudgements(contributor.session)).questions[0].id, asked.id);
   assert.deepEqual((await db.portalExpertJudgements(contributor.session)).defaultPaths, []);
   const source = await uploadTo(who, who.outputRequest);
-  await assert.rejects(db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "请见原件", evidenceId: (await uploadTo(who, who.precursorRequest)).id }), { code: "RESOURCE_NOT_FOUND" });
+  const precursorFile = await uploadTo(who, who.precursorRequest);
+  await assert.rejects(db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "请见原件", evidenceId: precursorFile.id }), { code: "RESOURCE_NOT_FOUND" });
   await db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "已补充产量原件，覆盖全年", evidenceId: source.id });
   assert.equal((await db.expertJudgements(expert, who.project.id)).questions[0].status, "ANSWERED");
   assert.equal((await db.listExpertProjects(expert)).find((item) => item.projectId === who.project.id && item.assignmentRole === "EXPERT").attention, "MATERIAL_ANSWER");
   await db.closeMaterialQuestion(expert, { projectId: who.project.id, questionId: asked.id, text: "已核对原件和期间" });
+  const planQuestion = await db.askForMaterial(expert, { projectId: who.project.id, materialRequestId: who.outputRequest,
+    question: "【监测计划·第1版·14章】请确认前体供应商声明与本产品的对应关系。" });
+  await db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: planQuestion.id,
+    text: "该声明对应本产品，已关联此前上传的供应商文件。", evidenceId: precursorFile.id });
+  await db.closeMaterialQuestion(expert, { projectId: who.project.id, questionId: planQuestion.id, text: "已核对供应商文件的对应关系。" });
   assert.equal((await db.portalExpertJudgements(who.session)).questions[0].status, "CLOSED");
   assert.deepEqual((await db.portalExpertJudgements(other.session)).questions, []);
   await assert.rejects(db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "再次回复" }), { code: "CONFLICT" });
