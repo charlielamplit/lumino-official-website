@@ -7970,7 +7970,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .expert-scope-lists h3 { font-size: 14px; }
 .expert-scope-lists ul { margin: 8px 0 0; padding-left: 20px; }
 .expert-scope-note { color: var(--muted); }
-.expert-scope__groups { display: grid; gap: var(--space-lg); margin-top: var(--space-md); }
+.expert-scope__groups { display: grid; gap: var(--space-md); margin-top: var(--space-md); }
 .expert-scope__groups > section { display: grid; gap: 0; }
 .expert-scope__groups h3 { margin: 0 0 var(--space-xs); font: 600 var(--type-title-sm)/1.5 var(--font-display); }
 .expert-scope__record { padding: var(--space-sm) 0; border-top: 1px solid var(--line-soft); }
@@ -8353,6 +8353,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-agent-outline button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .plan-agent-outline small { color: var(--muted); }
 .plan-agent-workbench__body { min-width: 0; }
+.plan-agent-workbench__body > .workbench-quiet { margin: var(--space-sm) 0; padding: 0; font-size: var(--type-body-sm); }
 .plan-agent-workbench__head, .plan-verification__head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-md); }
 .plan-agent-workbench__head small { color: var(--muted); }
 .plan-agent-workbench__head h4 { margin: var(--space-2xs) 0 0; font: 600 var(--type-title-sm)/1.5 var(--font-display); }
@@ -8497,6 +8498,8 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-data-editor__actions small { line-height: 1.5; }
 .plan-tab-panel .plan-chain__steps { padding: 0; }
 .expert-plan > .plan-tabs { margin: var(--space-sm) 0 0; }
+.expert-plan > .plan-worklist__head { align-items: flex-start; margin-bottom: 0; }
+.expert-plan > .plan-worklist__head .workbench-quiet { margin: var(--space-2xs) 0 0; padding: 0; font-size: var(--type-body-sm); }
 .plan-editor { margin: 18px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .plan-editor > summary { padding: 14px 18px; color: var(--green); cursor: pointer; font-weight: 600; }
 .plan-editor[open] > summary { border-bottom: 1px solid var(--line); }
@@ -9012,5 +9015,6 @@ td[data-label="收资期限"] .deadline-form { display: inline-flex; margin: 0; 
   cursor: not-allowed;
 }
 .plan-agent-review .action-bar label { gap: var(--space-xs); }
-.plan-agent-review .plan-source-review__coverage { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-sm); }
-.plan-agent-review .plan-source-review__coverage > ul { grid-column: 1 / -1; }
+.plan-agent-review .plan-source-review__coverage { padding: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
+.plan-agent-review .plan-source-review__coverage > ul { margin: 0; }
+.plan-agent-review .plan-source-review__coverage > ul > li:first-child { border-top: 0; }

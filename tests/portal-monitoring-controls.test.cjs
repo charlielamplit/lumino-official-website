@@ -228,7 +228,7 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
     agentJobs: [{ id: "job-1", topicNumber: 2, status: "SUCCEEDED", sourceLineCount: 1, candidates: [{ fact: "一厂位于佛山", quote: "一厂（佛山）", filename: "设施清单.xlsx", sourceRef: "S1R2" }], questions: ["请确认设备清单。"] }] };
   const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan });
-  assert.match(expert, /起草候选 · 专家待审/);
+  assert.match(expert, /<h4>起草候选<\/h4>/);
   assert.match(expert, /一厂位于佛山/);
   assert.match(expert, /<details open><summary>查看来源线索 · 1 条<\/summary>/);
   assert.match(expert, /设施清单.xlsx · S1R2/);
@@ -236,7 +236,7 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
   assert.match(expert, /data-plan-agent-review="job-1"/);
   assert.match(expert, /已核对，继续编制/);
   assert.match(expert, /企业核实单 · 第 2 版/);
-  assert.ok(expert.indexOf("起草候选 · 专家待审") < expert.indexOf("企业核实单 · 第 2 版"), "separate review and verification cards");
+  assert.ok(expert.indexOf("<h4>起草候选</h4>") < expert.indexOf("企业核实单 · 第 2 版"), "separate review and verification cards");
   assert.match(expert, /class="plan-verification__group" open><summary><strong>02 · 装置与生产工艺/);
   assert.match(expert, /专家待筛选/);
   assert.doesNotMatch(expert, /data-plan-agent-enqueue=/);
@@ -251,7 +251,7 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
   const stale = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan: { ...monitoringPlan, agentJobs: [
       { ...monitoringPlan.agentJobs[0], current: false }] } });
-  assert.match(stale, /历史候选 · 来源或计划已变化/);
+  assert.match(stale, /历史记录 · 来源或计划已变化/);
   assert.doesNotMatch(stale, /data-plan-agent-review=/);
   assert.doesNotMatch(stale, /选入企业核实单/);
 });
