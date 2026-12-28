@@ -127,7 +127,7 @@
       }).join("")}</ul>${sources.length > 30 ? `<p>页面仅显示最新 30 份；固定清单时会核对本项目全部当前原件。</p>` : ""}` : '<p>当前没有项目原件。请先向客户提出具体资料要求；不要从空白或文件名生成正式章节。</p>'}</details></section>`;
     const verificationGroups = agentTopics.map(([number, title]) => ({ number, title,
       items: verificationItems.filter((item) => item.number === number) })).filter((group) => group.items.length);
-    const planVerification = verificationItems.length || submittedPlanQuestions.length ? `<section class="plan-verification" aria-label="监测计划企业核实单"><div class="plan-verification__head"><div><h4>企业核实单 · 第 ${safe(latest.revision)} 版</h4><p>${planQuestions.length} 项候选问题；${currentPlanQuestions.length} 项已发送，${currentPlanQuestions.filter((item) => item.status === "OPEN").length} 项待企业回复，${currentPlanQuestions.filter((item) => item.status === "ANSWERED").length} 项待专家处理。勾选需核实的问题后，点击发送；企业可上传原件并逐项回复。</p></div>${canPrepare && scopeMaterial && planQuestions.some((item) => !currentPlanQuestions.some((question) => question.question === item.fullText)) ? `<button class="button button--primary button--sm" type="button" data-plan-verify-send="${safe(d.projectId)}" data-material-request="${safe(scopeMaterial.id)}">发送选中问题给企业</button>` : ""}</div>
+    const planVerification = verificationItems.length || submittedPlanQuestions.length ? `<section class="plan-verification" aria-label="监测计划企业核实单"><div class="plan-verification__head"><div><h4>企业核实单 · 第 ${safe(latest.revision)} 版</h4><p>${planQuestions.length} 项候选问题；${currentPlanQuestions.length} 项已发送，${currentPlanQuestions.filter((item) => item.status === "OPEN").length} 项待企业回复，${currentPlanQuestions.filter((item) => item.status === "ANSWERED").length} 项待专家处理。勾选需核实的问题后，点击发送；企业可上传原件并逐项回复。</p></div>${canPrepare && scopeMaterial && planQuestions.some((item) => !currentPlanQuestions.some((question) => question.question === item.fullText)) ? `<div class="plan-verification__actions"><span class="plan-verification__selection-count" data-plan-verification-selected aria-live="polite">已选 0 项</span><button class="button button--primary button--sm" type="button" data-plan-verify-send="${safe(d.projectId)}" data-material-request="${safe(scopeMaterial.id)}">发送选中问题给企业</button></div>` : ""}</div>
       ${!scopeMaterial ? '<p class="is-warn">当前项目尚无范围资料收集计划，无法向企业发送核实单。</p>' : ""}
       ${verificationGroups.length ? `<div class="plan-verification__groups">${verificationGroups.map((group) => `<details class="plan-verification__group" ${group.number === activeAgentTopic ? "open" : ""}><summary><strong>${safe(String(group.number).padStart(2, "0"))} · ${safe(group.title)}</strong><span>${group.items.length} 项 · ${group.items.filter((item) => currentPlanQuestions.some((question) => question.question === item.fullText)).length} 项已发送</span></summary><div class="plan-verification__rows">${group.items.map((item) => {
         const sent = currentPlanQuestions.find((question) => question.question === item.fullText);
@@ -141,8 +141,8 @@
         const jobs = agentJobs.filter((job) => job.topicNumber === number);
         const count = jobs.flatMap((job) => job.candidates || []).length;
         return `<button type="button" data-plan-topic="${number}" class="${number === activeAgentTopic ? "is-active" : ""}" aria-current="${number === activeAgentTopic ? "true" : "false"}"><span>${safe(String(number).padStart(2, "0"))} · ${safe(title)}</span><small>${jobs.length ? `${jobs.length} 次任务 · ${count} 条线索` : "待生成"}</small></button>`;
-      }).join("")}</nav><div class="plan-agent-workbench__body"><div class="plan-agent-workbench__head"><div><small>当前章节 · ${safe(String(activeAgentTopic).padStart(2, "0"))}</small><h4>${safe(agentTopics.find(([number]) => number === activeAgentTopic)?.[1])}</h4></div></div>
-      ${!state?.agentEnabled ? '<p>企业尚未授权 Agent 处理项目资料。</p>' : !state?.agentAvailable ? '<p>监测计划 Agent 服务端尚未开启；可继续人工编制。</p>' : !preparedSources?.current ? '<p>请先固定与当前草稿一致的原件输入清单。</p>' : `<div class="action-bar"><button class="button button--primary button--sm" type="button" data-plan-agent-enqueue="${safe(d.projectId)}">生成本章内容</button>${activeAgentJobs.some((job) => ["QUEUED", "RUNNING"].includes(job.status)) ? '<button class="button button--secondary button--sm" type="button" data-plan-agent-refresh>查看最新结果</button>' : ""}</div><p class="workbench-quiet">Agent 按当前固定的原件清单生成中文候选。任务运行中可查看最新结果；新增资料需先重新固定清单再生成，已保存的正式章节不会自动覆盖。</p>`}
+      }).join("")}</nav><div class="plan-agent-workbench__body"><div class="plan-agent-workbench__head"><div><small>当前章节 · ${safe(String(activeAgentTopic).padStart(2, "0"))}</small><h4>${safe(agentTopics.find(([number]) => number === activeAgentTopic)?.[1])}</h4></div>${state?.agentEnabled && state?.agentAvailable && preparedSources?.current ? `<div class="plan-agent-workbench__actions"><button class="button button--primary button--sm" type="button" data-plan-agent-enqueue="${safe(d.projectId)}">生成本章内容</button>${activeAgentJobs.some((job) => ["QUEUED", "RUNNING"].includes(job.status)) ? '<button class="button button--secondary button--sm" type="button" data-plan-agent-refresh>查看最新结果</button>' : ""}</div>` : ""}</div>
+      ${!state?.agentEnabled ? '<p>企业尚未授权 Agent 处理项目资料。</p>' : !state?.agentAvailable ? '<p>监测计划 Agent 服务端尚未开启；可继续人工编制。</p>' : !preparedSources?.current ? '<p>请先固定与当前草稿一致的原件输入清单。</p>' : '<p class="workbench-quiet">Agent 按当前固定的原件清单生成中文候选。任务运行中可查看最新结果；新增资料需先重新固定清单再生成，已保存的正式章节不会自动覆盖。</p>'}
       ${activeAgentJobs.length ? `<div class="plan-source-review__coverage"><strong>本章任务与结果</strong><ul>${activeAgentJobs.map(renderPlanAgentJob).join("")}</ul></div>` : '<p class="workbench-quiet">本章尚无候选。可以先查看原件和模板，再决定是否生成。</p>'}</div></div>
       <p class="expert-review-feedback" role="status"></p></section>` : "";
     const canDraft = canPrepare && scopeReady && (!latest || latest.status === "CHANGES_REQUESTED" || latest.status === "SIGNED" || (latest.status !== "DRAFT" && !latest.current));
@@ -523,6 +523,13 @@
     layer.innerHTML = d && expertReview.agentOpen ? agentPanel : "";
     document.body.classList.toggle("expert-agent-open", Boolean(d && expertReview.agentOpen));
   }
+  document.addEventListener("change", (event) => {
+    if (!event.target.matches('[name="planVerificationQuestion"]')) return;
+    const panel = event.target.closest(".plan-verification");
+    const count = panel?.querySelectorAll('[name="planVerificationQuestion"]:checked:not(:disabled)').length || 0;
+    const counter = panel?.querySelector("[data-plan-verification-selected]");
+    if (counter) counter.textContent = `已选 ${count} 项`;
+  });
   document.addEventListener("click", async (event) => {
     const agentOpen = event.target.closest("[data-expert-agent-open]");
     if (agentOpen) { expertReview.agentOpen = true; renderExpertReviews(); $("#agentRuntimeLayer .rt-close")?.focus(); return; }
@@ -843,7 +850,7 @@
     const sendPlanQuestions = event.target.closest("[data-plan-verify-send]");
     if (sendPlanQuestions) {
       const panel = sendPlanQuestions.closest(".plan-verification");
-      const selected = [...panel.querySelectorAll('[name="planVerificationQuestion"]:checked')];
+      const selected = [...panel.querySelectorAll('[name="planVerificationQuestion"]:checked:not(:disabled)')];
       if (!selected.length) { toast("请先勾选需要企业核实的问题。"); return; }
       sendPlanQuestions.disabled = true;
       const feedback = panel.querySelector(".expert-review-feedback");
@@ -854,6 +861,8 @@
             projectId: sendPlanQuestions.dataset.planVerifySend, materialRequestId: sendPlanQuestions.dataset.materialRequest,
             question: input.value }) });
           input.disabled = true;
+          input.checked = false;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
         }
         await loadExpertReview();
         toast(`已向企业发送 ${selected.length} 项核实问题；客户可在“我的任务”上传原件并逐项回复。`);
