@@ -215,6 +215,11 @@
     const config = roleConfig[state.role];
     for (const id of ["#cmdkTrigger", "#notifButton", "#projectPeriod"]) if ($(id)) $(id).hidden = true;
     if ($("#agentTopbarSlot")) $("#agentTopbarSlot").innerHTML = "";
+    const expertAgentLayer = $("#agentRuntimeLayer");
+    if (expertAgentLayer?.classList.contains("expert-agent-runtime")) {
+      expertAgentLayer.hidden = true; expertAgentLayer.replaceChildren(); expertAgentLayer.className = "agent-runtime-layer";
+      document.body.classList.remove("expert-agent-open");
+    }
     $("#companyName").textContent = "Lumino";
     if ($("#companyContextLabel")) { $("#companyContextLabel").textContent = "当前工作区"; $("#companyContextLabel").hidden = false; }
     if ($("#companyMark")) $("#companyMark").textContent = "L";
