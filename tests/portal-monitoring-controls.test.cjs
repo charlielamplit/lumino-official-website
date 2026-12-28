@@ -28,6 +28,19 @@ const renderExpertOverview = vm.runInNewContext(`${phaseHelper}\n${source}\n${ex
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 const renderExpertMaterialQuestions = vm.runInNewContext(`${source}\n${expertSource}\nexpertMaterialQuestions`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
+const renderExpertScope = vm.runInNewContext(`${source}\n${expertSource}\nexpertScope`,
+  { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
+
+test("assigned preparer can edit yearly products, facilities and routes; reviewer remains read only", () => {
+  const content = { ...scope, links: [{ id: "route-1", ...scope.links[0], processSummary: "冷轧" }] };
+  const detail = { projectId: "project-1", content, scope: { confirmation: { current: true } } };
+  const preparer = renderExpertScope({ ...detail, assignmentRole: "EXPERT" });
+  for (const kind of ["product", "facility", "production_link"]) assert.match(preparer, new RegExp(`data-expert-scope-edit="${kind}"`));
+  assert.match(preparer, /客户重新确认范围/);
+  const reviewer = renderExpertScope({ ...detail, assignmentRole: "REVIEWER" });
+  assert.doesNotMatch(reviewer, /data-expert-scope-edit=/);
+  assert.match(reviewer, /复核人只读查看/);
+});
 
 test("customer plan has five focused tabs and labels the current file as a summary", () => {
   const content = draftPlan(scope, { year: 2026 });
@@ -225,16 +238,30 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
     assignmentRole: "EXPERT", monitoringPlan });
   assert.match(expert, /起草候选 · 专家待审/);
   assert.match(expert, /一厂位于佛山/);
-  assert.match(expert, /<details open><summary>查看待审线索 · 1 条<\/summary>/);
+  assert.match(expert, /<details open><summary>查看来源线索 · 1 条<\/summary>/);
   assert.match(expert, /设施清单.xlsx · S1R2/);
   assert.match(expert, /data-plan-topic="2"/);
+  assert.match(expert, /data-plan-agent-review="job-1"/);
+  assert.match(expert, /已核对，继续编制/);
   assert.match(expert, /企业核实单 · 第 2 版/);
+  assert.ok(expert.indexOf("起草候选 · 专家待审") < expert.indexOf("企业核实单 · 第 2 版"), "separate review and verification cards");
   assert.match(expert, /class="plan-verification__group" open><summary><strong>02 · 装置与生产工艺/);
   assert.match(expert, /专家待筛选/);
   assert.doesNotMatch(expert, /data-plan-agent-enqueue=/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "REVIEWER", monitoringPlan });
   assert.doesNotMatch(reviewer, /一厂位于佛山/);
+  const reviewed = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan: { ...monitoringPlan, agentJobs: [
+      { ...monitoringPlan.agentJobs[0], review: { decision: "ACCEPTED", reviewer: "王晨", note: "已核原件" } }] } });
+  assert.match(reviewed, /王晨已核对本章候选/);
+  assert.doesNotMatch(reviewed, /data-plan-agent-review=/);
+  const stale = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan: { ...monitoringPlan, agentJobs: [
+      { ...monitoringPlan.agentJobs[0], current: false }] } });
+  assert.match(stale, /历史候选 · 来源或计划已变化/);
+  assert.doesNotMatch(stale, /data-plan-agent-review=/);
+  assert.doesNotMatch(stale, /选入企业核实单/);
 });
 
 test("expert can send reviewed plan questions through the existing customer evidence workflow", () => {
@@ -253,6 +280,9 @@ test("expert can send reviewed plan questions through the existing customer evid
   assert.match(answered, /待专家处理/);
   assert.match(answered, /data-expert-question-close="question-1"/);
   assert.equal((answered.match(/name="planVerificationQuestion"/g) || []).length, 1, "sent question cannot be selected again");
+  const reviewer = renderExpert({ ...base, assignmentRole: "REVIEWER", questions: [{ id: "question-1", question,
+    status: "ANSWERED", history: [{ text: "已上传一厂设备台账。" }] }] });
+  assert.doesNotMatch(reviewer, /data-expert-question-close=/);
 });
 
 test("plan verification questions stay in the plan workbench instead of the generic material queue", () => {

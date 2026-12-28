@@ -5,6 +5,7 @@ const { resolveSession } = require("./identity-repository");
 const { portalCbam } = require("./service-binding-repository");
 const { portalUsage } = require("./extraction-repository");
 const { scopeState, scopeContent } = require("./scope-repository");
+const { updateRecordWith } = require("./portal-repository");
 const { buildDeliverable } = require("../cbam-deliverable.js");
 const { REFERENCE, FACTOR_ITEMS } = require("../fuel-factors.js");
 
@@ -204,6 +205,20 @@ async function expertProject(staff, projectId, options = {}) {
     source: row.source, proposer: row.proposer_name, proposedBy: row.proposed_by, decision: row.decision,
     note: row.note, reviewer: row.reviewer_name, samePersonReason: row.same_person_reason })), options);
   return { projectId, assignmentRole: found.assignment_role, tenantName: found.tenant_name, year: String(found.service_year), scope, content, cbam, reviews, facts, fuelReference: REFERENCE, factorProposals };
+}
+
+async function reviseExpertScopeRecord(staff, { projectId, recordId, kind, record, changeReason, expectedScopeSha256, requestId = null } = {}, options = {}) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(recordId || "")) || !/^[0-9a-f]{64}$/.test(String(expectedScopeSha256 || ""))
+    || !["product", "facility", "production_link"].includes(kind)) throw fail("VALIDATION_FAILED", 400, "请刷新后选择要修订的范围记录");
+  return withTransaction(async (client) => {
+    const found = await assignment(client, staff, projectId);
+    await client.query("SELECT id FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    if ((await scopeState(client, found.tenant_id, projectId)).sha256 !== expectedScopeSha256)
+      throw fail("CONFLICT", 409, "年度范围已有改动，请刷新后重新核对");
+    const saved = await updateRecordWith(client, { ...staff, tenantId: found.tenant_id },
+      { recordId, kind, record, changeReason, requestId, expectedProjectId: projectId, editor: "expert" });
+    return { record: saved, scope: await scopeState(client, found.tenant_id, projectId) };
+  }, options);
 }
 
 // An original file of a project assigned to this expert; every download is recorded.
@@ -657,4 +672,4 @@ async function recordDispatch(session, { projectId, importer, sentOn, note = nul
   }, options);
 }
 
-module.exports = { planSignedForScope, proposeFuelFactor, reviewFuelFactor, prepareEstimate, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, reviewerAssignment, assignedStaffProject, samePersonReason, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };
+module.exports = { planSignedForScope, proposeFuelFactor, reviewFuelFactor, prepareEstimate, addImporter, addExportShipment, voidExportShipment, recordDispatch, carryOverExpert, assignment, reviewerAssignment, assignedStaffProject, samePersonReason, cbamDeliverable, resolveExpertSession, listExpertProjects, expertProject, reviseExpertScopeRecord, expertEvidence, reviewEstimate, assignExpert, approveDeliverable, returnDeliverable };

@@ -146,6 +146,11 @@ export default async function handler(request, response) {
           samePersonReason: request.body?.samePersonReason ?? null, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
       }
+      if (request.method === "PATCH" && request.body?.operation === "revise_expert_scope_record") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.reviseExpertScopeRecord(staff, { projectId: body.projectId, recordId: body.recordId,
+          kind: body.kind, record: body.record, changeReason: body.changeReason, expectedScopeSha256: body.expectedScopeSha256, requestId }), { requestId });
+      }
       if (request.method === "PATCH" && request.body?.operation === "generate_plan_agent_topic") {
         if (!evidenceConfigured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
         const body = request.body;
@@ -163,6 +168,8 @@ export default async function handler(request, response) {
           : body.operation === "issue_verifier_invite" ? await platformDb.issueVerifierInvite(staff, { projectId,
             caseId: body.caseId, email: body.email, requestId })
           : body.operation === "close_material_question" ? await platformDb.closeMaterialQuestion(staff, { projectId, questionId: body.questionId, text: body.text, requestId })
+          : body.operation === "review_plan_agent_job" ? await platformDb.reviewMonitoringPlanAgentJob(staff, { projectId, jobId: body.jobId,
+            decision: body.decision, note: body.note, requestId })
           : body.operation === "propose_default_path" ? await platformDb.proposeDefaultPath(staff, { projectId, snapshotId: body.snapshotId,
             estimateSha256: body.estimateSha256, productRecordId: body.productRecordId, facilityRecordId: body.facilityRecordId,
             precursorIndex: body.precursorIndex, reason: body.reason, requestId })
