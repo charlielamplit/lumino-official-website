@@ -5,7 +5,7 @@ import estimateLabels from "../../packages/platform/estimate-labels.js";
 // customer still owes, and drafts a return note the expert edits and sends. It never
 // decides or sends anything. The model sees the project's figures, never file contents.
 const ITEM = { PRODUCTION_T: "产量", PRECURSOR_T: "前体用量", PRECURSOR_SEE: "供应商排放声明", NATURAL_GAS_NM3: "天然气", OUTSOURCED_GAS_NM3: "外协工序用气" };
-export const EXPERT_TASKS = ["explain", "missing", "draft_return", "ask"];
+export const EXPERT_TASKS = ["explain", "missing", "plan_next", "draft_return", "ask"];
 const clip = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 // Issue codes in the words the customer reads: a draft may be sent to them.
 const issues = (product) => (product.issues || []).map((issue) => estimateLabels.ISSUE_LABELS[issue.code] || "数据不完整").join("；");
@@ -76,6 +76,11 @@ export function expertContext(d, checks) {
   for (const item of d.defaultPaths || []) lines.push(`默认值说明：${clip(item.reason, 120)}（${item.decision === "APPROVED" ? "已复核" : item.decision === "RETURNED" ? "被退回" : "待复核"}）`);
   const review = (d.reviews || [])[0];
   if (review) lines.push(`最近一次复核：${review.reviewer} ${review.decision === "APPROVED" ? "通过并签字" : `退回：${clip(review.comment, 120)}`}`);
+  const plan = d.monitoringPlan?.latest;
+  if (plan) lines.push(`监测计划：第 ${plan.revision} 版，状态 ${plan.status}，正式章节 ${plan.annexReadiness?.done || 0}/22；原件清单${d.monitoringPlan.sourceManifest?.current ? `当前且含 ${d.monitoringPlan.sourceManifest.readableCount} 份解析件` : "未固定或已变化"}`);
+  for (const job of (d.monitoringPlan?.agentJobs || []).slice(0, 10)) lines.push(`章节 ${job.topicNumber} 候选任务：${job.status}，${job.candidates?.length || 0} 条带出处线索，${job.questions?.length || 0} 项待核实建议`);
+  const planQuestions = (d.questions || []).filter((item) => item.question?.startsWith("【监测计划·第"));
+  if (planQuestions.length) lines.push(`已发送的计划核实问题：待企业回复 ${planQuestions.filter((item) => item.status === "OPEN").length} 项，待专家处理 ${planQuestions.filter((item) => item.status === "ANSWERED").length} 项`);
   lines.push(`规则检查（需要留意）：${checks.length ? checks.join("；") : "无"}`);
   const missing = missingItems(d);
   lines.push(`尚缺事项：${missing.length ? missing.join("；") : "无"}`);
@@ -91,6 +96,15 @@ export function rulesAnswer(task, d, rawChecks) {
     ? `按固定规则检查到 ${checks.length} 项：${checks.join("；")}。逐项对照“数据与原件”里的原文出处核对；数值确有问题时，向客户逐项要材料或退回。`
     : "规则检查没有发现需要留意的地方：各季度齐全、季度波动在 30% 以内、前体单耗在 1.0–1.3 之间。";
   if (task === "missing") return missing.length ? `还缺 ${missing.length} 项：${missing.join("；")}。` : "按当前数据，客户这边没有缺项；可以继续复核测算。";
+  if (task === "plan_next") {
+    const plan = d.monitoringPlan?.latest;
+    if (!plan || plan.status !== "DRAFT") return "先进入监测计划建立或打开可编辑草稿，再按章核对客户资料。";
+    if (!d.monitoringPlan.sourceManifest?.current) return "先核对并固定本版原件输入清单，避免引用已替换的资料。";
+    const pending = (d.questions || []).filter((item) => item.question?.startsWith(`【监测计划·第${plan.revision}版·`) && item.status !== "CLOSED");
+    if (pending.length) return `先处理 ${pending.length} 项已发送的企业核实问题：企业回复后由专家核对原件并记录结论。`;
+    if (!(d.monitoringPlan.agentJobs || []).length) return "可在 Agent 工作台选择章节生成带出处的事实线索，核对后再编制中文正式章节。";
+    return `按章节审查候选与出处，筛选需要企业核实的问题，再补齐中文正式章节；当前已完成 ${plan.annexReadiness?.done || 0}/22 项。`;
+  }
   if (task === "draft_return") {
     const reasons = [...checks.filter((item) => !/欧盟默认值/.test(item)), ...missing].slice(0, 6);
     return reasons.length
@@ -107,6 +121,7 @@ const SYSTEM = `你是 Lumino 的 CBAM 专家助手，协助 Lumino 内部的制
 const TASK = {
   explain: "逐条解释“规则检查”里的每一项：可能的原因、要在原件里看什么、需要时向客户要什么材料。每条最多两句，总共不超过 220 字。",
   missing: "汇总这个客户还缺什么、由谁处理、先做哪一件。“尚缺事项”为无时直接说明可以继续复核，再提可选的改进（如供应商声明）。不超过 160 字。",
+  plan_next: "根据当前监测计划版本、原件清单、章节候选和已发送核实问题，说明专家现在应先做的两件事。区分候选与已编制正式内容，不推断原件事实。不超过 160 字。",
   draft_return: "起草一段给客户的退回意见：说明本版为什么暂不签字，逐项列出要核对或补充的内容（编号），语气礼貌，最多 150 字。只输出意见正文。",
   ask: "回答专家的问题，不超过 200 字。",
 };

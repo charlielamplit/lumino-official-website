@@ -728,6 +728,15 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       if (readiness.missing.length) throw fail("VALIDATION_FAILED", 400,
         `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
     }
+    if ((await client.query("SELECT to_regclass('expert_material_questions') IS NOT NULL AS ready")).rows[0].ready) {
+      const pending = (await client.query(
+        `SELECT count(*)::int AS count FROM expert_material_questions q
+         WHERE q.tenant_id = $1 AND q.project_id = $2 AND q.question LIKE $3
+           AND NOT EXISTS (SELECT 1 FROM expert_material_events e WHERE e.question_id = q.id AND e.kind = 'CLOSED')`,
+        [found.tenant_id, projectId, `【监测计划·第${draft.revision}版·%`],
+      )).rows[0].count;
+      if (pending) throw fail("VALIDATION_FAILED", 400, `监测计划还有 ${pending} 项已发送的企业核实问题未记录处理结论`);
+    }
     await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2, prepared_by = $3, prepared_at = now() WHERE id = $1",
       [draft.id, sha(draft.content), expert.userId]);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.submit_review", draft.id, { projectId, revision: draft.revision, requestId });

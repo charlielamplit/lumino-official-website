@@ -179,6 +179,8 @@ test("expert sees actual source readiness without calling it an Agent draft", ()
   assert.match(html, /成品生产与出库<\/span><small>未见对应类别原件/);
   assert.match(html, /前体供应商声明<\/span><small>未见对应类别原件/);
   assert.match(html, /解析可用不代表 Agent 已读取或专家已采用/);
+  assert.match(html, /文本已解析 · 可供候选引用/);
+  assert.doesNotMatch(html, /尚未生成计划候选/);
 });
 
 test("preparer sees the saved source manifest and reviewer cannot prepare one", () => {
@@ -211,10 +213,31 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
   assert.match(expert, /一厂位于佛山/);
   assert.match(expert, /<details open><summary>查看待审线索 · 1 条<\/summary>/);
   assert.match(expert, /设施清单.xlsx · S1R2/);
+  assert.match(expert, /data-plan-topic="2"/);
+  assert.match(expert, /企业核实单 · 第 2 版/);
+  assert.match(expert, /专家待筛选/);
   assert.doesNotMatch(expert, /data-plan-agent-enqueue=/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "REVIEWER", monitoringPlan });
   assert.doesNotMatch(reviewer, /一厂位于佛山/);
+});
+
+test("expert can send reviewed plan questions through the existing customer evidence workflow", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const question = "【监测计划·第2版·02章】请确认主要设备清单。";
+  const monitoringPlan = { latest: { id: "plan-1", revision: 2, status: "DRAFT", current: true, content },
+    agentJobs: [{ id: "job-1", topicNumber: 2, status: "SUCCEEDED", candidates: [],
+      questions: ["请确认主要设备清单。", "请提供校准记录。"] }] };
+  const base = { projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan, materialRequests: [{ id: "scope-request", dataItemCode: "SCOPE_DOCUMENTS", title: "范围资料" }] };
+  const unsent = renderExpert(base);
+  assert.match(unsent, /data-plan-verify-send="project-1"/);
+  assert.match(unsent, /name="planVerificationQuestion" value="【监测计划·第2版·02章】请确认主要设备清单。"/);
+  const answered = renderExpert({ ...base, questions: [{ id: "question-1", question, status: "ANSWERED",
+    history: [{ text: "已上传一厂设备台账。" }] }] });
+  assert.match(answered, /待专家处理/);
+  assert.match(answered, /data-expert-question-close="question-1"/);
+  assert.equal((answered.match(/name="planVerificationQuestion"/g) || []).length, 1, "sent question cannot be selected again");
 });
 
 test("local assisted plan draft is labelled and remains separate from approved content", () => {
@@ -227,10 +250,16 @@ test("local assisted plan draft is labelled and remains separate from approved c
       questions: ["请确认外协边界。"] }] };
   const expert = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan });
-  assert.match(expert, /Codex 本地辅助起草 · 未调用 Aiberm/);
-  assert.match(expert, /查看中文初稿 · 待专家核改/);
-  assert.match(expert, /外协工序的边界仍须专家核对/);
-  assert.match(expert, /此内容未写入中文确认稿/);
+  assert.match(expert, /data-plan-topic="4"/);
+  assert.doesNotMatch(expert, /Codex 本地辅助起草 · 未调用 Aiberm/);
+  const renderTopic4 = vm.runInNewContext(`${source}\n${expertSource}\nexpertReview.planTopic = 4; expertPlan`,
+    { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
+  const focused = renderTopic4({ projectId: "project-1", scope: { confirmation: { current: true } },
+    assignmentRole: "EXPERT", monitoringPlan });
+  assert.match(focused, /Codex 本地辅助起草 · 未调用 Aiberm/);
+  assert.match(focused, /查看中文初稿 · 待专家核改/);
+  assert.match(focused, /外协工序的边界仍须专家核对/);
+  assert.match(focused, /此内容未写入中文确认稿/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "REVIEWER", monitoringPlan });
   assert.doesNotMatch(reviewer, /外协工序的边界仍须专家核对/);
