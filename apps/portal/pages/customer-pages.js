@@ -996,6 +996,18 @@
       <p>${hint}快照固定数据版本、产品、设施与生产关系，供后续核算使用；之后的更正不会改变旧快照。快照不是排放结果。</p>${periodPanel}${coverage ? `<ul>${coverage}</ul>` : ""}${precursorUse ? `<h3>前体数量</h3><p>只统计已选用于本年度的数据。采购、入库与领用分开列示，不相加；采购量不等于实际消耗量。</p><ul>${precursorUse}</ul><p>用于核算的口径：优先领用量，其次入库量，最后采购量。</p><ul>${precursorQuantity}</ul>` : ""}${supplierEmissions ? `<h3>供应商排放声明</h3><p>${supplierHint}</p><ul>${supplierEmissions}</ul>` : ""}${snapshots ? `<ul>${snapshots}</ul>` : ""}</section>${estimateView}`;
   }
 
+  // One yearly scope workspace for customers and assigned staff. Callers supply
+  // only their authorized data and actions; the section structure stays shared.
+  function projectScopeWorkspace({ year, eyebrow = "年度范围", headline, description, status, statusTone = "", counts, notice = "", action = "", current = "products", tabAttribute, tabPrefix = "", content, includeChanges = true }) {
+    const tabs = [["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(includeChanges ? [["changes", "导入与变更记录"]] : [])];
+    return `<section class="prod-page" aria-label="产品与设施"><section class="panel prod-scope-summary" aria-label="${safe(year)} 年度范围摘要">
+      <div class="prod-scope-summary__lead"><div><small>${safe(eyebrow)} · ${safe(year)}</small><strong>${safe(headline)}</strong><span>${safe(description)}</span></div>${statusChip(status, statusTone)}</div>
+      <dl class="prod-scope-summary__counts">${counts.map(([label, value]) => `<div><dt>${safe(label)}</dt><dd>${safe(value)}</dd></div>`).join("")}</dl>
+      ${action}${notice}</section></section>
+      <nav class="cbam-section-tabs" aria-label="产品与设施内部页面">${tabs.map(([id, label]) => `<button type="button" class="${current === id ? "is-active" : ""}" ${tabAttribute}="${safe(tabPrefix + id)}" aria-current="${current === id ? "page" : "false"}">${safe(label)}</button>`).join("")}</nav>
+      <section class="prod-page" aria-label="${current === "products" ? "年度产品" : current === "facilities" ? "生产设施与路线" : "导入与变更"}">${content}</section>`;
+  }
+
   function renderTenantCbamDetails(data, project, records, counts, productTab, dataTab) {
     const org = safe(data.tenant.name);
     const year = safe(project?.year || "待建立");
@@ -1035,13 +1047,9 @@
       </section></div>`;
 
     const pendingScope = (data.scope?.candidates || []).filter((item) => item.projectId === project?.id && item.status === "READY_FOR_REVIEW");
-    const scopeSummary = `<section class="panel prod-scope-summary" aria-label="${safe(year)} 年度范围摘要">
-      <div class="prod-scope-summary__lead"><div><small>${contributorOnly ? "我的关联范围" : "年度范围"} · ${year}</small><strong>${contributorOnly ? "与你的材料任务相关" : scopeConfirmation?.current ? "当前范围已确认" : scopeConfirmation ? "范围变更后待重新确认" : "范围仍在草稿中"}</strong>
-        <span>${contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${safe(scopeConfirmation.revision)} 版由 ${safe(scopeConfirmation.confirmedBy)} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${safe(scope.blockers.length)} 项需要处理。` : "可在产品清单核对后具名确认。"}</span></div>${statusChip(contributorOnly ? "只读 · 我的范围" : scopeLabel[0], contributorOnly ? "locked" : scopeLabel[1])}</div>
-      <dl class="prod-scope-summary__counts"><div><dt>${contributorOnly ? "相关产品" : "年度产品"}</dt><dd>${products.length}</dd></div><div><dt>不同 CN 编码</dt><dd>${new Set(products.map((item) => item.cnCode)).size}</dd></div><div><dt>${contributorOnly ? "相关设施" : "生产设施"}</dt><dd>${facilities.length}</dd></div><div><dt>生产关系</dt><dd>${links.length}</dd></div></dl>
-      ${!contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : ""}
-      ${!contributorOnly && project?.status === "ACTIVE" && !project.sealedAt ? `<p class="prod-scope-summary__impact">已启动年度如需纠正产品、设施或生产路线，${realIsEditor(data) ? "请从清单修改并说明原因；保存后按影响重新确认范围及下游版本。" : "由企业管理员或项目负责人修订并重新确认受影响版本。"}有业务引用的产品不能直接删除。</p>` : ""}
-      ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}</section>`;
+    const scopeAction = !contributorOnly && pendingScope.length ? `<button class="text-button" type="button" data-customer-tab="products:products" data-focus="#customerScopeTitle">${pendingScope.length} 条资料候选待核对 →</button>` : "";
+    const scopeNotice = `${!contributorOnly && project?.status === "ACTIVE" && !project.sealedAt ? `<p class="prod-scope-summary__impact">已启动年度如需纠正产品、设施或生产路线，${realIsEditor(data) ? "请从清单修改并说明原因；保存后按影响重新确认范围及下游版本。" : "由企业管理员或项目负责人修订并重新确认受影响版本。"}有业务引用的产品不能直接删除。</p>` : ""}
+      ${!contributorOnly && scopeConfirmation && !scopeConfirmation.current ? '<p class="prod-scope-summary__impact">范围已更改；请复核监测计划、材料任务及已锁定输入快照，正式计算与交付仍按现有版本门禁执行。</p>' : ""}`;
     const calculationCurrent = Boolean(cbam?.estimate && cbam.snapshots?.[0]?.current);
     const calculationState = contributorOnly ? "由项目负责人查看" : !cbam?.estimate ? "待核算" : !calculationCurrent ? "输入已变化，待重算"
       : cbam.review?.current && cbam.review.decision === "APPROVED" ? "专家已复核" : "内部测算，待复核";
@@ -1087,9 +1095,11 @@
         : `${!contributorOnly && scopeConfirmation?.current ? customerScopeConfirmation(data, project, records) : ""}${(project && realScopeHistory(data, project)) || systemStatePanel({ title: "尚无导入与变更记录", reason: "上传范围资料或具名确认后，会在这里留下处理和版本记录。", primary: { label: "查看产品清单", attrs: 'data-customer-tab="products:products"' } })}`;
     document.querySelector('[data-customer-view-panel="products"]').innerHTML = `
       ${pageHeader(`${org} / CBAM`, "产品与设施", `<div class="head-actions">${project ? window.LuminoTenantAgent?.button("03") || "" : ""}</div>`)}
-      <section class="prod-page" aria-label="产品与设施">${scopeSummary}</section>
-      ${cbamSectionTabs([["products", "产品与 CN 编码"], ["facilities", "设施与生产路线"], ...(!contributorOnly ? [["changes", "导入与变更记录"]] : [])], productTab, "产品与设施内部页面", "products")}
-      <section class="prod-page" aria-label="${productTab === "products" ? "年度产品" : productTab === "facilities" ? "生产设施与路线" : "导入与变更"}">${productContent}</section>`;
+      ${projectScopeWorkspace({ year, eyebrow: contributorOnly ? "我的关联范围" : "年度范围", headline: contributorOnly ? "与你的材料任务相关" : scopeConfirmation?.current ? "当前范围已确认" : scopeConfirmation ? "范围变更后待重新确认" : "范围仍在草稿中",
+        description: contributorOnly ? "只展示你获指派设施对应的产品与生产关系；年度整体由项目协调人维护。" : scopeConfirmation?.current ? `第 ${scopeConfirmation.revision} 版由 ${scopeConfirmation.confirmedBy} 确认；后续更改需重新确认。` : scope?.blockers?.length ? `确认前还有 ${scope.blockers.length} 项需要处理。` : "可在产品清单核对后具名确认。",
+        status: contributorOnly ? "只读 · 我的范围" : scopeLabel[0], statusTone: contributorOnly ? "locked" : scopeLabel[1],
+        counts: [[contributorOnly ? "相关产品" : "年度产品", products.length], ["不同 CN 编码", new Set(products.map((item) => item.cnCode)).size], [contributorOnly ? "相关设施" : "生产设施", facilities.length], ["生产关系", links.length]],
+        notice: scopeNotice, action: scopeAction, current: productTab, tabAttribute: "data-customer-tab", tabPrefix: "products:", content: productContent, includeChanges: !contributorOnly })}`;
     $("#customerProductScopeDialogBody").innerHTML = contributorOnly ? "" : customerProductScopeEditor(data, project, products);
 
     const dataReason = products.length && products.every((item) => item.cbamMethod === "EU_DEFAULT") ? "这些产品采用欧盟默认值。核对原产国和申报数量后，在下方锁定快照并测算；报关和数量凭证仍须留档。"

@@ -55,7 +55,7 @@ async function portalScopeChangeLog(session, { limit = 80 } = {}, options = {}) 
        LEFT JOIN users u ON u.id = a.actor_user_id
        WHERE a.tenant_id = $1 AND a.action = ANY($2::text[]) AND a.payload->>'changeReason' IS NOT NULL
        ORDER BY a.created_at DESC LIMIT $3`,
-      [session.tenantId, ["portal.project.record.create", "portal.project.record.update", "portal.project.products.add", "portal.project.masters.reuse", "portal.project.master.adopt"], Math.min(Math.max(Number(limit) || 80, 1), 100)],
+      [session.tenantId, ["portal.project.record.create", "portal.project.record.update", "portal.project.products.add", "portal.project.masters.reuse", "portal.project.master.adopt", "portal.expert.scope.record.update"], Math.min(Math.max(Number(limit) || 80, 1), 100)],
     )).rows;
     return rows.map((row) => ({ projectId: row.payload.projectId, at: row.created_at,
       actor: row.name || "已停用账号", action: row.action,

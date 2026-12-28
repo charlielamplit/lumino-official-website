@@ -635,6 +635,15 @@ test("assigned preparer can revise yearly scope with audit and stale-version pro
   const edits = await query("SELECT payload FROM audit_events WHERE action = 'portal.expert.scope.record.update' AND tenant_id = $1 ORDER BY id", [who.session.tenantId]);
   assert.equal(edits.length, 3);
   assert.equal(edits[0].payload.before.name, "热镀锌钢板");
+  await upload(who);
+  const expertDetail = await db.expertProject(expert, who.project.id, { assignmentRole: "EXPERT" });
+  const reviewerDetail = await db.expertProject(reviewer, who.project.id, { assignmentRole: "REVIEWER" });
+  assert.equal(expertDetail.scopeHistory.filter((item) => item.title.includes("修订")).length, 3);
+  assert.equal(reviewerDetail.scopeHistory.filter((item) => item.title.includes("修订")).length, 3);
+  assert.ok(expertDetail.scopeHistory.some((item) => item.title.includes("年度范围第 1 版确认") && item.state === "历史版本"));
+  assert.ok(reviewerDetail.scopeHistory.some((item) => item.title.includes("原件 · scope.txt") && item.state === "文本已解析"));
+  const customerHistory = await db.portalScopeChangeLog(who.session);
+  assert.equal(customerHistory.filter((item) => item.action === "portal.expert.scope.record.update").length, 3);
 });
 
 test("default-only project locks a named method without a facility, then invalidates its old snapshot on change", async () => {

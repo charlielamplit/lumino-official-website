@@ -29,18 +29,32 @@ const renderExpertOverview = vm.runInNewContext(`${phaseHelper}\n${source}\n${ex
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 const renderExpertMaterialQuestions = vm.runInNewContext(`${source}\n${expertSource}\nexpertMaterialQuestions`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
-const renderExpertScope = vm.runInNewContext(`${source}\n${expertSource}\nexpertScope`,
+const renderExpertScope = vm.runInNewContext(`${source}\n${expertSource}\n(detail, tab = "products") => { expertReview.scopeTab = tab; return expertScope(detail); }`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 
 test("assigned preparer can edit yearly products, facilities and routes; reviewer remains read only", () => {
   const content = { ...scope, links: [{ id: "route-1", ...scope.links[0], processSummary: "冷轧" }] };
   const detail = { projectId: "project-1", content, scope: { confirmation: { current: true } } };
-  const preparer = renderExpertScope({ ...detail, assignmentRole: "EXPERT" });
-  for (const kind of ["product", "facility", "production_link"]) assert.match(preparer, new RegExp(`data-expert-scope-edit="${kind}"`));
-  assert.match(preparer, /客户重新确认范围/);
-  const reviewer = renderExpertScope({ ...detail, assignmentRole: "REVIEWER" });
-  assert.doesNotMatch(reviewer, /data-expert-scope-edit=/);
-  assert.match(reviewer, /复核人只读查看/);
+  const preparer = { assignmentRole: "EXPERT", ...detail };
+  const reviewer = { assignmentRole: "REVIEWER", ...detail };
+  const products = renderExpertScope(preparer);
+  const facilities = renderExpertScope(preparer, "facilities");
+  const changes = renderExpertScope({ ...preparer, scopeHistory: [{ at: "2026-12-28", title: "年度范围第 1 版确认", detail: "沈悦 具名确认", state: "当前版本" }] }, "changes");
+  for (const html of [products, facilities, changes]) {
+    assert.match(html, /data-expert-scope-tab="products"/);
+    assert.match(html, /data-expert-scope-tab="facilities"/);
+    assert.match(html, /data-expert-scope-tab="changes"/);
+    assert.match(html, /客户重新确认范围/);
+  }
+  assert.match(products, /data-expert-scope-edit="product"/);
+  assert.match(facilities, /data-expert-scope-edit="facility"/);
+  assert.match(facilities, /data-expert-scope-edit="production_link"/);
+  assert.match(changes, /沈悦 具名确认/);
+  for (const tab of ["products", "facilities", "changes"]) {
+    const html = renderExpertScope(reviewer, tab);
+    assert.doesNotMatch(html, /data-expert-scope-edit=/);
+    assert.match(html, /复核人只读查看/);
+  }
 });
 
 test("customer plan has five focused tabs and labels the current file as a summary", () => {
