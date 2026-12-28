@@ -8,6 +8,8 @@ const { test } = require("node:test");
 
 const root = path.join(__dirname, "..", "apps", "portal");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+const core = read("runtime/portal-core.js");
+const phaseHelper = core.slice(core.indexOf("  function cbamProjectPhaseRail("), core.indexOf("  /** Unified in-content system states", core.indexOf("  function cbamProjectPhaseRail(")));
 
 test("framework shell markers exist in markup and styles", () => {
   const html = read("index.html");
@@ -95,6 +97,37 @@ test("expert opens a cross-customer project list before any project detail", () 
   assert.equal(context.check.expertReview.selected, null);
   assert.equal(agentSlot.innerHTML, "", "the Agent entry requires a selected project");
   assert.equal(agentLayer.hidden, true);
+});
+
+test("expert project overview and Agent use the shared project frame instead of an Agent tab", () => {
+  const main = { innerHTML: "" };
+  const agentSlot = { innerHTML: "" };
+  const agentLayer = { hidden: true, className: "", innerHTML: "" };
+  const context = { document: { addEventListener() {}, body: { classList: { toggle() {} } } },
+    $: (selector) => ({ "#main": main, "#agentTopbarSlot": agentSlot, "#agentRuntimeLayer": agentLayer })[selector],
+    state: { page: "cbam-reviews" }, pageHeader: (eyebrow, title, action) => `<header>${title}${action}</header>`,
+    safe: (value) => String(value ?? ""), statusChip: (label) => `<span>${label}</span>` };
+  vm.runInNewContext(`${phaseHelper}\n${read("pages/role-pages.js")}\nexpertPlan = () => ""; expertVerification = () => ""; expertFactors = () => ""; expertMaterialQuestions = () => ""; expertDefaultPaths = () => ""; globalThis.check = { expertReview, renderExpertReviews };`, context);
+  context.check.expertReview.projects = [];
+  context.check.expertReview.detail = { projectId: "p", tenantName: "华东精工", year: 2026, assignmentRole: "EXPERT",
+    content: { products: [{ id: "product-1", name: "钢板" }], facilities: [{ id: "facility-1", name: "一厂" }] },
+    scope: { confirmation: { current: true, revision: 1 } }, monitoringPlan: { latest: { revision: 2, status: "DRAFT" }, sourceInventory: [], agentJobs: [] },
+    cbam: { bindings: [], snapshots: [], missingFactors: [] }, questions: [], reviews: [] };
+  context.check.renderExpertReviews();
+  assert.match(main.innerHTML, /全年五阶段进度/);
+  assert.match(main.innerHTML, /项目工作概览/);
+  assert.match(main.innerHTML, /产品档案<\/dt><dd>1/);
+  assert.match(main.innerHTML, /核对并完善监测计划草稿/);
+  assert.doesNotMatch(main.innerHTML, /data-expert-pane="agent"/);
+  assert.match(agentSlot.innerHTML, /data-expert-agent-open/);
+  assert.equal(agentLayer.hidden, true);
+  context.check.expertReview.agentOpen = true;
+  context.check.renderExpertReviews();
+  assert.equal(agentLayer.hidden, false);
+  assert.match(agentLayer.innerHTML, /role="dialog" aria-modal="true"/);
+  assert.match(agentLayer.innerHTML, /data-expert-agent-mode="ask"/);
+  assert.match(agentLayer.innerHTML, /data-expert-agent-mode="plan"/);
+  assert.match(agentLayer.innerHTML, /data-expert-agent-ask/);
 });
 
 test("every monitoring plan status has a label, and the next year follows the year rule", () => {
