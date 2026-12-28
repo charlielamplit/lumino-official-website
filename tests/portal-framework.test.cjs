@@ -111,7 +111,8 @@ test("expert project overview and Agent use the shared project frame instead of 
   context.check.expertReview.projects = [];
   context.check.expertReview.detail = { projectId: "p", tenantName: "华东精工", year: 2026, assignmentRole: "EXPERT",
     content: { products: [{ id: "product-1", name: "钢板" }], facilities: [{ id: "facility-1", name: "一厂" }] },
-    scope: { confirmation: { current: true, revision: 1 } }, monitoringPlan: { latest: { revision: 2, status: "DRAFT" }, sourceInventory: [], agentJobs: [] },
+    scope: { confirmation: { current: true, revision: 1 } }, monitoringPlan: { latest: { revision: 2, status: "DRAFT" }, sourceInventory: [],
+      agentJobs: [{ topicNumber: 22, status: "NEEDS_SOURCE_REVIEW", questions: ["请提供校准程序"] }] },
     cbam: { bindings: [], snapshots: [], missingFactors: [] }, questions: [], reviews: [] };
   context.check.renderExpertReviews();
   assert.match(main.innerHTML, /全年五阶段进度/);
@@ -128,6 +129,9 @@ test("expert project overview and Agent use the shared project frame instead of 
   assert.match(agentLayer.innerHTML, /data-expert-agent-mode="ask"/);
   assert.match(agentLayer.innerHTML, /data-expert-agent-mode="plan"/);
   assert.match(agentLayer.innerHTML, /data-expert-agent-ask/);
+  assert.match(agentLayer.innerHTML, /候选核实问题<\/dt><dd>1 项/);
+  assert.match(agentLayer.innerHTML, /资料不足，待补充/);
+  assert.doesNotMatch(agentLayer.innerHTML, /NEEDS_SOURCE_REVIEW/);
 });
 
 test("every monitoring plan status has a label, and the next year follows the year rule", () => {
