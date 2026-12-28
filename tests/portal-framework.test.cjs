@@ -10,6 +10,9 @@ const root = path.join(__dirname, "..", "apps", "portal");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 const core = read("runtime/portal-core.js");
 const phaseHelper = core.slice(core.indexOf("  function cbamProjectPhaseRail("), core.indexOf("  /** Unified in-content system states", core.indexOf("  function cbamProjectPhaseRail(")));
+const customerPages = read("pages/customer-pages.js");
+const scopeStart = customerPages.indexOf("  function projectScopeWorkspace(");
+const scopeHelper = customerPages.slice(scopeStart, customerPages.indexOf("  function renderTenantCbamDetails(", scopeStart));
 
 test("framework shell markers exist in markup and styles", () => {
   const html = read("index.html");
@@ -108,7 +111,7 @@ test("expert project overview and Agent use the shared project frame instead of 
     $: (selector) => ({ "#main": main, "#agentTopbarSlot": agentSlot, "#agentRuntimeLayer": agentLayer })[selector],
     state: { page: "cbam-reviews" }, pageHeader: (eyebrow, title, action) => `<header>${title}${action}</header>`,
     safe: (value) => String(value ?? ""), statusChip: (label) => `<span>${label}</span>` };
-  vm.runInNewContext(`${phaseHelper}\n${read("pages/role-pages.js")}\nexpertPlan = () => ""; expertVerification = () => ""; expertFactors = () => ""; expertMaterialQuestions = () => ""; expertDefaultPaths = () => ""; globalThis.check = { expertReview, renderExpertReviews };`, context);
+  vm.runInNewContext(`${phaseHelper}\n${scopeHelper}\n${read("pages/role-pages.js")}\nexpertPlan = () => ""; expertVerification = () => ""; expertFactors = () => ""; expertMaterialQuestions = () => ""; expertDefaultPaths = () => ""; globalThis.check = { expertReview, renderExpertReviews };`, context);
   context.check.expertReview.projects = [];
   context.check.expertReview.detail = { projectId: "p", tenantName: "华东精工", year: 2026, assignmentRole: "EXPERT",
     content: { products: [{ id: "product-1", name: "钢板" }], facilities: [{ id: "facility-1", name: "一厂" }] },
