@@ -35,6 +35,13 @@
     return `<header class="page-head"><div>${metaHtml}<h1>${title}</h1></div>${aside || ""}</header>`;
   }
 
+  // One project progress component for customer, expert and operations projections.
+  // Callers supply only phases and links that the server has authorized for this role.
+  function cbamProjectPhaseRail({ phases, summary, actionAttrs = "", actionLabel = "查看完整流程" }) {
+    const rows = phases.map((phase, index) => `<li><button class="cbam-overview__phase${phase.current ? " is-current" : ""}${phase.selected ? " is-selected" : ""}" type="button" ${phase.actionAttrs || ""} aria-label="查看阶段 ${index + 1}：${safe(phase.title)}，${safe(phase.status)}"${phase.current ? ' aria-current="step"' : ""}${phase.selectable ? ` aria-pressed="${Boolean(phase.selected)}"` : ""}><small>${String(index + 1).padStart(2, "0")}</small><strong>${safe(phase.title)}</strong>${statusChip(phase.status, phase.tone || "")}${phase.detail ? `<span class="cbam-overview__phase-core">${safe(phase.detail)}</span>` : ""}</button></li>`).join("");
+    return `<section class="ds-card cbam-overview__progress" aria-label="全年五阶段进度"><header class="ds-card__head"><div><h2>全年进度</h2><span>${safe(summary)}</span></div>${actionAttrs ? `<button class="text-button" type="button" ${actionAttrs}>${safe(actionLabel)} →</button>` : ""}</header><ol>${rows}</ol></section>`;
+  }
+
   /** Unified in-content system states (framework F): empty / loading / error / forbidden / locked / stale. */
   function systemStatePanel({
     code = "empty",

@@ -328,19 +328,43 @@
     if ((cbam.missingFactors || []).length) found.unshift({ level: "warn", text: `还有 ${cbam.missingFactors.length} 项燃料的排放因子待你确定。`, target: "expertFactorsAnchor" });
     return found;
   }
-  function expertSteps(d, cbam) {
+  function expertOverview(d, cbam) {
     const plan = d.monitoringPlan?.latest;
     const snapshot = cbam.snapshots?.[0];
-    const steps = [
-      ["范围", d.scope.confirmation?.current ? "done" : "wait", d.scope.confirmation?.current ? `第 ${d.scope.confirmation.revision} 版已确认` : "等客户确认"],
-      ["监测计划", plan?.status === "DRAFT" ? "open" : planSigned(d) && plan?.status === "SIGNED" ? "done" : plan || d.scope.confirmation?.current ? "open" : "wait", plan?.status === "DRAFT" ? `第 ${plan.revision} 版编制中` : plan?.status === "IN_REVIEW" ? "等待独立复核" : plan?.status === "PUBLISHED" ? "等待客户签收" : planSigned(d) && plan?.status === "SIGNED" ? "客户已签收" : d.monitoringPlan?.published?.status === "SIGNED" ? "范围已改动，需重新起草" : plan ? "待修订" : "待起草"],
-      ["数据与原件", snapshot?.current ? "done" : snapshot ? "open" : "wait", snapshot ? `快照第 ${snapshot.revision} 版${snapshot.current ? "" : " · 已过期"}` : "等客户锁定快照"],
-      ["排放因子", (cbam.missingFactors || []).length ? "open" : "done", (cbam.missingFactors || []).length ? `${cbam.missingFactors.length} 项待确定` : "已确定"],
-      ["测算", cbam.estimate ? "done" : "wait", cbam.estimate ? "已测算" : "等客户测算"],
-      ["签字", cbam.review?.current && cbam.review.decision === "APPROVED" ? "done" : cbam.estimate ? "open" : "wait", cbam.review?.current ? (cbam.review.decision === "APPROVED" ? `${cbam.review.reviewer} 已签字` : "已退回") : "待复核"],
+    const scopeCurrent = Boolean(d.scope?.confirmation?.current);
+    const signedPlan = Boolean(planSigned(d) && plan?.status === "SIGNED");
+    const reviewedEstimate = Boolean(cbam.review?.current && cbam.review.decision === "APPROVED");
+    const verified = Boolean(d.verification?.case?.status === "CLOSED");
+    const phaseData = [
+      ["年度范围", scopeCurrent, "products", scopeCurrent ? `第 ${d.scope.confirmation.revision} 版已确认` : "待企业确认产品、设施与编码"],
+      ["监测计划", signedPlan, "plan", plan?.status === "DRAFT" ? `第 ${plan.revision} 版编制中` : plan?.status === "IN_REVIEW" ? "待独立复核" : plan?.status === "PUBLISHED" ? "待企业签收" : signedPlan ? `第 ${plan.revision} 版已签收` : "待编制或修订"],
+      ["季度数据循环", Boolean(snapshot?.current), "data", snapshot ? `输入快照第 ${snapshot.revision} 版${snapshot.current ? "已锁定" : "已过期"}` : "待收资与锁定输入"],
+      ["计算与年度报告", reviewedEstimate, "data", reviewedEstimate ? "专家已签字" : cbam.estimate ? "内部测算待复核" : "待计算与复核"],
+      ["核查与交付", verified, "delivery", verified ? "核查记录已完成" : reviewedEstimate ? "待核查与交付" : "待前序工作"],
     ];
-    const targets = ["", ".expert-plan", "#expertData", "#expertFactorsAnchor", "#expertEstimate", ".expert-decision"];
-    return `<ol class="expert-steps">${steps.map(([name, state, note], index) => `<li class="is-${state}"><button type="button" ${targets[index] ? `data-expert-jump="${targets[index]}"` : "disabled"}><span>${index + 1}</span><strong>${safe(name)}</strong><small>${safe(note)}</small></button></li>`).join("")}</ol>`;
+    const activeIndex = phaseData.findIndex(([, done]) => !done);
+    const phases = phaseData.map(([title, done, section, detail], index) => ({ title, detail,
+      status: done ? "已完成" : index === activeIndex ? "进行中" : "待推进", tone: done ? "" : index === activeIndex ? "warn" : "locked",
+      current: index === activeIndex, actionAttrs: `data-expert-section="${section}"` }));
+    const doneCount = phaseData.filter(([, done]) => done).length;
+    const phaseRail = cbamProjectPhaseRail({ phases, summary: `${doneCount}/5 阶段已完成${activeIndex >= 0 ? ` · 当前：${phaseData[activeIndex][0]}` : ""}` });
+    const pendingQuestions = (d.questions || []).filter((item) => item.status !== "CLOSED").length;
+    const sources = (d.monitoringPlan?.sourceInventory || []).filter((item) => item.status !== "HISTORICAL");
+    const next = plan?.status === "DRAFT" && d.assignmentRole === "EXPERT" ? ["核对并完善监测计划草稿", "plan", "候选与正式章节分开；先核对来源、适用性和企业待确认项。"]
+      : plan?.status === "IN_REVIEW" && d.assignmentRole === "REVIEWER" ? ["独立复核监测计划", "plan", "逐项核对中文内容、证据与修订记录。"]
+        : !signedPlan && d.assignmentRole === "EXPERT" ? ["查看监测计划编制要求", "plan", "核对企业已确认范围与原件，建立或修订草稿。"]
+          : pendingQuestions ? ["处理待核实事项", "plan", `还有 ${pendingQuestions} 项企业问题或专家处理事项。`]
+            : snapshot && !snapshot.current ? ["核对已过期的输入快照", "data", "企业数据已变化，需重新锁定输入后测算。"]
+              : ["查看数据、测算与交付状态", "data", "检查当前版本、来源及仍待处理的事项。"];
+    const nextAction = `<section class="next-action" aria-label="当前下一步"><div class="next-action__copy"><small class="next-action__kicker">你的下一步 · ${safe(d.assignmentRole === "REVIEWER" ? "独立复核" : "专家制备")}</small><strong>${safe(next[0])}</strong><span>${safe(next[2])}</span></div><button class="button button--primary" type="button" data-expert-section="${next[1]}">去查看 →</button></section>`;
+    const overview = `<section class="ds-card cbam-overview__context" aria-label="年度项目概况"><div><small>申报数据年度 · ${safe(d.year)}</small><strong>${safe(d.tenantName)}</strong><span>同一年度项目的范围、监测计划、原件、测算和交付按当前版本关联；下面只展示你获授权的对象和操作。</span></div><dl><div><dt>产品档案</dt><dd>${d.content.products.length}</dd></div><div><dt>生产设施</dt><dd>${d.content.facilities.length}</dd></div><div><dt>当前原件</dt><dd>${sources.length}</dd></div></dl></section>`;
+    const stream = (title, status, detail, section) => `<article class="cbam-overview__stream"><div><h3>${title}</h3>${statusChip(status, status.includes("已") ? "" : "warn")}</div><p>${safe(detail)}</p><button class="text-button" type="button" data-expert-section="${section}">查看${title} →</button></article>`;
+    const streams = `<section class="ds-card cbam-overview__parallel" aria-label="项目工作概览"><header class="ds-card__head"><div><h2>项目工作概览</h2><span>从同一项目事实与版本进入对应工作；可先查看，再进入专门的编辑或复核界面。</span></div></header><div>
+      ${stream("产品与设施", scopeCurrent ? "已确认" : "待确认", `${d.content.products.length} 项产品、${d.content.facilities.length} 座设施；范围${scopeCurrent ? `第 ${d.scope.confirmation.revision} 版` : "仍待企业具名确认"}。`, "products")}
+      ${stream("监测计划", signedPlan ? "已签收" : plan?.status === "DRAFT" ? "编制中" : plan?.status === "IN_REVIEW" ? "待复核" : "待推进", `${plan ? `第 ${plan.revision} 版` : "尚无正式版本"}；${d.monitoringPlan?.sourceManifest?.current ? `${d.monitoringPlan.sourceManifest.readableCount} 份解析件已固定` : "原件输入清单待核对"}。`, "plan")}
+      ${stream("数据与核算", snapshot?.current ? "已锁定" : "待核对", `${snapshot ? `输入快照第 ${snapshot.revision} 版${snapshot.current ? "当前有效" : "已过期"}` : "尚无输入快照"}；${cbam.estimate ? "已有内部测算" : "待测算"}。`, "data")}</div></section>`;
+    const delivery = `<section class="ds-card cbam-overview__flow" aria-label="核查与交付"><header class="ds-card__head"><div><h2>核查与交付</h2><span>${reviewedEstimate ? `测算已由 ${safe(cbam.review.reviewer)} 复核签字` : "待完成测算复核"}；${pendingQuestions} 项问题待处理。</span></div><button class="text-button" type="button" data-expert-section="delivery">查看报告与交付 →</button></header><p>从当前项目查看复核意见、签字和交付状态；历史版本仍可追溯。</p></section>`;
+    return `<div class="expert-overview">${nextAction}${phaseRail}${overview}${streams}${delivery}</div>`;
   }
   function expertDataTable(d, cbam, groups, flagged = new Set()) {
     const facts = new Map((d.facts || []).map((fact) => [fact.id, fact]));
@@ -433,7 +457,7 @@
         <aside class="expert-agent__aside"><h2>本项目资料</h2><dl><div><dt>原件输入清单</dt><dd>${planState?.sourceManifest?.current ? `${safe(planState.sourceManifest.readableCount)} 份已固定` : "待核对"}</dd></div><div><dt>章节任务</dt><dd>${planJobs.length} 次</dd></div><div><dt>待处理核实问题</dt><dd>${planOpenQuestions.length} 项</dd></div></dl><h3>最近的章节任务</h3><ul>${planJobs.slice(0, 4).map((job) => `<li><strong>${safe(planAgentTopics.find(([number]) => number === job.topicNumber)?.[1] || job.topicNumber)}</strong><small>${safe({ SUCCEEDED: "待专家审查", QUEUED: "等待处理", RUNNING: "执行中", FAILED: "运行失败", STALE: "来源已变化" }[job.status] || job.status)}</small></li>`).join("") || "<li>尚无章节任务。</li>"}</ul><p>对话仅使用项目汇总；按章生成候选时才读取已固定的原件。Agent 不会代替专家签字或发送企业问题。</p></aside></div></div>`;
       const checkList = checks.length ? `<ul class="expert-checks">${checks.map((item) => `<li class="is-${item.level}"><span>${item.level === "warn" ? "留意" : "提示"}</span>${safe(item.text)}</li>`).join("")}</ul>`
         : '<p class="workbench-quiet">没有发现需要特别留意的地方：各季度齐全、波动在 30% 以内、单耗在常见范围内。</p>';
-      body = `<div class="expert-pane" data-expert-pane="overview" ${expertReview.section === "overview" ? "" : "hidden"}>${expertSteps(d, cbam)}
+      body = `<div class="expert-pane" data-expert-pane="overview" ${expertReview.section === "overview" ? "" : "hidden"}>${expertOverview(d, cbam)}
         <section class="panel expert-panel"><div class="panel-head"><div><h2>需要留意</h2><small>按固定规则检查：手工补录、缺季度、季度波动超过 30%、前体单耗超出 1.0–1.3、使用默认值。规则检查，不调用模型。</small></div><span class="status-chip ${checks.some((item) => item.level === "warn") ? "warn" : ""}">${checks.length} 项</span></div>${checkList}</section>
         </div>
         <div class="expert-pane" data-expert-pane="products" ${expertReview.section === "products" ? "" : "hidden"}><section class="panel expert-panel"><div class="panel-head"><div><h2>产品与设施</h2><small>与企业项目共用已保存的年度范围；这里供专家核对，不在专家页重建企业事实。</small></div>${statusChip(d.scope.confirmation?.current ? "当前范围已确认" : "范围待确认", d.scope.confirmation?.current ? "" : "warn")}</div><div class="expert-scope-lists"><div><h3>年度产品 · ${d.content.products.length}</h3><ul>${d.content.products.map((item) => `<li>${safe(item.name)}</li>`).join("") || "<li>暂无年度产品</li>"}</ul></div><div><h3>生产设施 · ${d.content.facilities.length}</h3><ul>${d.content.facilities.map((item) => `<li>${safe(item.name)}</li>`).join("") || "<li>暂无生产设施</li>"}</ul></div></div><p class="expert-scope-note">需要修正企业事实时，向客户提出具体问题；监测方法与边界判断在“监测计划”中编制并留痕。</p></section></div>

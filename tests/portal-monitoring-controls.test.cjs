@@ -17,9 +17,11 @@ const source = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/custom
 const render = vm.runInNewContext(`${source}\nmonitoringPlanHtml`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
 const renderCustomer = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
 const expertSource = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/role-pages.js"), "utf8");
+const coreSource = fs.readFileSync(path.join(__dirname, "../apps/portal/runtime/portal-core.js"), "utf8");
+const phaseHelper = coreSource.slice(coreSource.indexOf("  function cbamProjectPhaseRail("), coreSource.indexOf("  /** Unified in-content system states", coreSource.indexOf("  function cbamProjectPhaseRail(")));
 const renderExpert = vm.runInNewContext(`${source}\n${expertSource}\nexpertPlan`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
-const renderExpertSteps = vm.runInNewContext(`${source}\n${expertSource}\nexpertSteps`,
+const renderExpertOverview = vm.runInNewContext(`${phaseHelper}\n${source}\n${expertSource}\nexpertOverview`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 const renderExpertMaterialQuestions = vm.runInNewContext(`${source}\n${expertSource}\nexpertMaterialQuestions`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
@@ -161,10 +163,12 @@ test("expert receives a prefilled template in each empty chapter while customer 
 test("a new draft is shown as the active monitoring stage even when the old plan was signed", () => {
   const old = { revision: 1, status: "SIGNED", current: true };
   const draft = { revision: 2, status: "DRAFT", current: true };
-  const steps = renderExpertSteps({ scope: { confirmation: { current: true, revision: 1 } },
+  const overview = renderExpertOverview({ year: 2026, tenantName: "华东精工", assignmentRole: "EXPERT",
+    content: { products: [], facilities: [] }, questions: [], scope: { confirmation: { current: true, revision: 1 } },
     monitoringPlan: { latest: draft, published: old } }, { missingFactors: [], snapshots: [] });
-  assert.match(steps, /class="is-open"[^>]*><button[^>]*data-expert-jump="\.expert-plan"[\s\S]*?第 2 版编制中/);
-  assert.doesNotMatch(steps, /监测计划[\s\S]*?客户已签收/);
+  assert.match(overview, /cbam-overview__phase is-current[^>]*data-expert-section="plan"[\s\S]*?第 2 版编制中/);
+  assert.match(overview, /核对并完善监测计划草稿/);
+  assert.doesNotMatch(overview, /客户已签收/);
 });
 
 test("expert sees actual source readiness without calling it an Agent draft", () => {
