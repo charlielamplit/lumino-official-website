@@ -43,6 +43,9 @@ function editControl(plan, key, fields = {}) {
     record: controlText(fields.record ?? control.record, 300),
     reason: controlText(fields.reason ?? control.reason, 300) });
   control.reviewed = controlComplete(control);
+  control.confirmed = false;
+  const qualityChapter = plan.sections.find((section) => section.id === "annex")?.items.find((row) => row.number === 22);
+  if (qualityChapter) qualityChapter.confirmed = false;
   return control;
 }
 
@@ -55,8 +58,8 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
   const add = (item) => {
     const before = kept.get(item.key);
     items.push(before ? { ...item, method: item.dataItemCode === "PRECURSOR_SEE" && before.method === LEGACY_PRECURSOR_METHOD ? item.method : before.method,
-      frequency: before.frequency, owner: before.owner, note: before.note, source: before.source || "", check: before.check || "" }
-      : { owner: "", note: "", source: "", check: "", ...item });
+      frequency: before.frequency, owner: before.owner, note: before.note, source: before.source || "", check: before.check || "", confirmed: false }
+      : { owner: "", note: "", source: "", check: "", ...item, confirmed: false });
   };
   const routes = [];
   const suppliers = [];
@@ -78,7 +81,7 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
       const before = keptControls.get(key);
       controls.push({ key, facilityId: facility.id, facilityName: facility.name, code, title, prompt,
         applicability: before?.applicability || "UNDECIDED", procedure: before?.procedure || "", frequency: before?.frequency || "",
-        ownerRole: before?.ownerRole || "", record: before?.record || "", reason: before?.reason || "", reviewed: false });
+        ownerRole: before?.ownerRole || "", record: before?.record || "", reason: before?.reason || "", reviewed: false, confirmed: false });
     }
     const made = links.map((link) => products.get(link.productId)).filter(Boolean);
     const precursors = made.flatMap((product) => product.precursors || []);
@@ -129,6 +132,7 @@ function draftPlan(content, { year, previous = null, scopeChanged = false } = {}
   return {
     version: 3,
     languageWorkflow: "ZH_FIRST",
+    ledgerFormReviews: Object.fromEntries(Object.entries(previous?.ledgerFormReviews || {}).map(([key, row]) => [key, { fields: row.fields, confirmed: false }])),
     year: String(year),
     sections: [
       { id: "scope", title: "1 · 范围与边界", lines: [
@@ -163,6 +167,11 @@ function editItem(plan, key, { method, owner, frequency, note, source, check }) 
   if (source !== undefined) item.source = text(source, 300);
   if (check !== undefined) item.check = text(check, 500);
   if (frequency !== undefined && FREQUENCIES.includes(frequency)) item.frequency = frequency;
+  item.confirmed = false;
+  const formReviews = plan.ledgerFormReviews || {};
+  for (const [formKey, review] of Object.entries(formReviews)) if (formKey.startsWith(`${item.facilityId}|`)) review.confirmed = false;
+  const methodChapter = plan.sections.find((section) => section.id === "annex")?.items.find((row) => row.number === 7);
+  if (methodChapter) methodChapter.confirmed = false;
   return plan;
 }
 

@@ -20,8 +20,10 @@ function ledgerFormDrafts(content) {
   return facilities.flatMap(([facilityId, facilityName]) => FORMS.flatMap((form) => {
     const matching = items.filter((item) => item.facilityId === facilityId && form.dataCodes.includes(item.dataItemCode));
     if (!matching.length) return [];
-    return [{ key: `${facilityId}|${form.code}`, code: form.code, title: form.title, facilityId, facilityName,
-      fields: form.fields, dataItems: matching.map((item) => item.title),
+    const key = `${facilityId}|${form.code}`;
+    const review = content.ledgerFormReviews?.[key] || {};
+    return [{ key, code: form.code, title: form.title, facilityId, facilityName, dataCodes: form.dataCodes,
+      fields: review.fields || form.fields, confirmed: review.confirmed === true, dataItems: matching.map((item) => item.title),
       sources: [...new Set(matching.map((item) => item.source?.trim()).filter(Boolean))],
       checks: [...new Set(matching.map((item) => item.check?.trim()).filter(Boolean))],
       ownerRoles: [...new Set(matching.map((item) => item.owner?.trim()).filter(Boolean))],

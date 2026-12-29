@@ -205,6 +205,13 @@ export default async function handler(request, response) {
                     : body.operation === "update_plan_control" ? await platformDb.updateMonitoringPlanControl(staff, { projectId, key: body.key,
                       applicability: body.applicability, procedure: body.procedure, frequency: body.frequency,
                       ownerRole: body.ownerRole, record: body.record, reason: body.reason, requestId })
+                    : body.operation === "update_plan_ledger" ? await platformDb.updateMonitoringPlanLedger(staff, {
+                      projectId, key: body.key, fields: body.fields, requestId })
+                    : body.operation === "link_plan_paragraph" ? await platformDb.linkMonitoringPlanParagraph(staff, {
+                      projectId, number: body.number, paragraphIndex: body.paragraphIndex,
+                      candidateIds: body.candidateIds, requestId })
+                    : body.operation === "confirm_plan_unit" ? await platformDb.confirmMonitoringPlanUnit(staff, {
+                      projectId, kind: body.kind, key: body.key, requestId })
                     : body.operation === "publish_plan" ? await platformDb.publishMonitoringPlan(staff, { projectId, requestId })
                       : body.operation === "review_plan" ? await platformDb.reviewMonitoringPlan(staff, { projectId, planId: body.planId,
                         expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, samePersonReason: body.samePersonReason, requestId })

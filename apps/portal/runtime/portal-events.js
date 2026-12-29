@@ -1,6 +1,77 @@
 "use strict";
 
+  function planCandidateSimilarity(paragraph, candidate) {
+    const clean = (value) => String(value || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    const text = clean(paragraph);
+    const source = clean(`${candidate.querySelector("strong")?.textContent || ""} ${candidate.querySelector("p")?.textContent || ""}`);
+    if (!text || !source) return 0;
+    const grams = new Set();
+    for (let index = 0; index < text.length - 2; index += 1) grams.add(text.slice(index, index + 3));
+    let score = 0;
+    for (const gram of grams) if (source.includes(gram)) score += 1;
+    return score;
+  }
+
   document.addEventListener("click", (event) => {
+    const sourceOpen = event.target.closest("[data-plan-candidate-open]");
+    if (sourceOpen) {
+      const dialog = sourceOpen.closest(".plan-annex-row")?.querySelector("[data-plan-candidate-dialog]");
+      const selected = dialog?.querySelector("[data-plan-selected-paragraph]");
+      const paragraph = sourceOpen.closest("[data-plan-paragraph]");
+      if (selected) {
+        selected.textContent = paragraph?.querySelector("[data-plan-paragraph-text]")?.textContent || "";
+        selected.closest("[data-plan-selected-section]").hidden = !selected.textContent;
+      }
+      if (dialog) {
+        const index = paragraph?.dataset.planParagraph;
+        dialog.dataset.planSelectedIndex = index ?? "";
+        const citations = JSON.parse(dialog.dataset.paragraphCitations || "{}");
+        const linked = citations[index] || [];
+        for (const input of dialog.querySelectorAll("[data-plan-candidate-id]")) {
+          input.checked = linked.includes(input.dataset.planCandidateId);
+          input.closest("li")?.classList.toggle("is-linked", input.checked);
+        }
+        const primary = dialog.querySelector("[data-plan-primary-candidates]");
+        const other = dialog.querySelector("[data-plan-other-candidates]");
+        const more = dialog.querySelector("[data-plan-more-candidates]");
+        const heading = dialog.querySelector("[data-plan-candidate-heading]");
+        if (primary && other && more) {
+          const candidates = [...primary.children, ...other.children].map((node) => ({
+            node, linked: Boolean(node.querySelector("[data-plan-candidate-id]:checked")),
+            score: planCandidateSimilarity(selected?.textContent, node),
+          })).sort((a, b) => Number(b.linked) - Number(a.linked) || b.score - a.score);
+          const suggested = candidates.filter((candidate) => !candidate.linked && candidate.score > 0).slice(0, 3);
+          const shown = new Set([...candidates.filter((candidate) => candidate.linked), ...suggested]);
+          if (!shown.size) candidates.slice(0, 3).forEach((candidate) => shown.add(candidate));
+          for (const candidate of candidates) {
+            candidate.node.classList.toggle("is-suggested", !candidate.linked && candidate.score > 0 && shown.has(candidate));
+            (shown.has(candidate) ? primary : other).append(candidate.node);
+          }
+          more.hidden = !other.children.length;
+          more.querySelector("summary").textContent = `查看其他同章线索 · ${other.children.length} 条`;
+          if (heading) heading.textContent = !paragraph ? "同章原件线索 · 待核对" : linked.length ? "本段已关联的线索及可能相关的同章线索" : "可能相关的同章线索 · 待核对";
+        }
+        const status = dialog.querySelector("[data-plan-link-status]");
+        if (status) status.textContent = linked.length ? `本段已关联 ${linked.length} 条线索；关联不等于原件已核实，请逐条打开核对。` : "本段尚未关联原件。下方仅按文字相似度显示可能相关的同章线索，须打开原件核对后才可关联。";
+        const link = dialog.querySelector("[data-plan-candidate-link]");
+        if (link) link.hidden = index === undefined;
+      }
+      dialog?.showModal();
+      return;
+    }
+    const sourceClose = event.target.closest("[data-plan-candidate-close]");
+    if (sourceClose) { sourceClose.closest("dialog")?.close(); return; }
+    const chapter = event.target.closest("[data-plan-chapter]");
+    if (chapter) {
+      const documentView = chapter.closest(".plan-document");
+      for (const row of documentView.querySelectorAll("[data-plan-chapter-row]")) row.hidden = row.dataset.planChapterRow !== chapter.dataset.planChapter;
+      for (const button of documentView.querySelectorAll("[data-plan-chapter]")) {
+        const active = button === chapter;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-current", active ? "true" : "false");
+      }
+      return;
+    }
     const control = event.target.closest("[data-plan-tab], [data-plan-go]");
     if (!control) return;
     const shell = control.closest(".monitoring-plan-page, .expert-plan");
@@ -13,6 +84,10 @@
       button.setAttribute("aria-current", active ? "page" : "false");
       if (active && control.dataset.planGo) button.focus();
     }
+  });
+  document.addEventListener("change", (event) => {
+    if (event.target.matches("[data-plan-candidate-id]"))
+      event.target.closest("li")?.classList.toggle("is-linked", event.target.checked);
   });
 
   function toast(message) {

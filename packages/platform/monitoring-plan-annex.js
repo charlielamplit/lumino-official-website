@@ -28,13 +28,15 @@ const TOPICS = [
 ];
 
 const clean = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+const cleanBody = (value, max) => String(value ?? "").replace(/\r\n?/g, "\n").split("\n")
+  .map((line) => line.replace(/[\t ]+/g, " ").trim()).join("\n").trim().slice(0, max);
 const annexItems = (previous, scopeChanged = false, chineseFirst = false) => TOPICS.map(([number, title, label, group, conditional]) => {
   const old = previous?.find((item) => item.number === number);
   return { number, title, label, group, conditional,
     applicability: number === 1 ? "APPLICABLE" : scopeChanged ? "UNDECIDED" : old?.applicability || "UNDECIDED",
     chineseText: chineseFirst ? old?.chineseText || "" : "",
     englishText: chineseFirst ? "" : old?.englishText || "", basis: old?.basis || "", evidence: old?.evidence || "",
-    diagramEvidenceId: old?.diagramEvidenceId || "" };
+    diagramEvidenceId: old?.diagramEvidenceId || "", paragraphCandidateIds: {}, confirmed: false };
 });
 
 function editAnnexItem(plan, number, fields = {}) {
@@ -44,12 +46,27 @@ function editAnnexItem(plan, number, fields = {}) {
   if (!["UNDECIDED", "APPLICABLE", ...(item.conditional ? ["NOT_APPLICABLE"] : [])].includes(applicability)) return null;
   const chineseFirst = plan.languageWorkflow === "ZH_FIRST";
   if (chineseFirst && fields.englishText !== undefined) return null;
+  const oldBody = chineseFirst ? item.chineseText : item.englishText;
   Object.assign(item, { applicability,
-    chineseText: chineseFirst ? clean(fields.chineseText ?? item.chineseText, 6000) : item.chineseText || "",
-    englishText: chineseFirst ? "" : clean(fields.englishText ?? item.englishText, 6000),
+    chineseText: chineseFirst ? cleanBody(fields.chineseText ?? item.chineseText, 6000) : item.chineseText || "",
+    englishText: chineseFirst ? "" : cleanBody(fields.englishText ?? item.englishText, 6000),
     basis: clean(fields.basis ?? item.basis, 2000),
     evidence: clean(fields.evidence ?? item.evidence, 1000),
     diagramEvidenceId: item.number === 13 ? clean(fields.diagramEvidenceId ?? item.diagramEvidenceId, 36) : "" });
+  item.confirmed = false;
+  if (oldBody !== (chineseFirst ? item.chineseText : item.englishText)) item.paragraphCandidateIds = {};
+  return item;
+}
+
+function setAnnexParagraphCandidates(plan, number, paragraphIndex, candidateIds) {
+  const item = plan.sections.find((section) => section.id === "annex")?.items.find((row) => row.number === Number(number));
+  const body = String(plan.languageWorkflow === "ZH_FIRST" ? item?.chineseText || "" : item?.englishText || "");
+  const paragraphs = body.split(/\n\s*\n|\n/).map((text) => text.trim()).filter(Boolean);
+  if (!item || item.number === 1 || !Number.isInteger(paragraphIndex) || paragraphIndex < 0 || paragraphIndex >= paragraphs.length ||
+      !Array.isArray(candidateIds) || candidateIds.length > 20 || new Set(candidateIds).size !== candidateIds.length) return null;
+  item.paragraphCandidateIds ||= {};
+  item.paragraphCandidateIds[String(paragraphIndex)] = candidateIds;
+  item.confirmed = false;
   return item;
 }
 
@@ -76,4 +93,4 @@ function annexReadiness(plan) {
   return { done: rows.filter((row) => row.done).length, total: rows.length, missing: rows.filter((row) => !row.done) };
 }
 
-module.exports = { TOPICS, annexItems, editAnnexItem, annexReadiness };
+module.exports = { TOPICS, annexItems, editAnnexItem, setAnnexParagraphCandidates, annexReadiness };

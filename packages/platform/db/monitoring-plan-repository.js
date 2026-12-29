@@ -6,13 +6,14 @@ const { scopeContent, scopeState } = require("./scope-repository");
 const { assignment, reviewerAssignment, assignedStaffProject, samePersonReason } = require("./review-repository");
 const { materialRequestWith } = require("./portal-repository");
 const { draftPlan, editItem, editControl, controlComplete } = require("../monitoring-plan.js");
-const { editAnnexItem, annexReadiness } = require("../monitoring-plan-annex.js");
+const { editAnnexItem, setAnnexParagraphCandidates, annexReadiness } = require("../monitoring-plan-annex.js");
 const { dataItem } = require("../data-items.js");
 const { precursorKey } = require("../product-variants.js");
 const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
+const { expertReviewReadiness, confirmPlanUnit, editLedgerForm } = require("../monitoring-plan-review.js");
 const { processFlowDraft } = require("../monitoring-plan-flow.js");
 const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
 const { translationProgress, translationSha } = require("../monitoring-plan-bilingual.js");
@@ -54,6 +55,7 @@ async function planState(client, tenantId, projectId) {
   const { sha256: scopeSha256, content: currentScope } = await scopeContent(client, tenantId, projectId);
   const view = (row, withComments) => row && ({ id: row.id, revision: row.revision, status: row.status, content: row.content, contentSha256: row.content_sha256,
     ledgerFormDrafts: ledgerFormDrafts(row.content),
+    expertReviewReadiness: expertReviewReadiness(row.content),
     processFlowDraft: row.scope_sha256 === scopeSha256 ? processFlowDraft(currentScope) : [],
     annexReadiness: annexReadiness(row.content),
     preparedBy: row.prepared_by_name, preparedAt: row.prepared_at, publishedBy: row.published_by_name, publishedAt: row.published_at, decidedBy: row.decided_by_name,
@@ -722,6 +724,59 @@ async function updateMonitoringPlanAnnex(expert, { projectId, number, applicabil
   }, options);
 }
 
+async function linkMonitoringPlanParagraph(expert, { projectId, number, paragraphIndex, candidateIds = [], requestId = null } = {}, options = {}) {
+  if (!Array.isArray(candidateIds) || candidateIds.length > 20 || candidateIds.some((id) => !UUID.test(String(id))))
+    throw fail("VALIDATION_FAILED", 400, "原件线索标识不正确");
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
+    if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    const valid = candidateIds.length ? (await client.query(
+      `SELECT c.id FROM monitoring_plan_agent_candidates c JOIN monitoring_plan_agent_jobs j ON j.id = c.job_id
+       WHERE c.id = ANY($1::uuid[]) AND j.tenant_id = $2 AND j.project_id = $3 AND j.plan_id = $4
+         AND j.topic_number = $5 AND j.status = 'SUCCEEDED'`,
+      [candidateIds, found.tenant_id, projectId, draft.id, Number(number)],
+    )).rowCount : 0;
+    if (valid !== candidateIds.length) throw fail("RESOURCE_NOT_FOUND", 404, "线索不属于本版章节，请刷新后重试");
+    const item = setAnnexParagraphCandidates(draft.content, number, Number(paragraphIndex), candidateIds);
+    if (!item) throw fail("VALIDATION_FAILED", 400, "正文段落或线索选择不正确");
+    await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.paragraph.link", draft.id,
+      { projectId, number: item.number, paragraphIndex: Number(paragraphIndex), candidateIds, requestId });
+    return { id: draft.id, number: item.number, paragraphIndex: Number(paragraphIndex), candidateIds };
+  }, options);
+}
+
+async function updateMonitoringPlanLedger(expert, { projectId, key, fields, requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
+    if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    const before = draft.content.ledgerFormReviews?.[key] || null;
+    const edited = editLedgerForm(draft.content, String(key || ""), fields);
+    if (!edited) throw fail("VALIDATION_FAILED", 400, "请填写 3–40 个不重复的台账字段，每行一个");
+    await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.ledger.edit", draft.id,
+      { projectId, key, before, after: edited, requestId });
+    return { id: draft.id, key };
+  }, options);
+}
+
+async function confirmMonitoringPlanUnit(expert, { projectId, kind, key, requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
+    if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    const confirmed = confirmPlanUnit(draft.content, String(kind || ""), String(key || ""));
+    if (!confirmed) throw fail("VALIDATION_FAILED", 400, "本项仍缺实际来源、核对依据或必要的前置确认，不能标记专家已确认");
+    await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
+    const readiness = expertReviewReadiness(draft.content);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.unit.confirm", draft.id,
+      { projectId, kind, key, confirmed: true, count: readiness.done, requestId });
+    return { id: draft.id, kind, key, readiness };
+  }, options);
+}
+
 async function publishMonitoringPlan(expert, { projectId, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
@@ -740,6 +795,9 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       const readiness = annexReadiness(draft.content);
       if (readiness.missing.length) throw fail("VALIDATION_FAILED", 400,
         `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
+      const review = expertReviewReadiness(draft.content);
+      if (review.done !== review.total) throw fail("VALIDATION_FAILED", 400,
+        `专家逐项确认尚未完成：${review.done}/${review.total} 项。请核对章节、数据方法、逐设施控制和台账附表`);
     }
     if ((await client.query("SELECT to_regclass('expert_material_questions') IS NOT NULL AS ready")).rows[0].ready) {
       const pending = (await client.query(
@@ -854,4 +912,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, linkMonitoringPlanParagraph, updateMonitoringPlanLedger, confirmMonitoringPlanUnit, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

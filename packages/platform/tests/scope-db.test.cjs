@@ -274,6 +274,28 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
         diagramEvidenceId: item.number === 13 ? diagramEvidenceId : "" });
     }
   };
+  const confirmDataMethods = async () => {
+    const methods = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "data").items;
+    for (const item of methods) {
+      await db.updateMonitoringPlanItem(expert, { projectId, key: item.key,
+        owner: item.owner || "数据管理员", source: item.source || `${item.title}原始台账`,
+        check: item.check || "按期间与对应原件交叉核对差异" });
+      await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "data", key: item.key });
+    }
+  };
+  const confirmControlUnits = async () => {
+    const controls = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "controls").items;
+    for (const item of controls) await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "control", key: item.key });
+  };
+  const confirmChapterUnits = async () => {
+    const chapters = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "annex").items;
+    for (const item of chapters.filter((row) => row.number !== 1))
+      await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "chapter", key: String(item.number) });
+  };
+  const confirmLedgerUnits = async () => {
+    const forms = (await db.expertMonitoringPlan(expert, projectId)).latest.ledgerFormDrafts;
+    for (const form of forms) await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "ledger", key: form.key });
+  };
 
   // No plan before the scope is confirmed.
   await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED" });
@@ -318,7 +340,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await confirmControls();
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
   const diagramEvidenceId = await uploadBoundaryDiagram(who);
+  await confirmDataMethods();
   await confirmAnnex(diagramEvidenceId);
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /专家逐项确认/ });
+  await confirmControlUnits();
+  await confirmChapterUnits();
+  await confirmLedgerUnits();
   const verification = await db.askForMaterial(expert, { projectId, materialRequestId: who.requestId,
     question: `【监测计划·第${plan.revision}版·02章】请确认一厂主要设备与计量点。` });
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /企业核实问题/ });
@@ -340,6 +367,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   // the submitter's identity, not the person who first created the draft.
   await query("UPDATE monitoring_plans SET prepared_by = $2 WHERE id = $1", [pending.id, reviewer.userId]);
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, note: "以生产台账为依据" });
+  await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "data", key: `${who.facility.id}|PRODUCTION_T` });
+  await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "chapter", key: "7" });
+  await confirmLedgerUnits();
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.preparedBy, "林一帆");
@@ -351,9 +381,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [plan.id]), /immutable/);
   const publicState = await customerView();
   assert.deepEqual(publicState.revisions.map((row) => row.revision), [1]);
-  const itemEdit = publicState.events.find((event) => event.action === "portal.monitoring_plan.edit" && event.before?.owner !== event.after?.owner);
-  assert.deepEqual([itemEdit.before.owner, itemEdit.after.owner], [originalOwner, "生产部 · 李工"]);
-  assert.deepEqual([itemEdit.after.source, itemEdit.after.check], ["生产系统逐批合格品记录", "与成品入库、出库及库存变化核对"]);
+  const [itemEdit] = await query(`SELECT payload FROM audit_events WHERE entity_id = $1
+    AND action = 'portal.monitoring_plan.edit' AND payload->'after'->>'owner' = $2 LIMIT 1`,
+  [plan.id, "生产部 · 李工"]);
+  assert.ok(itemEdit, "the original expert edit remains in the full audit trail");
+  assert.deepEqual([itemEdit.payload.before.owner, itemEdit.payload.after.owner], [originalOwner, "生产部 · 李工"]);
+  assert.deepEqual([itemEdit.payload.after.source, itemEdit.payload.after.check], ["生产系统逐批合格品记录", "与成品入库、出库及库存变化核对"]);
   const workbook = await db.monitoringPlanFile(who.session, { projectId });
   assert.match(workbook.filename, /监测计划摘要-2026-第1版\.xlsx/);
   assert.equal(workbook.bytes.subarray(0, 4).toString("hex"), "504b0304");
@@ -371,6 +404,11 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const reusedControl = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "controls").items[0];
   assert.ok(reusedControl.procedure && !reusedControl.reviewed, "a revision carries the text but requires fresh review");
   await confirmControls();
+  await confirmDataMethods();
+  await confirmAnnex(diagramEvidenceId);
+  await confirmControlUnits();
+  await confirmChapterUnits();
+  await confirmLedgerUnits();
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
@@ -717,10 +755,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.edit").length, 22);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.suggest").length, 1);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.approve").length, 1);
-  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit"].includes(action)
+  assert.ok(allActions.filter((action) => action === "portal.monitoring_plan.unit.confirm").length >= 70);
+  const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit",
+    "portal.monitoring_plan.edit", "portal.monitoring_plan.unit.confirm"].includes(action)
     && !action.startsWith("portal.monitoring_plan.translation."));
-  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
-    "portal.monitoring_plan.edit", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
+    "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign", "portal.monitoring_plan.request_revision",
     "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm",
