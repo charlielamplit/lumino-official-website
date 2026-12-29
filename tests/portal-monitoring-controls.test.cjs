@@ -8,6 +8,7 @@ const vm = require("node:vm");
 const { draftPlan, editItem, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
 const lineage = require("../packages/platform/monitoring-lineage.js");
 const { editAnnexItem, annexReadiness } = require("../packages/platform/monitoring-plan-annex.js");
+const { chapterReviewStatus } = require("../packages/platform/monitoring-plan-review.js");
 const { planTemplateSuggestions } = require("../packages/platform/monitoring-plan-template.js");
 const { ledgerFormDrafts } = require("../packages/platform/monitoring-plan-ledger-forms.js");
 const { processFlowDraft } = require("../packages/platform/monitoring-plan-flow.js");
@@ -287,6 +288,20 @@ test("expert receives a prefilled template in each empty chapter while customer 
   assert.doesNotMatch(customer, /范围中文模板已填入编辑区|中文模板待审/);
 });
 
+test("chapter approval shows precise remaining work beside the disabled action", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const plan = { id: "plan-1", revision: 2, status: "DRAFT", current: true, content,
+    annexReadiness: annexReadiness(content), chapterReview: Object.fromEntries([2, 7, 13, 22].map((number) => [number, chapterReviewStatus(content, number)])) };
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: plan, templateSuggestions: planTemplateSuggestions(scope, content), events: [] } });
+  assert.match(html, /data-plan-confirm-key="02"[^>]*disabled/);
+  assert.match(html, /认可前还需<\/strong><ul><li>保存中文正式正文（至少 40 字；候选不计入）<\/li>/);
+  assert.match(html, /登记已核对的判断依据/);
+  assert.match(html, /登记已核对的原件及证据编号/);
+  assert.match(html, /补齐数据方法/);
+  assert.match(html, /关联已上传的受控边界图原件/);
+});
+
 test("source-backed draft stays visible for expert editing without permitting premature paragraph links", () => {
   const content = draftPlan(scope, { year: 2026 });
   const suggestion = { number: 2, source: "ASSISTED", chineseText: "一厂记录合格品产量。", basis: "生产台账",
@@ -307,8 +322,9 @@ test("a complete chapter can be approved from reading mode without confirming ev
     basis: "已核对生产记录与设施边界", evidence: "生产台账 E-01" });
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content, annexReadiness: annexReadiness(content),
-      ledgerFormDrafts: ledgerFormDrafts(content) }, events: [] } });
+      chapterReview: { 2: chapterReviewStatus(content, 2) }, ledgerFormDrafts: ledgerFormDrafts(content) }, events: [] } });
   assert.match(html, /data-plan-confirm-kind="chapter" data-plan-confirm-key="02" data-project="project-1"  title="通读正文及关联明细后认可整章">认可本章/);
+  assert.match(html, /内容已齐；通读正文与关联明细后，可点击“认可本章”/);
   assert.match(html, /name="applicability" value="APPLICABLE"/);
   assert.doesNotMatch(html, /data-plan-confirm-kind="data"|data-plan-confirm-kind="control"|data-plan-confirm-kind="ledger"/);
   assert.match(html, /已认可章节/);

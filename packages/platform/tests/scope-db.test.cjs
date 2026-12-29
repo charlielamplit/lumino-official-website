@@ -297,6 +297,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(expertDraft.templateSuggestions.length, 21);
   assert.match(expertDraft.templateSuggestions.find((item) => item.number === 14).facts.join(" "), /贸易商甲/);
   let plan = expertDraft.latest;
+  assert.equal(plan.chapterReview[2].canAccept, false);
+  assert.match(plan.chapterReview[2].blockers.join("；"), /保存中文正式正文/);
   const items = plan.content.sections.find((section) => section.id === "data").items;
   for (const code of ["OUTSOURCED_MOVEMENT", "OUTSOURCED_GAS_NM3", "RAW_RECEIPT", "PRECURSOR_T", "RAW_BALANCE",
     "PRODUCTION_T", "FINISHED_MOVEMENT", "PRECURSOR_SEE", "ELECTRICITY_FLOW"]) assert.ok(items.some((item) => item.dataItemCode === code), code);
