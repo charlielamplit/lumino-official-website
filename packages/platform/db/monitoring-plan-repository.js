@@ -768,11 +768,13 @@ async function confirmMonitoringPlanUnit(expert, { projectId, kind, key, request
     const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
     if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
     const confirmed = confirmPlanUnit(draft.content, String(kind || ""), String(key || ""));
-    if (!confirmed) throw fail("VALIDATION_FAILED", 400, "本项仍缺实际来源、核对依据或必要的前置确认，不能标记专家已确认");
+    if (!confirmed) throw fail("VALIDATION_FAILED", 400, kind === "chapter"
+      ? "本章正文、判断依据、证据或关联的数据方法、台账、设施控制仍有缺项，请补齐后再认可本章"
+      : "本项仍缺实际来源、核对依据或必要的前置确认，不能标记专家已确认");
     await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
     const readiness = expertReviewReadiness(draft.content);
-    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.unit.confirm", draft.id,
-      { projectId, kind, key, confirmed: true, count: readiness.done, requestId });
+    await audit(client, found.tenant_id, expert, kind === "chapter" ? "portal.monitoring_plan.chapter.accept" : "portal.monitoring_plan.unit.confirm", draft.id,
+      { projectId, kind, key, confirmed: true, count: readiness.done, related: kind === "chapter" && Number(key) === 7 ? ["data", "ledgers"] : kind === "chapter" && Number(key) === 22 ? ["controls"] : [], requestId });
     return { id: draft.id, kind, key, readiness };
   }, options);
 }
@@ -788,7 +790,7 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       const controls = draft.content.sections.find((section) => section.id === "controls")?.items || [];
       const facilities = new Set((draft.content.sections.find((section) => section.id === "data")?.items || []).map((item) => item.facilityId).filter(Boolean));
       if (controls.length !== facilities.size * 8 || controls.some((control) => !control.reviewed || !controlComplete(control))) {
-        throw fail("VALIDATION_FAILED", 400, "控制体系尚未逐项确认：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
+        throw fail("VALIDATION_FAILED", 400, "控制体系仍有内容未补齐：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
       }
     }
     if (Number(draft.content.version) >= 3) {
@@ -797,7 +799,7 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
         `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
       const review = expertReviewReadiness(draft.content);
       if (review.done !== review.total) throw fail("VALIDATION_FAILED", 400,
-        `专家逐项确认尚未完成：${review.done}/${review.total} 项。请核对章节、数据方法、逐设施控制和台账附表`);
+        `专家逐章认可尚未完成：${review.chapters.done}/${review.chapters.total} 章；关联明细 ${review.done}/${review.total} 项。请核对正文、数据方法、逐设施控制和台账附表`);
     }
     if ((await client.query("SELECT to_regclass('expert_material_questions') IS NOT NULL AS ready")).rows[0].ready) {
       const pending = (await client.query(

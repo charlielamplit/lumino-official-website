@@ -21,6 +21,21 @@ function confirmPlanUnit(content, kind, key) {
   if (kind === "chapter") {
     const item = items(content, "annex").find((row) => row.number === Number(key) && row.number !== 1);
     if (!item || annexReadiness(content).missing.some((row) => row.number === item.number)) return null;
+    if (item.number === 7) {
+      const methods = items(content, "data");
+      const forms = ledgerFormDrafts(content);
+      if (!methods.length || !forms.length || methods.some((row) => !row.method?.trim() || !row.source?.trim() || !row.check?.trim() || !row.owner?.trim()) ||
+          forms.some((form) => !form.fields.length || !form.sources.length || !form.checks.length || !form.ownerRoles.length ||
+            !methods.some((row) => row.facilityId === form.facilityId && form.dataCodes.includes(row.dataItemCode)))) return null;
+      methods.forEach((row) => { row.confirmed = true; });
+      content.ledgerFormReviews ||= {};
+      forms.forEach((form) => { content.ledgerFormReviews[form.key] = { ...content.ledgerFormReviews[form.key], confirmed: true }; });
+    }
+    if (item.number === 22) {
+      const controls = items(content, "controls");
+      if (!controls.length || controls.some((row) => !controlComplete(row))) return null;
+      controls.forEach((row) => { row.confirmed = true; });
+    }
     item.confirmed = true;
     return item;
   }
@@ -56,6 +71,8 @@ function editLedgerForm(content, key, fields) {
   if (names.length < 3 || names.length > 40 || names.some((row) => row.length > 80)) return null;
   content.ledgerFormReviews ||= {};
   content.ledgerFormReviews[key] = { fields: names, confirmed: false };
+  const methodChapter = items(content, "annex").find((row) => row.number === 7);
+  if (methodChapter) methodChapter.confirmed = false;
   return content.ledgerFormReviews[key];
 }
 

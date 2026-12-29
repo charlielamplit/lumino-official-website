@@ -33,7 +33,7 @@ const cleanBody = (value, max) => String(value ?? "").replace(/\r\n?/g, "\n").sp
 const annexItems = (previous, scopeChanged = false, chineseFirst = false) => TOPICS.map(([number, title, label, group, conditional]) => {
   const old = previous?.find((item) => item.number === number);
   return { number, title, label, group, conditional,
-    applicability: number === 1 ? "APPLICABLE" : scopeChanged ? "UNDECIDED" : old?.applicability || "UNDECIDED",
+    applicability: conditional ? scopeChanged ? "UNDECIDED" : old?.applicability || "UNDECIDED" : "APPLICABLE",
     chineseText: chineseFirst ? old?.chineseText || "" : "",
     englishText: chineseFirst ? "" : old?.englishText || "", basis: old?.basis || "", evidence: old?.evidence || "",
     diagramEvidenceId: old?.diagramEvidenceId || "", paragraphCandidateIds: {}, confirmed: false };

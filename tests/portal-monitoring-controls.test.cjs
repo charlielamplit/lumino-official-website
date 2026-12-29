@@ -301,6 +301,23 @@ test("source-backed draft stays visible for expert editing without permitting pr
   assert.doesNotMatch(html, /data-plan-candidate-id="candidate-1"/);
 });
 
+test("a complete chapter can be approved from reading mode without confirming every related item", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 2, { chineseText: "一厂按批次记录钢板产量，依据生产系统与成品入库单核对合格产量及实际工艺边界，异常由生产主管记录处理。",
+    basis: "已核对生产记录与设施边界", evidence: "生产台账 E-01" });
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content, annexReadiness: annexReadiness(content),
+      ledgerFormDrafts: ledgerFormDrafts(content) }, events: [] } });
+  assert.match(html, /data-plan-confirm-kind="chapter" data-plan-confirm-key="02" data-project="project-1"  title="通读正文及关联明细后认可整章">认可本章/);
+  assert.match(html, /name="applicability" value="APPLICABLE"/);
+  assert.doesNotMatch(html, /data-plan-confirm-kind="data"|data-plan-confirm-kind="control"|data-plan-confirm-kind="ledger"/);
+  assert.match(html, /已认可章节/);
+  assert.match(html, /data-plan-related-open="data,ledgers"/);
+  assert.match(html, /data-plan-related="data"/);
+  assert.match(html, /class="plan-help-tip"[^>]*><svg viewBox="0 0 24 24"/);
+  assert.doesNotMatch(html, /class="plan-help-tip"[^>]*>\?<\/span>/);
+});
+
 test("a new draft is shown as the active monitoring stage even when the old plan was signed", () => {
   const old = { revision: 1, status: "SIGNED", current: true };
   const draft = { revision: 2, status: "DRAFT", current: true };

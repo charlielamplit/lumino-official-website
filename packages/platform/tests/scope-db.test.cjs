@@ -280,21 +280,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
       await db.updateMonitoringPlanItem(expert, { projectId, key: item.key,
         owner: item.owner || "数据管理员", source: item.source || `${item.title}原始台账`,
         check: item.check || "按期间与对应原件交叉核对差异" });
-      await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "data", key: item.key });
     }
-  };
-  const confirmControlUnits = async () => {
-    const controls = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "controls").items;
-    for (const item of controls) await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "control", key: item.key });
   };
   const confirmChapterUnits = async () => {
     const chapters = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "annex").items;
     for (const item of chapters.filter((row) => row.number !== 1))
       await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "chapter", key: String(item.number) });
-  };
-  const confirmLedgerUnits = async () => {
-    const forms = (await db.expertMonitoringPlan(expert, projectId)).latest.ledgerFormDrafts;
-    for (const form of forms) await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "ledger", key: form.key });
   };
 
   // No plan before the scope is confirmed.
@@ -342,10 +333,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const diagramEvidenceId = await uploadBoundaryDiagram(who);
   await confirmDataMethods();
   await confirmAnnex(diagramEvidenceId);
-  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /专家逐项确认/ });
-  await confirmControlUnits();
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /专家逐章认可/ });
   await confirmChapterUnits();
-  await confirmLedgerUnits();
   const verification = await db.askForMaterial(expert, { projectId, materialRequestId: who.requestId,
     question: `【监测计划·第${plan.revision}版·02章】请确认一厂主要设备与计量点。` });
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /企业核实问题/ });
@@ -367,9 +356,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   // the submitter's identity, not the person who first created the draft.
   await query("UPDATE monitoring_plans SET prepared_by = $2 WHERE id = $1", [pending.id, reviewer.userId]);
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, note: "以生产台账为依据" });
-  await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "data", key: `${who.facility.id}|PRODUCTION_T` });
   await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "chapter", key: "7" });
-  await confirmLedgerUnits();
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.preparedBy, "林一帆");
@@ -406,9 +393,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await confirmControls();
   await confirmDataMethods();
   await confirmAnnex(diagramEvidenceId);
-  await confirmControlUnits();
   await confirmChapterUnits();
-  await confirmLedgerUnits();
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
@@ -755,9 +740,10 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.edit").length, 22);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.suggest").length, 1);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.approve").length, 1);
-  assert.ok(allActions.filter((action) => action === "portal.monitoring_plan.unit.confirm").length >= 70);
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.chapter.accept").length, 43,
+    "21 chapter approvals per draft plus one renewed approval replace per-unit clicks");
   const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit",
-    "portal.monitoring_plan.edit", "portal.monitoring_plan.unit.confirm"].includes(action)
+    "portal.monitoring_plan.edit", "portal.monitoring_plan.unit.confirm", "portal.monitoring_plan.chapter.accept"].includes(action)
     && !action.startsWith("portal.monitoring_plan.translation."));
   assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",

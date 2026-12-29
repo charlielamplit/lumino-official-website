@@ -49,6 +49,30 @@ test("ledger fields are editable, and confirmation requires confirmed related me
   assert.equal(ledgerFormDrafts(content).find((row) => row.key === form.key).confirmed, false);
 });
 
+test("one explicit chapter approval confirms complete related methods, ledgers and controls atomically", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const chapters = content.sections.find((section) => section.id === "annex").items;
+  const methods = content.sections.find((section) => section.id === "data").items;
+  const controls = content.sections.find((section) => section.id === "controls").items;
+  const body = "已核对本项目实际的数据流、计量系统、原始记录、交叉对账和责任岗位，并与设施监测边界及年度产品范围逐项对应。";
+  for (const number of [7, 22]) editAnnexItem(content, number, { chineseText: body, basis: "已核对设施程序与原件", evidence: "受控记录 E-01" });
+  assert.equal(confirmPlanUnit(content, "chapter", 7), null);
+  assert.equal(methods.filter((row) => row.confirmed).length, 0, "failed chapter approval changes no related unit");
+  for (const row of methods) editItem(content, row.key, { source: "企业生产系统和原始台账", check: "每月与独立原件交叉核对", owner: "生产主管" });
+  assert.ok(confirmPlanUnit(content, "chapter", 7));
+  assert.ok(methods.every((row) => row.confirmed));
+  assert.ok(ledgerFormDrafts(content).every((row) => row.confirmed));
+  assert.equal(confirmPlanUnit(content, "chapter", 22), null);
+  assert.ok(controls.every((row) => !row.confirmed));
+  for (const row of controls) editControl(content, row.key, { applicability: "APPLICABLE", procedure: "每月核对表计和原始记录", frequency: "每月", ownerRole: "计量主管", record: "受控台账" });
+  assert.ok(confirmPlanUnit(content, "chapter", 22));
+  assert.ok(controls.every((row) => row.confirmed));
+  assert.equal(expertReviewReadiness(content).chapters.done, 2);
+  editLedgerForm(content, ledgerFormDrafts(content)[0].key, "设施\n期间\n数量\n复核人");
+  assert.equal(chapters.find((row) => row.number === 7).confirmed, false, "ledger edits reopen the chapter");
+  assert.equal(chapters.find((row) => row.number === 22).confirmed, true);
+});
+
 test("paragraph links are explicit and are cleared when the formal wording changes", () => {
   const content = draftPlan(scope, { year: 2026 });
   editAnnexItem(content, 2, { applicability: "APPLICABLE", chineseText: "第一段说明生产工艺。\n第二段说明计量方法。",

@@ -72,6 +72,14 @@
     }
     const sourceClose = event.target.closest("[data-plan-candidate-close]");
     if (sourceClose) { sourceClose.closest("dialog")?.close(); return; }
+    const related = event.target.closest("[data-plan-related-open]");
+    if (related) {
+      const shell = related.closest(".expert-plan");
+      const targets = related.dataset.planRelatedOpen.split(",").map((key) => shell?.querySelector(`[data-plan-related="${key}"]`)).filter(Boolean);
+      targets.forEach((item) => { item.open = true; });
+      targets[0]?.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
     const chapter = event.target.closest("[data-plan-chapter]");
     if (chapter) {
       const documentView = chapter.closest(".plan-document");
