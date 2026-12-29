@@ -94,6 +94,36 @@ test("customer plan has four content-first tabs and labels the current file as a
   assert.doesNotMatch(stale, /data-plan-decision="sign"/);
 });
 
+test("customer reads saved working chapters before publication without seeing an old plan as current", () => {
+  const oldContent = draftPlan(scope, { year: 2026 });
+  oldContent.sections = oldContent.sections.filter((section) => section.id !== "annex");
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 2, { chineseText: "一厂按批次记录钢板生产数量，并与成品入库单核对。具体生产线及计量点仍由专家结合企业资料逐项核实。",
+    basis: "已核对生产记录", evidence: "E-01" });
+  const old = { id: "old", revision: 1, status: "SIGNED", current: true, content: oldContent, comments: [] };
+  const preview = { id: "draft", revision: 2, status: "DRAFT", current: true, content,
+    annexReadiness: annexReadiness(content), ledgerFormDrafts: ledgerFormDrafts(content), comments: [] };
+  const html = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", preview, published: old, revisions: [{ revision: 2, status: "DRAFT" }, { revision: 1, status: "SIGNED" }] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(html, /第 2 版中文工作稿 · 专家编制中/);
+  assert.match(html, /一厂按批次记录钢板生产数量/);
+  assert.match(html, /尚非最终计划，不能签收或作为交付文件/);
+  assert.doesNotMatch(html, /旧版无正式章节|data-plan-decision="sign"|下载已确认中文计划/);
+  assert.match(html, /下载上一已发布版摘要/);
+  assert.doesNotMatch(html, /Agent 候选已填入编辑区/);
+  const reviewing = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", preview: { ...preview, status: "IN_REVIEW" }, published: old, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(reviewing, /第 2 版中文工作稿 · 独立复核中/);
+  assert.doesNotMatch(reviewing, /data-plan-decision="sign"/);
+  const empty = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", preview: { ...preview, content: oldContent }, published: old, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(empty, /本章尚无专家已保存的正文/);
+  assert.doesNotMatch(empty, /旧版无正式章节|前往申请修订/);
+});
+
 test("expert and customer share the same ledger-form and process-sketch views", () => {
   const content = draftPlan(scope, { year: 2026 });
   const plan = { id: "plan-1", revision: 2, status: "PUBLISHED", current: true, content,
@@ -189,7 +219,7 @@ test("each authored paragraph opens a contextual source drawer without changing 
   assert.match(html, /data-plan-more-candidates hidden/);
   assert.match(html, /data-plan-candidate-link/);
   assert.match(html, /本段尚未关联原件线索/);
-  assert.match(html, /class="plan-help-tip"/);
+  assert.match(html, /class="portal-help-tip"/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "REVIEWER",
     monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "IN_REVIEW", content }, events: [] } });
   assert.match(reviewer, /<button class="text-button" type="button" data-plan-candidate-open="02">查看本段依据<\/button>/);
@@ -323,15 +353,15 @@ test("a complete chapter can be approved from reading mode without confirming ev
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content, annexReadiness: annexReadiness(content),
       chapterReview: { 2: chapterReviewStatus(content, 2) }, ledgerFormDrafts: ledgerFormDrafts(content) }, events: [] } });
-  assert.match(html, /data-plan-confirm-kind="chapter" data-plan-confirm-key="02" data-project="project-1"  title="通读正文及关联明细后认可整章">认可本章/);
+  assert.match(html, /data-plan-confirm-kind="chapter" data-plan-confirm-key="02" data-project="project-1"  data-portal-tooltip="通读正文及关联明细后认可整章">认可本章/);
   assert.match(html, /内容已齐；通读正文与关联明细后，可点击“认可本章”/);
   assert.match(html, /name="applicability" value="APPLICABLE"/);
   assert.doesNotMatch(html, /data-plan-confirm-kind="data"|data-plan-confirm-kind="control"|data-plan-confirm-kind="ledger"/);
   assert.match(html, /已认可章节/);
   assert.match(html, /data-plan-related-open="data,ledgers"/);
   assert.match(html, /data-plan-related="data"/);
-  assert.match(html, /class="plan-help-tip"[^>]*><svg viewBox="0 0 24 24"/);
-  assert.doesNotMatch(html, /class="plan-help-tip"[^>]*>\?<\/span>/);
+  assert.match(html, /class="portal-help-tip" tabindex="0" role="img" aria-label=/);
+  assert.doesNotMatch(html, /class="portal-help-tip"[^>]*>\?<\/span>/);
 });
 
 test("a new draft is shown as the active monitoring stage even when the old plan was signed", () => {

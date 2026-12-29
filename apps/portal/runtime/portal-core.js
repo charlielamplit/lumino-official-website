@@ -198,12 +198,12 @@
     const short = opts.short || label;
     const badge = opts.badge ? `<span class="rail-badge">${safe(opts.badge)}</span>` : "";
     if (opts.code) {
-      return `<button class="rail-item rail-item--code ${active ? "active" : ""}" type="button" title="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
+      return `<button class="rail-item rail-item--code ${active ? "active" : ""}" type="button" data-portal-tooltip="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
         <span class="rail-code" aria-hidden="true">${safe(opts.code)}</span>
         <span class="rail-label">${safe(short)}</span>
       </button>`;
     }
-    return `<button class="rail-item ${active ? "active" : ""}" type="button" title="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
+    return `<button class="rail-item ${active ? "active" : ""}" type="button" data-portal-tooltip="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
       ${railIcon(icon)}
       <span class="rail-label">${safe(short)}</span>${badge}
     </button>`;

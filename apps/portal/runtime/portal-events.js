@@ -2674,7 +2674,7 @@
         const url = usageOriginals.get(id);
         if (/\.xlsx$/i.test(card.dataset.filename || "")) await showWorkbookPreview(box, id);
         else box.innerHTML = media.startsWith("image/")
-          ? `<a href="${url}" target="_blank" rel="noopener" title="在新窗口放大"><img src="${url}" alt="${safe(card.dataset.filename)}"></a><small>点图片在新窗口放大</small>`
+          ? `<a href="${url}" target="_blank" rel="noopener" data-portal-tooltip="在新窗口放大"><img src="${url}" alt="${safe(card.dataset.filename)}"></a><small>点图片在新窗口放大</small>`
           : media === "application/pdf"
             ? `<iframe src="${url}#page=1&view=FitH&navpanes=0" title="${safe(card.dataset.filename)}"></iframe><small><a href="${url}" target="_blank" rel="noopener">在新窗口打开</a></small>`
             : `<p class="muted">该文件暂不支持页面预览。</p><a class="text-button" href="${url}" download="${safe(card.dataset.filename)}">下载原件对照</a>`;

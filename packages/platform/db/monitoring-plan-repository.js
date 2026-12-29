@@ -99,12 +99,13 @@ async function planState(client, tenantId, projectId) {
     revisionRequests, events, scopeSha256 };
 }
 
-// The customer sees published revisions only; drafts stay with Lumino.
+// Customers can read a saved working draft, but cannot see Agent candidates,
+// internal source jobs or use a working draft as a signable deliverable.
 async function portalMonitoringPlan(session, options = {}) {
   if (!session?.userId || !session.tenantId || session.isDemo) return [];
   return withClient(async (client) => {
     const projects = (await client.query(
-      `SELECT p.id FROM portal_annual_projects p JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $2 AND m.is_active AND m.archived_at IS NULL
+      `SELECT p.id, m.roles FROM portal_annual_projects p JOIN tenant_memberships m ON m.tenant_id = p.tenant_id AND m.user_id = $2 AND m.is_active AND m.archived_at IS NULL
        WHERE p.tenant_id = $1`, [session.tenantId, session.userId],
     )).rows;
     const out = [];
@@ -188,11 +189,20 @@ async function portalMonitoringPlan(session, options = {}) {
           current: row.outcome === "VOIDED" ? Boolean(row.original_void_fact_id)
             : row.outcome === "UNCHANGED" ? row.fact_version_id === row.latest_version_id && !row.original_void_fact_id
               : row.resolved_fact_version_id === row.post_resolution_version_id && !row.resolved_void_fact_id } : null }));
+      const canPreview = project.roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
+      const working = canPreview && ["DRAFT", "IN_REVIEW"].includes(state?.latest?.status) ? state.latest : null;
+      const preview = working && { id: working.id, revision: working.revision, status: working.status, current: working.current,
+        content: { ...working.content, sections: working.content.sections.map((section) => section.id === "annex"
+          ? { ...section, items: section.items.map(({ paragraphCandidateIds, ...item }) => item) } : section) },
+        annexReadiness: working.annexReadiness, expertReviewReadiness: working.expertReviewReadiness,
+        ledgerFormDrafts: working.ledgerFormDrafts, processFlowDraft: working.processFlowDraft,
+        preparedBy: working.preparedBy, reviewedBy: working.reviewedBy, comments: [] };
       const visible = (state?.revisions || []).filter((row) => ["PUBLISHED", "CHANGES_REQUESTED", "SIGNED"].includes(row.status));
-      out.push({ projectId: project.id, published: state?.published || null, signed: state?.signed || null,
+      const listed = preview ? [state.revisions.find((row) => row.id === preview.id), ...visible].filter(Boolean) : visible;
+      out.push({ projectId: project.id, preview, published: state?.published || null, signed: state?.signed || null,
         bilingual: state?.bilingual?.status === "APPROVED" && state?.signed?.current
           ? { ...state.bilingual, suggestions: undefined } : null,
-        revisions: visible, revisionRequests: state?.revisionRequests || [],
+        revisions: listed, revisionRequests: state?.revisionRequests || [],
         events: (state?.events || []).filter((event) => visible.some((row) => row.id === event.planId)
           && (!event.action.includes(".translation.") || (state?.bilingual?.status === "APPROVED"
             && state?.signed?.current && event.planId === state.bilingual.planId))),

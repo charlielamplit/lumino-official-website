@@ -299,6 +299,18 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   let plan = expertDraft.latest;
   assert.equal(plan.chapterReview[2].canAccept, false);
   assert.match(plan.chapterReview[2].blockers.join("；"), /保存中文正式正文/);
+  const customerDraft = await customerView();
+  assert.equal(customerDraft.published, null);
+  assert.equal(customerDraft.preview.status, "DRAFT");
+  assert.equal(customerDraft.preview.content.sections.find((section) => section.id === "annex").items[1].paragraphCandidateIds, undefined);
+  assert.equal(customerDraft.preview.templateSuggestions, undefined);
+  const savedRoles = (await query("SELECT roles FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2",
+    [who.session.tenantId, who.session.userId]))[0].roles;
+  await query("UPDATE tenant_memberships SET roles = ARRAY['customer_contrib'] WHERE tenant_id = $1 AND user_id = $2",
+    [who.session.tenantId, who.session.userId]);
+  try { assert.equal((await customerView()).preview, null, "scoped contributors do not receive the working draft"); }
+  finally { await query("UPDATE tenant_memberships SET roles = $3::text[] WHERE tenant_id = $1 AND user_id = $2",
+    [who.session.tenantId, who.session.userId, savedRoles]); }
   const items = plan.content.sections.find((section) => section.id === "data").items;
   for (const code of ["OUTSOURCED_MOVEMENT", "OUTSOURCED_GAS_NM3", "RAW_RECEIPT", "PRECURSOR_T", "RAW_BALANCE",
     "PRODUCTION_T", "FINISHED_MOVEMENT", "PRECURSOR_SEE", "ELECTRICITY_FLOW"]) assert.ok(items.some((item) => item.dataItemCode === code), code);
@@ -306,7 +318,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     .every((item) => item.request === true), "source and reconciliation originals need collection tasks distinct from quantity requests");
   assert.equal(plan.content.version, 3);
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
-  assert.deepEqual((await customerView()).published, null, "drafts stay with Lumino");
+  assert.equal((await customerView()).preview.status, "DRAFT", "saved work remains visible as a read-only working draft");
 
   await upload(who);
   await query("UPDATE tenants SET agent_enabled = true WHERE id = $1", [who.session.tenantId]);
@@ -335,6 +347,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const diagramEvidenceId = await uploadBoundaryDiagram(who);
   await confirmDataMethods();
   await confirmAnnex(diagramEvidenceId);
+  assert.match((await customerView()).preview.content.sections.find((section) => section.id === "annex").items[1].chineseText,
+    /企业与复核人员已核对/);
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /专家逐章认可/ });
   await confirmChapterUnits();
   const verification = await db.askForMaterial(expert, { projectId, materialRequestId: who.requestId,
@@ -346,6 +360,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.publishMonitoringPlan(expert, { projectId });
   let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.status, "IN_REVIEW");
+  assert.equal((await customerView()).preview.status, "IN_REVIEW");
   assert.equal((await customerView()).published, null, "unreviewed plans stay private");
   await assert.rejects(db.reviewMonitoringPlan(expert, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
     decision: "APPROVED" }), { code: "CAPABILITY_FORBIDDEN" });
@@ -365,6 +380,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
   plan = (await customerView()).published;
   assert.equal(plan.status, "PUBLISHED");
+  assert.equal((await customerView()).preview, null);
   const firstPublishedId = plan.id;
   assert.deepEqual([plan.reviewedBy, plan.independentReview], ["复核员", true]);
   await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [plan.id]), /immutable/);

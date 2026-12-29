@@ -306,7 +306,7 @@
       .filter((place, index, all) => all.findIndex((other) => other.ref === place.ref && other.quote === place.quote) === index).slice(0, 3);
     const text = (place) => `${place.sheet ? `工作表「${place.sheet}」` : place.page ? `第 ${place.page} 页` : ""}第 ${place.line} 行「${place.quote}」`;
     if (!places.length) return "";
-    return `<small title="${safe(places.map(text).join("\n"))}">${safe(text(places[0]))}${places.length > 1 ? ` 等 ${places.length} 处` : ""}</small>`;
+    return `<small data-portal-tooltip="${safe(places.map(text).join("\n"))}">${safe(text(places[0]))}${places.length > 1 ? ` 等 ${places.length} 处` : ""}</small>`;
   }
   function expertGroups(d, cbam) {
     const facilities = new Map(d.content.facilities.map((item) => [item.id, item.name]));
@@ -590,7 +590,7 @@
           <span class="cbam-work__row-copy"><strong>${safe(item.tenantName)} · ${safe(item.year)} 年度 · ${item.assignmentRole === "REVIEWER" ? "复核" : "制备"}</strong><small>${safe(item.attentionLabel || "")}</small></span>
           ${statusChip(urgent ? "待你处理" : item.attention === "DONE" ? "已签字" : "等待客户", urgent ? "warn" : item.attention === "DONE" ? "" : "locked")}<span class="cbam-work__go">打开项目 →</span></button></li>`; }).join("")}</ul></section>` : ""}
       ${body}`}</div>`;
-    $("#agentTopbarSlot").innerHTML = d ? '<button type="button" class="agent-topbar-btn" data-expert-agent-open title="Lumino Agent · 当前项目"><span class="agent-topbar-btn__icon" aria-hidden="true">✦</span>Agent</button>' : "";
+    $("#agentTopbarSlot").innerHTML = d ? '<button type="button" class="agent-topbar-btn" data-expert-agent-open data-portal-tooltip="Lumino Agent · 当前项目"><span class="agent-topbar-btn__icon" aria-hidden="true">✦</span>Agent</button>' : "";
     const layer = $("#agentRuntimeLayer");
     layer.hidden = !d || !expertReview.agentOpen;
     layer.className = "agent-runtime-layer is-modal expert-agent-runtime";
@@ -1332,7 +1332,7 @@
         project.deadlines?.overdueMaterials ? statusChip(`材料逾期 ${safe(project.deadlines.overdueMaterials)} 项`, "danger") : "",
         project.deadlines?.overduePacks ? statusChip(`季度资料包逾期 ${safe(project.deadlines.overduePacks)} 项`, "danger") : "",
         project.deadlines?.soonMaterials || project.deadlines?.soonPacks ? statusChip(`7 天内到期 ${safe((project.deadlines.soonMaterials || 0) + (project.deadlines.soonPacks || 0))} 项`, "warn") : "",
-      ].filter(Boolean).join(" ") + (project.blockers?.length ? `<details class="ops-blockers"><summary>查看 ${safe(project.blockers.length)} 项期限与责任</summary><ul>${project.blockers.map((item) => `<li><strong>${safe(item.title)}</strong><span${item.ownerEmail ? ` title="${safe(item.ownerEmail)}"` : ""}>${safe(item.dueDate)} · 责任人 ${safe(item.ownerName)}</span><small>影响：${safe(item.blocks)}</small><small>下一步：${safe(item.nextAction)}</small></li>`).join("")}</ul></details>` : "") || "—" : "—"}</td>
+      ].filter(Boolean).join(" ") + (project.blockers?.length ? `<details class="ops-blockers"><summary>查看 ${safe(project.blockers.length)} 项期限与责任</summary><ul>${project.blockers.map((item) => `<li><strong>${safe(item.title)}</strong><span${item.ownerEmail ? ` data-portal-tooltip="${safe(item.ownerEmail)}"` : ""}>${safe(item.dueDate)} · 责任人 ${safe(item.ownerName)}</span><small>影响：${safe(item.blocks)}</small><small>下一步：${safe(item.nextAction)}</small></li>`).join("")}</ul></details>` : "") || "—" : "—"}</td>
       <td data-label="最近动静">${project?.lastActivity ? `${project.idleDays === 0 ? "今天" : `${safe(project.idleDays)} 天前`}${project.idleDays >= 7 && project.stage !== "DONE" ? ` ${statusChip("停滞", "warn")}` : ""}` : "—"}</td></tr>`).join("");
     const link = opsView.link ? `<div class="member-link" role="status"><strong>${safe(opsView.link.title)}</strong><p>把链接发给 ${safe(opsView.link.email)}。只能用一次，${safe(new Date(opsView.link.expiresAt).toLocaleString("zh-CN", { hour12: false }))} 前有效；系统不会代发邮件。</p>
       <div class="member-link__row"><input readonly value="${safe(opsSetupUrl(opsView.link.token))}" aria-label="设置密码链接" data-ops-link-input><button class="button button--secondary button--sm" type="button" data-ops-copy>复制链接</button></div></div>` : "";
@@ -1837,7 +1837,8 @@
             ${selected.status === "new" ? `<button class="button button--primary" type="button" data-lead-action="claim" data-lead-id="${safe(selected.id)}">认领</button>` : ""}
             ${selected.status === "claimed" || selected.status === "new" ? `<button class="button button--secondary" type="button" data-lead-action="qualify" data-lead-id="${safe(selected.id)}">确认意向</button><button class="button button--secondary" type="button" data-lead-action="disqualify" data-lead-id="${safe(selected.id)}">排除</button>` : ""}
             ${["qualified", "claimed"].includes(selected.status) && !selected.convertedTenantId && state.role === "ops" && !selected.localOnly
-              ? `<button class="button button--primary" type="button" data-lead-open-customer="${safe(selected.id)}" ${selected.email ? "" : 'disabled title="线索没有邮箱，先联系客户补充"'}>开通为客户</button>` : ""}
+              ? selected.email ? `<button class="button button--primary" type="button" data-lead-open-customer="${safe(selected.id)}">开通为客户</button>`
+                : '<span class="portal-tooltip-disabled" data-portal-tooltip="线索没有邮箱，先联系客户补充"><button class="button button--primary" type="button" disabled>开通为客户</button></span>' : ""}
             ${["qualified", "claimed"].includes(selected.status) ? `<button class="button button--secondary" type="button" data-lead-action="convert" data-lead-id="${safe(selected.id)}">${state.role === "ops" ? "只标记已转化" : "标记已转化"}</button>` : ""}
             <button class="button button--secondary" type="button" data-lead-action="note" data-lead-id="${safe(selected.id)}">添加备注</button>
             <button class="button button--secondary" type="button" data-lead-action="refresh">刷新</button>
