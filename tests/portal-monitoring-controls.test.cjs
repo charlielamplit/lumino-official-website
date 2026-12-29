@@ -274,12 +274,31 @@ test("expert receives a prefilled template in each empty chapter while customer 
   assert.match(expert, /中文模板待审/);
   assert.match(expert, /范围中文模板已填入编辑区/);
   assert.match(expert, /data-plan-template-reset/);
+  assert.match(expert, /已有中文模板/);
+  assert.match(expert, /data-plan-draft-paragraph="0"/);
+  assert.match(expert, /尚未计入正式正文/);
+  assert.match(expert, /data-plan-candidate-open="02">查看本段候选与原件/);
+  assert.doesNotMatch(expert, /本章尚无正式正文/);
   assert.match(expert, /72085120/);
   assert.match(expert, /name="chineseText"[^>]*>已确认的 2026 年度产品清单/);
   const customer = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
     { projectId: "project-1", published: { ...plan, status: "SIGNED" }, revisions: [] }], assets: [] },
   { id: "project-1", year: 2026, sealedAt: null });
   assert.doesNotMatch(customer, /范围中文模板已填入编辑区|中文模板待审/);
+});
+
+test("source-backed draft stays visible for expert editing without permitting premature paragraph links", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const suggestion = { number: 2, source: "ASSISTED", chineseText: "一厂记录合格品产量。", basis: "生产台账",
+    facts: ["生产台账.xlsx · S1R4"], candidates: [{ id: "candidate-1", fact: "一厂产量", quote: "钢板 | 1000",
+      filename: "生产台账.xlsx", sourceRef: "S1R4", evidenceId: "evidence-1" }] };
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content }, templateSuggestions: [suggestion], events: [] } });
+  assert.match(html, /已有中文初稿/);
+  assert.match(html, /<p data-plan-paragraph-text lang="zh-CN">一厂记录合格品产量。<\/p>/);
+  assert.match(html, /data-plan-draft-paragraph="0"/);
+  assert.match(html, /打开原件/);
+  assert.doesNotMatch(html, /data-plan-candidate-id="candidate-1"/);
 });
 
 test("a new draft is shown as the active monitoring stage even when the old plan was signed", () => {

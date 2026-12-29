@@ -8711,33 +8711,49 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-annex-dialog .plan-help-tip:is(:hover, :focus-visible)::after { transform: translateY(0); }
 .plan-annex-dialog .plan-candidate-dialog__hint .plan-help-tip::after { left: auto; right: 0; }
 .plan-candidate-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
-.plan-candidate-dialog__selected { padding: var(--space-md); border: 1px solid var(--line-strong); border-left: 3px solid var(--green); border-radius: var(--radius-sm); background: var(--surface-subtle); }
-.plan-candidate-dialog__selected small { display: block; margin-top: var(--space-sm); color: var(--muted); line-height: 1.5; }
-.plan-annex-dialog__body .plan-candidate-dialog__link { display: flex; flex-direction: row; align-items: center; gap: var(--space-xs); margin-top: var(--space-sm); font-weight: 500; cursor: pointer; }
-.plan-candidate-dialog__link input { width: 18px; height: 18px; accent-color: var(--green); }
+.plan-candidate-dialog__selected { display: grid; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.plan-candidate-dialog__selected-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm); }
+.plan-candidate-dialog__selected-head h4 { margin: 0; }
+.plan-candidate-dialog__selected [data-plan-selected-paragraph] { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: var(--ink); font-size: var(--type-body-sm); line-height: 1.55; }
+.plan-candidate-dialog__selected.is-expanded [data-plan-selected-paragraph] { display: block; }
+.plan-candidate-dialog__selected small { display: block; color: var(--muted); font-size: var(--type-body-sm); line-height: 1.5; }
+.plan-candidate-dialog__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xs); }
+.plan-annex-dialog__body .plan-candidate-dialog__link { display: inline-flex; align-items: center; gap: var(--space-xs); min-height: 36px; padding: 0 var(--space-sm); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink); font-size: var(--type-body-sm); font-weight: 400; cursor: pointer; }
+.plan-candidate-dialog__link:has(input:checked) { border-color: var(--green); background: var(--surface-subtle); color: var(--green); }
+.plan-candidate-dialog__link input { flex: 0 0 16px; width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
+.plan-candidate-dialog__link:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .plan-candidate-dialog [hidden] { display: none; }
 .plan-annex-paragraph { padding: 0 0 var(--space-md); border-bottom: 1px solid var(--line); }
 .plan-annex-paragraph + .plan-annex-paragraph { padding-top: var(--space-md); }
 .plan-annex-paragraph .text-button { margin-top: var(--space-xs); }
 .plan-annex-paragraph__sources { display: block; margin-top: var(--space-xs); color: var(--muted); }
+.plan-annex-draft__head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-sm); margin-bottom: var(--space-md); }
+.plan-annex-row__body .plan-annex-draft__head strong { margin: 0; }
+.plan-annex-paragraph--draft:last-of-type { margin-bottom: var(--space-sm); border-bottom: 0; }
 .plan-candidate-dialog__note { padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); background: var(--surface-subtle); }
 .plan-candidate-dialog__hint { color: var(--muted); font-size: var(--type-body-sm); }
 .plan-candidate-dialog__empty { padding: var(--space-md); border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); }
+.plan-candidate-dialog__draft { padding: var(--space-sm) 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.plan-candidate-dialog__draft + .plan-candidate-dialog__draft { border-top: 0; }
+.plan-candidate-dialog__draft summary { color: var(--green); font-weight: 600; cursor: pointer; }
+.plan-candidate-dialog__draft > p { padding-top: var(--space-sm); }
 .plan-candidate-dialog__more { margin-top: var(--space-md); border-top: 1px solid var(--line); padding-top: var(--space-md); }
 .plan-candidate-dialog__more > summary { width: max-content; max-width: 100%; color: var(--green); cursor: pointer; }
 .plan-candidate-dialog__more[open] > .plan-candidate-dialog__sources { margin-top: var(--space-md); }
 .plan-candidate-dialog .plan-annex-dialog__body section { margin-top: var(--space-lg); }
 .plan-candidate-dialog .plan-annex-dialog__body h4 { margin: 0 0 var(--space-sm); font: 600 var(--type-title-sm)/1.4 var(--font-display); }
 .plan-candidate-dialog .plan-annex-dialog__body p { line-height: 1.65; white-space: pre-wrap; }
-.plan-candidate-dialog__sources { display: grid; gap: var(--space-sm); margin: 0; padding-left: 22px; }
-.plan-candidate-dialog__sources li { padding: var(--space-sm); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
-.plan-candidate-dialog__sources li.is-linked { order: -1; border-color: var(--green); background: var(--surface-subtle); }
-.plan-candidate-dialog__sources li.is-linked::before, .plan-candidate-dialog__sources li.is-suggested::before { display: block; margin-bottom: var(--space-xs); color: var(--green); font-size: var(--type-body-sm); font-weight: 700; }
+.plan-candidate-dialog__sources { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.plan-candidate-dialog__sources li { padding: var(--space-sm) 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.plan-candidate-dialog__sources li:first-child { border-top: 1px solid var(--line); }
+.plan-candidate-dialog__sources li.is-linked { order: -1; padding-inline: var(--space-sm); background: var(--surface-subtle); }
+.plan-candidate-dialog__sources li.is-linked::before, .plan-candidate-dialog__sources li.is-suggested::before { display: block; margin-bottom: var(--space-xs); color: var(--green); font-size: var(--type-body-sm); font-weight: 600; }
 .plan-candidate-dialog__sources li.is-linked::before { content: "已关联本段 · 仍须核对原件"; }
 .plan-candidate-dialog__sources li.is-suggested::before { content: "文字相似 · 待专家核对"; }
-.plan-candidate-dialog__sources li p { margin: var(--space-xs) 0; }
-.plan-candidate-dialog__sources li small { display: block; color: var(--muted); }
-.plan-candidate-dialog__sources .text-button { margin-top: var(--space-xs); }
+.plan-candidate-dialog__sources li strong { color: var(--ink); font-size: var(--type-body-sm); line-height: 1.5; }
+.plan-candidate-dialog__sources li p { margin: var(--space-xs) 0; color: var(--text-secondary); font-size: var(--type-body-sm); }
+.plan-candidate-dialog__sources li small { display: block; color: var(--muted); font-size: var(--type-caption); }
+.plan-candidate-dialog__sources .text-button { margin: 0; }
 @media (max-width: 640px) { .plan-help-tip::after { left: auto; right: -6px; transform: translateY(4px); } .plan-help-tip:is(:hover, :focus-visible)::after { transform: translateY(0); } }
 .plan-annex__legacy { margin: 0; padding: 14px 18px; border-top: 1px solid var(--line); color: var(--muted); line-height: 1.55; }
 .plan-annex__legacy .text-button { margin-left: 8px; }

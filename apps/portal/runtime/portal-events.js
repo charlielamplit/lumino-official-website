@@ -13,17 +13,28 @@
   }
 
   document.addEventListener("click", (event) => {
+    const expandParagraph = event.target.closest("[data-plan-paragraph-expand]");
+    if (expandParagraph) {
+      const selectedSection = expandParagraph.closest("[data-plan-selected-section]");
+      const expanded = selectedSection.classList.toggle("is-expanded");
+      expandParagraph.textContent = expanded ? "收起全文" : "展开全文";
+      return;
+    }
     const sourceOpen = event.target.closest("[data-plan-candidate-open]");
     if (sourceOpen) {
       const dialog = sourceOpen.closest(".plan-annex-row")?.querySelector("[data-plan-candidate-dialog]");
       const selected = dialog?.querySelector("[data-plan-selected-paragraph]");
-      const paragraph = sourceOpen.closest("[data-plan-paragraph]");
+      const paragraph = sourceOpen.closest("[data-plan-paragraph], [data-plan-draft-paragraph]");
+      const draftParagraph = Boolean(paragraph?.dataset.planDraftParagraph);
       if (selected) {
         selected.textContent = paragraph?.querySelector("[data-plan-paragraph-text]")?.textContent || "";
-        selected.closest("[data-plan-selected-section]").hidden = !selected.textContent;
+        const section = selected.closest("[data-plan-selected-section]");
+        section.hidden = !selected.textContent;
+        section.classList.remove("is-expanded");
+        section.querySelector("[data-plan-paragraph-expand]").textContent = "展开全文";
       }
       if (dialog) {
-        const index = paragraph?.dataset.planParagraph;
+        const index = draftParagraph ? undefined : paragraph?.dataset.planParagraph;
         dialog.dataset.planSelectedIndex = index ?? "";
         const citations = JSON.parse(dialog.dataset.paragraphCitations || "{}");
         const linked = citations[index] || [];
@@ -49,10 +60,10 @@
           }
           more.hidden = !other.children.length;
           more.querySelector("summary").textContent = `查看其他同章线索 · ${other.children.length} 条`;
-          if (heading) heading.textContent = !paragraph ? "同章原件线索 · 待核对" : linked.length ? "本段已关联的线索及可能相关的同章线索" : "可能相关的同章线索 · 待核对";
+          if (heading) heading.textContent = !paragraph ? "同章原件线索 · 待核对" : draftParagraph ? "初稿可能相关的原件线索" : linked.length ? "本段已关联的线索及可能相关的同章线索" : "可能相关的同章线索 · 待核对";
         }
         const status = dialog.querySelector("[data-plan-link-status]");
-        if (status) status.textContent = linked.length ? `本段已关联 ${linked.length} 条线索；关联不等于原件已核实，请逐条打开核对。` : "本段尚未关联原件。下方仅按文字相似度显示可能相关的同章线索，须打开原件核对后才可关联。";
+        if (status) status.textContent = draftParagraph ? "这是供专家修改的初稿。请先核对原件并保存为专家正文，再为正式段落关联线索。" : linked.length ? `本段已关联 ${linked.length} 条线索；关联不等于原件已核实，请逐条打开核对。` : "本段尚未关联原件。下方仅按文字相似度显示可能相关的同章线索，须打开原件核对后才可关联。";
         const link = dialog.querySelector("[data-plan-candidate-link]");
         if (link) link.hidden = index === undefined;
       }
