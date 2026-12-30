@@ -4,6 +4,7 @@ const { Document, Packer, Paragraph, TextRun, ImageRun, Footer, HeadingLevel, Pa
 const { annexReadiness } = require("./monitoring-plan-annex.js");
 const { expertReviewReadiness } = require("./monitoring-plan-review.js");
 const { ledgerFormDrafts } = require("./monitoring-plan-ledger-forms.js");
+const { translationProgress, appendixDeliveryProgress } = require("./monitoring-plan-bilingual.js");
 
 const words = (value) => String(value ?? "").trim();
 const date = (value) => value ? new Date(value).toISOString().slice(0, 10) : "";
@@ -13,8 +14,11 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
   if (plan.status !== "SIGNED" || plan.current === false || annexReadiness(plan.content).missing.length || !diagram?.bytes)
     throw new Error("只有完整、与当前范围一致且已签收的版本可以生成正式计划");
   const chineseFirst = plan.content.languageWorkflow === "ZH_FIRST";
-  if (bilingual && (!chineseFirst || bilingual.status !== "APPROVED" || bilingual.planId !== plan.id))
-    throw new Error("中英对照稿须对应当前已签收且已复核的中文版");
+  if (bilingual && (!chineseFirst || bilingual.status !== "APPROVED" || bilingual.planId !== plan.id
+    || translationProgress(bilingual.translations).missing.length
+    || !appendixDeliveryProgress(bilingual.translations, plan.content).total
+    || appendixDeliveryProgress(bilingual.translations, plan.content).missing.length))
+    throw new Error("中英对照稿须对应当前已签收的中文版，且章节与附表均已翻译并复核");
   const annex = plan.content.sections.find((section) => section.id === "annex").items;
   const png = diagram.media_type === "image/png";
   const originalWidth = png ? diagram.bytes.readUInt32BE(16) : 1600;
@@ -68,6 +72,14 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
     const data = plan.content.sections.find((section) => section.id === "data")?.items || [];
     const controls = plan.content.sections.find((section) => section.id === "controls")?.items || [];
     const heading = (value) => children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun(value)] }));
+    const translatedAppendix = (kind, key) => {
+      if (!bilingual) return;
+      const translated = bilingual.translations.appendices[`${kind}:${key}`];
+      children.push(new Paragraph({ heading: HeadingLevel.HEADING_2,
+        children: [new TextRun({ text: translated.englishTitle, italics: true })] }));
+      for (const line of translated.englishText.split(/\n+/).filter(Boolean))
+        children.push(new Paragraph({ spacing: { after: 130 }, children: [new TextRun(line)] }));
+    };
     heading(bilingual ? "附表 A · 数据来源与监测方法 / Data sources and methods" : "附表 A · 数据来源与监测方法");
     for (const item of data) {
       children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun(`${item.facilityName || "申报资料"} · ${item.title}`)] }));
@@ -76,6 +88,7 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
       children.push(paragraph("交叉核对与差异处理", item.check));
       children.push(paragraph("频次 / 责任岗位", `${item.frequency} · ${item.owner}`));
       if (item.note) children.push(paragraph("备注", item.note));
+      translatedAppendix("data", item.key);
     }
     heading(bilingual ? "附表 B · 逐设施质量控制 / Installation controls" : "附表 B · 逐设施质量控制");
     for (const item of controls) {
@@ -86,6 +99,7 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
         children.push(paragraph("频次 / 责任岗位", `${item.frequency} · ${item.ownerRole}`));
         children.push(paragraph("执行记录", item.record));
       }
+      translatedAppendix("control", item.key);
     }
     heading(bilingual ? "附表 C · 监测台账字段表 / Monitoring ledgers" : "附表 C · 监测台账字段表");
     for (const form of ledgerFormDrafts(plan.content).filter((row) => row.confirmed)) {
@@ -95,6 +109,7 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
       children.push(paragraph("实际来源", form.sources.join("；")));
       children.push(paragraph("对账与差异处理", form.checks.join("；")));
       children.push(paragraph("责任岗位", form.ownerRoles.join("、")));
+      translatedAppendix("ledger", form.key);
     }
   }
   const doc = new Document({

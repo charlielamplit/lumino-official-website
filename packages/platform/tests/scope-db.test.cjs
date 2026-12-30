@@ -478,13 +478,13 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const resubmitted = await db.submitMonitoringPlanBilingual(expert, { projectId });
   await db.reviewMonitoringPlanBilingual(reviewer, { projectId, expectedSha256: resubmitted.translationSha256,
     decision: "APPROVED", note: "逐章对照中文来源与证据编号" });
-  const approved = (await customerView()).bilingual;
+  const approved = (await db.expertMonitoringPlan(expert, projectId)).bilingual;
   assert.deepEqual([approved.status, approved.progress.done, approved.reviewedBy], ["APPROVED", 21, "复核员"]);
-  assert.equal((await customerView()).events.some((event) => event.action === "portal.monitoring_plan.translation.approve"), true);
+  assert.ok(approved.appendixProgress.missing.length > 0, "signed data, controls and ledgers still require English translation");
+  assert.equal((await customerView()).bilingual, null, "chapter-only translation cannot be presented as a complete deliverable");
   await assert.rejects(db.updateMonitoringPlanTranslation(expert, { projectId, number: 2, englishText: "Changed after approval" }), { code: "CONFLICT" });
-  const bilingualFile = await db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get });
-  assert.match(bilingualFile.filename, /v2-zh-en-reviewed\.docx/);
-  assert.equal(bilingualFile.bytes.subarray(0, 4).toString("hex"), "504b0304");
+  await assert.rejects(db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get }),
+    { code: "VALIDATION_FAILED", message: /附表/ });
   const quarters = db.quartersSoFar(2026);
   // Production annual by edit, precursor quarterly, supplier and contractor annual;
   // five supporting original-record packs are annual, while fuel creates none.

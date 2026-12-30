@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { numbers, translationProgress, translationSha } = require("../monitoring-plan-bilingual.js");
+const { numbers, translationProgress, translationSha, appendixDeliveryProgress } = require("../monitoring-plan-bilingual.js");
 const { translationConfig, translationPrompt, validateSuggestion } = require("../monitoring-plan-translation-agent.js");
 
 test("all 21 translated chapters and bases are required before independent review", () => {
@@ -20,6 +20,24 @@ test("all 21 translated chapters and bases are required before independent revie
   assert.notEqual(digest, translationSha("b".repeat(64), translations), "a new Chinese source invalidates the translation hash");
   translations[13].englishBasis += " Reviewed again.";
   assert.notEqual(digest, translationSha("a".repeat(64), translations), "an edited basis changes the reviewed translation hash");
+});
+
+test("chapter-only review does not make dynamic appendices deliverable", () => {
+  const content = { sections: [
+    { id: "data", items: [{ key: "factory|RAW_RECEIPT", facilityId: "factory", facilityName: "一厂",
+      dataItemCode: "RAW_RECEIPT", title: "原料入库", source: "入库台账", check: "月末对账", owner: "仓管" }] },
+    { id: "controls", items: [{ key: "factory|METER", facilityName: "一厂", title: "表计校准" }] },
+  ] };
+  const pending = appendixDeliveryProgress({}, content);
+  assert.deepEqual(pending, { done: 0, total: 2, missing: ["data:factory|RAW_RECEIPT", "control:factory|METER"] });
+  const translations = { appendices: Object.fromEntries(pending.missing.map((key) => [key, {
+    englishTitle: "Reviewed monitoring appendix",
+    englishText: "The signed Chinese source and all applicable records were checked by the independent reviewer.",
+  }])) };
+  assert.deepEqual(appendixDeliveryProgress(translations, content).missing, []);
+  const hash = translationSha("a".repeat(64), translations);
+  translations.appendices[pending.missing[0]].englishText += " Revised.";
+  assert.notEqual(translationSha("a".repeat(64), translations), hash);
 });
 
 test("translation Agent is limited to the configured gateway and one accepted chapter", () => {

@@ -16,7 +16,7 @@ const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
 const { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, editLedgerForm } = require("../monitoring-plan-review.js");
 const { processFlowDraft } = require("../monitoring-plan-flow.js");
 const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
-const { translationProgress, translationSha } = require("../monitoring-plan-bilingual.js");
+const { translationProgress, translationSha, appendixDeliveryProgress } = require("../monitoring-plan-bilingual.js");
 const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
 const planAgent = require("../monitoring-plan-agent.js");
 const { planTemplateSuggestions } = require("../monitoring-plan-template.js");
@@ -244,10 +244,14 @@ async function portalMonitoringPlan(session, options = {}) {
       const listed = preview ? [state.revisions.find((row) => row.id === preview.id), ...visible].filter(Boolean) : visible;
       out.push({ projectId: project.id, preview, candidatePreviews, published: state?.published || null, signed: state?.signed || null,
         bilingual: state?.bilingual?.status === "APPROVED" && state?.signed?.current
+          && appendixDeliveryProgress(state.bilingual.translations, state.signed.content).total > 0
+          && !appendixDeliveryProgress(state.bilingual.translations, state.signed.content).missing.length
           ? { ...state.bilingual, suggestions: undefined } : null,
         revisions: listed, revisionRequests: state?.revisionRequests || [],
         events: (state?.events || []).filter((event) => visible.some((row) => row.id === event.planId)
           && (!event.action.includes(".translation.") || (state?.bilingual?.status === "APPROVED"
+            && appendixDeliveryProgress(state.bilingual.translations, state.signed.content).total > 0
+            && !appendixDeliveryProgress(state.bilingual.translations, state.signed.content).missing.length
             && state?.signed?.current && event.planId === state.bilingual.planId))),
         drafting: state?.latest?.status === "DRAFT", reviewing: state?.latest?.status === "IN_REVIEW", evidenceLinks, findings });
     }
@@ -623,8 +627,10 @@ async function monitoringPlanFile(actor, { projectId, asExpert = false, format =
       || bilingual?.status !== "APPROVED" || bilingual.planId !== state.published.id
       || bilingual.sourceContentSha256 !== state.published.contentSha256
       || translationProgress(bilingual.translations).missing.length
+      || !appendixDeliveryProgress(bilingual.translations, state.published.content).total
+      || appendixDeliveryProgress(bilingual.translations, state.published.content).missing.length
       || translationSha(bilingual.sourceContentSha256, bilingual.translations) !== bilingual.translationSha256))
-      throw fail("VALIDATION_FAILED", 400, "中英对照稿尚未完成独立复核，或中文来源版本已变化");
+      throw fail("VALIDATION_FAILED", 400, "中英对照稿的章节或附表尚未完成独立复核，或中文来源版本已变化");
     const tenant = (await client.query("SELECT name FROM tenants WHERE id = $1", [project.tenant_id])).rows[0];
     const item13 = state.published.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 13);
     const diagram = (await client.query(
