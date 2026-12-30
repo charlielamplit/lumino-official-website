@@ -281,7 +281,7 @@
     const reviewableChapters = Object.values(shown.chapterReview || {}).filter((row) => row.confirmed || row.canAccept).length;
     const remainingChapters = 21 - reviewableChapters;
     const planWorkload = `<section class="plan-workload" aria-label="监测计划工作量"><div><small>可随提交确认 ${planHelpTip("统一确认", "专家通读整份计划后，只需点击一次“提交独立复核”。系统同时确认内容齐备的章节，以及第 07 章的方法与台账和第 22 章的逐设施控制。")}</small><strong>${reviewableChapters}/21</strong><span>${remainingChapters} 章仍有缺项；无需逐章点击认可</span></div><div><small>章节正文已编制 ${planHelpTip("章节已编制", "正文、判断依据与证据达到基本要求；带待核标记或缺少关联明细的章节仍不能随提交确认。")}</small><strong>${authoredChapters}/21</strong><span>候选尚未写入正文的章节需先核对来源</span></div><div><small>企业当前待回复 ${planHelpTip("企业当前待回复", "只统计专家已经发送且企业尚未回答的本版核实问题；Agent 候选不算企业任务。")}</small><strong>${currentPlanQuestions.filter((item) => item.status === "OPEN").length}</strong><span>${planQuestions.length} 条 Agent 候选须先由专家筛选</span></div></section>`;
-    const planSubmitPanel = editable ? `<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划"><div class="plan-submit-panel__copy"><div class="plan-submit-panel__heading"><h3>通读后提交整份计划</h3>${planHelpTip("提交规则", "专家只需在发现问题时修改章节或发企业核实。点击提交后，系统统一确认正文和关联明细完整的章节；来源有效且无待核项的 Agent 候选可转入正文。模板、缺证内容及未处理的企业问题会阻止提交，并显示具体原因。")}</div><small>${reviewableChapters}/21 章已保存且可确认 · ${remainingChapters} 章待校验或补齐</small></div><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}" ${planSubmissionReady ? "" : "disabled"}>检查并提交独立复核</button></section>` : "";
+    const planSubmitPanel = editable ? `<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划"><div class="plan-submit-panel__copy"><div class="plan-submit-panel__heading"><h3>通读后提交整份计划</h3>${planHelpTip("提交规则", "专家只需在发现问题时修改章节或发企业核实。点击提交后，系统统一确认正文和关联明细完整的章节；来源有效且无待核项的 Agent 候选可转入正文。模板、缺证内容及未处理的企业问题会阻止提交，并显示具体原因。")}</div><small>${reviewableChapters}/21 章已保存且可确认 · ${remainingChapters} 章待校验或补齐</small><p class="plan-submit-panel__feedback" data-plan-submit-feedback role="alert" tabindex="-1"></p></div><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}" ${planSubmissionReady ? "" : "disabled"}>检查并提交独立复核</button></section>` : "";
     return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>第 ${safe(shown.revision)} 版中文计划</h3><p class="workbench-quiet">${latest.status === "SIGNED" && (shown.annexReadiness?.done || 0) < 22 ? "当前签收版缺少正式章节；请起草修订版，旧版保持只读。" : editable ? "已确认范围已带入；请依据客户原件逐项核对和修改，未获证实的内容保持待补，再提交独立复核。" : "企业确认事实和执行做法；编制专家核定方法，复核人独立批准。"}</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
       ${draftButton}
       ${monitoringTabs([["body", "计划正文"], ["review", "审核与核实"], ["sources", "资料与候选"], ["versions", "版本与交付"]])}
@@ -732,14 +732,15 @@
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   });
   const expertSubmit = async (form, body, question) => {
-    const feedback = form.querySelector(".expert-review-feedback") || form.querySelector(".scope-candidate__feedback");
+    const feedback = (body.operation === "publish_plan" && form.querySelector("[data-plan-submit-feedback]"))
+      || form.querySelector(".expert-review-feedback") || form.querySelector(".scope-candidate__feedback");
     if (question && !window.confirm(question)) return;
     if (feedback && body.operation === "generate_plan_agent_topic") feedback.textContent = "正在核对原件并生成带出处的线索，请稍候…";
     const buttons = [...form.querySelectorAll("button:not([data-expert-agent-close])")];
     try { buttons.forEach((item) => { item.disabled = true; }); await expertApi("", { method: "PATCH", body: JSON.stringify(body) }); await loadExpertReview();
       if (body.operation === "revise_expert_scope_record") toast("已保存专家修订；请企业重新确认年度范围。");
       if (body.operation === "review_plan_agent_job") toast("本章候选审查结果已记录。可继续编制正式章节。"); }
-    catch (error) { if (feedback) feedback.textContent = error.message; buttons.forEach((item) => { item.disabled = false; }); }
+    catch (error) { if (feedback) { feedback.textContent = error.message; if (body.operation === "publish_plan") feedback.focus({ preventScroll: true }); } buttons.forEach((item) => { item.disabled = false; }); }
   };
   const planFocus = (element) => ({ chapter: document.querySelector('.expert-plan [data-plan-chapter][aria-current="true"]')?.dataset.planChapter,
     editor: element?.closest("[data-plan-structured-dialog]")?.dataset.planStructuredDialog,
@@ -1335,9 +1336,19 @@
       if (planButton.dataset.planPublish) {
         // Items without an owner are named before publishing; nobody is then asked for them.
         const ownerless = [...box.querySelectorAll("[data-plan-item]")].filter((row) => !value(row, "owner").trim()).map((row) => row.dataset.planTitle).filter(Boolean);
-        const warning = ownerless.length ? `有 ${ownerless.length} 项没有负责人（${ownerless.slice(0, 3).join("、")}${ownerless.length > 3 ? "等" : ""}），客户签收后不知道该由谁提供。` : "";
-        if (!window.confirm(`${warning}确认已通读整份计划？系统会统一认可内容完整且无待核标记的章节及关联明细，再提交独立复核。缺项将阻止提交并显示原因。`)) return;
-        try { await saveEdited(); } catch (error) { toast(error.message); return; }
+        const warning = ownerless.length ? `${ownerless.length} 项尚未指定负责人（${ownerless.slice(0, 3).join("、")}${ownerless.length > 3 ? "等" : ""}）。` : "";
+        if (typeof window.LuminoConfirmPortalAction !== "function") { toast("确认窗口尚未就绪，请刷新页面重试。"); return; }
+        const confirmed = await window.LuminoConfirmPortalAction({ title: "提交整份监测计划？",
+          object: `第 ${expertReview.detail?.monitoringPlan?.latest?.revision || "当前"} 版中文计划`,
+          impact: `${warning}确认后会先保存本页修改，再检查全部章节和关联明细。完整内容统一确认并送交独立复核；缺项会阻止提交并显示原因。`,
+          confirmLabel: "确认并提交", trigger: planButton, tone: "primary" });
+        if (!confirmed) return;
+        box.querySelector("[data-plan-submit-feedback]")?.replaceChildren();
+        try { await saveEdited(); } catch (error) {
+          const feedback = box.querySelector("[data-plan-submit-feedback]");
+          if (feedback) { feedback.textContent = `保存本页修改失败：${error.message}`; feedback.focus({ preventScroll: true }); }
+          return;
+        }
         return void expertSubmit(box, { operation: "publish_plan", projectId });
       }
       try { planButton.disabled = true; await saveEdited(); await loadExpertReview(); restorePlanFocus(focus); toast(edited.length ? `已保存 ${edited.length} 行修改。` : "没有需要保存的修改。"); }

@@ -118,13 +118,17 @@
     toast.timer = window.setTimeout(() => element.classList.remove("show"), 2800);
   }
 
-  function confirmPortalAction({ title, object, impact, confirmLabel, trigger }) {
+  function confirmPortalAction({ title, object, impact, confirmLabel, trigger, tone = "danger" }) {
     const dialog = $("#portalConfirmDialog");
     if (dialog.open) return Promise.resolve(false);
     $("#portalConfirmTitle").textContent = title;
     $("#portalConfirmObject").textContent = object;
     $("#portalConfirmImpact").textContent = impact;
-    $("#portalConfirmSubmit").textContent = confirmLabel;
+    const submit = $("#portalConfirmSubmit");
+    submit.textContent = confirmLabel;
+    submit.classList.toggle("button--danger", tone !== "primary");
+    submit.classList.toggle("button--primary", tone === "primary");
+    dialog.setAttribute("role", tone === "primary" ? "dialog" : "alertdialog");
     dialog.returnValue = "cancel";
     dialog.showModal();
     dialog.querySelector('[value="cancel"]').focus();
@@ -134,6 +138,7 @@
       resolve(confirmed);
     }, { once: true }));
   }
+  window.LuminoConfirmPortalAction = confirmPortalAction;
 
 
 

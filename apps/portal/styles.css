@@ -8690,15 +8690,17 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-workload > div { display: grid; align-content: start; gap: var(--space-xs); padding: var(--space-md); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); }
 .plan-workload small, .plan-workload span { color: var(--muted); font-size: var(--type-body-sm); line-height: 1.5; }
 .plan-workload strong { color: var(--ink); font: 600 var(--type-title-lg)/1.15 var(--font-display); font-variant-numeric: tabular-nums; }
-.plan-submit-panel { position: sticky; top: calc(var(--topbar-h) + var(--space-xs)); z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); width: min(100%, 1080px); min-height: 64px; margin: 0 0 var(--space-lg); padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--white); }
+.plan-submit-panel { position: sticky; top: calc(var(--topbar-h) + var(--space-xs)); z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); width: min(100%, 960px); min-height: 64px; margin: 0 0 var(--space-lg); padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-subtle); }
 .plan-submit-panel__copy { display: grid; min-width: 0; gap: var(--space-2xs); }
 .plan-submit-panel__heading { display: flex; align-items: center; gap: var(--space-2xs); }
 .plan-submit-panel h3 { margin: 0; font: 600 var(--type-title-sm)/1.4 var(--font-display); }
 .plan-submit-panel__heading .portal-help-tip { margin-left: 0; }
 .plan-submit-panel small { color: var(--muted); font-size: var(--type-body-sm); line-height: 1.4; }
+.plan-submit-panel .plan-submit-panel__feedback { max-height: 5.2em; margin: var(--space-2xs) 0 0; overflow-y: auto; color: var(--danger); font-size: var(--type-body-sm); line-height: 1.4; }
+.plan-submit-panel__feedback:empty { display: none; }
 .plan-submit-panel .button { flex: none; min-height: var(--control-md); }
 .expert-plan .plan-document__outline { top: calc(var(--topbar-h) + 88px); max-height: calc(100vh - var(--topbar-h) - 104px); }
-@media (max-width: 900px) { .expert-plan .plan-document__outline { top: auto; max-height: none; } }
+@media (max-width: 1200px) { .expert-plan .plan-document__outline { top: auto; max-height: none; } }
 @media (max-width: 640px) { .plan-submit-panel { align-items: stretch; flex-direction: column; gap: var(--space-xs); width: 100%; } .plan-submit-panel .button { width: 100%; } }
 .plan-document__appendices { display: grid; gap: var(--space-sm); margin-top: var(--space-lg); }
 .plan-document__appendix { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
@@ -8835,7 +8837,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-annex-dialog [role="status"] { margin: 0 22px; color: var(--danger); }
 @media (max-width: 900px) { .plan-source { grid-template-columns: 1fr; } .plan-worklist__head { align-items: start; flex-direction: column; } .plan-overview { grid-template-columns: 1fr; } .plan-overview__metrics { padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); } }
 @media (max-width: 640px) { .plan-annex-row__head { grid-template-columns: 28px minmax(0, 1fr) auto; } .plan-annex-row__actions { grid-column: 2 / -1; justify-content: flex-start; } .plan-annex-row__detail, .plan-annex-row__readiness { margin-left: 42px; } .plan-annex-row > p, .plan-annex-row__body, .plan-annex-row__related { margin-left: 0; } }
-@media (max-width: 900px) { .plan-document__layout { grid-template-columns: minmax(0, 1fr); } .plan-document__outline { position: static; display: flex; max-height: none; overflow-x: auto; overflow-y: hidden; } .plan-document__outline button { flex: 0 0 185px; } }
+@media (max-width: 1200px) { .plan-document__layout { grid-template-columns: minmax(0, 1fr); } .plan-document__outline { position: static; display: flex; max-height: none; overflow-x: auto; overflow-y: hidden; } .plan-document__outline button { flex: 0 0 185px; } .plan-annex-row__head { grid-template-columns: 34px minmax(0, 1fr) auto; } .plan-annex-row__actions { grid-column: 2 / -1; justify-content: flex-start; } }
 @media (max-width: 640px) { .plan-workload { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .plan-topic-list, .plan-data-item__summary, .plan-fact, .plan-quality-overview { grid-template-columns: 1fr; } .plan-overview__metrics { gap: 16px; flex-wrap: wrap; } .plan-overview__delivery { align-items: flex-start; flex-direction: column; } .monitoring-plan-page > .plan-tab-panel { padding: 16px; } .plan-control-facility__head { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 640px) { .plan-source-review li { flex-direction: column; } .plan-source-review li small { text-align: left; } }
