@@ -376,6 +376,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal((await customerView()).published, null, "unreviewed plans stay private");
   await assert.rejects(db.reviewMonitoringPlan(expert, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
     decision: "APPROVED" }), { code: "CAPABILITY_FORBIDDEN" });
+  await query(`INSERT INTO service_assignments (tenant_id, project_id, staff_user_id, role, assigned_by)
+    SELECT tenant_id, id, $2, 'REVIEWER', '测试' FROM portal_annual_projects WHERE id = $1`, [projectId, expert.userId]);
+  const dualRolePreparer = { ...expert, roles: [...expert.roles, "reviewer"] };
+  await assert.rejects(db.reviewMonitoringPlan(dualRolePreparer, { projectId, planId: pending.id,
+    expectedSha256: pending.contentSha256, decision: "APPROVED", samePersonReason: "已说明兼任原因" }),
+  { code: "CAPABILITY_FORBIDDEN", message: /不同人员独立复核/ });
   await assert.rejects(db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
     decision: "RETURNED" }), { code: "VALIDATION_FAILED" });
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,

@@ -233,6 +233,8 @@ test("each authored paragraph opens a contextual source drawer without changing 
     monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "IN_REVIEW", content }, events: [] } });
   assert.match(reviewer, /<button class="text-button" type="button" data-plan-candidate-open="02">查看本段依据<\/button>/);
   assert.match(reviewer, /装置与生产工艺的正文依据/);
+  assert.match(reviewer, /请由与本版制备人不同的复核员审核/);
+  assert.doesNotMatch(reviewer.match(/<form class="expert-plan-review"[\s\S]*?<\/form>/)?.[0] || "", /samePersonReason/);
   assert.doesNotMatch(reviewer, /data-plan-candidate-id="candidate-1"/);
 });
 

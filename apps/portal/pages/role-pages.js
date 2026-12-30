@@ -221,8 +221,8 @@
       ${monitoringTab("versions", "版本与复核", `<div class="plan-tab-intro"><h3>版本、批注与批准 ${planHelpTip("版本流程", "中文稿先由编制专家逐章认可，再由独立复核人批准，企业确认后才进入中英对照阶段。")}</h3><p>中文确认稿与逐设施控制完成后提交独立复核；复核通过后交企业审阅与确认。客户确认的中文版本锁定，再进入英文翻译和中英对照复核。</p></div>${requestList}${monitoringAnnexHtml(shown, "version", { audience: canPrepare ? "expert" : "reviewer" })}<details class="plan-version-history"><summary>本版操作记录</summary>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</details>
       ${editable ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}" ${planSubmissionReady ? "" : "disabled"}>提交复核</button></div>${planSubmissionReady ? "" : `<p class="workbench-quiet">提交前还需完成${chaptersReady ? "" : `正式章节 ${safe(shown.annexReadiness?.done || 0)}/22 项；`}${controlsReady ? "" : `逐设施控制 ${safe(planControls.filter((item) => item.reviewed).length)}/${safe(planControls.length)} 项；`}${unitsReady ? "" : `专家已认可章节 ${safe(shown.expertReviewReadiness?.chapters?.done || 0)}/21 章及关联明细 ${safe(shown.expertReviewReadiness?.done || 0)}/${safe(shown.expertReviewReadiness?.total || 0)} 项；`}${!scopeReady || !shown.current ? "并核对当前年度范围" : ""}。</p>`}` : ""}
       ${latest.status === "IN_REVIEW" && d.assignmentRole === "REVIEWER" ? `<form class="expert-plan-review" data-project="${safe(d.projectId)}" data-plan="${safe(latest.id)}" data-sha="${safe(latest.contentSha256)}">
+        <p class="workbench-quiet">请由与本版制备人不同的复核员审核。退回时写明需要修改的内容。</p>
         <label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000"></textarea></label>
-        <label>同一人制备与复核的原因（兼任时必填）<input name="samePersonReason" maxlength="500" placeholder="由不同人员复核时留空"></label>
         <div class="action-bar"><button class="button button--primary" type="submit" name="decision" value="APPROVED">复核通过并发布</button><button class="button button--secondary" type="submit" name="decision" value="RETURNED">退回制备人</button></div><p class="expert-review-feedback" role="status"></p></form>` : ""}
       ${latest.status === "IN_REVIEW" && canPrepare ? `<p class="workbench-quiet">已提交复核，复核通过后客户可见。</p>` : ""}
       ${shown.reviewedBy ? `<p>${shown.reviewDecision === "RETURNED" ? "上次复核退回" : shown.independentReview === false ? "未独立复核" : "独立复核"} · ${safe(shown.reviewedBy)}${shown.samePersonReason ? ` · 原因：${safe(shown.samePersonReason)}` : ""}</p>` : ""}
@@ -966,7 +966,7 @@
     if (form.matches(".expert-plan-review")) {
       event.preventDefault();
       void expertSubmit(form, { operation: "review_plan", projectId, planId: form.dataset.plan, expectedSha256: form.dataset.sha,
-        decision: event.submitter?.value || "APPROVED", note: field("note"), samePersonReason: field("samePersonReason") });
+        decision: event.submitter?.value || "APPROVED", note: field("note") });
     }
     if (form.matches(".expert-verify-open")) void expertSubmit(form, { operation: "open_verification", projectId, verifier: field("verifier") }, "发起第三方核查？之后客户可以看到核查发现并回复。");
     if (form.matches(".expert-finding-add")) void expertSubmit(form, { operation: "add_finding", projectId, ref: field("ref"), severity: field("severity"), bindingId: field("bindingId") || null, text: field("text") });

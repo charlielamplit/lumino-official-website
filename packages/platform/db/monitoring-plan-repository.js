@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool");
 const { scopeContent, scopeState } = require("./scope-repository");
-const { assignment, reviewerAssignment, assignedStaffProject, samePersonReason } = require("./review-repository");
+const { assignment, reviewerAssignment, assignedStaffProject } = require("./review-repository");
 const { materialRequestWith } = require("./portal-repository");
 const { draftPlan, editItem, editControl, controlComplete } = require("../monitoring-plan.js");
 const { editAnnexItem, setAnnexParagraphCandidates, annexReadiness } = require("../monitoring-plan-annex.js");
@@ -878,7 +878,7 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
   }, options);
 }
 
-async function reviewMonitoringPlan(staff, { projectId, planId, expectedSha256, decision, note = null, samePersonReason: reason = null, requestId = null } = {}, options = {}) {
+async function reviewMonitoringPlan(staff, { projectId, planId, expectedSha256, decision, note = null, requestId = null } = {}, options = {}) {
   if (!UUID.test(String(planId || "")) || !/^[0-9a-f]{64}$/.test(String(expectedSha256 || "")) || !["APPROVED", "RETURNED"].includes(decision))
     throw fail("VALIDATION_FAILED", 400, "监测计划复核参数不正确");
   const remark = String(note ?? "").replace(/\s+/g, " ").trim();
@@ -892,12 +892,12 @@ async function reviewMonitoringPlan(staff, { projectId, planId, expectedSha256, 
     if (!plan || plan.content_sha256 !== expectedSha256) throw fail("CONFLICT", 409, "监测计划已有更新，请刷新后再复核");
     if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== plan.scope_sha256) throw fail("CONFLICT", 409, "年度范围已有改动，请重新起草");
     const preparer = (await client.query("SELECT id, name, email FROM users WHERE id = $1", [plan.prepared_by])).rows[0];
-    const soloReason = samePersonReason(staff, preparer, reason);
+    if (staff.userId === preparer.id) throw fail("CAPABILITY_FORBIDDEN", 403, "监测计划须由不同人员独立复核");
     const row = (await client.query(
       `INSERT INTO monitoring_plan_reviews (tenant_id, project_id, plan_id, content_sha256, decision, note, reviewer_user_id, reviewer_name, preparer_user_id, preparer_name, same_person_reason)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
       [found.tenant_id, projectId, planId, expectedSha256, decision, remark || null, staff.userId, staff.name || staff.email,
-        preparer.id, preparer.name || preparer.email, soloReason],
+        preparer.id, preparer.name || preparer.email, null],
     )).rows[0];
     await client.query(
       `UPDATE monitoring_plans SET status = $2, published_by = CASE WHEN $2 = 'PUBLISHED' THEN $3::uuid ELSE published_by END,
@@ -905,7 +905,7 @@ async function reviewMonitoringPlan(staff, { projectId, planId, expectedSha256, 
       [planId, decision === "APPROVED" ? "PUBLISHED" : "DRAFT", staff.userId],
     );
     await audit(client, found.tenant_id, staff, decision === "APPROVED" ? "portal.monitoring_plan.review.approve" : "portal.monitoring_plan.review.return", planId,
-      { projectId, reviewId: row.id, independent: !soloReason, samePersonReason: soloReason, requestId });
+      { projectId, reviewId: row.id, independent: true, requestId });
     return { id: row.id, planId, status: decision === "APPROVED" ? "PUBLISHED" : "DRAFT" };
   }, options);
 }
