@@ -246,11 +246,7 @@
     const editable = canPrepare && latest.status === "DRAFT";
     const shown = editable || latest.status === "IN_REVIEW" ? latest : state.published || latest;
     const planControls = shown.content.sections.find((section) => section.id === "controls")?.items || [];
-    const planFacilities = new Set((shown.content.sections.find((section) => section.id === "data")?.items || []).map((item) => item.facilityId).filter(Boolean));
-    const controlsReady = Number(shown.content.version) < 2 || (planControls.length === planFacilities.size * 8 && planControls.every((item) => item.reviewed));
-    const chaptersReady = Number(shown.content.version) < 3 || shown.annexReadiness?.done === 22;
-    const unitsReady = Number(shown.content.version) < 3 || shown.expertReviewReadiness?.done === shown.expertReviewReadiness?.total;
-    const planSubmissionReady = Boolean(scopeReady && shown.current && controlsReady && chaptersReady && unitsReady);
+    const planSubmissionReady = Boolean(scopeReady && shown.current);
     const actionNames = { draft: "起草版本", "sources.prepared": "固定原件输入清单", "agent.enqueue": "发起 Agent 资料整理", "agent.finish": "Agent 资料整理完成", assisted_import: "Codex 本地辅助起草导入", edit: "修改数据项", "control.edit": "修改质量控制", "annex.edit": "编制正式计划章节", "ledger.edit": "修改台账字段", "unit.confirm": "专家确认明细", "chapter.accept": "专家认可章节", submit_review: "提交复核", "review.approve": "复核通过并发布",
       "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订",
       request_revision: "企业签收后申请修订", "translation.start": "建立英文译稿", "translation.suggest": "生成英文候选", "translation.edit": "修改英文译文",
@@ -281,24 +277,24 @@
     const authoredChapters = Math.max(0, (shown.annexReadiness?.done || 0) - 1);
     const dataWithSources = planDataItems.filter((item) => item.source && item.check).length;
     const reviewedControls = planControls.filter((item) => item.confirmed).length;
-    const expertUnits = 21 + planDataItems.length + planControls.length + ledgerForms.length;
     const structuredEditor = (kind, title, sectionId) => editable ? `<dialog class="plan-annex-dialog plan-structured-dialog" data-plan-structured-dialog="${kind}" aria-label="${title}"><div class="plan-structured-dialog__layout"><div class="plan-annex-dialog__head"><div><small>第 ${safe(shown.revision)} 版 · 专家编制</small><h3>${title}</h3></div><button class="button button--secondary button--sm" type="button" data-plan-structured-close>关闭</button></div><div class="plan-annex-dialog__body">${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: [sectionId], showHead: false })}</div></div></dialog>` : "";
-    const reviewCount = shown.expertReviewReadiness || { done: 0, total: expertUnits };
-    const planWorkload = `<section class="plan-workload" aria-label="监测计划工作量"><div><small>已认可章节 ${planHelpTip("逐章认可", "专家在正文页通读后认可整章。第 07 章包含数据方法与台账，第 22 章包含逐设施控制；缺正文、依据或关联明细时不能认可。")}</small><strong>${reviewCount.chapters?.done || 0}/21</strong><span>内部核对明细 ${reviewCount.done}/${reviewCount.total} · 含 ${planDataItems.length} 项方法、${planControls.length} 项控制、${ledgerForms.length} 张台账</span></div><div><small>章节正文已编制 ${planHelpTip("章节已编制", "正文内容和依据达到编制要求，仍须专家通读认可，并由另一人复核。")}</small><strong>${authoredChapters}/21</strong><span>已编制不等于专家确认或复核通过</span></div><div><small>企业当前待回复 ${planHelpTip("企业当前待回复", "只统计专家已经发送且企业尚未回答的本版核实问题；Agent 候选不算企业任务。")}</small><strong>${currentPlanQuestions.filter((item) => item.status === "OPEN").length}</strong><span>${planQuestions.length} 条 Agent 候选须先由专家筛选</span></div></section>`;
+    const reviewableChapters = Object.values(shown.chapterReview || {}).filter((row) => row.confirmed || row.canAccept).length;
+    const remainingChapters = 21 - reviewableChapters;
+    const planWorkload = `<section class="plan-workload" aria-label="监测计划工作量"><div><small>可随提交确认 ${planHelpTip("统一确认", "专家通读整份计划后，只需点击一次“提交独立复核”。系统同时确认内容齐备的章节，以及第 07 章的方法与台账和第 22 章的逐设施控制。")}</small><strong>${reviewableChapters}/21</strong><span>${remainingChapters} 章仍有缺项；无需逐章点击认可</span></div><div><small>章节正文已编制 ${planHelpTip("章节已编制", "正文、判断依据与证据达到基本要求；带待核标记或缺少关联明细的章节仍不能随提交确认。")}</small><strong>${authoredChapters}/21</strong><span>候选尚未写入正文的章节需先核对来源</span></div><div><small>企业当前待回复 ${planHelpTip("企业当前待回复", "只统计专家已经发送且企业尚未回答的本版核实问题；Agent 候选不算企业任务。")}</small><strong>${currentPlanQuestions.filter((item) => item.status === "OPEN").length}</strong><span>${planQuestions.length} 条 Agent 候选须先由专家筛选</span></div></section>`;
+    const planSubmitPanel = editable ? `<section class="plan-worklist plan-submit-panel"><div><h3>通读整份计划后提交</h3><p>完整章节及关联明细会在提交时统一确认；有错误或缺证时，打开对应章节修改或发企业核实。来源有效且无待核项的 Agent 候选可随提交转入正文；模板与缺证内容不能提交。</p><small>${reviewableChapters} 章已保存且可统一确认 · ${remainingChapters} 章需校验候选或补齐</small></div><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}" ${planSubmissionReady ? "" : "disabled"}>检查并提交独立复核</button></section>` : "";
     return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>第 ${safe(shown.revision)} 版中文计划</h3><p class="workbench-quiet">${latest.status === "SIGNED" && (shown.annexReadiness?.done || 0) < 22 ? "当前签收版缺少正式章节；请起草修订版，旧版保持只读。" : editable ? "已确认范围已带入；请依据客户原件逐项核对和修改，未获证实的内容保持待补，再提交独立复核。" : "企业确认事实和执行做法；编制专家核定方法，复核人独立批准。"}</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
       ${draftButton}
       ${monitoringTabs([["body", "计划正文"], ["review", "审核与核实"], ["sources", "资料与候选"], ["versions", "版本与交付"]])}
-      ${monitoringTab("body", "计划正文", `${planWorkload}${monitoringAnnexHtml(shown, "all", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles, diagramUploadMaterialRequestId: editable && scopeMaterial ? scopeMaterial.id : "", audience: canPrepare ? "expert" : "reviewer", templateSuggestions: planSuggestions })}
+      ${monitoringTab("body", "计划正文", `${planWorkload}${planSubmitPanel}${monitoringAnnexHtml(shown, "all", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles, diagramUploadMaterialRequestId: editable && scopeMaterial ? scopeMaterial.id : "", audience: canPrepare ? "expert" : "reviewer", templateSuggestions: planSuggestions })}
         <div class="plan-document__appendices">
-          <details class="plan-document__appendix" data-plan-related="data"><summary>数据来源与方法 · ${dataWithSources}/${planDataItems.length} 项来源及核对已填</summary><div class="plan-document__appendix-body"><div class="plan-document__appendix-head"><p>逐参数实际来源、计量点、核对规则与责任岗位。保存后由专家随第 07 章一并认可。</p>${editable ? '<button class="button button--secondary button--sm" type="button" data-plan-structured-open="data">编辑数据项</button>' : ""}</div>${monitoringPlanHtml(shown, { sectionIds: ["data", "defaults"], showHead: false })}</div></details>
+          <details class="plan-document__appendix" data-plan-related="data"><summary>数据来源与方法 · ${dataWithSources}/${planDataItems.length} 项来源及核对已填</summary><div class="plan-document__appendix-body"><div class="plan-document__appendix-head"><p>逐参数实际来源、计量点、核对规则与责任岗位。完整内容随整份计划提交统一确认。</p>${editable ? '<button class="button button--secondary button--sm" type="button" data-plan-structured-open="data">编辑数据项</button>' : ""}</div>${monitoringPlanHtml(shown, { sectionIds: ["data", "defaults"], showHead: false })}</div></details>
           <details class="plan-document__appendix" data-plan-related="controls"><summary>逐设施质量控制 · ${reviewedControls}/${planControls.length} 项专家已确认</summary><div class="plan-document__appendix-body"><div class="plan-document__appendix-head"><p>第 22 章的受控明细，按设施核对实际执行程序与凭证。</p>${editable ? '<button class="button button--secondary button--sm" type="button" data-plan-structured-open="controls">编辑控制项</button>' : ""}</div>${monitoringPlanHtml(shown, { sectionIds: ["controls"], showHead: false })}${planControls.length ? "" : missingControlFramework()}</div></details>
           <details class="plan-document__appendix" data-plan-related="ledgers"><summary>台账字段附表 · ${ledgerForms.filter((form) => form.confirmed).length}/${ledgerForms.length} 张已确认</summary><div class="plan-document__appendix-body">${monitoringLedgerFormsHtml(shown, { editable, projectId: d.projectId })}</div></details>
           <details class="plan-document__appendix"><summary>生产关系与范围参考</summary><div class="plan-document__appendix-body">${monitoringFlowHtml(shown)}${monitoringPlanHtml(shown, { sectionIds: ["scope", "routes", "suppliers"], showHead: false })}</div></details>
         </div>${structuredEditor("data", "编辑数据来源与方法", "data")}${structuredEditor("controls", "编辑逐设施控制", "controls")}`, true)}
-      ${monitoringTab("review", "审核与核实", `<div class="plan-tab-intro"><h3>审核与企业核实 ${planHelpTip("审核与核实", "专家通读并逐章认可计划；需要企业回答的问题须先筛选并发送。企业回复后仍由专家处理，不会自动修改正文。")}</h3><p>专家先核对正式内容并筛选问题；只有实际发送的问题才进入企业待办。企业答复后，由专家逐项处理，再提交独立复核。</p></div>${planWorkload}${planVerification}<div class="plan-worklist"><h3>审核路径</h3><ol class="plan-next-list"><li>通读各章正文；第 07 章同时核对数据方法与台账，第 22 章同时核对逐设施控制。Agent 候选或模板不算已认可。</li><li>需企业说明的事实经专家筛选后发送；企业逐项回复并关联原件。</li><li>完成中文稿后提交独立复核；复核通过后交企业确认。</li></ol></div>`)}
+      ${monitoringTab("review", "审核与核实", `<div class="plan-tab-intro"><h3>审核与企业核实 ${planHelpTip("审核与核实", "专家通读整份计划，有问题才修改章节或向企业核实；提交独立复核时统一确认全部完整内容。企业回复后仍由专家处理，不会自动改写正文。")}</h3><p>专家核对正文并筛选问题；只有实际发送的问题才进入企业待办。企业答复后，由专家处理结论。</p></div>${planVerification}<div class="plan-worklist"><h3>审核路径</h3><ol class="plan-next-list"><li>通读中文工作稿；发现错误、缺证或不适用判断时修改对应章节。第 07 章包含数据方法与台账，第 22 章包含逐设施控制。</li><li>需企业说明的事实经专家筛选后发送；企业逐项回复并关联原件。</li><li>返回“计划正文”一次提交完整内容至独立复核；复核通过后交企业确认。</li></ol></div>`)}
       ${monitoringTab("sources", "资料与候选", `<div class="plan-tab-intro"><h3>资料与 Agent 候选 ${planHelpTip("候选与原件", "候选是 Agent 基于固定原件清单起草的内容；原件是上传的真实文件。核对出处并由专家编辑确认后，内容才进入正式计划。")}</h3><p>资料解析、固定输入清单、Agent 候选和正式计划分别留痕。新增资料须更新清单后重新生成，已保存的正文不会自动覆盖。</p></div>${sourcePanel}${agentPanel}${balancesPanel}`)}
-      ${monitoringTab("versions", "版本与复核", `<div class="plan-tab-intro"><h3>版本、批注与批准 ${planHelpTip("版本流程", "中文稿先由编制专家逐章认可，再由独立复核人批准，企业确认后才进入中英对照阶段。")}</h3><p>中文确认稿与逐设施控制完成后提交独立复核；复核通过后交企业审阅与确认。客户确认的中文版本锁定，再进入英文翻译和中英对照复核。</p></div>${requestList}${monitoringAnnexHtml(shown, "version", { audience: canPrepare ? "expert" : "reviewer" })}<details class="plan-version-history"><summary>本版操作记录</summary>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</details>
-      ${editable ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}" ${planSubmissionReady ? "" : "disabled"}>提交复核</button></div>${planSubmissionReady ? "" : `<p class="workbench-quiet">提交前还需完成${chaptersReady ? "" : `正式章节 ${safe(shown.annexReadiness?.done || 0)}/22 项；`}${controlsReady ? "" : `逐设施控制 ${safe(planControls.filter((item) => item.reviewed).length)}/${safe(planControls.length)} 项；`}${unitsReady ? "" : `专家已认可章节 ${safe(shown.expertReviewReadiness?.chapters?.done || 0)}/21 章及关联明细 ${safe(shown.expertReviewReadiness?.done || 0)}/${safe(shown.expertReviewReadiness?.total || 0)} 项；`}${!scopeReady || !shown.current ? "并核对当前年度范围" : ""}。</p>`}` : ""}
+      ${monitoringTab("versions", "版本与复核", `<div class="plan-tab-intro"><h3>版本、批注与批准 ${planHelpTip("版本流程", "专家在“计划正文”通读后一次提交；系统统一确认完整章节，再由独立复核人批准，企业确认后进入中英对照阶段。")}</h3><p>中文计划在“计划正文”提交独立复核；复核通过后交企业审阅与确认。客户确认的中文版本锁定，再进入英文翻译和中英对照复核。</p></div>${requestList}${monitoringAnnexHtml(shown, "version", { audience: canPrepare ? "expert" : "reviewer" })}<details class="plan-version-history"><summary>本版操作记录</summary>${changes ? `<ol class="plan-history">${changes}</ol>` : "<p>暂无操作记录。</p>"}</details>
       ${latest.status === "IN_REVIEW" && d.assignmentRole === "REVIEWER" ? `<form class="expert-plan-review" data-project="${safe(d.projectId)}" data-plan="${safe(latest.id)}" data-sha="${safe(latest.contentSha256)}">
         <p class="workbench-quiet">请由与本版制备人不同的复核员审核。退回时写明需要修改的内容。</p>
         <label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000"></textarea></label>
@@ -1032,7 +1028,7 @@
         restorePlanFocus(focus);
         toast(result.accepted ? "本章已认可；关联明细已一并确认。" : accept
           ? `工作稿已保存，尚不能认可：${result.blockers.join("；") || "请核对本章缺项"}`
-          : "本章工作稿已保存；通读后可继续审核。");
+          : "本章修改已保存；完整内容在整份提交时统一确认。");
       } catch (error) { annexForm.querySelector('[role="status"]').textContent = error.message;
         buttons.forEach((button) => { button.disabled = false; }); } })();
       return;
@@ -1050,7 +1046,7 @@
         ledgerForm.closest("dialog")?.close();
         await loadExpertReview();
         restorePlanFocus(focus);
-        toast("台账字段已保存；请核对关联的数据来源与方法，再认可第 07 章。");
+        toast("台账字段已保存；请核对关联的数据来源与方法，完整内容可随整份计划提交。");
       } catch (error) { ledgerForm.querySelector('[role="status"]').textContent = error.message; button.disabled = false; } })();
       return;
     }
@@ -1279,7 +1275,7 @@
         }
         await loadExpertReview();
         restorePlanFocus(focus);
-        toast(`已保存 ${changed.length} 项控制内容，其中 ${complete} 项内容完整；通读后认可第 22 章。`);
+        toast(`已保存 ${changed.length} 项控制内容，其中 ${complete} 项内容完整；完整内容随整份计划提交确认。`);
       } catch (error) { toast(error.message); }
       controlButton.disabled = false;
       return;
@@ -1337,12 +1333,10 @@
           method: value(row, "method"), frequency: value(row, "frequency"), owner: value(row, "owner"), note: value(row, "note"), source: value(row, "source"), check: value(row, "check") }) });
       };
       if (planButton.dataset.planPublish) {
-        const unreviewed = box.querySelectorAll('[data-plan-control-reviewed="false"]').length;
-        if (unreviewed) { toast(`控制体系还有 ${unreviewed} 项内容待补齐。`); return; }
         // Items without an owner are named before publishing; nobody is then asked for them.
         const ownerless = [...box.querySelectorAll("[data-plan-item]")].filter((row) => !value(row, "owner").trim()).map((row) => row.dataset.planTitle).filter(Boolean);
         const warning = ownerless.length ? `有 ${ownerless.length} 项没有负责人（${ownerless.slice(0, 3).join("、")}${ownerless.length > 3 ? "等" : ""}），客户签收后不知道该由谁提供。` : "";
-        if (!window.confirm(`${warning}把这一版监测计划提交给复核专家？复核通过后客户才能看到。`)) return;
+        if (!window.confirm(`${warning}确认已通读整份计划？系统会统一认可内容完整且无待核标记的章节及关联明细，再提交独立复核。缺项将阻止提交并显示原因。`)) return;
         try { await saveEdited(); } catch (error) { toast(error.message); return; }
         return void expertSubmit(box, { operation: "publish_plan", projectId });
       }

@@ -13,7 +13,7 @@ const { stepKey } = require("../outsourced-steps.js");
 const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
-const { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, editLedgerForm } = require("../monitoring-plan-review.js");
+const { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, acceptCompletePlanOnSubmit, editLedgerForm } = require("../monitoring-plan-review.js");
 const { processFlowDraft } = require("../monitoring-plan-flow.js");
 const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
 const { translationProgress, translationSha, appendixDeliveryProgress } = require("../monitoring-plan-bilingual.js");
@@ -849,6 +849,57 @@ async function confirmMonitoringPlanUnit(expert, { projectId, kind, key, request
   }, options);
 }
 
+async function stageCurrentAgentChapters(client, tenantId, projectId, draft) {
+  if (draft.content.languageWorkflow !== "ZH_FIRST") return [];
+  const ready = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
+  if (!ready) return [];
+  const latest = (await client.query(
+    `SELECT id, manifest_sha256 FROM monitoring_plan_source_manifests
+     WHERE tenant_id = $1 AND project_id = $2 AND plan_id = $3 ORDER BY prepared_at DESC, id DESC LIMIT 1`,
+    [tenantId, projectId, draft.id],
+  )).rows[0];
+  if (!latest) return [];
+  const snapshot = sourceManifest({ tenantId, projectId, planId: draft.id, revision: draft.revision,
+    scopeSha256: draft.scope_sha256, planContentSha256: sha(draft.content),
+    rows: await monitoringPlanSourceRows(client, tenantId, projectId) });
+  if (snapshot.sha256 !== latest.manifest_sha256) return [];
+  const readable = new Set(snapshot.manifest.evidence.map((row) => row.evidenceId));
+  const jobs = (await client.query(
+    `SELECT j.id, j.topic_number, j.draft_suggestion, j.questions,
+       coalesce(jsonb_agg(DISTINCT jsonb_build_object('evidenceId', c.evidence_id,
+         'filename', e.filename, 'sourceRef', c.source_ref)) FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS sources
+     FROM monitoring_plan_agent_jobs j
+     LEFT JOIN monitoring_plan_agent_candidates c ON c.job_id = j.id
+     LEFT JOIN portal_evidence e ON e.id = c.evidence_id
+     LEFT JOIN LATERAL (SELECT a.payload FROM audit_events a
+       WHERE a.entity_type = 'monitoring_plan_agent_job' AND a.entity_id = j.id::text
+         AND a.action = 'portal.monitoring_plan.agent.review'
+       ORDER BY a.created_at DESC, a.id DESC LIMIT 1) review ON true
+     WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3 AND j.source_manifest_id = $4
+       AND j.status = 'SUCCEEDED' AND coalesce(review.payload->>'decision', '') <> 'DISCARDED'
+     GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC`,
+    [tenantId, projectId, draft.id, latest.id],
+  )).rows;
+  const adopted = [];
+  const seen = new Set();
+  for (const job of jobs) {
+    if (seen.has(job.topic_number)) continue;
+    seen.add(job.topic_number);
+    const chapter = draft.content.sections.find((section) => section.id === "annex")?.items.find((row) => row.number === job.topic_number);
+    const body = String(job.draft_suggestion?.chineseText || "").trim();
+    const basis = String(chapter?.basis || job.draft_suggestion?.basis || "").trim();
+    const sources = job.sources || [];
+    if (!chapter || chapter.chineseText || chapter.applicability === "UNDECIDED"
+      || job.draft_suggestion?.kind === "TEMPLATE_ONLY" || job.questions?.length
+      || body.length < 40 || basis.length < 5 || /\[\[|待核|待专家|待补/.test(`${body} ${basis}`)
+      || !sources.length || sources.some((row) => !readable.has(row.evidenceId))) continue;
+    const evidence = chapter.evidence || sources.map((row) => `${row.filename} · ${row.sourceRef} · ${row.evidenceId}`).join("；").slice(0, 1000);
+    editAnnexItem(draft.content, chapter.number, { chineseText: body, basis, evidence });
+    adopted.push({ number: chapter.number, jobId: job.id });
+  }
+  return adopted;
+}
+
 async function publishMonitoringPlan(expert, { projectId, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
@@ -864,12 +915,15 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       }
     }
     if (Number(draft.content.version) >= 3) {
+      draft.adoptedAgentChapters = await stageCurrentAgentChapters(client, found.tenant_id, projectId, draft);
       const readiness = annexReadiness(draft.content);
       if (readiness.missing.length) throw fail("VALIDATION_FAILED", 400,
         `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
-      const review = expertReviewReadiness(draft.content);
-      if (review.done !== review.total) throw fail("VALIDATION_FAILED", 400,
-        `专家逐章认可尚未完成：${review.chapters.done}/${review.chapters.total} 章；关联明细 ${review.done}/${review.total} 项。请核对正文、数据方法、逐设施控制和台账附表`);
+      const review = acceptCompletePlanOnSubmit(draft.content);
+      if (review.blockedChapters.length || review.readiness.done !== review.readiness.total) throw fail("VALIDATION_FAILED", 400,
+        `仍有 ${review.blockedChapters.length} 章不能随整份计划确认：${review.blockedChapters.slice(0, 3)
+          .map((item) => `${String(item.number).padStart(2, "0")} ${item.blockers.join("、")}`).join("；")}`);
+      draft.acceptedChapters = review.acceptedChapters;
     }
     if ((await client.query("SELECT to_regclass('expert_material_questions') IS NOT NULL AS ready")).rows[0].ready) {
       const pending = (await client.query(
@@ -880,9 +934,11 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       )).rows[0].count;
       if (pending) throw fail("VALIDATION_FAILED", 400, `监测计划还有 ${pending} 项已发送的企业核实问题未记录处理结论`);
     }
-    await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content_sha256 = $2, prepared_by = $3, prepared_at = now() WHERE id = $1",
-      [draft.id, sha(draft.content), expert.userId]);
-    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.submit_review", draft.id, { projectId, revision: draft.revision, requestId });
+    await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content = $2::jsonb, content_sha256 = $3, prepared_by = $4, prepared_at = now() WHERE id = $1",
+      [draft.id, JSON.stringify(draft.content), sha(draft.content), expert.userId]);
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.submit_review", draft.id,
+      { projectId, revision: draft.revision, acceptedChapters: draft.acceptedChapters || [],
+        adoptedAgentChapters: draft.adoptedAgentChapters || [], requestId });
     return { id: draft.id, revision: draft.revision, status: "IN_REVIEW" };
   }, options);
 }

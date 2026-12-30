@@ -341,8 +341,8 @@ test("unfinished Chinese draft explains the future bilingual steps without enabl
   assert.match(html, /<details class="plan-version-history"><summary>本版操作记录/);
   assert.match(html, /正式内容 1\/22 项/);
   assert.match(html, /双人对照复核/);
-  assert.match(html, /data-plan-publish="project-1" disabled/);
-  assert.match(html, /提交前还需完成正式章节 1\/22 项/);
+  assert.match(html, /data-plan-publish="project-1"\s*>检查并提交独立复核/);
+  assert.match(html, /章需校验候选或补齐/);
   assert.doesNotMatch(html, /data-plan-bilingual-start=/);
 });
 
@@ -369,20 +369,22 @@ test("expert receives a prefilled template in each empty chapter while customer 
   assert.doesNotMatch(customer, /范围中文模板已填入编辑区|中文模板待审/);
 });
 
-test("chapter review opens from the reading view and keeps missing work inside the drawer", () => {
+test("whole-plan review leaves chapter editing optional and shows missing work inside the drawer", () => {
   const content = draftPlan(scope, { year: 2026 });
   const plan = { id: "plan-1", revision: 2, status: "DRAFT", current: true, content,
     annexReadiness: annexReadiness(content), chapterReview: Object.fromEntries([2, 7, 13, 22].map((number) => [number, chapterReviewStatus(content, number)])) };
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: plan, templateSuggestions: planTemplateSuggestions(scope, content), events: [] } });
-  assert.match(html, /data-plan-annex-open="02">审核本章<\/button>/);
+  assert.match(html, /data-plan-annex-open="02">补充或修改<\/button>/);
   assert.match(html, /待补 3 项 · 保存中文正式正文/);
   assert.match(html, /<ul><li>保存中文正式正文（至少 40 字；候选不计入）<\/li>/);
   assert.match(html, /登记已核对的判断依据/);
   assert.match(html, /登记已核对的原件及证据编号/);
   assert.match(html, /补齐数据方法/);
   assert.match(html, /关联已上传的受控边界图原件/);
-  assert.match(html, /type="submit" value="accept">保存并认可本章/);
+  assert.match(html, /type="submit" value="save">保存修改/);
+  assert.match(html, /检查并提交独立复核/);
+  assert.doesNotMatch(html, /保存并认可本章/);
   assert.doesNotMatch(html, /data-plan-confirm-kind="chapter"/);
 });
 
@@ -400,18 +402,18 @@ test("source-backed draft stays visible for expert editing without permitting pr
   assert.doesNotMatch(html, /data-plan-candidate-id="candidate-1"/);
 });
 
-test("a complete chapter can be approved from reading mode without confirming every related item", () => {
+test("a complete chapter waits for one whole-plan submission without a per-chapter click", () => {
   const content = draftPlan(scope, { year: 2026 });
   editAnnexItem(content, 2, { chineseText: "一厂按批次记录钢板产量，依据生产系统与成品入库单核对合格产量及实际工艺边界，异常由生产主管记录处理。",
     basis: "已核对生产记录与设施边界", evidence: "生产台账 E-01" });
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content, annexReadiness: annexReadiness(content),
       chapterReview: { 2: chapterReviewStatus(content, 2) }, ledgerFormDrafts: ledgerFormDrafts(content) }, events: [] } });
-  assert.match(html, /data-plan-annex-open="02">审核本章<\/button>/);
-  assert.match(html, /内容齐备；打开“审核本章”通读并认可/);
+  assert.match(html, /data-plan-annex-open="02">修改本章<\/button>/);
+  assert.match(html, /内容齐备；整份提交时一并确认/);
   assert.match(html, /name="applicability" value="APPLICABLE"/);
   assert.doesNotMatch(html, /data-plan-confirm-kind="data"|data-plan-confirm-kind="control"|data-plan-confirm-kind="ledger"/);
-  assert.match(html, /已认可章节/);
+  assert.match(html, /可随提交确认/);
   assert.match(html, /data-plan-related-open="data,ledgers"/);
   assert.match(html, /data-plan-related="data"/);
   assert.match(html, /class="portal-help-tip" tabindex="0" role="img" aria-label=/);

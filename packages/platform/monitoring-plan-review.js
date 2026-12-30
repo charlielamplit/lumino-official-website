@@ -46,7 +46,7 @@ function chapterReviewStatus(content, number) {
 function confirmPlanUnit(content, kind, key) {
   if (kind === "chapter") {
     const item = items(content, "annex").find((row) => row.number === Number(key) && row.number !== 1);
-    if (!item || !chapterReviewStatus(content, item.number)?.canAccept) return null;
+    if (!item || chapterReviewStatus(content, item.number)?.blockers.length) return null;
     if (item.number === 7) {
       const methods = items(content, "data");
       const forms = ledgerFormDrafts(content);
@@ -85,6 +85,17 @@ function confirmPlanUnit(content, kind, key) {
   return null;
 }
 
+function acceptCompletePlanOnSubmit(content) {
+  const acceptedChapters = [];
+  for (const chapter of items(content, "annex").filter((row) => row.number !== 1)) {
+    const wasConfirmed = chapter.confirmed === true;
+    if (confirmPlanUnit(content, "chapter", String(chapter.number)) && !wasConfirmed) acceptedChapters.push(chapter.number);
+  }
+  return { acceptedChapters, readiness: expertReviewReadiness(content),
+    blockedChapters: items(content, "annex").filter((row) => row.number !== 1 && (!row.confirmed || chapterReviewStatus(content, row.number).blockers.length))
+      .map((row) => chapterReviewStatus(content, row.number)) };
+}
+
 function editLedgerForm(content, key, fields) {
   const form = ledgerFormDrafts(content).find((row) => row.key === key);
   if (!form || typeof fields !== "string") return null;
@@ -98,4 +109,4 @@ function editLedgerForm(content, key, fields) {
   return content.ledgerFormReviews[key];
 }
 
-module.exports = { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, editLedgerForm };
+module.exports = { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, acceptCompletePlanOnSubmit, editLedgerForm };

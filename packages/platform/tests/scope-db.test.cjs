@@ -263,10 +263,10 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
       assert.equal(saved.reviewed, true);
     }
   };
-  const confirmAnnex = async (diagramEvidenceId) => {
+  const confirmAnnex = async (diagramEvidenceId, skipped = []) => {
     const annex = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "annex").items;
     assert.equal(annex.length, 22);
-    for (const item of annex.filter((row) => row.number !== 1)) {
+    for (const item of annex.filter((row) => row.number !== 1 && !skipped.includes(row.number))) {
       await db.updateMonitoringPlanAnnex(expert, { projectId, number: item.number,
         applicability: item.conditional ? "NOT_APPLICABLE" : "APPLICABLE",
         chineseText: "企业与复核人员已核对本项目实际监测方法、数据来源、生产边界和原始记录，并确认本章适用性。",
@@ -282,12 +282,6 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
         check: item.check || "按期间与对应原件交叉核对差异" });
     }
   };
-  const confirmChapterUnits = async () => {
-    const chapters = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "annex").items;
-    for (const item of chapters.filter((row) => row.number !== 1 && !row.confirmed))
-      await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "chapter", key: String(item.number) });
-  };
-
   // No plan before the scope is confirmed.
   await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED" });
   await db.confirmScope(who.session, { projectId, expectedSha256: (await scopeNow()).sha256 });
@@ -325,7 +319,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /控制体系/ });
   assert.equal((await customerView()).preview.status, "DRAFT", "saved work remains visible as a read-only working draft");
 
-  await upload(who);
+  const submissionSource = await upload(who);
   await query("UPDATE tenants SET agent_enabled = true WHERE id = $1", [who.session.tenantId]);
   const manifest = await db.prepareMonitoringPlanSourceManifest(expert, { projectId });
   const agentJob = (await query(`INSERT INTO monitoring_plan_agent_jobs
@@ -363,15 +357,27 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     basis: "已核对年度范围和生产记录", evidence: "" });
   assert.equal(incompleteReview.accepted, false, "one action saves a working draft without approving missing evidence");
   assert.match(incompleteReview.blockers.join("；"), /证据编号/);
-  await confirmAnnex(diagramEvidenceId);
+  await confirmAnnex(diagramEvidenceId, [3]);
   const acceptedReview = await db.updateMonitoringPlanAnnex(expert, { projectId, number: 2, accept: true,
     chineseText: "企业与复核人员已核对本项目实际监测方法、数据来源、生产边界和原始记录，并确认本章适用性。",
     basis: "Site-specific reviewed decision", evidence: "Original record E-01" });
   assert.equal(acceptedReview.accepted, true, "a complete chapter is saved and approved in one action");
   assert.match((await customerView()).preview.content.sections.find((section) => section.id === "annex").items[1].chineseText,
     /企业与复核人员已核对/);
-  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /专家逐章认可/ });
-  await confirmChapterUnits();
+  const submissionManifest = await db.prepareMonitoringPlanSourceManifest(expert, { projectId });
+  const submissionDerivative = (await query("SELECT id FROM evidence_derivatives WHERE evidence_id = $1 ORDER BY created_at DESC LIMIT 1",
+    [submissionSource.id]))[0];
+  const submissionJob = (await query(`INSERT INTO monitoring_plan_agent_jobs
+    (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model,
+      status, created_by, draft_suggestion)
+    VALUES ($1,$2,$3,$4,3,'test-submit-1','stub','stub','SUCCEEDED',$5,$6::jsonb) RETURNING id`,
+  [who.session.tenantId, projectId, plan.id, submissionManifest.id, expert.userId,
+    JSON.stringify({ kind: "SOURCE_BACKED_DRAFT", chineseText: "本项目钢板产品的 CN 编码、生产设施和功能单位依据年度产品清单及生产记录分别登记，并按产品路线核对合格产量。",
+      basis: "已核对年度产品清单和生产记录" })]))[0];
+  await query(`INSERT INTO monitoring_plan_agent_candidates
+    (tenant_id, project_id, plan_id, job_id, topic_number, fact, quote, evidence_id, derivative_id, source_ref, locator)
+    VALUES ($1,$2,$3,$4,3,'产品记录对应年度范围','年度产品清单与生产记录已核对',$5,$6,'L1','{}'::jsonb)`,
+  [who.session.tenantId, projectId, plan.id, submissionJob.id, submissionSource.id, submissionDerivative.id]);
   const verification = await db.askForMaterial(expert, { projectId, materialRequestId: who.requestId,
     question: `【监测计划·第${plan.revision}版·02章】请确认一厂主要设备与计量点。` });
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /企业核实问题/ });
@@ -381,6 +387,13 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.publishMonitoringPlan(expert, { projectId });
   let pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.status, "IN_REVIEW");
+  assert.equal(pending.expertReviewReadiness.done, pending.expertReviewReadiness.total,
+    "one whole-plan submission confirms every complete chapter and its related methods, controls and ledgers");
+  assert.match(pending.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 3).chineseText,
+    /产品路线核对合格产量/, "a current source-backed candidate is adopted without a per-chapter save");
+  const submissionAudit = (await query(`SELECT payload FROM audit_events WHERE entity_id = $1
+    AND action = 'portal.monitoring_plan.submit_review' ORDER BY created_at DESC LIMIT 1`, [pending.id]))[0];
+  assert.deepEqual(submissionAudit.payload.adoptedAgentChapters, [{ number: 3, jobId: submissionJob.id }]);
   assert.equal((await customerView()).preview.status, "IN_REVIEW");
   assert.equal((await customerView()).published, null, "unreviewed plans stay private");
   await assert.rejects(db.reviewMonitoringPlan(expert, { projectId, planId: pending.id, expectedSha256: pending.contentSha256,
@@ -400,7 +413,6 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   // the submitter's identity, not the person who first created the draft.
   await query("UPDATE monitoring_plans SET prepared_by = $2 WHERE id = $1", [pending.id, reviewer.userId]);
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, note: "以生产台账为依据" });
-  await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "chapter", key: "7" });
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   assert.equal(pending.preparedBy, "林一帆");
@@ -438,7 +450,6 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await confirmControls();
   await confirmDataMethods();
   await confirmAnnex(diagramEvidenceId);
-  await confirmChapterUnits();
   await db.publishMonitoringPlan(expert, { projectId });
   pending = (await db.expertMonitoringPlan(reviewer, projectId)).latest;
   await db.reviewMonitoringPlan(reviewer, { projectId, planId: pending.id, expectedSha256: pending.contentSha256, decision: "APPROVED" });
@@ -820,12 +831,12 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.edit").length, 22);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.suggest").length, 1);
   assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.translation.approve").length, 1);
-  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.chapter.accept").length, 43,
-    "21 chapter approvals per draft plus one renewed approval replace per-unit clicks");
+  assert.equal(allActions.filter((action) => action === "portal.monitoring_plan.chapter.accept").length, 1,
+    "only the chapter explicitly accepted in this test needs a separate approval action");
   const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.unit.confirm", "portal.monitoring_plan.chapter.accept"].includes(action)
     && !action.startsWith("portal.monitoring_plan.translation."));
-  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign", "portal.monitoring_plan.request_revision",

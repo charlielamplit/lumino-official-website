@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { draftPlan, editItem, editControl } = require("../monitoring-plan.js");
 const { editAnnexItem, setAnnexParagraphCandidates } = require("../monitoring-plan-annex.js");
 const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
-const { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, editLedgerForm } = require("../monitoring-plan-review.js");
+const { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, acceptCompletePlanOnSubmit, editLedgerForm } = require("../monitoring-plan-review.js");
 
 const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120" }],
   facilities: [{ id: "facility-1", name: "一厂", location: "上海" }],
@@ -29,6 +29,29 @@ test("chapter review explains the same blockers that prevent approval", () => {
   assert.match(chapterReviewStatus(content, 7).blockers.join("；"), /数据方法|关联台账/);
   assert.match(chapterReviewStatus(content, 13).blockers.join("；"), /受控边界图/);
   assert.match(chapterReviewStatus(content, 22).blockers.join("；"), /逐设施质量控制/);
+});
+
+test("whole-plan submission accepts complete chapters without individual approval clicks", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 2, { chineseText: "一厂按批次记录钢板产量，并将生产记录与成品入库单核对，异常由生产主管调查并在月度对账表中记录处理结论。",
+    basis: "现场流程核对", evidence: "生产记录 E-01" });
+  const result = acceptCompletePlanOnSubmit(content);
+  assert.deepEqual(result.acceptedChapters, [2]);
+  assert.equal(result.readiness.chapters.done, 1);
+  assert.ok(result.blockedChapters.some((row) => row.number === 3 && row.blockers.length));
+  assert.equal(content.sections.find((section) => section.id === "annex").items.find((row) => row.number === 2).confirmed, true);
+});
+
+test("whole-plan submission rejects stale approved content and refreshes complete related details", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 2, { chineseText: "一厂按批次记录钢板产量，并将生产记录与成品入库单核对，异常由生产主管调查并在月度对账表中记录处理结论。",
+    basis: "现场流程核对", evidence: "生产记录 E-01" });
+  confirmPlanUnit(content, "chapter", 2);
+  const chapter = content.sections.find((section) => section.id === "annex").items.find((row) => row.number === 2);
+  chapter.evidence = "";
+  const result = acceptCompletePlanOnSubmit(content);
+  assert.equal(result.blockedChapters.find((row) => row.number === 2).confirmed, true);
+  assert.match(result.blockedChapters.find((row) => row.number === 2).blockers.join("；"), /证据编号/);
 });
 
 test("saving a chapter, data method, or control does not count as expert confirmation", () => {
