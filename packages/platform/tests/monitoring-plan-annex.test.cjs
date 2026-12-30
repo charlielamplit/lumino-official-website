@@ -86,14 +86,15 @@ test("22 plan sections require a project decision and a controlled boundary diag
   assert.deepEqual(annexReadiness(content).missing.map((row) => row.number), [13]);
 });
 
-test("new scope revisions preserve text but require renewed applicability and control review", () => {
+test("new scope revisions preserve text, reopen conditional applicability and control review", () => {
   const previous = base();
   editAnnexItem(previous, 2, { applicability: "APPLICABLE", chineseText: "已核对装置和工艺详情，范围变化后须重新判断适用性。" });
   const revised = draftPlan({ products: [{ id: "p1", name: "Steel", cnCode: "72091690", cbamMethod: "ACTUAL", precursors: [] }],
     facilities: [{ id: "f1", name: "Plant 1", location: "Foshan" }],
     links: [{ facilityId: "f1", productId: "p1", outsourced: [] }] }, { year: 2026, previous, scopeChanged: true });
   const item = revised.sections.find((section) => section.id === "annex").items[1];
-  assert.equal(item.applicability, "UNDECIDED");
+  assert.equal(item.applicability, "APPLICABLE", "mandatory chapter remains applicable after a scope change");
+  assert.equal(revised.sections.find((section) => section.id === "annex").items.find((row) => row.number === 5).applicability, "UNDECIDED");
   assert.match(item.chineseText, /已核对装置/);
   assert.ok(revised.sections.find((section) => section.id === "controls").items.every((control) => !control.reviewed));
 });

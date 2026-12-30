@@ -30,6 +30,7 @@ const verification = require("./verification-repository");
 const monitoringPlan = require("./monitoring-plan-repository");
 const monitoringPlanBilingual = require("./monitoring-plan-bilingual-repository");
 const monitoringPlanAgent = require("./monitoring-plan-agent-repository");
+const monitoringDataEvidence = require("./monitoring-data-evidence-repository");
 const { portalMasters } = require("./enterprise-master-repository");
 const serviceBinding = require("./service-binding-repository");
 const leads = require("./leads-repository");
@@ -86,6 +87,7 @@ module.exports = {
   ...monitoringPlan,
   ...monitoringPlanBilingual,
   ...monitoringPlanAgent,
+  ...monitoringDataEvidence,
   portalMasters,
   ...serviceBinding,
   ...leads,

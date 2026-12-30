@@ -37,6 +37,9 @@ async function fileEvidence(session, { evidenceId, candidateId = null, dataItemC
   if (!FILING_TARGETS.includes(dataItemCode) || !filingDocumentTypes(dataItemCode).includes(documentType)) throw fail("VALIDATION_FAILED", 400, "请选择有效的资料类型");
   const year = span === "YEAR";
   if (!["QUARTER", "YEAR"].includes(span) || !(UUID.test(String(facilityId || "")) || (year && facilityId === "ALL"))) throw fail("VALIDATION_FAILED", 400, "请选择生产设施");
+  // Supporting records are collected per facility in the signed annual task.
+  // A document spanning several months still belongs to that one task.
+  if (dataItem(dataItemCode).supporting && facilityId === "ALL") throw fail("VALIDATION_FAILED", 400, "请将辅助资料按生产设施分别归类");
   const periodQuarter = dataItem(dataItemCode).annual || year ? 1 : Number(quarter);
   if (!Number.isInteger(periodQuarter) || periodQuarter < 1 || periodQuarter > 4) throw fail("VALIDATION_FAILED", 400, "请选择 Q1 至 Q4");
   return withTransaction(async (client) => {
@@ -54,7 +57,7 @@ async function fileEvidence(session, { evidenceId, candidateId = null, dataItemC
       "SELECT 1 FROM filing_candidates WHERE id = $1 AND tenant_id = $2 AND evidence_id = $3 AND status = 'READY_FOR_REVIEW'", [candidateId, session.tenantId, evidenceId],
     )).rowCount) throw fail("CONFLICT", 409, "归类建议已更新，请刷新");
     // Also checks role, project, facility and, for usage items, the production link.
-    const { record: plan } = year
+    const { record: plan } = year && !dataItem(dataItemCode).supporting
       ? await yearRequestWith(client, session, { projectId: evidence.project_id, facilityId: facilityId === "ALL" ? null : facilityId, dataItemCode, requestId })
       : await materialRequestWith(client, session, { projectId: evidence.project_id, facilityId, quarter: periodQuarter, dataItemCode, requestId });
     const version = (await client.query(

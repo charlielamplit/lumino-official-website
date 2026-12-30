@@ -591,6 +591,7 @@ async function portalUsage(session, options = {}) {
     )).rows;
     const voidedFacts = (await client.query(
       `SELECT gone.fact_id, gone.project_id, gone.version_id, gone.reason, gone.voided_at,
+              f.facility_record_id, f.product_record_id, f.output_basis, f.step_key, v.evidence_id,
               actor.name AS voided_by, v.raw_value, v.raw_unit, v.period_start::text AS period_start,
               v.period_end::text AS period_end, f.data_item_code, e.filename
        FROM activity_fact_voids gone JOIN activity_facts f ON f.id = gone.fact_id AND f.tenant_id = gone.tenant_id
@@ -657,6 +658,8 @@ async function portalUsage(session, options = {}) {
         sourceCandidateId: row.source_candidate_id, volumeReference: row.volume_reference, correctionReason: row.correction_reason,
         verification: row.verifier ? { verifier: row.verifier, reportNo: row.verification_ref, evidenceId: row.verification_evidence_id, outdated: row.verification_outdated } : null, confirmedBy: row.confirmed_by, confirmedAt: row.confirmed_at })),
       voidedFacts: visible ? [] : voidedFacts.map((row) => ({ factId: row.fact_id, projectId: row.project_id, versionId: row.version_id,
+        facilityRecordId: row.facility_record_id, productRecordId: row.product_record_id, outputBasis: row.output_basis, evidenceId: row.evidence_id,
+        outsourcedStep: row.step_key ? { step: JSON.parse(row.step_key)[0], contractor: JSON.parse(row.step_key)[1] } : null,
         reason: row.reason, voidedAt: row.voided_at, voidedBy: row.voided_by, rawValue: row.raw_value,
         rawUnit: row.raw_unit, periodStart: row.period_start, periodEnd: row.period_end, dataItemCode: row.data_item_code, filename: row.filename })),
       factVersions: factVersions.filter(inScope).map((row) => ({ factId: row.fact_id, versionId: row.version_id,

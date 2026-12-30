@@ -9,7 +9,7 @@
   <meta name="description" content="Lumino 多服务企业工作门户。">
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/apps/site/site/fonts/fonts.css?v=20261130-fonts">
-  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261228-shared-scope-v1">
+  <link rel="stylesheet" href="/apps/portal/styles.css?v=20261229-unified-tooltips">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -99,7 +99,7 @@
             <p class="login-email-chip"><span id="passwordEmailLabel"></span> <button class="link-button" type="button" data-login-back>更换</button></p>
             <h2>输入密码</h2>
             <label>密码<input id="loginPassword" type="password" autocomplete="current-password" minlength="6" placeholder="输入员工账号密码"></label>
-            <div class="login-options"><label class="check" title="同一浏览器的所有标签页共用登录；公用电脑请取消勾选"><input type="checkbox" id="loginKeep" checked> 在此设备保持登录</label><button class="link-button" type="button" id="forgotPasswordInline">忘记密码</button></div>
+            <div class="login-options"><label class="check" data-portal-tooltip="同一浏览器的所有标签页共用登录；公用电脑请取消勾选"><input type="checkbox" id="loginKeep" checked> 在此设备保持登录</label><button class="link-button" type="button" id="forgotPasswordInline">忘记密码</button></div>
             <p class="login-email-hint login-email-hint--muted">首次登录请先打开企业管理员发给你的“设置密码”链接。</p>
             <p class="login-email-hint login-session-note" id="loginSessionNote" role="status" hidden></p>
             <p class="login-email-hint is-error" id="loginPasswordError" role="alert" hidden></p>
@@ -231,7 +231,7 @@
             <div class="customer-workspace__step-actions"><button type="button" class="button button--primary" data-customer-step-target="product">继续选择产品 →</button></div>
           </section>
           <section class="customer-workspace__step" id="customerProductStep" data-customer-step-panel="product" aria-labelledby="customerProductTitle">
-            <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span class="customer-field-help"><button class="customer-field-help__trigger" type="button" aria-label="如何区分同一 CN 码下的产品？" aria-describedby="customerProductDefinition">?</button><span class="customer-field-help__text" id="customerProductDefinition" role="tooltip">CN 码是商品分类，不等于企业内部产品编号。同一编码下若有需要分别追踪产量、前体和证据的产品，可另建内部产品并填写区分名称；同时使用多种前体不自动拆分。正式核算的生产过程边界仍需核对。</span></span><span id="customerProductCount"></span></h3><p>先找出出口欧盟的产品。上传资料可生成待核对候选，也可从目录选择完整 CN 编码；暂时没有编码时，可以继续保存项目草稿。</p></div>
+            <div class="customer-workspace__step-head"><small>第二步 · 产品范围</small><h3 id="customerProductTitle">产品与 CN 码 <span class="portal-help-tip" tabindex="0" role="img" aria-label="如何区分同一 CN 码下的产品：CN 码是商品分类，不等于企业内部产品编号。同一编码下若有需要分别追踪产量、前体和证据的产品，可另建内部产品并填写区分名称；同时使用多种前体不自动拆分。正式核算的生产过程边界仍需核对。" data-tip="CN 码是商品分类，不等于企业内部产品编号。同一编码下若有需要分别追踪产量、前体和证据的产品，可另建内部产品并填写区分名称；同时使用多种前体不自动拆分。正式核算的生产过程边界仍需核对。"></span><span id="customerProductCount"></span></h3><p>先找出出口欧盟的产品。上传资料可生成待核对候选，也可从目录选择完整 CN 编码；暂时没有编码时，可以继续保存项目草稿。</p></div>
             <section class="customer-setup-saved" aria-labelledby="customerSetupSavedTitle">
               <div class="customer-setup-method__head"><h4 id="customerSetupSavedTitle" tabindex="-1">本年度产品清单</h4></div>
               <p id="customerProductEmpty">尚未登记产品。可以先进入项目草稿，之后继续补充。</p>
@@ -299,7 +299,7 @@
             <div class="customer-workspace__step-actions"><button type="button" class="button button--secondary" data-customer-step-target="identity">← 返回企业信息</button><button type="button" class="button button--primary" id="customerProductNext" data-customer-step-target="facility">继续登记生产设施 →</button></div>
           </section>
           <section class="customer-workspace__step" id="customerFacilityStep" data-customer-step-panel="facility" aria-labelledby="customerFacilityTitle">
-            <div class="customer-workspace__step-head"><small>第三步 · 生产地点</small><h3 id="customerFacilityTitle">生产设施 <span class="customer-field-help"><button class="customer-field-help__trigger" type="button" aria-label="什么算一处生产设施？" aria-describedby="customerFacilityDefinition">?</button><span class="customer-field-help__text" id="customerFacilityDefinition" role="tooltip">生产设施是进行生产的固定技术单元。同一厂区内不同产线不一定是两个设施；先按实际生产地点和可区分的生产、能源与排放边界登记，边界不确定时可先记主要设施，进入项目后再核对。</span></span><span id="customerFacilityCount"></span></h3><p id="customerFacilityGuide">填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。</p></div>
+            <div class="customer-workspace__step-head"><small>第三步 · 生产地点</small><h3 id="customerFacilityTitle">生产设施 <span class="portal-help-tip" tabindex="0" role="img" aria-label="什么算一处生产设施：生产设施是进行生产的固定技术单元。同一厂区内不同产线不一定是两个设施；先按实际生产地点和可区分的生产、能源与排放边界登记，边界不确定时可先记主要设施，进入项目后再核对。" data-tip="生产设施是进行生产的固定技术单元。同一厂区内不同产线不一定是两个设施；先按实际生产地点和可区分的生产、能源与排放边界登记，边界不确定时可先记主要设施，进入项目后再核对。"></span><span id="customerFacilityCount"></span></h3><p id="customerFacilityGuide">填写实际生产这些产品的工厂或设施。可以先登记主要设施，之后再补充。</p></div>
             <ul id="customerFacilityList" class="customer-workspace__records"></ul>
             <form data-customer-record="facility">
               <label>设施名称<input name="name" required maxlength="120" placeholder="例如：上海一厂"></label>
@@ -343,7 +343,7 @@
       <div class="topbar-brand">
         <a class="brand" href="/apps/site/home.html" aria-label="返回 Lumino 官网"><img src="/apps/site/site/assets/brand/mark-128.png" width="44" height="32" alt=""><span>LUMiNO</span></a>
       </div>
-      <button class="company-switch" type="button" title="切换工作区">
+      <button class="company-switch" type="button" data-portal-tooltip="切换工作区">
         <span class="company-switch__mark" id="companyMark" aria-hidden="true">L</span>
         <span class="company-switch__copy"><strong id="companyName">Lumino</strong><small id="companyContextLabel" hidden></small></span>
         <span aria-hidden="true">⌄</span>
@@ -509,14 +509,16 @@
   <script src="../../packages/shared/knowledge-client.js?v=20261211-seal" defer></script>
   <script src="/apps/portal/runtime/portal-permissions.js?v=20261028-9" defer></script>
   <script src="/apps/portal/runtime/portal-config.js?v=20261207-one3" defer></script>
-  <script src="/apps/portal/runtime/portal-core.js?v=20261228-expert-agent-shell" defer></script>
+  <script src="/apps/portal/runtime/portal-core.js?v=20261229-unified-tooltips" defer></script>
+  <script src="/apps/portal/runtime/portal-tooltips.js?v=20261229-unified-tooltips" defer></script>
   <script src="/apps/portal/pages/multi-service-pages.js?v=20261207-one3" defer></script>
-  <script src="/apps/portal/pages/customer-pages.js?v=20261228-shared-scope-v1" defer></script>
+  <script src="/packages/platform/monitoring-lineage.js?v=20261225-ia04-chain" defer></script>
+  <script src="/apps/portal/pages/customer-pages.js?v=20261229-customer-plan-preview" defer></script>
   <script src="/apps/portal/pages/real-cbam-pages.js?v=20261228-shared-scope-v1" defer></script>
   <script src="/apps/portal/pages/customer-finder.js?v=20261211-ocr204" defer></script>
-  <script src="/apps/portal/pages/role-pages.js?v=20261228-shared-scope-v1" defer></script>
-  <script src="/apps/portal/runtime/portal-events.js?v=20261228-expert-agent-shell" defer></script>
-  <script src="/apps/portal/runtime/tenant-agent.js?v=20261218-sync334" defer></script>
+  <script src="/apps/portal/pages/role-pages.js?v=20261229-unified-tooltips" defer></script>
+  <script src="/apps/portal/runtime/portal-events.js?v=20261229-unified-tooltips" defer></script>
+  <script src="/apps/portal/runtime/tenant-agent.js?v=20261229-unified-tooltips" defer></script>
   <script src="/apps/portal/app.js?v=20261207-one3" defer></script>
 </body>
 </html>

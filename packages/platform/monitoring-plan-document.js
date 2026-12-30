@@ -2,6 +2,8 @@
 
 const { Document, Packer, Paragraph, TextRun, ImageRun, Footer, HeadingLevel, PageNumber, AlignmentType } = require("docx");
 const { annexReadiness } = require("./monitoring-plan-annex.js");
+const { expertReviewReadiness } = require("./monitoring-plan-review.js");
+const { ledgerFormDrafts } = require("./monitoring-plan-ledger-forms.js");
 
 const words = (value) => String(value ?? "").trim();
 const date = (value) => value ? new Date(value).toISOString().slice(0, 10) : "";
@@ -47,7 +49,8 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
     children.push(paragraph(bilingual ? "适用性 / Applicability" : chineseFirst ? "适用性" : "Applicability",
       item.applicability === "APPLICABLE" ? bilingual ? "适用 / Applicable" : chineseFirst ? "适用" : "Applicable"
         : bilingual ? "不适用 / Not applicable" : chineseFirst ? "不适用" : "Not applicable"));
-    children.push(new Paragraph({ spacing: { after: 130 }, children: [new TextRun(chineseFirst ? item.chineseText : item.englishText)] }));
+    for (const line of String(chineseFirst ? item.chineseText : item.englishText).split(/\n+/).filter(Boolean))
+      children.push(new Paragraph({ spacing: { after: 130 }, children: [new TextRun(line)] }));
     children.push(paragraph(chineseFirst ? "判断依据" : "Basis and decision", item.basis));
     if (bilingual) {
       children.push(new Paragraph({ spacing: { after: 130 }, children: [new TextRun(bilingual.translations[String(item.number)].englishText)] }));
@@ -58,6 +61,40 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
       children.push(paragraph(chineseFirst ? "受控边界图" : "Controlled diagram", `${diagram.filename} · SHA-256 ${diagram.sha256}`));
       children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 160 },
         children: [new ImageRun({ data: diagram.bytes, type: png ? "png" : "jpg", transformation: { width, height } })] }));
+    }
+  }
+  const review = expertReviewReadiness(plan.content);
+  if (review.total && review.done === review.total) {
+    const data = plan.content.sections.find((section) => section.id === "data")?.items || [];
+    const controls = plan.content.sections.find((section) => section.id === "controls")?.items || [];
+    const heading = (value) => children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun(value)] }));
+    heading(bilingual ? "附表 A · 数据来源与监测方法 / Data sources and methods" : "附表 A · 数据来源与监测方法");
+    for (const item of data) {
+      children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun(`${item.facilityName || "申报资料"} · ${item.title}`)] }));
+      children.push(paragraph("实际来源", item.source));
+      children.push(paragraph("监测方法", item.method));
+      children.push(paragraph("交叉核对与差异处理", item.check));
+      children.push(paragraph("频次 / 责任岗位", `${item.frequency} · ${item.owner}`));
+      if (item.note) children.push(paragraph("备注", item.note));
+    }
+    heading(bilingual ? "附表 B · 逐设施质量控制 / Installation controls" : "附表 B · 逐设施质量控制");
+    for (const item of controls) {
+      children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun(`${item.facilityName} · ${item.title}`)] }));
+      children.push(paragraph("适用性", item.applicability === "NOT_APPLICABLE" ? "不适用" : "适用"));
+      children.push(paragraph("执行程序或不适用原因", item.applicability === "NOT_APPLICABLE" ? item.reason : item.procedure));
+      if (item.applicability !== "NOT_APPLICABLE") {
+        children.push(paragraph("频次 / 责任岗位", `${item.frequency} · ${item.ownerRole}`));
+        children.push(paragraph("执行记录", item.record));
+      }
+    }
+    heading(bilingual ? "附表 C · 监测台账字段表 / Monitoring ledgers" : "附表 C · 监测台账字段表");
+    for (const form of ledgerFormDrafts(plan.content).filter((row) => row.confirmed)) {
+      children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun(`${form.code} · ${form.facilityName} · ${form.title}`)] }));
+      children.push(paragraph("记录字段", form.fields.join("、")));
+      children.push(paragraph("关联数据项", form.dataItems.join("、")));
+      children.push(paragraph("实际来源", form.sources.join("；")));
+      children.push(paragraph("对账与差异处理", form.checks.join("；")));
+      children.push(paragraph("责任岗位", form.ownerRoles.join("、")));
     }
   }
   const doc = new Document({
