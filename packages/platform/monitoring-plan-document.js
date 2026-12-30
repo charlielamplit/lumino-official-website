@@ -68,7 +68,7 @@ async function monitoringPlanDocument(plan, year, operator, diagram, bilingual =
     }
   }
   const review = expertReviewReadiness(plan.content);
-  if (review.total && review.done === review.total) {
+  if (bilingual || (review.total && review.done === review.total)) {
     const data = plan.content.sections.find((section) => section.id === "data")?.items || [];
     const controls = plan.content.sections.find((section) => section.id === "controls")?.items || [];
     const heading = (value) => children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun(value)] }));
