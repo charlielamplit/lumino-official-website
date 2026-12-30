@@ -1013,24 +1013,28 @@
     const annexForm = event.target.closest("[data-plan-annex-form]");
     if (annexForm) {
       event.preventDefault();
-      const save = annexForm.querySelector('[type="submit"]');
+      const accept = event.submitter?.value === "accept";
+      const buttons = annexForm.querySelectorAll('[type="submit"]');
       const tab = annexForm.closest("[data-plan-panel]")?.dataset.planPanel;
       const focus = planFocus(annexForm);
-      save.disabled = true;
+      buttons.forEach((button) => { button.disabled = true; });
       void (async () => { try {
         const field = (name) => annexForm.elements[name]?.value.trim() || "";
-        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "update_plan_annex",
+        const result = await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "update_plan_annex",
           projectId: annexForm.dataset.planAnnexForm, number: Number(annexForm.dataset.number),
           applicability: field("applicability"),
           ...(annexForm.elements.chineseText ? { chineseText: field("chineseText") } : { englishText: field("englishText") }),
           basis: field("basis"),
-          evidence: field("evidence"), diagramEvidenceId: field("diagramEvidenceId") }) });
+          evidence: field("evidence"), diagramEvidenceId: field("diagramEvidenceId"), accept }) });
         annexForm.closest("dialog")?.close();
         await loadExpertReview();
         document.querySelector(`.expert-plan [data-plan-tab="${tab}"]`)?.click();
         restorePlanFocus(focus);
-        toast("正式计划章节已保存，提交复核前请检查完成度。");
-      } catch (error) { annexForm.querySelector('[role="status"]').textContent = error.message; save.disabled = false; } })();
+        toast(result.accepted ? "本章已认可；关联明细已一并确认。" : accept
+          ? `工作稿已保存，尚不能认可：${result.blockers.join("；") || "请核对本章缺项"}`
+          : "本章工作稿已保存；通读后可继续审核。");
+      } catch (error) { annexForm.querySelector('[role="status"]').textContent = error.message;
+        buttons.forEach((button) => { button.disabled = false; }); } })();
       return;
     }
     const ledgerForm = event.target.closest("[data-plan-ledger-form]");

@@ -754,7 +754,7 @@ async function updateMonitoringPlanControl(expert, { projectId, key, applicabili
 }
 
 async function updateMonitoringPlanAnnex(expert, { projectId, number, applicability, chineseText, englishText, basis, evidence, diagramEvidenceId,
-  requestId = null } = {}, options = {}) {
+  accept = false, requestId = null } = {}, options = {}) {
   return withTransaction(async (client) => {
     const found = await assignment(client, expert, projectId);
     const draft = (await client.query("SELECT id, content FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
@@ -778,12 +778,19 @@ async function updateMonitoringPlanAnnex(expert, { projectId, number, applicabil
       )).rowCount;
       if (!valid) throw fail("RESOURCE_NOT_FOUND", 404, "请选择本项目已安全检查且未失效的边界图原件");
     }
+    const review = accept ? chapterReviewStatus(draft.content, item.number) : null;
+    const accepted = Boolean(review?.canAccept && confirmPlanUnit(draft.content, "chapter", String(item.number)));
     await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.annex.edit", draft.id,
       { projectId, key: `A.5-${item.number}`, before, after: { applicability: item.applicability,
         chineseText: item.chineseText, englishText: item.englishText,
         basis: item.basis, evidence: item.evidence, diagramEvidenceId: item.diagramEvidenceId }, requestId });
-    return { id: draft.id, number: item.number, readiness: annexReadiness(draft.content) };
+    if (accepted) await audit(client, found.tenant_id, expert, "portal.monitoring_plan.chapter.accept", draft.id,
+      { projectId, kind: "chapter", key: String(item.number), confirmed: true,
+        count: expertReviewReadiness(draft.content).done,
+        related: item.number === 7 ? ["data", "ledgers"] : item.number === 22 ? ["controls"] : [], requestId });
+    return { id: draft.id, number: item.number, accepted, blockers: accept && !accepted ? review?.blockers || [] : [],
+      readiness: annexReadiness(draft.content) };
   }, options);
 }
 

@@ -284,7 +284,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   };
   const confirmChapterUnits = async () => {
     const chapters = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections.find((section) => section.id === "annex").items;
-    for (const item of chapters.filter((row) => row.number !== 1))
+    for (const item of chapters.filter((row) => row.number !== 1 && !row.confirmed))
       await db.confirmMonitoringPlanUnit(expert, { projectId, kind: "chapter", key: String(item.number) });
   };
 
@@ -358,7 +358,16 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
   const diagramEvidenceId = await uploadBoundaryDiagram(who);
   await confirmDataMethods();
+  const incompleteReview = await db.updateMonitoringPlanAnnex(expert, { projectId, number: 2, accept: true,
+    chineseText: "已核对本项目设施和生产活动，按照年度范围记录设施、产品、工序及能源使用边界，原始记录由企业逐项核对。",
+    basis: "已核对年度范围和生产记录", evidence: "" });
+  assert.equal(incompleteReview.accepted, false, "one action saves a working draft without approving missing evidence");
+  assert.match(incompleteReview.blockers.join("；"), /证据编号/);
   await confirmAnnex(diagramEvidenceId);
+  const acceptedReview = await db.updateMonitoringPlanAnnex(expert, { projectId, number: 2, accept: true,
+    chineseText: "企业与复核人员已核对本项目实际监测方法、数据来源、生产边界和原始记录，并确认本章适用性。",
+    basis: "Site-specific reviewed decision", evidence: "Original record E-01" });
+  assert.equal(acceptedReview.accepted, true, "a complete chapter is saved and approved in one action");
   assert.match((await customerView()).preview.content.sections.find((section) => section.id === "annex").items[1].chineseText,
     /企业与复核人员已核对/);
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /专家逐章认可/ });

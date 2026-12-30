@@ -67,6 +67,7 @@
         const link = dialog.querySelector("[data-plan-candidate-link]");
         if (link) link.hidden = index === undefined;
       }
+      sourceOpen.closest("[data-plan-annex-dialog]")?.close();
       dialog?.showModal();
       return;
     }

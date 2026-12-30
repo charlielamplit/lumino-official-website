@@ -369,18 +369,21 @@ test("expert receives a prefilled template in each empty chapter while customer 
   assert.doesNotMatch(customer, /范围中文模板已填入编辑区|中文模板待审/);
 });
 
-test("chapter approval shows precise remaining work beside the disabled action", () => {
+test("chapter review opens from the reading view and keeps missing work inside the drawer", () => {
   const content = draftPlan(scope, { year: 2026 });
   const plan = { id: "plan-1", revision: 2, status: "DRAFT", current: true, content,
     annexReadiness: annexReadiness(content), chapterReview: Object.fromEntries([2, 7, 13, 22].map((number) => [number, chapterReviewStatus(content, number)])) };
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: plan, templateSuggestions: planTemplateSuggestions(scope, content), events: [] } });
-  assert.match(html, /data-plan-confirm-key="02"[^>]*disabled/);
-  assert.match(html, /认可前还需<\/strong><ul><li>保存中文正式正文（至少 40 字；候选不计入）<\/li>/);
+  assert.match(html, /data-plan-annex-open="02">审核本章<\/button>/);
+  assert.match(html, /待补 3 项 · 保存中文正式正文/);
+  assert.match(html, /<ul><li>保存中文正式正文（至少 40 字；候选不计入）<\/li>/);
   assert.match(html, /登记已核对的判断依据/);
   assert.match(html, /登记已核对的原件及证据编号/);
   assert.match(html, /补齐数据方法/);
   assert.match(html, /关联已上传的受控边界图原件/);
+  assert.match(html, /type="submit" value="accept">保存并认可本章/);
+  assert.doesNotMatch(html, /data-plan-confirm-kind="chapter"/);
 });
 
 test("source-backed draft stays visible for expert editing without permitting premature paragraph links", () => {
@@ -404,8 +407,8 @@ test("a complete chapter can be approved from reading mode without confirming ev
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content, annexReadiness: annexReadiness(content),
       chapterReview: { 2: chapterReviewStatus(content, 2) }, ledgerFormDrafts: ledgerFormDrafts(content) }, events: [] } });
-  assert.match(html, /data-plan-confirm-kind="chapter" data-plan-confirm-key="02" data-project="project-1"  data-portal-tooltip="通读正文及关联明细后认可整章">认可本章/);
-  assert.match(html, /内容已齐；通读正文与关联明细后，可点击“认可本章”/);
+  assert.match(html, /data-plan-annex-open="02">审核本章<\/button>/);
+  assert.match(html, /内容齐备；打开“审核本章”通读并认可/);
   assert.match(html, /name="applicability" value="APPLICABLE"/);
   assert.doesNotMatch(html, /data-plan-confirm-kind="data"|data-plan-confirm-kind="control"|data-plan-confirm-kind="ledger"/);
   assert.match(html, /已认可章节/);
