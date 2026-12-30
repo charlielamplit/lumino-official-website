@@ -342,7 +342,10 @@ test("unfinished Chinese draft explains the future bilingual steps without enabl
   assert.match(html, /正式内容 1\/22 项/);
   assert.match(html, /双人对照复核/);
   assert.match(html, /data-plan-publish="project-1"\s*>检查并提交独立复核/);
-  assert.match(html, /章需校验候选或补齐/);
+  assert.match(html, /<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划">/);
+  assert.match(html, /提交规则：专家只需在发现问题时修改章节或发企业核实/);
+  assert.match(html, /21 章待校验或补齐/);
+  assert.equal((html.match(/data-plan-publish="project-1"/g) || []).length, 1, "one whole-plan submission action");
   assert.doesNotMatch(html, /data-plan-bilingual-start=/);
 });
 
