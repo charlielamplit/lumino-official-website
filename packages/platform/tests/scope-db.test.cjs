@@ -304,11 +304,16 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   assert.equal(customerDraft.preview.status, "DRAFT");
   assert.equal(customerDraft.preview.content.sections.find((section) => section.id === "annex").items[1].paragraphCandidateIds, undefined);
   assert.equal(customerDraft.preview.templateSuggestions, undefined);
+  assert.equal(customerDraft.candidatePreviews.length, 21, "customer can read clearly labelled Chinese templates before formal chapters exist");
+  assert.equal(customerDraft.candidatePreviews.find((item) => item.number === 4).source, "TEMPLATE");
   const savedRoles = (await query("SELECT roles FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2",
     [who.session.tenantId, who.session.userId]))[0].roles;
   await query("UPDATE tenant_memberships SET roles = ARRAY['customer_contrib'] WHERE tenant_id = $1 AND user_id = $2",
     [who.session.tenantId, who.session.userId]);
-  try { assert.equal((await customerView()).preview, null, "scoped contributors do not receive the working draft"); }
+  try {
+    assert.equal((await customerView()).preview, null, "scoped contributors do not receive the working draft");
+    assert.deepEqual((await customerView()).candidatePreviews, [], "scoped contributors do not receive draft candidates");
+  }
   finally { await query("UPDATE tenant_memberships SET roles = $3::text[] WHERE tenant_id = $1 AND user_id = $2",
     [who.session.tenantId, who.session.userId, savedRoles]); }
   const items = plan.content.sections.find((section) => section.id === "data").items;
@@ -324,9 +329,14 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await query("UPDATE tenants SET agent_enabled = true WHERE id = $1", [who.session.tenantId]);
   const manifest = await db.prepareMonitoringPlanSourceManifest(expert, { projectId });
   const agentJob = (await query(`INSERT INTO monitoring_plan_agent_jobs
-    (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model, status, created_by)
-    VALUES ($1,$2,$3,$4,2,'test-review-1','stub','stub','SUCCEEDED',$5) RETURNING id`,
+    (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model, status, created_by, draft_suggestion)
+    VALUES ($1,$2,$3,$4,2,'test-review-1','stub','stub','SUCCEEDED',$5,
+      '{"kind":"ASSISTED","chineseText":"依据当前原件形成的装置与生产工艺中文初稿。","basis":"待专家核实"}'::jsonb) RETURNING id`,
   [who.session.tenantId, projectId, plan.id, manifest.id, expert.userId]))[0];
+  const sourcedDraft = (await customerView()).candidatePreviews.find((item) => item.number === 2);
+  assert.equal(sourcedDraft.source, "ASSISTED");
+  assert.match(sourcedDraft.chineseText, /依据当前原件形成/);
+  assert.equal(sourcedDraft.model, undefined, "customer projection excludes provider internals");
   await assert.rejects(db.reviewMonitoringPlanAgentJob(reviewer, { projectId, jobId: agentJob.id, decision: "ACCEPTED" }),
     { code: "CAPABILITY_FORBIDDEN" });
   await assert.rejects(db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "DISCARDED" }),
@@ -342,6 +352,8 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await assert.rejects(db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "ACCEPTED" }),
     { code: "REVISION_CONFLICT" }, "a changed plan cannot adopt the old candidate");
   assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, false);
+  assert.equal((await customerView()).candidatePreviews.find((item) => item.number === 2).source, "TEMPLATE",
+    "a changed input manifest removes stale Agent text from customer view");
   await confirmControls();
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
   const diagramEvidenceId = await uploadBoundaryDiagram(who);

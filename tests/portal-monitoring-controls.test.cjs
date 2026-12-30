@@ -108,7 +108,7 @@ test("customer reads saved working chapters before publication without seeing an
   { id: "project-1", year: 2026, sealedAt: null });
   assert.match(html, /第 2 版中文工作稿 · 专家编制中/);
   assert.match(html, /一厂按批次记录钢板生产数量/);
-  assert.match(html, /尚非最终计划，不能签收或作为交付文件/);
+  assert.match(html, /均非最终计划，不能签收或作为交付文件/);
   assert.doesNotMatch(html, /旧版无正式章节|data-plan-decision="sign"|下载已确认中文计划/);
   assert.match(html, /下载上一已发布版摘要/);
   assert.doesNotMatch(html, /Agent 候选已填入编辑区/);
@@ -122,6 +122,15 @@ test("customer reads saved working chapters before publication without seeing an
   { id: "project-1", year: 2026, sealedAt: null });
   assert.match(empty, /本章尚无专家已保存的正文/);
   assert.doesNotMatch(empty, /旧版无正式章节|前往申请修订/);
+  const withCandidates = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", preview: { ...preview, content: oldContent, annexReadiness: annexReadiness(oldContent) },
+      candidatePreviews: [{ number: 4, chineseText: "生产流程中文初稿，工艺边界仍待核实。", source: "ASSISTED", facts: ["生产记录 · S1R5"] }],
+      published: old, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  assert.match(withCandidates, /生产流程中文初稿，工艺边界仍待核实/);
+  assert.match(withCandidates, /04 · 生产流程与路线[\s\S]*中文初稿 · 待专家审核/);
+  assert.match(withCandidates, /0\/21 章专家正文已编制/);
+  assert.doesNotMatch(withCandidates, /data-plan-annex-open="4"|data-plan-decision="sign"|下载已确认中文计划/);
 });
 
 test("expert and customer share the same ledger-form and process-sketch views", () => {

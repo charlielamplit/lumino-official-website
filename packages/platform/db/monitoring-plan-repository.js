@@ -99,8 +99,8 @@ async function planState(client, tenantId, projectId) {
     revisionRequests, events, scopeSha256 };
 }
 
-// Customers can read a saved working draft, but cannot see Agent candidates,
-// internal source jobs or use a working draft as a signable deliverable.
+// Customers can read the working text and a read-only projection of current
+// drafting candidates; neither can be signed or downloaded as a deliverable.
 async function portalMonitoringPlan(session, options = {}) {
   if (!session?.userId || !session.tenantId || session.isDemo) return [];
   return withClient(async (client) => {
@@ -197,9 +197,52 @@ async function portalMonitoringPlan(session, options = {}) {
         annexReadiness: working.annexReadiness, expertReviewReadiness: working.expertReviewReadiness,
         ledgerFormDrafts: working.ledgerFormDrafts, processFlowDraft: working.processFlowDraft,
         preparedBy: working.preparedBy, reviewedBy: working.reviewedBy, comments: [] };
+      let candidatePreviews = [];
+      if (preview && working.current && working.status === "DRAFT" && working.content.languageWorkflow === "ZH_FIRST") {
+        const scope = await scopeContent(client, session.tenantId, project.id);
+        candidatePreviews = planTemplateSuggestions(scope.content, working.content)
+          .map(({ number, chineseText }) => ({ number, chineseText, source: "TEMPLATE", facts: [] }));
+        const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
+        if (jobsReady) {
+          const latestInput = (await client.query(
+            `SELECT id, manifest_sha256 FROM monitoring_plan_source_manifests
+             WHERE tenant_id = $1 AND project_id = $2 AND plan_id = $3 ORDER BY prepared_at DESC, id DESC LIMIT 1`,
+            [session.tenantId, project.id, working.id],
+          )).rows[0];
+          const currentInput = latestInput && sourceManifest({ tenantId: session.tenantId, projectId: project.id,
+            planId: working.id, revision: working.revision, scopeSha256: state.scopeSha256,
+            planContentSha256: sha(working.content), rows: await monitoringPlanSourceRows(client, session.tenantId, project.id) }).sha256 === latestInput.manifest_sha256;
+          if (currentInput) {
+            const jobs = (await client.query(
+              `SELECT j.topic_number, j.draft_suggestion, sources.facts
+               FROM monitoring_plan_agent_jobs j
+               LEFT JOIN LATERAL (SELECT array_agg(DISTINCT concat_ws(' · ', e.filename, c.source_ref)) AS facts
+                 FROM monitoring_plan_agent_candidates c JOIN portal_evidence e ON e.id = c.evidence_id
+                 WHERE c.job_id = j.id) sources ON true
+               LEFT JOIN LATERAL (SELECT a.payload FROM audit_events a
+                 WHERE a.entity_type = 'monitoring_plan_agent_job' AND a.entity_id = j.id::text
+                   AND a.action = 'portal.monitoring_plan.agent.review'
+                 ORDER BY a.created_at DESC, a.id DESC LIMIT 1) review ON true
+               WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3 AND j.source_manifest_id = $4
+                 AND j.status IN ('SUCCEEDED','NEEDS_SOURCE_REVIEW')
+                 AND j.draft_suggestion->>'chineseText' <> ''
+                 AND coalesce(review.payload->>'decision', '') <> 'DISCARDED'
+               ORDER BY j.created_at DESC, j.id DESC LIMIT 30`,
+              [session.tenantId, project.id, working.id, latestInput.id],
+            )).rows;
+            const seen = new Set();
+            const generated = jobs.filter((job) => !seen.has(job.topic_number) && seen.add(job.topic_number))
+              .map((job) => ({ number: job.topic_number, chineseText: job.draft_suggestion.chineseText,
+                source: job.draft_suggestion.kind === "TEMPLATE_ONLY" ? "TEMPLATE" : "ASSISTED",
+                basis: job.draft_suggestion.basis || "", facts: job.facts || [] }));
+            const generatedNumbers = new Set(generated.map((item) => item.number));
+            candidatePreviews = [...generated, ...candidatePreviews.filter((item) => !generatedNumbers.has(item.number))];
+          }
+        }
+      }
       const visible = (state?.revisions || []).filter((row) => ["PUBLISHED", "CHANGES_REQUESTED", "SIGNED"].includes(row.status));
       const listed = preview ? [state.revisions.find((row) => row.id === preview.id), ...visible].filter(Boolean) : visible;
-      out.push({ projectId: project.id, preview, published: state?.published || null, signed: state?.signed || null,
+      out.push({ projectId: project.id, preview, candidatePreviews, published: state?.published || null, signed: state?.signed || null,
         bilingual: state?.bilingual?.status === "APPROVED" && state?.signed?.current
           ? { ...state.bilingual, suggestions: undefined } : null,
         revisions: listed, revisionRequests: state?.revisionRequests || [],
