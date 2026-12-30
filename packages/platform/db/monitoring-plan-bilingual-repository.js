@@ -4,7 +4,7 @@ const { withTransaction } = require("./pool");
 const { scopeContent } = require("./scope-repository");
 const { assignment, reviewerAssignment } = require("./review-repository");
 const { annexReadiness } = require("../monitoring-plan-annex.js");
-const { numbers, translationProgress, translationSha } = require("../monitoring-plan-bilingual.js");
+const { numbers, translationProgress, translationSha, appendixDeliveryProgress } = require("../monitoring-plan-bilingual.js");
 const { translationConfig, translationPrompt, validateSuggestion } = require("../monitoring-plan-translation-agent.js");
 
 const fail = (code, httpStatus, message) => Object.assign(new Error(message), { code, httpStatus });
@@ -12,14 +12,16 @@ const fail = (code, httpStatus, message) => Object.assign(new Error(message), { 
 async function bilingualState(client, tenantId, planId) {
   if (!planId || !(await client.query("SELECT to_regclass('monitoring_plan_bilingual') IS NOT NULL AS ready")).rows[0].ready) return null;
   const row = (await client.query(
-    `SELECT b.*, pu.name AS prepared_by_name, ru.name AS reviewed_by_name
+    `SELECT b.*, mp.content AS source_content, pu.name AS prepared_by_name, ru.name AS reviewed_by_name
      FROM monitoring_plan_bilingual b JOIN users pu ON pu.id = b.prepared_by
+     JOIN monitoring_plans mp ON mp.id = b.plan_id AND mp.tenant_id = b.tenant_id
      LEFT JOIN users ru ON ru.id = b.reviewed_by
      WHERE b.tenant_id = $1 AND b.plan_id = $2`, [tenantId, planId],
   )).rows[0];
   return row && { id: row.id, planId: row.plan_id, sourceContentSha256: row.source_content_sha256,
     translations: row.translations, suggestions: row.suggestions, translationSha256: row.translation_sha256, status: row.status,
-    progress: translationProgress(row.translations), preparedBy: row.prepared_by_name, preparedAt: row.prepared_at,
+    progress: translationProgress(row.translations), appendixProgress: appendixDeliveryProgress(row.translations, row.source_content),
+    preparedBy: row.prepared_by_name, preparedAt: row.prepared_at,
     submittedAt: row.submitted_at, reviewedBy: row.reviewed_by_name, reviewedAt: row.reviewed_at,
     reviewNote: row.review_note };
 }

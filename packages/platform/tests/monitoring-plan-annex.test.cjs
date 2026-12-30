@@ -144,12 +144,20 @@ test("Chinese first plan exports the signed Chinese confirmation copy", async ()
     translationSha256: "c".repeat(64), translations: Object.fromEntries(TOPICS.filter(([number]) => number !== 1).map(([number]) => [number, {
       englishText: `The operator verified the monitoring method and controlled evidence for chapter ${number}.`,
       englishBasis: "Site records and applicable rules were checked." }])) };
-  const paired = await monitoringPlanDocument({ id: "plan-2", status: "SIGNED", current: true, revision: 2, content,
-    contentSha256: "a".repeat(64) }, 2026, "企业", { bytes: png, media_type: "image/png", filename: "boundary.png", sha256: "b".repeat(64) }, bilingual);
+  const signed = { id: "plan-2", status: "SIGNED", current: true, revision: 2, content, contentSha256: "a".repeat(64) };
+  const diagram = { bytes: png, media_type: "image/png", filename: "boundary.png", sha256: "b".repeat(64) };
+  await assert.rejects(monitoringPlanDocument(signed, 2026, "企业", diagram, bilingual), /附表/,
+    "reviewed chapters alone cannot produce a complete bilingual document");
+  const { appendixDeliveryProgress } = require("../monitoring-plan-bilingual.js");
+  bilingual.translations.appendices = Object.fromEntries(appendixDeliveryProgress({}, content).missing.map((key) => [key, {
+    englishTitle: `Reviewed ${key} appendix`, englishText: "Reviewed English appendix text corresponding to the signed Chinese source and its records.",
+  }]));
+  const paired = await monitoringPlanDocument(signed, 2026, "企业", diagram, bilingual);
   assert.match(paired.filename, /zh-en-reviewed/);
   const xml = Buffer.from(unzipSync(paired.bytes)["word/document.xml"]).toString("utf8");
   assert.match(xml, /企业和复核人员已核对本项目/);
   assert.match(xml, /The operator verified the monitoring method/);
+  assert.match(xml, /Reviewed English appendix text/);
   assert.match(xml, /适用性 \/ Applicability/);
   assert.match(xml, /Translation SHA-256/);
 });

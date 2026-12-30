@@ -262,7 +262,7 @@ test("assigned preparer can add source files in the plan while reviewer cannot",
   assert.doesNotMatch(reviewer, /data-expert-source-upload=/);
 });
 
-test("bilingual work starts after Chinese acceptance, stays private until review, then offers delivery", () => {
+test("chapter translation stays private and cannot be offered as a complete bilingual deliverable", () => {
   const content = draftPlan(scope, { year: 2026 });
   const signed = { id: "plan-2", revision: 2, status: "SIGNED", current: true, content, contentSha256: "a".repeat(64),
     annexReadiness: { done: 22, total: 22, missing: [] }, preparedBy: "王晨", comments: [] };
@@ -277,16 +277,17 @@ test("bilingual work starts after Chinese acceptance, stays private until review
   assert.match(expert, /Agent 候选 · 待专家审查/);
   assert.match(expert, /data-plan-translation-adopt="2"/);
   assert.match(expert, /data-plan-translation-suggest="2"/);
-  assert.match(expert, /提交英文对照复核/);
+  assert.match(expert, /提交章节译文复核/);
+  assert.match(expert, /附表尚未全部翻译/);
   const customer = (state) => renderCustomer({ user: { roles: ["customer_admin"] }, tenant: { isDemo: false },
     monitoringPlan: [{ projectId: "project-1", published: signed, bilingual: state, revisions: [] }], assets: [] },
   { id: "project-1", year: 2026, sealedAt: null });
   assert.doesNotMatch(customer(null), /data-plan-format="bilingual"/);
   const reviewer = renderExpert({ ...base, assignmentRole: "REVIEWER", monitoringPlan: { ...base.monitoringPlan,
     bilingual: { ...bilingual, status: "IN_REVIEW", translationSha256: "b".repeat(64), suggestions: {} } } });
-  assert.match(reviewer, /独立复核通过/);
+  assert.match(reviewer, /章节译文复核通过/);
   assert.doesNotMatch(reviewer, /data-plan-translation-suggest=/);
-  assert.match(customer({ ...bilingual, status: "APPROVED" }), /data-plan-format="bilingual"/);
+  assert.doesNotMatch(customer({ ...bilingual, status: "APPROVED" }), /data-plan-format="bilingual"/);
 });
 
 test("unfinished Chinese draft explains the future bilingual steps without enabling translation", () => {
