@@ -2997,9 +2997,9 @@
     try {
       button.disabled = true;
       const format = button.dataset.planFormat;
-      if (["formal", "bilingual"].includes(format)) {
+      if (["formal", "english", "bilingual"].includes(format)) {
         await downloadFile(`/api/portal-workspace?export=monitoring_plan&format=${format}&projectId=${encodeURIComponent(button.dataset.monitoringPlanDownload)}`,
-          LuminoAuthStore.getItem(portalCustomerTokenKey), format === "bilingual" ? "CBAM Monitoring Plan ZH-EN.docx" : "CBAM Monitoring Plan.docx");
+          LuminoAuthStore.getItem(portalCustomerTokenKey), format === "bilingual" ? "CBAM Monitoring Plan ZH-EN.docx" : format === "english" ? "CBAM Monitoring Plan EN.docx" : "CBAM Monitoring Plan.docx");
         return;
       }
       if (customerPortalData?.tenant?.isDemo) downloadDemoMonitoringPlan(button.dataset.monitoringPlanDownload);

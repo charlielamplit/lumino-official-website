@@ -10,6 +10,17 @@ const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
 const helpers = source.slice(source.indexOf("const realWhen"), source.indexOf("// Each quarter's"));
 const rows = source.slice(source.indexOf("function realDeliverableRows"), source.indexOf("// 分配给我"));
 const render = vm.runInNewContext(`${helpers}\n${rows}\nrealDeliverableRows`, { safe, statusChip: (value) => value });
+const renderPlan = (data, project) => {
+  const panel = { innerHTML: "" };
+  const page = source.slice(source.indexOf("function renderRealPlan"), source.indexOf("// Deliverables as rows"));
+  const fn = vm.runInNewContext(`${helpers}\n${page}\nrenderRealPlan`, {
+    safe, statusChip: (value) => value, pageHeader: (_crumb, _title, status) => status,
+    customerMonitoringPlanSection: (_data, _project, responsibility) => responsibility,
+    document: { querySelector: () => panel },
+  });
+  fn(data, project);
+  return panel.innerHTML;
+};
 const project = { id: "year-2026", year: 2026 };
 const slot = { projectId: project.id, importerId: "importer-1", importer: "NordWerk <GmbH>",
   quarter: 2, dueDate: "2027-03-31", shipmentCount: 1 };
@@ -30,6 +41,47 @@ test("a prior verification result is identified as history after a correction", 
   const current = render({ ...base, cbam: [{ ...cbam, snapshots: [{ id: "snapshot-1", current: true }] }],
     verification: [verification] }, project);
   assert.match(current, /<td data-label="状态">核查通过<\/td>/);
+});
+
+test("the monitoring plan delivery row follows the same draft, signed and translated gates as the plan page", () => {
+  const draft = { id: "draft-1", revision: 2, status: "IN_REVIEW", current: true, preparedBy: "王晨" };
+  const draftRow = render({ ...base, monitoringPlan: [{ projectId: project.id, preview: draft }] }, project);
+  assert.match(draftRow, /年度监测计划/);
+  assert.match(draftRow, /中文工作稿 · 独立复核中/);
+  assert.doesNotMatch(draftRow, /data-monitoring-plan-download=/);
+  const signed = { ...draft, id: "signed-1", status: "SIGNED", annexReadiness: { done: 22 },
+    reviewedBy: "复核专家", decidedBy: "沈悦" };
+  const signedRow = render({ ...base, monitoringPlan: [{ projectId: project.id, published: signed }] }, project);
+  assert.match(signedRow, /中文计划已确认/);
+  assert.match(signedRow, /data-plan-format="formal"/);
+  assert.doesNotMatch(signedRow, /data-plan-format="english"|data-plan-format="bilingual"/);
+  const bilingual = { planId: signed.id, status: "APPROVED", appendixProgress: { done: 3, total: 3 } };
+  const translatedRow = render({ ...base, monitoringPlan: [{ projectId: project.id, published: signed, bilingual }] }, project);
+  assert.match(translatedRow, /data-plan-format="english"/);
+  assert.match(translatedRow, /data-plan-format="bilingual"/);
+  const stale = render({ ...base, monitoringPlan: [{ projectId: project.id, published: { ...signed, current: false }, bilingual }] }, project);
+  assert.match(stale, /年度范围已变更 · 待修订/);
+  assert.doesNotMatch(stale, /data-plan-format="formal"|data-plan-format="english"|data-plan-format="bilingual"/);
+  const contributor = render({ ...base, user: { roles: ["customer_contrib"] },
+    monitoringPlan: [{ projectId: project.id, published: signed, bilingual }] }, project);
+  assert.doesNotMatch(contributor, /data-monitoring-plan-download=/);
+  const revised = render({ ...base, monitoringPlan: [{ projectId: project.id, preview: draft,
+    published: { ...signed, revision: 1 } }] }, project);
+  assert.match(revised, /中文工作稿 · 独立复核中/);
+  assert.match(revised, /Lumino 独立复核中；企业待确认/);
+  assert.match(revised, /下载上一已发布版摘要（第 1 版）/);
+  assert.match(revised, /下载上一已确认中文计划/);
+  assert.doesNotMatch(revised, /<td data-label="接收方 · 更新"><small>沈悦 已确认/);
+});
+
+test("a newer working plan replaces the old signed status in the customer page header and responsibility chain", () => {
+  const page = renderPlan({ tenant: { name: "华东精工" }, monitoringPlan: [{ projectId: project.id,
+    preview: { id: "draft-2", revision: 2, status: "DRAFT", preparedBy: "王晨" },
+    published: { id: "signed-1", revision: 1, status: "SIGNED", preparedBy: "王晨", reviewedBy: "刘洋", decidedBy: "沈悦" } }] }, project);
+  assert.match(page, /2026 · 工作稿 · 专家编制中/);
+  assert.match(page, /第 2 版/);
+  assert.match(page, /独立复核发布后才能确认/);
+  assert.doesNotMatch(page, /2026 · 已签收|已独立复核/);
 });
 
 test("delivery center shows the actual importer-quarter blockers and the year-specific path to fix them", () => {

@@ -38,6 +38,29 @@ const renderExpertMaterialQuestions = vm.runInNewContext(`${source}\n${expertSou
 const renderExpertScope = vm.runInNewContext(`${source}\n${expertSource}\n(detail, tab = "products") => { expertReview.scopeTab = tab; return expertScope(detail); }`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, document: { addEventListener() {} } });
 
+test("customer formal, English and bilingual download buttons request their matching DOCX format", async () => {
+  const marker = eventsSource.indexOf('    const button = event.target.closest("[data-monitoring-plan-download]");');
+  const start = eventsSource.lastIndexOf('  $("#portal")?.addEventListener("click", async (event) => {', marker);
+  const end = eventsSource.indexOf('  $("#portal")?.addEventListener("click", async (event) => {', marker + 1);
+  assert.ok(start >= 0 && end > marker);
+  const calls = [];
+  let handler;
+  vm.runInNewContext(eventsSource.slice(start, end), {
+    $: () => ({ addEventListener: (_type, fn) => { handler = fn; } }),
+    downloadFile: async (url, token, filename) => calls.push({ url, token, filename }),
+    LuminoAuthStore: { getItem: () => "customer-token" }, portalCustomerTokenKey: "token", toast: () => {},
+  });
+  for (const format of ["formal", "english", "bilingual"]) {
+    const button = { dataset: { monitoringPlanDownload: "project-1", planFormat: format }, disabled: false };
+    await handler({ target: { closest: () => button } });
+    assert.equal(button.disabled, false);
+  }
+  assert.deepEqual(calls.map(({ url }) => url), ["formal", "english", "bilingual"].map((format) =>
+    `/api/portal-workspace?export=monitoring_plan&format=${format}&projectId=project-1`));
+  assert.deepEqual(calls.map(({ filename }) => filename),
+    ["CBAM Monitoring Plan.docx", "CBAM Monitoring Plan EN.docx", "CBAM Monitoring Plan ZH-EN.docx"]);
+});
+
 test("assigned preparer can edit yearly products, facilities and routes; reviewer remains read only", () => {
   const content = { ...scope, links: [{ id: "route-1", ...scope.links[0], processSummary: "冷轧" }] };
   const detail = { projectId: "project-1", content, scope: { confirmation: { current: true } } };
