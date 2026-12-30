@@ -619,18 +619,20 @@ async function monitoringPlanFile(actor, { projectId, asExpert = false, format =
     const state = await planState(client, project.tenant_id, projectId);
     if (!state?.published) throw fail("RESOURCE_NOT_FOUND", 404, "尚无已发布的监测计划");
     if (format === "summary") return monitoringPlanWorkbook(state.published, project.service_year);
-    if (!["formal", "bilingual"].includes(format)) throw fail("VALIDATION_FAILED", 400, "计划文件格式不正确");
+    if (!["formal", "english", "bilingual"].includes(format)) throw fail("VALIDATION_FAILED", 400, "计划文件格式不正确");
     if (state.published.status !== "SIGNED" || state.published.current === false || annexReadiness(state.published.content).missing.length)
       throw fail("VALIDATION_FAILED", 400, "正式计划尚未完成、签收，或年度范围已有变化");
-    const bilingual = format === "bilingual" ? state.bilingual : null;
-    if (format === "bilingual" && (state.published.content.languageWorkflow !== "ZH_FIRST"
+    const bilingual = format === "english" || format === "bilingual" ? state.bilingual : null;
+    if (bilingual || format === "english" || format === "bilingual") {
+      if (state.published.content.languageWorkflow !== "ZH_FIRST"
       || bilingual?.status !== "APPROVED" || bilingual.planId !== state.published.id
       || bilingual.sourceContentSha256 !== state.published.contentSha256
       || translationProgress(bilingual.translations).missing.length
       || !appendixDeliveryProgress(bilingual.translations, state.published.content).total
       || appendixDeliveryProgress(bilingual.translations, state.published.content).missing.length
-      || translationSha(bilingual.sourceContentSha256, bilingual.translations) !== bilingual.translationSha256))
-      throw fail("VALIDATION_FAILED", 400, "中英对照稿的章节或附表尚未完成独立复核，或中文来源版本已变化");
+      || translationSha(bilingual.sourceContentSha256, bilingual.translations) !== bilingual.translationSha256)
+        throw fail("VALIDATION_FAILED", 400, "英文译稿的章节或附表尚未完成独立复核，或中文来源版本已变化");
+    }
     const tenant = (await client.query("SELECT name FROM tenants WHERE id = $1", [project.tenant_id])).rows[0];
     const item13 = state.published.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 13);
     const diagram = (await client.query(
@@ -647,7 +649,7 @@ async function monitoringPlanFile(actor, { projectId, asExpert = false, format =
     if (crypto.createHash("sha256").update(diagramBytes).digest("hex") !== diagram.sha256)
       throw fail("CONFLICT", 409, "边界图原件校验失败，不能生成正式计划");
     return monitoringPlanDocument(state.published, project.service_year, tenant?.name || "Operator",
-      { ...diagram, bytes: diagramBytes }, bilingual);
+      { ...diagram, bytes: diagramBytes }, bilingual, format === "english");
   }, options);
 }
 

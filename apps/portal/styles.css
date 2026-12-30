@@ -8786,6 +8786,16 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-bilingual .plan-annex-row > summary strong { color: var(--ink); }
 .plan-bilingual .plan-annex-row__body { margin: 0; padding: 12px 18px; background: var(--surface-subtle); }
 .plan-translation-form, .plan-bilingual-review { display: grid; gap: 16px; padding: 18px; }
+.plan-translation-source { white-space: pre-line; overflow-wrap: anywhere; }
+.plan-diagram-upload { display: grid; gap: 12px; padding: 16px; background: var(--surface-subtle); border-radius: var(--radius-md); }
+.plan-diagram-upload > p { margin: 0; color: var(--muted); line-height: 1.55; }
+.plan-diagram-upload img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; background: #fff; border: 1px solid var(--line); }
+.plan-diagram-upload img[hidden] { display: none; }
+.plan-diagram-upload .action-bar { align-items: center; flex-wrap: wrap; }
+.plan-diagram-upload [role="status"] { min-height: 1.3em; }
+.plan-appendix-group > summary { cursor: pointer; font-weight: 600; padding: 14px 0; }
+.plan-translation-dialog .plan-annex-dialog__body label { display: grid; gap: 7px; font-weight: 600; }
+.plan-translation-dialog .plan-annex-dialog__body textarea { width: 100%; }
 .plan-translation-candidate { display: grid; gap: 10px; padding: 16px 18px; border-top: 1px solid var(--line); }
 .plan-translation-candidate > .button { justify-self: start; }
 .plan-translation-candidate > small { max-width: 74ch; color: var(--muted); line-height: 1.55; }

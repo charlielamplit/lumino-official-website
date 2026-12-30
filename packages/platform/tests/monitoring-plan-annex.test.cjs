@@ -160,4 +160,11 @@ test("Chinese first plan exports the signed Chinese confirmation copy", async ()
   assert.match(xml, /Reviewed English appendix text/);
   assert.match(xml, /适用性 \/ Applicability/);
   assert.match(xml, /Translation SHA-256/);
+  const english = await monitoringPlanDocument(signed, 2026, "Operator", diagram, bilingual, true);
+  assert.match(english.filename, /en-reviewed\.docx$/);
+  const englishXml = Buffer.from(unzipSync(english.bytes)["word/document.xml"]).toString("utf8");
+  assert.match(englishXml, /Appendix A · Data sources and methods/);
+  assert.match(englishXml, /Reviewed English appendix text/);
+  assert.doesNotMatch(englishXml, /企业和复核人员已核对本项目/);
+  assert.doesNotMatch(englishXml, /译文复核/);
 });

@@ -21,6 +21,69 @@
     if (!response.ok || result.ok === false) throw Object.assign(new Error(result.error?.message || "上传失败，请稍后重试。"), { code: result.error?.code });
     return result.data;
   }
+  function planDiagramCandidate(routes, revision, confirmed = false) {
+    if (!routes?.length) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 1440;
+    canvas.height = 230 + routes.length * 190;
+    if (canvas.height > 8192) throw new Error("生产路线过多，请先按设施拆分范围后再生成图样。");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("浏览器无法绘制图样，请更换浏览器重试。");
+    const ink = "#17241d";
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = ink; ctx.font = "bold 34px Arial, sans-serif";
+    ctx.fillText(confirmed ? "工艺关系与设施边界示意图 · 专家已确认" : "工艺关系与设施边界示意图 · 专家待确认", 60, 68);
+    ctx.fillStyle = "#52645b"; ctx.font = "22px Arial, sans-serif";
+    ctx.fillText(`依据已确认年度范围 · 第 ${revision} 版 · ${routes.length} 条产品路线`, 60, 108);
+    ctx.fillText("图中仅陈述已记录的关系；空缺事项保留待核实标记。", 60, 143);
+    const columns = [60, 405, 750, 1095];
+    const titles = ["投入 / 前体", "设施边界", "工序 / 外协", "产出产品"];
+    const lines = (value, max = 19) => {
+      const chars = [...String(value || "待核实")]; const rows = []; let line = "";
+      for (const char of chars) {
+        if (ctx.measureText(line + char).width > 270 && line) { rows.push(line); line = char; }
+        else line += char;
+      }
+      if (line) rows.push(line);
+      return rows.slice(0, 3).map((part, i) => i === 2 && rows.length > 3 ? `${part.slice(0, max)}…` : part);
+    };
+    routes.forEach((route, index) => {
+      const y = 170 + index * 190;
+      ctx.fillStyle = "#f1f5f2"; ctx.fillRect(48, y, 1344, 166);
+      const values = [route.precursors?.length ? route.precursors.map((item) => `CN ${item.cnCode || "待核实"}`).join("、") : "投入待核实",
+        `${route.facility || "设施待核实"}${route.location ? ` · ${route.location}` : " · 地点待核实"}`,
+        `${route.process || "工序待核实"}${route.outsourced?.length ? `；外协 ${route.outsourced.map((step) => step.step || "工序待核实").join("、")}` : ""}`,
+        `${route.product || "产品待核实"} · CN ${route.cnCode || "待核实"}`];
+      columns.forEach((x, col) => {
+        ctx.fillStyle = col === 1 ? "#e2f0e8" : "#ffffff"; ctx.fillRect(x, y + 14, 295, 138);
+        ctx.strokeStyle = col === 1 ? "#08764f" : "#c5d1ca"; ctx.lineWidth = 2; ctx.strokeRect(x, y + 14, 295, 138);
+        ctx.fillStyle = "#08764f"; ctx.font = "bold 20px Arial, sans-serif"; ctx.fillText(titles[col], x + 14, y + 43);
+        ctx.fillStyle = ink; ctx.font = "21px Arial, sans-serif";
+        lines(values[col]).forEach((line, row) => ctx.fillText(line, x + 14, y + 78 + row * 28));
+        if (col < 3) { ctx.fillStyle = "#08764f"; ctx.font = "bold 28px Arial, sans-serif"; ctx.fillText("→", x + 304, y + 92); }
+      });
+    });
+    ctx.fillStyle = "#995500"; ctx.font = "20px Arial, sans-serif";
+    ctx.fillText(confirmed
+      ? "图示仅覆盖已确认的结构化关系；计量点、排放点及详细边界以监测计划正文核定内容为准。"
+      : "待专家核实：计量点、排放点、工序先后与实际边界归属；本图尚非受控正式图件。", 60, canvas.height - 28);
+    const image = canvas.toDataURL("image/png");
+    return image.length <= 4_194_304 ? image : canvas.toDataURL("image/jpeg", 0.86);
+  }
+  function preparePlanDiagram(dialog) {
+    const box = dialog?.querySelector("[data-plan-diagram-upload]");
+    if (!box) return;
+    const preview = box.querySelector("[data-plan-diagram-preview]");
+    const confirm = box.querySelector("[data-plan-diagram-confirm]");
+    const feedback = box.querySelector("[data-plan-diagram-feedback]");
+    try {
+      const plan = expertReview.detail?.monitoringPlan?.latest;
+      const image = planDiagramCandidate(plan?.processFlowDraft, plan?.revision);
+      if (!image) return;
+      preview.src = image; preview.hidden = false; confirm.hidden = false;
+      feedback.textContent = "请对照原件核对图样。确认后进入安全检查；检查通过后还须将图件关联本章并认可正文。";
+    } catch (error) { feedback.textContent = error.message; }
+  }
   async function loadExpertReview(selection = expertReview.selected) {
     expertReview.loading = true;
     try {
@@ -47,6 +110,21 @@
     const topics = plan.content.sections.find((section) => section.id === "annex")?.items.filter((item) => item.number !== 1) || [];
     const appendicesReady = translation?.appendixProgress?.total > 0
       && translation.appendixProgress.done === translation.appendixProgress.total;
+    const appendixRows = translation?.appendixRows || [];
+    const appendixList = ["数据来源与方法", "逐设施质量控制", "监测台账字段表"].map((group) => {
+      const rows = appendixRows.filter((row) => row.group === group);
+      const done = rows.filter((row) => !translation.appendixProgress?.missing.includes(row.key)).length;
+      return `<details class="plan-appendix-group"><summary>${safe(group)} · ${done}/${rows.length} 项已填</summary><div class="plan-annex__list">${rows.map((row) => {
+        const translated = translation.translations?.appendices?.[row.key] || {};
+        const suggestion = translation.suggestions?.appendices?.[row.key];
+        const complete = !translation.appendixProgress?.missing.includes(row.key);
+        return `<details class="plan-annex-row" data-plan-appendix-row="${safe(row.key)}"><summary><strong>${safe(row.title)}</strong> · ${complete ? "译文已填，待复核" : "待翻译"}</summary>
+          <div class="plan-annex-row__body"><strong>已确认中文</strong><p class="plan-translation-source" lang="zh-CN">${safe(row.sourceText)}</p></div>
+          <div class="plan-annex-row__body"><strong>英文对照</strong><p class="plan-translation-source" lang="en">${safe(translated.englishTitle || "待填写英文标题")}${translated.englishText ? `\n${safe(translated.englishText)}` : ""}</p></div>
+          ${preparer && translation.status === "DRAFT" ? `<button class="button button--secondary button--sm" type="button" data-plan-appendix-open>编辑本项译文</button>
+            <dialog class="plan-annex-dialog plan-translation-dialog" aria-label="编辑${safe(row.title)}英文译文"><form class="plan-appendix-translation-form" data-project="${safe(d.projectId)}" data-key="${safe(row.key)}"><div class="plan-annex-dialog__head"><div><small>${safe(group)}</small><h3>编辑附表译文</h3></div><button class="button button--secondary button--sm" type="button" data-plan-appendix-close>关闭</button></div><div class="plan-annex-dialog__body"><strong>已确认中文</strong><p class="plan-translation-source" lang="zh-CN">${safe(row.sourceText)}</p>${d.monitoringPlan?.agentEnabled && d.monitoringPlan?.agentAvailable ? `<div class="plan-translation-candidate"><button class="button button--secondary button--sm" type="button" data-plan-appendix-suggest> ${suggestion ? "重新生成英文候选" : "生成英文候选"}</button><small>仅发送本项已签收的中文附表内容；候选须由专家逐项核改并保存。</small>${suggestion ? `<div><strong>Agent 候选 · 待专家审查</strong><p lang="en">${safe(suggestion.englishTitle)}<br>${safe(suggestion.englishText)}</p><button class="text-button" type="button" data-plan-appendix-adopt>放入编辑区</button></div>` : ""}</div>` : ""}<label>英文标题<input name="englishTitle" maxlength="300" value="${safe(translated.englishTitle || "")}" required></label><label>英文内容<textarea name="englishText" rows="8" maxlength="6000" required>${safe(translated.englishText || "")}</textarea></label></div><div class="plan-annex-dialog__foot"><button class="button button--primary" type="submit">保存本项译文</button></div><p role="status"></p></form></dialog>` : ""}</details>`;
+      }).join("")}</div></details>`;
+    }).join("");
     const stage = { DRAFT: "英文译稿编制中", IN_REVIEW: "待独立对照复核", APPROVED: appendicesReady ? "已复核，可交付" : "章节译文已复核 · 附表待翻译" };
     return `<section class="plan-bilingual" aria-label="中英对照交付"><div class="plan-tab-intro"><h3>中英对照交付</h3><p>来源：企业已确认的第 ${safe(plan.revision)} 版中文计划。英文译文单独留痕，不修改已签收的中文内容；逐章核对术语、数值、适用性与证据编号后，交另一位人员独立复核。</p></div>
       ${!translation ? preparer ? `<div class="action-bar"><button class="button button--primary button--sm" type="button" data-plan-bilingual-start="${safe(d.projectId)}">建立英文译稿</button></div>` : "<p>等待编制专家建立英文译稿。</p>" : `<div class="plan-annex__head"><h4>${stage[translation.status] || translation.status}</h4><span>${safe(translation.progress?.done || 0)}/${safe(translation.progress?.total || 21)} 章译文已填写 · ${safe(translation.appendixProgress?.done || 0)}/${safe(translation.appendixProgress?.total || 0)} 项附表译文</span></div>
@@ -61,9 +139,10 @@
             ${preparer && translation.status === "DRAFT" ? `<div class="plan-translation-candidate"><button class="button button--secondary button--sm" type="button" data-plan-translation-suggest="${item.number}" data-project="${safe(d.projectId)}" ${d.monitoringPlan?.agentEnabled && d.monitoringPlan?.agentAvailable ? "" : "disabled"}>${suggestion ? "重新生成英文候选" : "生成英文候选"}</button><small>点击后仅向 Aiberm 发送本章已签收的中文正文、依据和证据编号；按章调用模型，结果须由专家核改。</small>${suggestion ? `<div class="plan-annex-row__body"><strong>Agent 候选 · 待专家审查</strong><p lang="en">${safe(suggestion.englishText)}</p><small>Basis: ${safe(suggestion.englishBasis)} · ${safe(suggestion.model)}</small><div class="action-bar"><button class="button button--secondary button--sm" type="button" data-plan-translation-adopt="${item.number}">放入编辑区</button></div></div>` : ""}<p role="status"></p></div>` : ""}
             ${preparer && translation.status === "DRAFT" ? `<form class="plan-translation-form" data-project="${safe(d.projectId)}" data-number="${item.number}"><label>英文正文<textarea name="englishText" rows="5" maxlength="6000" placeholder="逐句对应已确认的中文内容；不得增加新事实。">${safe(translated.englishText || "")}</textarea></label><label>英文判断依据<textarea name="englishBasis" rows="2" maxlength="2000" placeholder="翻译已确认的判断依据。">${safe(translated.englishBasis || "")}</textarea></label><div class="action-bar"><button class="button button--secondary button--sm" type="submit">保存本章译文</button></div><p role="status"></p></form>` : `<div class="plan-annex-row__body"><strong>英文对照</strong><p lang="en">${safe(translated.englishText || "待编制")}</p><small>Basis: ${safe(translated.englishBasis || "待编制")}</small></div>`}</details>`;
         }).join("")}</div>
-        ${preparer && translation.status === "DRAFT" ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-bilingual-submit="${safe(d.projectId)}">提交章节译文复核</button></div>` : ""}
-        ${reviewer && translation.status === "IN_REVIEW" ? `<form class="plan-bilingual-review" data-project="${safe(d.projectId)}" data-sha="${safe(translation.translationSha256)}"><label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000" placeholder="逐章核对中文来源与英文译文；退回时指出具体章节。"></textarea></label><div class="action-bar"><button class="button button--primary" type="submit" name="decision" value="APPROVED">章节译文复核通过</button><button class="button button--secondary" type="submit" name="decision" value="RETURNED">退回修改</button></div><p role="status"></p></form>` : ""}
-        ${translation.status === "APPROVED" ? `${appendicesReady ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-expert-plan-bilingual="${safe(d.projectId)}">下载已复核中英对照版</button></div>` : ""}<p><small>中文来源 SHA-256：${safe(translation.sourceContentSha256)}；译文 SHA-256：${safe(translation.translationSha256)}；复核人：${safe(translation.reviewedBy)}。</small></p>` : ""}`}</section>`;
+        <h4>附表英文译文 · ${safe(translation.appendixProgress?.done || 0)}/${safe(translation.appendixProgress?.total || 0)}</h4>${appendixList}
+        ${preparer && translation.status === "DRAFT" ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-bilingual-submit="${safe(d.projectId)}" ${translation.progress?.done === translation.progress?.total && appendicesReady ? "" : "disabled"}>提交完整英文译稿复核</button></div>` : ""}
+        ${reviewer && translation.status === "IN_REVIEW" ? `<form class="plan-bilingual-review" data-project="${safe(d.projectId)}" data-sha="${safe(translation.translationSha256)}"><label>复核意见（退回时必填）<textarea name="note" rows="2" maxlength="2000" placeholder="核对中文来源、21 章与全部附表；退回时指出具体条目。"></textarea></label><div class="action-bar"><button class="button button--primary" type="submit" name="decision" value="APPROVED">完整英文译稿复核通过</button><button class="button button--secondary" type="submit" name="decision" value="RETURNED">退回修改</button></div><p role="status"></p></form>` : ""}
+        ${translation.status === "APPROVED" ? `${!appendicesReady && preparer ? `<div class="action-bar"><button class="button button--primary button--sm" type="button" data-plan-bilingual-start="${safe(d.projectId)}">补齐附表并重新复核</button></div>` : ""}${appendicesReady ? `<div class="action-bar"><button class="button button--secondary button--sm" type="button" data-expert-plan-english="${safe(d.projectId)}">下载已复核英文版</button><button class="button button--secondary button--sm" type="button" data-expert-plan-bilingual="${safe(d.projectId)}">下载已复核中英对照版</button></div>` : ""}<p><small>中文来源 SHA-256：${safe(translation.sourceContentSha256)}；译文 SHA-256：${safe(translation.translationSha256)}；复核人：${safe(translation.reviewedBy)}。</small></p>` : ""}`}</section>`;
   }
   function expertPlan(d) {
     const state = d.monitoringPlan;
@@ -209,7 +288,7 @@
     return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>第 ${safe(shown.revision)} 版中文计划</h3><p class="workbench-quiet">${latest.status === "SIGNED" && (shown.annexReadiness?.done || 0) < 22 ? "当前签收版缺少正式章节；请起草修订版，旧版保持只读。" : editable ? "已确认范围已带入；请依据客户原件逐项核对和修改，未获证实的内容保持待补，再提交独立复核。" : "企业确认事实和执行做法；编制专家核定方法，复核人独立批准。"}</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
       ${draftButton}
       ${monitoringTabs([["body", "计划正文"], ["review", "审核与核实"], ["sources", "资料与候选"], ["versions", "版本与交付"]])}
-      ${monitoringTab("body", "计划正文", `${planWorkload}${monitoringAnnexHtml(shown, "all", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles, audience: canPrepare ? "expert" : "reviewer", templateSuggestions: planSuggestions })}
+      ${monitoringTab("body", "计划正文", `${planWorkload}${monitoringAnnexHtml(shown, "all", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles, diagramUploadMaterialRequestId: editable && scopeMaterial ? scopeMaterial.id : "", audience: canPrepare ? "expert" : "reviewer", templateSuggestions: planSuggestions })}
         <div class="plan-document__appendices">
           <details class="plan-document__appendix" data-plan-related="data"><summary>数据来源与方法 · ${dataWithSources}/${planDataItems.length} 项来源及核对已填</summary><div class="plan-document__appendix-body"><div class="plan-document__appendix-head"><p>逐参数实际来源、计量点、核对规则与责任岗位。保存后由专家随第 07 章一并认可。</p>${editable ? '<button class="button button--secondary button--sm" type="button" data-plan-structured-open="data">编辑数据项</button>' : ""}</div>${monitoringPlanHtml(shown, { sectionIds: ["data", "defaults"], showHead: false })}</div></details>
           <details class="plan-document__appendix" data-plan-related="controls"><summary>逐设施质量控制 · ${reviewedControls}/${planControls.length} 项专家已确认</summary><div class="plan-document__appendix-body"><div class="plan-document__appendix-head"><p>第 22 章的受控明细，按设施核对实际执行程序与凭证。</p>${editable ? '<button class="button button--secondary button--sm" type="button" data-plan-structured-open="controls">编辑控制项</button>' : ""}</div>${monitoringPlanHtml(shown, { sectionIds: ["controls"], showHead: false })}${planControls.length ? "" : missingControlFramework()}</div></details>
@@ -884,6 +963,21 @@
       })();
       return;
     }
+    const appendixForm = event.target.closest(".plan-appendix-translation-form");
+    if (appendixForm) {
+      event.preventDefault();
+      const button = appendixForm.querySelector('[type="submit"]');
+      button.disabled = true;
+      void (async () => { try {
+        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "update_plan_appendix_translation",
+          projectId: appendixForm.dataset.project, key: appendixForm.dataset.key,
+          englishTitle: appendixForm.elements.englishTitle.value.trim(), englishText: appendixForm.elements.englishText.value.trim() }) });
+        await loadExpertReview();
+        document.querySelector('.expert-plan [data-plan-tab="versions"]')?.click();
+        toast("附表译文已保存，仍需独立对照复核。");
+      } catch (error) { appendixForm.querySelector('[role="status"]').textContent = error.message; button.disabled = false; } })();
+      return;
+    }
     const translationForm = event.target.closest(".plan-translation-form");
     if (translationForm) {
       event.preventDefault();
@@ -973,6 +1067,62 @@
     if (form.matches(".expert-verify-close")) void expertSubmit(form, { operation: "close_verification", projectId, conclusion: field("conclusion"), reportRef: field("reportRef"), reportDate: field("reportDate") }, "记录核查结论并结束本次核查？结束后不能再录入发现。");
   });
   document.addEventListener("click", async (event) => {
+    const appendixAdopt = event.target.closest("[data-plan-appendix-adopt]");
+    if (appendixAdopt) {
+      const form = appendixAdopt.closest(".plan-appendix-translation-form");
+      const suggestion = expertReview.detail?.monitoringPlan?.bilingual?.suggestions?.appendices?.[form.dataset.key];
+      if (suggestion) {
+        form.elements.englishTitle.value = suggestion.englishTitle;
+        form.elements.englishText.value = suggestion.englishText;
+        form.querySelector('[role="status"]').textContent = "候选已放入编辑区；请对照中文和原件核改后保存。";
+      }
+      return;
+    }
+    const appendixSuggest = event.target.closest("[data-plan-appendix-suggest]");
+    if (appendixSuggest) {
+      const form = appendixSuggest.closest(".plan-appendix-translation-form");
+      const key = form.dataset.key;
+      appendixSuggest.disabled = true;
+      try {
+        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "suggest_plan_appendix_translation",
+          projectId: form.dataset.project, key }) });
+        await loadExpertReview();
+        document.querySelector('.expert-plan [data-plan-tab="versions"]')?.click();
+        const row = [...document.querySelectorAll("[data-plan-appendix-row]")].find((item) => item.dataset.planAppendixRow === key);
+        if (row) { row.closest(".plan-appendix-group").open = true; row.open = true;
+          row.querySelector(".plan-translation-dialog")?.showModal(); }
+        toast("附表英文候选已生成，请核改并保存。");
+      } catch (error) { form.querySelector('[role="status"]').textContent = error.message; appendixSuggest.disabled = false; }
+      return;
+    }
+    const diagramConfirm = event.target.closest("[data-plan-diagram-confirm]");
+    if (diagramConfirm) {
+      const box = diagramConfirm.closest("[data-plan-diagram-upload]");
+      const preview = box.querySelector("[data-plan-diagram-preview]");
+      const feedback = box.querySelector("[data-plan-diagram-feedback]");
+      const plan = expertReview.detail?.monitoringPlan?.latest;
+      let confirmedImage;
+      try { confirmedImage = planDiagramCandidate(plan?.processFlowDraft, plan?.revision, true); }
+      catch (error) { feedback.textContent = error.message; return; }
+      const base64 = confirmedImage?.split(",", 2)[1];
+      if (!base64 || Math.floor(base64.length * 3 / 4) > 3145728) {
+        feedback.textContent = "生成的图件不可用或超过 3 MiB，请先核对年度范围。"; return;
+      }
+      diagramConfirm.disabled = true;
+      try {
+        const extension = confirmedImage.startsWith("data:image/jpeg") ? "jpg" : "png";
+        await expertEvidenceApi({ projectId: box.dataset.planDiagramUpload, materialRequestId: box.dataset.materialRequest,
+          filename: `CBAM-工艺边界示意图-v${plan.revision}.${extension}`, base64, declaredDocumentType: "OTHER" });
+        preview.src = confirmedImage;
+        feedback.textContent = "图样已确认并保存，等待安全检查。通过后刷新本章，选择图件并保存正文，再通读认可。";
+        toast("图样候选已保存，等待安全检查。");
+      } catch (error) { feedback.textContent = error.message; diagramConfirm.disabled = false; }
+      return;
+    }
+    const appendixOpen = event.target.closest("[data-plan-appendix-open]");
+    if (appendixOpen) { appendixOpen.nextElementSibling?.showModal(); return; }
+    const appendixClose = event.target.closest("[data-plan-appendix-close]");
+    if (appendixClose) { appendixClose.closest("dialog")?.close(); return; }
     const translationAdopt = event.target.closest("[data-plan-translation-adopt]");
     if (translationAdopt) {
       const number = translationAdopt.dataset.planTranslationAdopt;
@@ -1007,12 +1157,13 @@
       } catch (error) { toast(error.message); button.disabled = false; }
       return;
     }
-    const bilingualFile = event.target.closest("[data-expert-plan-bilingual]");
+    const bilingualFile = event.target.closest("[data-expert-plan-bilingual], [data-expert-plan-english]");
     if (bilingualFile) {
+      const english = Boolean(bilingualFile.dataset.expertPlanEnglish);
       bilingualFile.disabled = true;
       try {
-        await downloadFile(`/api/portal-workspace?as=expert&export=monitoring_plan&format=bilingual&projectId=${encodeURIComponent(bilingualFile.dataset.expertPlanBilingual)}`,
-          LuminoAuthStore.getItem("lumino-staff-session-token"), "CBAM Monitoring Plan ZH-EN.docx");
+        await downloadFile(`/api/portal-workspace?as=expert&export=monitoring_plan&format=${english ? "english" : "bilingual"}&projectId=${encodeURIComponent(bilingualFile.dataset.expertPlanEnglish || bilingualFile.dataset.expertPlanBilingual)}`,
+          LuminoAuthStore.getItem("lumino-staff-session-token"), english ? "CBAM Monitoring Plan EN.docx" : "CBAM Monitoring Plan ZH-EN.docx");
       } catch (error) { toast(error.message); } finally { bilingualFile.disabled = false; }
       return;
     }
@@ -1034,7 +1185,8 @@
     }
     const openAnnex = event.target.closest("[data-plan-annex-open]");
     if (openAnnex) {
-      openAnnex.closest(".plan-annex-row")?.querySelector("[data-plan-annex-dialog]")?.showModal();
+      const dialog = openAnnex.closest(".plan-annex-row")?.querySelector("[data-plan-annex-dialog]");
+      dialog?.showModal(); preparePlanDiagram(dialog);
       return;
     }
     const closeAnnex = event.target.closest("[data-plan-annex-close]");
@@ -1064,7 +1216,8 @@
     if (editCandidate) {
       const row = editCandidate.closest(".plan-annex-row");
       editCandidate.closest("dialog")?.close();
-      row?.querySelector("[data-plan-annex-dialog]")?.showModal();
+      const dialog = row?.querySelector("[data-plan-annex-dialog]");
+      dialog?.showModal(); preparePlanDiagram(dialog);
       return;
     }
     const openLedger = event.target.closest("[data-plan-ledger-open]");

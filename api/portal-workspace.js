@@ -190,8 +190,12 @@ export default async function handler(request, response) {
                   : body.operation === "start_plan_bilingual" ? await platformDb.startMonitoringPlanBilingual(staff, { projectId, requestId })
                   : body.operation === "suggest_plan_translation" ? await platformDb.suggestMonitoringPlanTranslation(staff, {
                     projectId, number: body.number, requestId })
+                  : body.operation === "suggest_plan_appendix_translation" ? await platformDb.suggestMonitoringPlanAppendixTranslation(staff, {
+                    projectId, key: body.key, requestId })
                   : body.operation === "update_plan_translation" ? await platformDb.updateMonitoringPlanTranslation(staff, {
                     projectId, number: body.number, englishText: body.englishText, englishBasis: body.englishBasis, requestId })
+                  : body.operation === "update_plan_appendix_translation" ? await platformDb.updateMonitoringPlanAppendixTranslation(staff, {
+                    projectId, key: body.key, englishTitle: body.englishTitle, englishText: body.englishText, requestId })
                   : body.operation === "submit_plan_bilingual" ? await platformDb.submitMonitoringPlanBilingual(staff, { projectId, requestId })
                   : body.operation === "review_plan_bilingual" ? await platformDb.reviewMonitoringPlanBilingual(staff, {
                     projectId, expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, requestId })
@@ -214,7 +218,7 @@ export default async function handler(request, response) {
                       projectId, kind: body.kind, key: body.key, requestId })
                     : body.operation === "publish_plan" ? await platformDb.publishMonitoringPlan(staff, { projectId, requestId })
                       : body.operation === "review_plan" ? await platformDb.reviewMonitoringPlan(staff, { projectId, planId: body.planId,
-                        expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, samePersonReason: body.samePersonReason, requestId })
+                        expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, requestId })
                       : body.operation === "comment_plan" ? await platformDb.commentMonitoringPlan(staff, { projectId, section: body.section, text: body.text, asExpert: true, requestId })
                         : body.operation === "propose_fuel_factor" ? await platformDb.proposeFuelFactor(staff, { projectId, dataItemCode: body.dataItemCode, ncv: body.ncv, ef: body.ef, source: body.source, requestId })
                           : body.operation === "review_fuel_factor" ? await platformDb.reviewFuelFactor(staff, { projectId, proposalId: body.proposalId,

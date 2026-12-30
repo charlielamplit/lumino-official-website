@@ -260,8 +260,28 @@ test("assigned preparer can add source files in the plan while reviewer cannot",
   assert.match(expert, /上传原件/);
   assert.match(expert, /重新核对并更新|核对并建立清单/);
   assert.match(expert, /此操作不重新解析文件，也不改动已保存的计划正文/);
+  assert.match(expert, /data-plan-diagram-upload="project-1" data-material-request="material-1"/);
+  assert.match(expert, /Agent 自动生成图样候选/);
+  assert.match(expert, /data-plan-diagram-confirm hidden/);
+  assert.doesNotMatch(expert, /data-plan-diagram-send/);
   const reviewer = renderExpert({ ...detail, assignmentRole: "REVIEWER" });
   assert.doesNotMatch(reviewer, /data-expert-source-upload=/);
+  assert.doesNotMatch(reviewer, /data-plan-diagram-upload=/);
+});
+
+test("Agent workflow draws a source-based diagram candidate and marks unknown monitoring points", () => {
+  const labels = [];
+  const context = { fillRect() {}, strokeRect() {}, measureText: (value) => ({ width: value.length * 15 }),
+    fillText: (value) => labels.push(value) };
+  const canvas = { getContext: () => context, toDataURL: () => "data:image/png;base64,AA==" };
+  const draw = vm.runInNewContext(`${source}\n${expertSource}\nplanDiagramCandidate`, {
+    safe, statusChip: (value) => `<chip>${value}</chip>`,
+    document: { addEventListener() {}, createElement: () => canvas },
+  });
+  assert.equal(draw(processFlowDraft(scope), 2), "data:image/png;base64,AA==");
+  assert.ok(labels.some((value) => value.includes("钢板")));
+  assert.ok(labels.some((value) => value.includes("投入待核实")));
+  assert.ok(labels.some((value) => value.includes("计量点、排放点")));
 });
 
 test("chapter translation stays private and cannot be offered as a complete bilingual deliverable", () => {
@@ -279,7 +299,7 @@ test("chapter translation stays private and cannot be offered as a complete bili
   assert.match(expert, /Agent 候选 · 待专家审查/);
   assert.match(expert, /data-plan-translation-adopt="2"/);
   assert.match(expert, /data-plan-translation-suggest="2"/);
-  assert.match(expert, /提交章节译文复核/);
+  assert.match(expert, /提交完整英文译稿复核/);
   assert.match(expert, /附表尚未全部翻译/);
   const customer = (state) => renderCustomer({ user: { roles: ["customer_admin"] }, tenant: { isDemo: false },
     monitoringPlan: [{ projectId: "project-1", published: signed, bilingual: state, revisions: [] }], assets: [] },
@@ -287,9 +307,28 @@ test("chapter translation stays private and cannot be offered as a complete bili
   assert.doesNotMatch(customer(null), /data-plan-format="bilingual"/);
   const reviewer = renderExpert({ ...base, assignmentRole: "REVIEWER", monitoringPlan: { ...base.monitoringPlan,
     bilingual: { ...bilingual, status: "IN_REVIEW", translationSha256: "b".repeat(64), suggestions: {} } } });
-  assert.match(reviewer, /章节译文复核通过/);
+  assert.match(reviewer, /完整英文译稿复核通过/);
   assert.doesNotMatch(reviewer, /data-plan-translation-suggest=/);
   assert.doesNotMatch(customer({ ...bilingual, status: "APPROVED" }), /data-plan-format="bilingual"/);
+  const legacyExpert = renderExpert({ ...base, assignmentRole: "EXPERT", monitoringPlan: { ...base.monitoringPlan,
+    bilingual: { ...bilingual, status: "APPROVED", appendixProgress: { done: 0, total: 1, missing: ["data:old"] } } } });
+  assert.match(legacyExpert, /补齐附表并重新复核/);
+  const appendixRows = require("../packages/platform/monitoring-plan-bilingual.js").appendixTranslationRows(content);
+  const appendixDraft = renderExpert({ ...base, assignmentRole: "EXPERT", monitoringPlan: { ...base.monitoringPlan,
+    bilingual: { ...bilingual, appendixRows, appendixProgress: { done: 0, total: appendixRows.length,
+      missing: appendixRows.map((item) => item.key) } } } });
+  assert.match(appendixDraft, /data-plan-appendix-suggest/);
+  assert.match(appendixDraft, /plan-appendix-translation-form/);
+  const complete = { ...bilingual, status: "APPROVED", progress: { done: 21, total: 21 },
+    appendixRows, appendixProgress: { done: appendixRows.length, total: appendixRows.length, missing: [] },
+    translations: { appendices: Object.fromEntries(appendixRows.map((item) => [item.key, {
+      englishTitle: `Reviewed ${item.key}`, englishText: "The signed monitoring source was reviewed." }])) } };
+  const delivered = customer(complete);
+  assert.match(delivered, /data-plan-format="english"/);
+  assert.match(delivered, /data-plan-format="bilingual"/);
+  const expertComplete = renderExpert({ ...base, assignmentRole: "EXPERT", monitoringPlan: { ...base.monitoringPlan, bilingual: complete } });
+  assert.match(expertComplete, /data-expert-plan-english="project-1"/);
+  assert.match(expertComplete, /data-expert-plan-bilingual="project-1"/);
 });
 
 test("unfinished Chinese draft explains the future bilingual steps without enabling translation", () => {

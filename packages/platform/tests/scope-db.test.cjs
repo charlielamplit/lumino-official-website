@@ -469,6 +469,36 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   for (let number = 2; number <= 22; number += 1) await db.updateMonitoringPlanTranslation(expert, { projectId, number,
     englishText: `The confirmed Chinese source for chapter ${number} was compared with the original records and the applicable boundary.`,
     englishBasis: "Site-specific reviewed basis and evidence." });
+  await assert.rejects(db.submitMonitoringPlanBilingual(expert, { projectId }),
+    { code: "VALIDATION_FAILED", message: /附表/ }, "chapter translations alone cannot enter review");
+  const legacyRow = (await query("SELECT id, translations FROM monitoring_plan_bilingual WHERE plan_id = $1", [plan.id]))[0];
+  const legacySha = require("../monitoring-plan-bilingual.js").translationSha(plan.contentSha256, legacyRow.translations);
+  await query(`UPDATE monitoring_plan_bilingual SET status = 'APPROVED', translation_sha256 = $2,
+    reviewed_by = $3, reviewed_at = now() WHERE id = $1`, [legacyRow.id, legacySha, reviewer.userId]);
+  assert.equal((await customerView()).bilingual, null, "historical chapter-only approval is not a deliverable");
+  const completion = await db.startMonitoringPlanBilingual(expert, { projectId });
+  assert.equal(completion.created, true, "legacy approval gets a new controlled completion draft");
+  assert.notEqual(completion.id, legacyRow.id);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).bilingual.progress.done, 21,
+    "reviewed chapter text is carried into the completion draft");
+  assert.equal((await query("SELECT status FROM monitoring_plan_bilingual WHERE id = $1", [legacyRow.id]))[0].status,
+    "APPROVED", "historical approval remains immutable");
+  const appendixRows = require("../monitoring-plan-bilingual.js").appendixTranslationRows(plan.content);
+  assert.ok(appendixRows.length > 0, "signed source includes reviewable appendices");
+  let appendixPrompt = "";
+  await db.suggestMonitoringPlanAppendixTranslation(expert, { projectId, key: appendixRows[0].key }, { config: {
+    key: "test", base: "https://aiberm.com/v1", model: "test-model", provider: "aiberm.com", maxTokens: 2200 },
+  fetchImpl: async (_url, init) => { appendixPrompt = JSON.parse(init.body).messages[0].content; return { ok: true, json: async () => ({
+    choices: [{ message: { content: JSON.stringify({ englishTitle: "Reviewed source and method",
+      englishText: "The accepted Chinese source describes the monitoring record and method for this item." }) } }],
+    usage: { prompt_tokens: 40, completion_tokens: 24 } }) }; } });
+  assert.match(appendixPrompt, /中文内容/);
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).bilingual.suggestions.appendices[appendixRows[0].key].model,
+    "test-model");
+  assert.equal((await customerView()).bilingual, null, "appendix candidate remains preparer-only");
+  for (const item of appendixRows) await db.updateMonitoringPlanAppendixTranslation(expert, { projectId, key: item.key,
+    englishTitle: `Reviewed English title for ${item.key}`,
+    englishText: "The signed Chinese source and the corresponding monitoring records were compared by the preparing expert." });
   const translation = await db.submitMonitoringPlanBilingual(expert, { projectId });
   await assert.rejects(db.updateMonitoringPlanTranslation(expert, { projectId, number: 2, englishText: "Changed after submission" }), { code: "CONFLICT" });
   await assert.rejects(db.reviewMonitoringPlanBilingual(expert, { projectId, expectedSha256: translation.translationSha256,
@@ -486,11 +516,16 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     decision: "APPROVED", note: "逐章对照中文来源与证据编号" });
   const approved = (await db.expertMonitoringPlan(expert, projectId)).bilingual;
   assert.deepEqual([approved.status, approved.progress.done, approved.reviewedBy], ["APPROVED", 21, "复核员"]);
-  assert.ok(approved.appendixProgress.missing.length > 0, "signed data, controls and ledgers still require English translation");
-  assert.equal((await customerView()).bilingual, null, "chapter-only translation cannot be presented as a complete deliverable");
+  assert.deepEqual([approved.appendixProgress.done, approved.appendixProgress.total], [appendixRows.length, appendixRows.length]);
+  assert.equal((await customerView()).bilingual.status, "APPROVED", "customer sees reviewed complete translation");
   await assert.rejects(db.updateMonitoringPlanTranslation(expert, { projectId, number: 2, englishText: "Changed after approval" }), { code: "CONFLICT" });
-  await assert.rejects(db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get }),
-    { code: "VALIDATION_FAILED", message: /附表/ });
+  await assert.rejects(db.updateMonitoringPlanAppendixTranslation(expert, { projectId, key: appendixRows[0].key,
+    englishTitle: "Changed after approval" }), { code: "CONFLICT" });
+  const pairedFile = await db.monitoringPlanFile(who.session, { projectId, format: "bilingual" }, { readEvidence: store.get });
+  const englishFile = await db.monitoringPlanFile(who.session, { projectId, format: "english" }, { readEvidence: store.get });
+  assert.match(pairedFile.filename, /zh-en-reviewed\.docx$/);
+  assert.match(englishFile.filename, /en-reviewed\.docx$/);
+  assert.equal(englishFile.bytes.subarray(0, 4).toString("hex"), "504b0304");
   const quarters = db.quartersSoFar(2026);
   // Production annual by edit, precursor quarterly, supplier and contractor annual;
   // five supporting original-record packs are annual, while fuel creates none.
