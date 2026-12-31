@@ -24,6 +24,8 @@ const DOCUMENTS = { ENERGY_INVOICE: "能源账单", METER_RECORD: "仪表读数"
   PURCHASE_INVOICE: "采购发票", GOODS_RECEIPT: "入库单", MATERIAL_ISSUE: "领料单", SUPPLIER_DECLARATION: "供应商排放声明", VERIFICATION_REPORT: "核查报告",
   CONTRACTOR_BATCH_RECORD: "外协厂批次计量记录", CONTRACTOR_CONFIRMATION: "外协厂年度数据确认函", UNCLASSIFIED: "未声明" };
 const SEVERITY_LABELS = { NON_CONFORMITY: "不符合项", MISSTATEMENT: "错报", RECOMMENDATION: "改进建议" };
+const CONTROL_RECORD_LABELS = { CALIBRATION_CERTIFICATE: "仪表校准证书", INTERNAL_REVIEW: "内部核对表", OUTSOURCED_CONTROL: "外协方控制记录",
+  IT_CONTROL: "信息系统控制记录", CORRECTION_RECORD: "异常与纠正记录", OTHER: "其他控制记录" };
 
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
@@ -299,6 +301,124 @@ async function externalCloseVerification(token, { conclusion, reportRef, reportD
   }, options);
 }
 
+function controlEvidenceSheets(plan, links) {
+  const controls = plan.content?.sections?.find((section) => section.id === "controls")?.items || [];
+  const byKey = new Map(controls.map((control) => [control.key, control]));
+  const currentCount = (key) => links.filter((link) => link.control_key === key && link.file_state === "当前").length;
+  const controlRows = [["计划版本", "计划 SHA-256", "设施", "控制类别", "适用性", "实际程序", "频次或触发条件", "责任岗位", "形成的记录及位置", "不适用原因", "当前关联原件", "资料状态"],
+    ...(controls.length ? controls.map((control) => {
+      const count = currentCount(control.key);
+      return [plan.revision, plan.content_sha256 || "", control.facilityName, control.title,
+        { APPLICABLE: "适用", NOT_APPLICABLE: "不适用", UNDECIDED: "待判断" }[control.applicability] || "待判断",
+        control.procedure || "", control.frequency || "", control.ownerRole || "", control.record || "", control.reason || "", count,
+        control.applicability === "APPLICABLE" ? count ? "已关联原件，内容待核查" : "未关联原件，不代表未执行"
+          : control.applicability === "NOT_APPLICABLE" ? "不适用理由待核查" : "适用性待确认"];
+    }) : [[plan.revision, plan.content_sha256 || "", "", "历史计划无结构化控制项", "", "", "", "", "", "", "", "待补充"]])];
+  const evidenceRows = [["计划版本", "设施", "控制类别", "覆盖起", "覆盖止", "设备或流程", "责任岗位", "原件文件名", "原件 SHA-256", "资产版本 ID", "登记人", "登记时间", "发起核查时原件状态", "核验状态", "记录类别"],
+    ...links.map((link) => { const control = byKey.get(link.control_key); return [plan.revision, control?.facilityName || "历史设施",
+      control?.title || link.control_key, link.period_start, link.period_end, link.subject, link.owner_role,
+      link.filename, link.sha256, link.asset_version_id, link.registered_by_name,
+      new Date(link.registered_at).toISOString().replace("T", " ").slice(0, 16), link.file_state, "已归档，内容待核查",
+      CONTROL_RECORD_LABELS[link.record_type] || CONTROL_RECORD_LABELS.OTHER]; })];
+  return [{ name: "监测控制清单", rows: controlRows, widths: [12, 66, 20, 24, 12, 58, 22, 18, 36, 30, 16, 26] },
+    { name: "控制证据索引", rows: evidenceRows, widths: [12, 20, 24, 12, 12, 26, 18, 30, 66, 40, 14, 20, 24, 24, 22] }];
+}
+
+function controlFindingSheet(plan, findings) {
+  const controls = new Map((plan.content?.sections?.find((section) => section.id === "controls")?.items || []).map((item) => [item.key, item]));
+  const contextLabel = (item) => {
+    try {
+      if (item.precursor_key) {
+        const [cn, sourcing, supplier, country, producer] = JSON.parse(item.precursor_key);
+        return `前体 CN ${cn} · ${sourcing === "OWN" ? "自产" : [supplier, producer, country].filter(Boolean).join(" · ")}`;
+      }
+      if (item.step_key) return `外协 ${JSON.parse(item.step_key).join(" · ")}`;
+    } catch { return "历史记录：上下文待核对"; }
+    return "";
+  };
+  return { name: "异常与纠正登记", widths: [12, 66, 22, 24, 18, 36, 12, 12, 18, 40, 30, 66, 42, 20, 25, 25, 24, 24, 20, 42, 42, 20, 40, 42], rows: [
+    ["计划版本", "计划 SHA-256", "设施", "控制项", "数据项", "前体或外协工序", "期间起", "期间止", "来源", "来源数值版本或候选 ID", "原件", "原件 SHA-256", "登记的问题及动作", "登记人", "原数值与确认人", "当前数值与确认人", "版本状态", "核验状态", "企业处理结论", "实际处理动作", "复核方法与结论", "具名核对人", "处理数值版本 ID", "同一人复核原因"],
+    ...findings.map((item) => {
+      const control = controls.get(item.control_key);
+      const original = item.fact_version_id ? `${item.original_value} ${item.original_unit} · ${item.original_confirmed_by}`
+        : item.source_kind === "CANDIDATE" ? `${item.original_value} ${item.original_unit} · 待确认` : "";
+      const latest = item.latest_version_id && item.latest_version_id !== item.fact_version_id
+        ? `${item.latest_value} ${item.latest_unit} · ${item.latest_confirmed_by}` : "";
+      return [plan.revision, plan.content_sha256 || "", control?.facilityName || "历史设施", control?.title || item.control_key,
+        `${item.data_item_code}${item.product_name ? ` · ${item.product_name}` : ""}`, contextLabel(item), item.period_start, item.period_end,
+        { GAP: "缺口", CANDIDATE: "待确认数值", FACT_VERSION: "已确认数值" }[item.source_kind] || item.source_kind,
+        item.fact_version_id || item.candidate_id || "", item.filename || "", item.sha256 || "", item.description,
+        item.registered_by_name, original, latest,
+        latest ? item.source_kind === "CANDIDATE" ? "候选已确认，处理结果待复核" : "已有更正版本，待复核" : item.source_kind === "GAP" ? "缺口补齐情况待核对"
+          : item.source_kind === "CANDIDATE" ? "数值待确认或退回" : "尚无更正版本",
+        item.resolution_id ? item.resolution_current ? "企业已具名处理，仍待第三方核查" : "处理后数值又变化，需重新评估"
+          : "待企业具名处理，非核查结论",
+        { CORRECTED: "数值已更正", FILLED: "缺口已补齐", CONFIRMED: "候选已确认", UNCHANGED: "核对后维持原值" }[item.outcome] || "",
+        item.action_taken || "", item.verification_note || "", item.verified_by_name || "", item.resolved_fact_version_id || "",
+        item.same_person_reason || ""];
+    }),
+  ] };
+}
+
+async function frozenControlEvidenceSheets(client, tenantId, projectId) {
+  const plan = (await client.query(
+    `SELECT id, revision, status, content, content_sha256 FROM monitoring_plans
+     WHERE tenant_id = $1 AND project_id = $2 AND status IN ('PUBLISHED', 'CHANGES_REQUESTED', 'SIGNED')
+     ORDER BY revision DESC LIMIT 1`, [tenantId, projectId],
+  )).rows[0];
+  if (plan?.status !== "SIGNED") throw fail("CONFLICT", 409, "当前监测计划尚未签收");
+  const links = (await client.query(
+    `SELECT link.control_key, link.record_type, link.period_start::text, link.period_end::text, link.subject, link.owner_role,
+            link.asset_version_id, link.registered_at, e.filename, e.sha256, u.name AS registered_by_name,
+            CASE WHEN EXISTS (SELECT 1 FROM evidence_voids v WHERE v.tenant_id = link.tenant_id AND v.evidence_id = e.id) THEN '已作废'
+                 WHEN EXISTS (SELECT 1 FROM portal_evidence newer WHERE newer.tenant_id = link.tenant_id
+                   AND newer.supersedes_evidence_id = e.id AND newer.status = 'STORED') THEN '已替代'
+                 ELSE '当前' END AS file_state
+     FROM monitoring_control_evidence link
+     JOIN enterprise_assets a ON a.id = link.asset_id AND a.tenant_id = link.tenant_id
+     JOIN portal_evidence e ON e.id = a.source_evidence_id AND e.tenant_id = link.tenant_id
+     JOIN users u ON u.id = link.registered_by
+     WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.plan_id = $3
+     ORDER BY link.control_key, link.registered_at, link.id`, [tenantId, projectId, plan.id],
+  )).rows;
+  const findings = (await client.query(
+    `SELECT r.control_key, r.data_item_code,
+            coalesce(r.precursor_key, candidate.precursor_key, original_fact.precursor_key) AS precursor_key,
+            coalesce(r.step_key, candidate.step_key, original_fact.step_key) AS step_key,
+            product.payload->>'name' AS product_name, r.period_start::text, r.period_end::text,
+            r.source_kind, r.candidate_id, r.fact_version_id, r.description, u.name AS registered_by_name,
+            e.filename, e.sha256, coalesce(original.value::text, candidate.raw_value) AS original_value,
+            coalesce(original.unit, candidate.raw_unit) AS original_unit,
+            old_user.name AS original_confirmed_by, latest.id AS latest_version_id,
+            latest.value::text AS latest_value, latest.unit AS latest_unit, new_user.name AS latest_confirmed_by,
+            resolution.id AS resolution_id, resolution.outcome, resolution.action_taken,
+            resolution.verification_note, resolution.same_person_reason, resolution.resolved_fact_version_id,
+            verifier.name AS verified_by_name,
+            CASE WHEN resolution.outcome = 'UNCHANGED' THEN original.id = latest.id
+                 ELSE fixed.id = post_resolution.id END AS resolution_current
+     FROM monitoring_control_findings r
+     JOIN users u ON u.id = r.registered_by
+     LEFT JOIN portal_project_records product ON product.id = r.product_record_id AND product.tenant_id = r.tenant_id
+     LEFT JOIN portal_evidence e ON e.id = r.evidence_id AND e.tenant_id = r.tenant_id
+     LEFT JOIN extraction_candidates candidate ON candidate.id = r.candidate_id AND candidate.tenant_id = r.tenant_id
+     LEFT JOIN activity_fact_versions original ON original.id = r.fact_version_id AND original.tenant_id = r.tenant_id
+     LEFT JOIN activity_facts original_fact ON original_fact.id = original.fact_id AND original_fact.tenant_id = r.tenant_id
+     LEFT JOIN users old_user ON old_user.id = original.confirmed_by
+     LEFT JOIN activity_fact_versions applied ON applied.candidate_id = r.candidate_id AND applied.tenant_id = r.tenant_id
+     LEFT JOIN LATERAL (SELECT v.* FROM activity_fact_versions v WHERE v.fact_id = coalesce(original.fact_id, applied.fact_id)
+       AND v.tenant_id = r.tenant_id ORDER BY v.revision DESC LIMIT 1) latest ON true
+     LEFT JOIN users new_user ON new_user.id = latest.confirmed_by
+     LEFT JOIN monitoring_control_finding_resolutions resolution ON resolution.finding_id = r.id AND resolution.tenant_id = r.tenant_id
+     LEFT JOIN users verifier ON verifier.id = resolution.verified_by
+     LEFT JOIN activity_fact_versions fixed ON fixed.id = resolution.resolved_fact_version_id AND fixed.tenant_id = r.tenant_id
+     LEFT JOIN LATERAL (SELECT v.id FROM activity_fact_versions v WHERE v.fact_id = fixed.fact_id
+       AND v.tenant_id = r.tenant_id ORDER BY v.revision DESC LIMIT 1) post_resolution ON true
+     WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.plan_id = $3
+     ORDER BY r.registered_at, r.id`, [tenantId, projectId, plan.id],
+  )).rows;
+  return [...controlEvidenceSheets(plan, links), controlFindingSheet(plan, findings)];
+}
+
 // Only a signed, current estimate goes to the verifier.
 async function openVerification(expert, { projectId, verifier, requestId = null } = {}, options = {}) {
   const name = clean(verifier, 2, 200, "请填写核查机构名称");
@@ -313,7 +433,8 @@ async function openVerification(expert, { projectId, verifier, requestId = null 
     if (!await planSignedForScope(client, found.tenant_id, projectId)) throw fail("VALIDATION_FAILED", 400, "企业尚未签收当前年度范围的监测计划，不能发起核查");
     if ((await client.query("SELECT 1 FROM verification_cases WHERE project_id = $1 AND status = 'OPEN'", [projectId])).rowCount) throw fail("CONFLICT", 409, "已有进行中的核查");
     // The sheets of the signed version are frozen with the case.
-    const sheets = deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content: (await scopeContent(client, found.tenant_id, projectId)).content, cbam });
+    const sheets = [...deliverableSheets({ tenantName: found.tenant_name, year: String(found.service_year), content: (await scopeContent(client, found.tenant_id, projectId)).content, cbam }),
+      ...await frozenControlEvidenceSheets(client, found.tenant_id, projectId)];
     const row = (await client.query(
       `INSERT INTO verification_cases (tenant_id, project_id, snapshot_id, estimate_sha256, verifier, opened_by, package_sheets, external_required) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, true) RETURNING id`,
       [found.tenant_id, projectId, cbam.snapshots[0].id, cbam.estimate.sha256, name, expert.userId, JSON.stringify(sheets)],
@@ -445,5 +566,5 @@ const externalVerificationPackage = (token, { requestId = null } = {}, options =
   verificationPackage(null, { externalToken: token, requestId }, options);
 
 module.exports = { portalVerification, projectVerification, openVerification, addFinding, recordFindingEvent, closeVerification, verificationPackage,
-  issueVerifierInvite, redeemVerifierInvite, externalVerifierView, externalAddFinding, externalCloseFinding,
+  controlEvidenceSheets, controlFindingSheet, issueVerifierInvite, redeemVerifierInvite, externalVerifierView, externalAddFinding, externalCloseFinding,
   externalCloseVerification, externalVerificationPackage };

@@ -97,6 +97,39 @@ test("demo tenant cannot create a real annual project", async () => {
   await assert.rejects(() => db.createPortalAnnualProject(resolved, { serviceYear: 2026, confirmedTenantName: "演示钢铁企业" }), { code: "FORBIDDEN_ROLE" });
 });
 
+test("draft product can leave the year while linked products and other tenants stay protected", async () => {
+  const account = await db.provisionPortalAccount({ email: `remove-${suffix}@example.com`, password,
+    name: "产品范围负责人", tenantSlug: `remove-${suffix}`, tenantName: "产品移出测试企业" });
+  const owner = await db.resolvePortalSession((await db.authenticatePortal({ email: account.user.email, password })).token);
+  const outsider = await db.resolvePortalSession((await db.authenticatePortal({ email: other.user.email, password })).token);
+  const project = await db.createPortalAnnualProject(owner, { serviceYear: 2026, confirmedTenantName: account.tenant.name });
+  const removable = await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "product",
+    record: { name: "可移出钢板", cnCode: "72085120" } });
+  const linked = await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "product",
+    record: { name: "已关联钢板", cnCode: "72085299" } });
+  const facility = await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "facility",
+    record: { name: "一厂", location: "上海" } });
+  await db.createPortalProjectRecord(owner, { projectId: project.id, kind: "production_link",
+    record: { productId: linked.id, facilityId: facility.id } });
+  await assert.rejects(() => db.removePortalProductRecord(outsider, { recordId: removable.id }), { code: "RESOURCE_NOT_FOUND" });
+  assert.equal((await db.removePortalProductRecord(owner, { recordId: linked.id })).removed, false);
+  assert.equal((await db.removePortalProductRecord(owner, { recordId: removable.id })).removed, true);
+  const workspace = await db.portalWorkspace(owner);
+  assert.equal(workspace.records.some((item) => item.id === removable.id), false);
+  assert.equal(workspace.records.some((item) => item.id === linked.id), true);
+  assert.equal((await db.portalMasters(owner)).some((item) => item.kind === "product" && item.name === "可移出钢板"), false);
+  const history = await db.withClient(async (client) => ({
+    masters: (await client.query(`SELECT count(*)::int AS count FROM enterprise_masters m
+      JOIN enterprise_master_versions v ON v.master_id = m.id
+      WHERE m.tenant_id = $1 AND v.payload->>'name' = '可移出钢板'`, [owner.tenantId])).rows[0].count,
+    events: (await client.query(`SELECT count(*)::int AS count FROM audit_events
+      WHERE tenant_id = $1 AND entity_id = $2 AND action = 'portal.project.record.remove'`,
+    [owner.tenantId, removable.id])).rows[0].count,
+  }));
+  assert.equal(history.masters, 1);
+  assert.equal(history.events, 1);
+});
+
 test("contributor sees and handles only assigned facility material, including after reassignment", async () => {
   const account = await db.provisionPortalAccount({ email: `scope-owner-${suffix}@example.com`, password,
     name: "范围负责人", tenantSlug: `scope-${suffix}`, tenantName: "权限范围企业" });

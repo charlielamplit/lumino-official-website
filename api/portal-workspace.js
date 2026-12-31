@@ -1,9 +1,12 @@
 import { platformDb } from "./_lib/platform-db.js";
 import { createRequestId, sendSuccess, sendError, sendDomainError } from "./_lib/platform-api-response.js";
 import { evidenceConfigured } from "./_lib/portal-evidence-config.js";
+import { createCosEvidenceStore } from "./_lib/portal-evidence-cos.js";
 import { getCalculatorLookup } from "./_lib/cbam-lookup.js";
 import { precursorSuggestConfig, suggestForProduct } from "./_lib/precursor-suggestions.js";
 import energyExtraction from "../packages/platform/energy-extraction.js";
+import monitoringPlanAgent from "../packages/platform/monitoring-plan-agent.js";
+import monitoringPlanAgentJob from "../packages/platform/monitoring-plan-agent-job.js";
 import cbamEstimate from "../packages/platform/cbam-estimate.js";
 import { askTenantAgent } from "./_lib/tenant-agent-ask.js";
 import { askExpertAgent, cleanChecks, EXPERT_TASKS, rulesAnswer } from "./_lib/expert-agent-ask.js";
@@ -24,9 +27,9 @@ function agentExtraction(session) {
 }
 
 // filename* carries the full name; the plain name is for clients that ignore it.
-function sendFile(response, { bytes, filename, asciiName = "cbam-deliverable.xlsx" }) {
+function sendFile(response, { bytes, filename, asciiName = "cbam-deliverable.xlsx", contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }) {
   response.statusCode = 200;
-  response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  response.setHeader("Content-Type", contentType);
   response.setHeader("Content-Disposition", `attachment; filename="${asciiName.replace(/[^A-Za-z0-9._-]/g, "")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
   response.setHeader("Cache-Control", "no-store");
   response.end(bytes);
@@ -57,12 +60,15 @@ async function customerWorkspace(session) {
       masters: scoped ? [] : await platformDb.portalMasters(session),
       cbam: scoped ? [] : await withScenarios(await platformDb.portalCbam(session)),
       scope: scoped ? { candidates: [], states: [] } : { candidates: await platformDb.listScopeCandidates(session), states: await platformDb.portalScope(session) },
+      scopeChanges: scoped ? [] : await platformDb.portalScopeChangeLog(session),
       filing: { candidates: scoped ? [] : await platformDb.listFilingCandidates(session) },
       agentLog: scoped ? [] : await platformDb.portalAgentLog(session),
       verification: scoped ? [] : await platformDb.portalVerification(session),
       deadlineNotifications: await platformDb.portalDeadlineNotifications(session),
       monitoringPlan: scoped ? [] : await platformDb.portalMonitoringPlan(session),
-      capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
+      monitoringDataEvidence: scoped ? [] : await platformDb.portalMonitoringDataEvidence(session),
+      monitoringBusinessBalances: scoped ? [] : await platformDb.portalMonitoringBusinessBalances(session),
+      capabilities: { evidenceUpload, agentExtraction: !scoped && agentExtraction(session), agentReads: agentExtraction(session), agentAsk: !scoped && agentExtraction(session), precursorSuggest: !scoped && suggest.enabled && !session.isDemo && (session.agentEnabled || suggest.tenants.includes(session.tenantSlug)) },
   };
   if (scoped) {
     // Read the full tenant state only inside the server so the same progress
@@ -95,13 +101,19 @@ export default async function handler(request, response) {
       if (request.method === "GET" && request.query?.export === "deliverable") {
         return sendFile(response, await platformDb.cbamDeliverable(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
+      if (request.method === "GET" && request.query?.export === "monitoring_plan") {
+        return sendFile(response, await platformDb.monitoringPlanFile(staff, { projectId: request.query?.projectId, asExpert: true,
+          format: request.query?.format || "summary" }, { readEvidence: async (key) => (await createCosEvidenceStore()).get(key) }));
+      }
       if (request.method === "GET" && request.query?.export === "verification") {
         return sendFile(response, await platformDb.verificationPackage(staff, { projectId: request.query?.projectId, asExpert: true, requestId }));
       }
       if (request.method === "GET") {
         const projectId = request.query?.projectId;
         return sendSuccess(response, projectId ? { ...await platformDb.expertProject(staff, projectId, { assignmentRole: request.query?.assignmentRole }), ...await platformDb.expertJudgements(staff, projectId), verification: await platformDb.projectVerification(staff, projectId),
-          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId) }
+          capabilities: { evidenceUpload: evidenceConfigured() },
+          monitoringPlan: await platformDb.expertMonitoringPlan(staff, projectId, { assignmentRole: request.query?.assignmentRole }),
+          businessBalances: await platformDb.expertMonitoringBusinessBalances(staff, projectId) }
           : { projects: await platformDb.listExpertProjects(staff) }, { requestId });
       }
       // #244: the expert's Agent. Same access as the review page; the model only where the
@@ -136,6 +148,21 @@ export default async function handler(request, response) {
           samePersonReason: request.body?.samePersonReason ?? null, requestId });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
       }
+      if (request.method === "PATCH" && request.body?.operation === "revise_expert_scope_record") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.reviseExpertScopeRecord(staff, { projectId: body.projectId, recordId: body.recordId,
+          kind: body.kind, record: body.record, changeReason: body.changeReason, expectedScopeSha256: body.expectedScopeSha256, requestId }), { requestId });
+      }
+      if (request.method === "PATCH" && request.body?.operation === "generate_plan_agent_topic") {
+        if (!evidenceConfigured()) return sendError(response, "DEPENDENCY_UNAVAILABLE", { requestId });
+        const body = request.body;
+        const job = await platformDb.enqueueMonitoringPlanAgentTopic(staff, { projectId: body.projectId, topicNumber: body.topicNumber, requestId });
+        if (job.status !== "QUEUED") return sendSuccess(response, { job, generation: null }, { requestId });
+        const extractor = energyExtraction.createModelExtractor(monitoringPlanAgent.config());
+        const generation = await monitoringPlanAgentJob.processMonitoringPlanAgentJob(platformDb,
+          await createCosEvidenceStore(), extractor, { jobId: job.id });
+        return sendSuccess(response, { job, generation }, { requestId });
+      }
       if (request.method === "PATCH") {
         const body = request.body || {};
         const projectId = body.projectId;
@@ -143,6 +170,8 @@ export default async function handler(request, response) {
           : body.operation === "issue_verifier_invite" ? await platformDb.issueVerifierInvite(staff, { projectId,
             caseId: body.caseId, email: body.email, requestId })
           : body.operation === "close_material_question" ? await platformDb.closeMaterialQuestion(staff, { projectId, questionId: body.questionId, text: body.text, requestId })
+          : body.operation === "review_plan_agent_job" ? await platformDb.reviewMonitoringPlanAgentJob(staff, { projectId, jobId: body.jobId,
+            decision: body.decision, note: body.note, requestId })
           : body.operation === "propose_default_path" ? await platformDb.proposeDefaultPath(staff, { projectId, snapshotId: body.snapshotId,
             estimateSha256: body.estimateSha256, productRecordId: body.productRecordId, facilityRecordId: body.facilityRecordId,
             precursorIndex: body.precursorIndex, reason: body.reason, requestId })
@@ -153,13 +182,43 @@ export default async function handler(request, response) {
             : ["respond_finding", "close_finding"].includes(body.operation) ? await platformDb.recordFindingEvent(staff, { projectId, findingId: body.findingId,
               kind: body.operation === "close_finding" ? "CLOSED" : "RESPONSE", text: body.text, asExpert: true, requestId })
               : body.operation === "close_verification" ? await platformDb.closeVerification(staff, { projectId, conclusion: body.conclusion, reportRef: body.reportRef, reportDate: body.reportDate, requestId })
-                : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "review_business_balance" ? await platformDb.reviewMonitoringBusinessBalance(staff, {
+                    projectId, balanceKey: body.balanceKey, sourceHash: body.sourceHash, explanationId: body.explanationId,
+                    decision: body.decision, note: body.note, requestId })
+                  : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "prepare_plan_sources" ? await platformDb.prepareMonitoringPlanSourceManifest(staff, { projectId, requestId })
+                  : body.operation === "start_plan_bilingual" ? await platformDb.startMonitoringPlanBilingual(staff, { projectId, requestId })
+                  : body.operation === "suggest_plan_translation" ? await platformDb.suggestMonitoringPlanTranslation(staff, {
+                    projectId, number: body.number, requestId })
+                  : body.operation === "suggest_plan_appendix_translation" ? await platformDb.suggestMonitoringPlanAppendixTranslation(staff, {
+                    projectId, key: body.key, requestId })
+                  : body.operation === "update_plan_translation" ? await platformDb.updateMonitoringPlanTranslation(staff, {
+                    projectId, number: body.number, englishText: body.englishText, englishBasis: body.englishBasis, requestId })
+                  : body.operation === "update_plan_appendix_translation" ? await platformDb.updateMonitoringPlanAppendixTranslation(staff, {
+                    projectId, key: body.key, englishTitle: body.englishTitle, englishText: body.englishText, requestId })
+                  : body.operation === "submit_plan_bilingual" ? await platformDb.submitMonitoringPlanBilingual(staff, { projectId, requestId })
+                  : body.operation === "review_plan_bilingual" ? await platformDb.reviewMonitoringPlanBilingual(staff, {
+                    projectId, expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, requestId })
+                  : body.operation === "enqueue_plan_agent_topic" ? await platformDb.enqueueMonitoringPlanAgentTopic(staff, { projectId, topicNumber: body.topicNumber, requestId })
                   : body.operation === "prepare_estimate" ? await platformDb.prepareEstimate(staff, { projectId, snapshotId: body.snapshotId,
                     estimateSha256: body.estimateSha256, requestId })
-                  : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, requestId })
+                  : body.operation === "update_plan_item" ? await platformDb.updateMonitoringPlanItem(staff, { projectId, key: body.key, method: body.method, owner: body.owner, frequency: body.frequency, note: body.note, source: body.source, check: body.check, requestId })
+                    : body.operation === "update_plan_annex" ? await platformDb.updateMonitoringPlanAnnex(staff, { projectId, number: body.number,
+                      applicability: body.applicability, chineseText: body.chineseText, englishText: body.englishText, basis: body.basis,
+                      evidence: body.evidence, diagramEvidenceId: body.diagramEvidenceId, accept: body.accept === true, requestId })
+                    : body.operation === "update_plan_control" ? await platformDb.updateMonitoringPlanControl(staff, { projectId, key: body.key,
+                      applicability: body.applicability, procedure: body.procedure, frequency: body.frequency,
+                      ownerRole: body.ownerRole, record: body.record, reason: body.reason, requestId })
+                    : body.operation === "update_plan_ledger" ? await platformDb.updateMonitoringPlanLedger(staff, {
+                      projectId, key: body.key, fields: body.fields, requestId })
+                    : body.operation === "link_plan_paragraph" ? await platformDb.linkMonitoringPlanParagraph(staff, {
+                      projectId, number: body.number, paragraphIndex: body.paragraphIndex,
+                      candidateIds: body.candidateIds, requestId })
+                    : body.operation === "confirm_plan_unit" ? await platformDb.confirmMonitoringPlanUnit(staff, {
+                      projectId, kind: body.kind, key: body.key, requestId })
                     : body.operation === "publish_plan" ? await platformDb.publishMonitoringPlan(staff, { projectId, requestId })
                       : body.operation === "review_plan" ? await platformDb.reviewMonitoringPlan(staff, { projectId, planId: body.planId,
-                        expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, samePersonReason: body.samePersonReason, requestId })
+                        expectedSha256: body.expectedSha256, decision: body.decision, note: body.note, requestId })
                       : body.operation === "comment_plan" ? await platformDb.commentMonitoringPlan(staff, { projectId, section: body.section, text: body.text, asExpert: true, requestId })
                         : body.operation === "propose_fuel_factor" ? await platformDb.proposeFuelFactor(staff, { projectId, dataItemCode: body.dataItemCode, ncv: body.ncv, ef: body.ef, source: body.source, requestId })
                           : body.operation === "review_fuel_factor" ? await platformDb.reviewFuelFactor(staff, { projectId, proposalId: body.proposalId,
@@ -260,6 +319,10 @@ export default async function handler(request, response) {
     if (request.method === "GET" && request.query?.export === "deliverable") {
       return sendFile(response, await platformDb.cbamDeliverable(session, { projectId: request.query?.projectId, requestId }));
     }
+    if (request.method === "GET" && request.query?.export === "monitoring_plan") {
+      return sendFile(response, await platformDb.monitoringPlanFile(session, { projectId: request.query?.projectId,
+        format: request.query?.format || "summary" }, { readEvidence: async (key) => (await createCosEvidenceStore()).get(key) }));
+    }
     if (request.method === "GET" && request.query?.export === "quarter_export_pack") {
       return sendFile(response, await platformDb.quarterExportPackFile(session, { versionId: request.query?.versionId, requestId }));
     }
@@ -330,6 +393,7 @@ export default async function handler(request, response) {
         const result = await platformDb.reusePortalMasters(session, {
           projectId: request.body?.projectId,
           masterIds: request.body?.masterIds,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: result.created.length ? 201 : 200 });
@@ -358,6 +422,7 @@ export default async function handler(request, response) {
         const result = await platformDb.createPortalProductBatch(session, {
           projectId: request.body?.projectId,
           cnCodes: request.body?.cnCodes,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, result, { requestId, httpStatus: 201 });
@@ -366,6 +431,7 @@ export default async function handler(request, response) {
         projectId: request.body?.projectId,
         kind: request.body?.kind,
         record: request.body?.record,
+        changeReason: request.body?.changeReason,
         requestId,
       });
       return sendSuccess(response, { record }, { requestId, httpStatus: 201 });
@@ -384,9 +450,15 @@ export default async function handler(request, response) {
           recordId: request.body?.recordId,
           kind: request.body?.kind,
           record: request.body?.record,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, { record }, { requestId });
+      }
+      if (request.body?.operation === "remove_product") {
+        return sendSuccess(response, await platformDb.removePortalProductRecord(session, {
+          recordId: request.body?.recordId, requestId,
+        }), { requestId });
       }
       if (request.body?.operation === "withdraw_cbam_binding") {
         const result = await platformDb.withdrawCbamBinding(session, { bindingId: request.body?.bindingId, requestId });
@@ -396,12 +468,76 @@ export default async function handler(request, response) {
         const result = await platformDb.adoptPortalMasterVersion(session, {
           recordId: request.body?.recordId,
           versionId: request.body?.versionId,
+          changeReason: request.body?.changeReason,
           requestId,
         });
         return sendSuccess(response, result, { requestId });
       }
       if (request.body?.operation === "comment_plan") {
         return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId, section: request.body?.section, text: request.body?.text, requestId }), { requestId });
+      }
+      if (request.body?.operation === "request_plan_revision") {
+        return sendSuccess(response, await platformDb.commentMonitoringPlan(session, { projectId: request.body?.projectId,
+          section: request.body?.section, text: request.body?.text, revisionRequest: true,
+          expectedSha256: request.body?.expectedSha256, requestId }), { requestId });
+      }
+      if (request.body?.operation === "link_control_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.registerMonitoringControlEvidence(session, {
+          projectId: body.projectId, planId: body.planId, controlKey: body.controlKey,
+          assetId: body.assetId, assetVersionId: body.assetVersionId, recordType: body.recordType, periodStart: body.periodStart,
+          periodEnd: body.periodEnd, subject: body.subject, ownerRole: body.ownerRole, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "link_plan_data_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.registerMonitoringDataEvidence(session, {
+          projectId: body.projectId, planId: body.planId, itemKey: body.itemKey,
+          assetId: body.assetId, assetVersionId: body.assetVersionId, recordType: body.recordType,
+          periodStart: body.periodStart, periodEnd: body.periodEnd, sourceLocator: body.sourceLocator,
+          note: body.note, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "void_plan_data_evidence") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.voidMonitoringDataEvidence(session, {
+          projectId: body.projectId, linkId: body.linkId, reason: body.reason, requestId,
+        }), { requestId });
+      }
+      if (request.body?.operation === "record_plan_business_value") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.recordMonitoringBusinessValue(session, {
+          projectId: body.projectId, linkId: body.linkId, subjectKey: body.subjectKey, batchRef: body.batchRef,
+          occurredOn: body.occurredOn, quantityT: body.quantityT, sourceLocator: body.sourceLocator,
+          candidateId: body.candidateId,
+          recordKey: body.recordKey, expectedValueId: body.expectedValueId,
+          correctionReason: body.correctionReason, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "explain_business_balance") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.explainMonitoringBusinessBalance(session, {
+          projectId: body.projectId, balanceKey: body.balanceKey, sourceHash: body.sourceHash,
+          note: body.note, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "record_control_finding") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.registerMonitoringControlFinding(session, {
+          projectId: body.projectId, planId: body.planId, controlKey: body.controlKey,
+          facilityRecordId: body.facilityRecordId, productRecordId: body.productRecordId, dataItemCode: body.dataItemCode,
+          precursorKey: body.precursorKey, stepKey: body.stepKey,
+          periodStart: body.periodStart, periodEnd: body.periodEnd, sourceKind: body.sourceKind,
+          sourceId: body.sourceId, description: body.description, requestId,
+        }), { requestId, httpStatus: 201 });
+      }
+      if (request.body?.operation === "resolve_control_finding") {
+        const body = request.body;
+        return sendSuccess(response, await platformDb.resolveMonitoringControlFinding(session, {
+          projectId: body.projectId, findingId: body.findingId, outcome: body.outcome,
+          factVersionId: body.factVersionId, actionTaken: body.actionTaken,
+          verificationNote: body.verificationNote, samePersonReason: body.samePersonReason, requestId,
+        }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "void_evidence") {
         return sendSuccess(response, await platformDb.voidPortalEvidence(session, { evidenceId: request.body?.evidenceId, reason: request.body?.reason, requestId }), { requestId });
@@ -492,7 +628,8 @@ export default async function handler(request, response) {
       if (request.body?.operation === "save_product_scope") {
         return sendSuccess(response, await platformDb.saveProductScopeStatement(session, { projectId: request.body?.projectId,
           decision: request.body?.decision, productId: request.body?.productId, name: request.body?.name,
-          cnCode: request.body?.cnCode, reason: request.body?.reason, requestId }), { requestId, httpStatus: 201 });
+          cnCode: request.body?.cnCode, reason: request.body?.reason,
+          statementId: request.body?.statementId, requestId }), { requestId, httpStatus: 201 });
       }
       if (request.body?.operation === "void_product_scope") {
         return sendSuccess(response, await platformDb.voidProductScopeStatement(session, { statementId: request.body?.statementId,
@@ -555,6 +692,15 @@ export default async function handler(request, response) {
         });
         return sendSuccess(response, result, { requestId });
       }
+      // One file's values, checked against the original and confirmed at once (2026-12-15).
+      if (request.body?.operation === "submit_file_values") {
+        return sendSuccess(response, await platformDb.submitEvidenceValues(session, {
+          evidenceId: request.body?.evidenceId, projectId: request.body?.projectId, rows: request.body?.rows,
+          confirm: request.body?.confirm !== false, bind: request.body?.bind !== false,
+          volumeReference: request.body?.volumeReference ?? null, outputBasis: request.body?.outputBasis ?? null,
+          page: request.body?.page ?? null, requestId,
+        }), { requestId });
+      }
       if (request.body?.operation === "decide_candidate") {
         const result = await platformDb.decideExtractionCandidate(session, {
           candidateId: request.body?.candidateId,
@@ -566,9 +712,23 @@ export default async function handler(request, response) {
           productRecordId: request.body?.productRecordId || null,
           verification: request.body?.verification ?? null,
           volumeReference: request.body?.volumeReference ?? null,
+          edit: request.body?.edit ?? null,
           requestId,
         });
         return sendSuccess(response, result, { requestId });
+      }
+      if (request.body?.operation === "correct_confirmed_fact") {
+        return sendSuccess(response, await platformDb.correctConfirmedFact(session, {
+          projectId: request.body?.projectId, factId: request.body?.factId, versionId: request.body?.versionId,
+          value: request.body?.value, unit: request.body?.unit, periodStart: request.body?.periodStart,
+          periodEnd: request.body?.periodEnd, reason: request.body?.reason, requestId,
+        }), { requestId });
+      }
+      if (request.body?.operation === "void_confirmed_fact") {
+        return sendSuccess(response, await platformDb.voidConfirmedFact(session, {
+          projectId: request.body?.projectId, factId: request.body?.factId, versionId: request.body?.versionId,
+          reason: request.body?.reason, requestId,
+        }), { requestId });
       }
       return sendError(response, "VALIDATION_FAILED", { requestId });
     }

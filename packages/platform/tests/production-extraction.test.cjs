@@ -30,8 +30,11 @@ test("an export declaration counts exports, not production", () => {
 test("anything not proven goes to a person", () => {
   // No stated basis, an ambiguous or unknown product, a total row, a period outside the request.
   code("BASIS_NOT_STATED", [item("L3", "300", "热镀锌钢板", "热镀锌钢板")]);
-  code("PRODUCT_UNRESOLVED", [item("L4", "1,200.5", "线材", "总产量")]);
-  code("PRODUCT_UNRESOLVED", [item("L3", "300", "合格品", "合格品产量")]);
+  // An ambiguous or unknown product keeps the read value, flagged, for the confirmer to choose (2026-12-15).
+  for (const [row, quantity, name, basis] of [["L4", "1,200.5", "线材", "总产量"], ["L3", "300", "合格品", "合格品产量"]]) {
+    const [kept] = run([item(row, quantity, name, basis)]);
+    assert.deepEqual([kept.productRecordId, kept.flags.includes("PRODUCT_UNRESOLVED"), kept.sourceLocators.product.quote], [null, true, name]);
+  }
   // A total row is never taken (the segmenter may already leave it out).
   assert.throws(() => run([item("L3", "300", "热镀锌钢板", "合格品产量")], ["生产记录 一厂", "期间 2026-01-01 至 2026-03-31", "合计 热镀锌钢板 合格品产量 300 吨"]), (error) => error.manualReview === true);
   code("PERIOD_OUTSIDE_REQUEST", [item("L3", "300", "热镀锌钢板", "合格品产量", { periodQuote: "期间 2026-01-01 至 2026-06-30" })],["生产记录 一厂", "期间 2026-01-01 至 2026-06-30", RECORD[2]]);

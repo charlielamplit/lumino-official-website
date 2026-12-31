@@ -10,10 +10,11 @@ const { DATA_ITEMS } = require("./data-items.js");
 const BASIS = { QUALIFIED_OUTPUT: "合格品产量", TOTAL_OUTPUT: "总产出", EXPORTED_QUANTITY: "海关出口量", PURCHASED_QUANTITY: "采购量", RECEIVED_QUANTITY: "入库量",
   ISSUED_QUANTITY: "领用量", DIRECT_SEE: "单位直接排放", EMBEDDED_ALLOCATION: "单位免费配额", BATCH_METERED: "批次计量", SHARE_ALLOCATED: "按份额分摊" };
 const SOURCE = { VERIFIED_SUPPLIER: "供应商已核查声明", EU_DEFAULT: "欧盟默认值（含加价）" };
+const METHODS = { EU_DEFAULT: "成品欧盟默认值", MIXED: "成品实际值、前体默认值", ACTUAL: "成品与前体实际值", LEGACY_ACTUAL: "历史实际数据路径" };
 const STEPS = { COATING: "喷涂", HEAT_TREATMENT: "热处理", BLASTING: "喷砂", GALVANIZING: "热浸镀锌", PLATING: "电镀", OTHER: "其他" };
 const ENERGY = { ELECTRIC: "用电", NATURAL_GAS: "天然气", OTHER_FUEL: "其他燃料", UNKNOWN: "不清楚" };
 const STEP_STATUS = { COUNTED: "计入", EXCLUDED: "不计入（法规排除）", INDIRECT_ONLY: "不计入（仅间接排放）", REVIEW: "待专业判断", FUEL_NOT_SUPPORTED: "燃料暂不支持", ENERGY_UNKNOWN: "用能不明" };
-const NOTES = { INTERNAL_ONLY: "内部测算，不是经第三方核查的排放结果，不能直接用于申报。", DIRECT_ONLY: "只计直接排放。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准。",
+const NOTES = { INTERNAL_ONLY: "内部测算，不是经第三方核查的排放结果，不能直接用于申报。", DIRECT_ONLY: "只计直接排放。", DEFAULT_GOODS: "成品采用欧盟默认值，保留原产地、数量和默认值来源；未产生企业实测排放报告。", OUTSOURCED_AS_DECLARED: "外协工序以企业声明为准。",
   COST_PER_TONNE: "证书数按每吨产品计。", LISTED_PRECURSORS_ONLY: "只计已列出的前体。", STOCK_CHANGE_NOT_INCLUDED: "按采购量或入库量计算的，未扣除库存变化。", PARTIAL_YEAR: "有产品的产量未覆盖全年。",
   FUEL_BY_OUTPUT: "设施的燃料排放按产量分摊到该设施的各产品。" };
 const { ISSUE_LABELS } = require("./estimate-labels.js");
@@ -35,7 +36,9 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
 
   const cover = [["项目", "内容"],
     ["企业", tenantName], ["年度", year],
-    ["文件性质", "排放数据通报草稿与计算底稿：按欧盟通报模板的字段整理，基于企业锁定的输入快照与内部测算，经 Lumino 专家复核签字；不是第三方核查结果。"],
+    ["文件性质", estimate.products.every((item) => item.method === "EU_DEFAULT")
+      ? "欧盟默认值测算与申报资料底稿：产品采用欧盟默认值，不包含企业实际排放报告；基于具名确认的年度范围与锁定快照，经 Lumino 专家复核；不是第三方核查结果。"
+      : "排放数据通报草稿与计算底稿：按欧盟通报模板的字段整理，基于企业锁定的输入快照与内部测算，经 Lumino 专家复核签字；不是第三方核查结果。"],
     ["输入快照", `第 ${snapshot.revision} 版 · ${snapshot.createdBy} · ${day(snapshot.createdAt)}`], ["快照校验码", snapshot.sha256],
     ["内部测算", `${estimate.createdBy} · ${day(estimate.createdAt)}`], ["测算校验码", estimate.sha256], ["数据包", estimate.dataPack || ""],
     ["专家复核", `${review.reviewer} · ${review.independentReview === false ? "未独立复核" : review.independentReview === true ? "独立复核" : "历史版本未记录独立性"} · 复核通过并签字 · ${time(review.createdAt)}`],
@@ -51,9 +54,10 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
     // The factors the estimate used, as the expert set them.
     ...Object.entries(estimate.fuelFactors || {}).map(([code, factor], index) => [index ? "" : "排放因子", `${FACTOR_NAMES[code] || code}：低位发热量 ${factor.ncv} GJ/单位 × 排放因子 ${factor.ef} t CO₂/GJ；出处：${factor.source}（${factor.approvedBy} 确定）`])];
 
-  const summary = [["设施", "产品", "CN 编码", "产量（吨）", "单位直接排放（tCO₂e/t）", "前体嵌入排放（tCO₂e/t）", "单位隐含排放 SEE（tCO₂e/t）", "单位免费配额 SEFA（tCO₂e/t）", "每吨产品证书数", "未给出数值的原因"],
-    ...estimate.products.map((item) => [facilities.get(item.facilityRecordId) || "", `${item.name}${item.variant ? ` · ${item.variant}` : ""}`, item.cnCode, num(item.output),
-      num(item.ownDirect), item.see === null ? "" : Number((item.see - (item.ownDirect || 0)).toFixed(6)), num(item.see), num(item.allocation?.sefa), num(item.certificates),
+  const summary = [["设施", "产品", "CN 编码", "核算方法", "原产国", "数量口径", "数量（吨）", "单位直接排放（tCO₂e/t）", "前体嵌入排放（tCO₂e/t）", "单位隐含排放 SEE（tCO₂e/t）", "单位免费配额 SEFA（tCO₂e/t）", "每吨产品证书数", "未给出数值的原因"],
+    ...estimate.products.map((item) => [facilities.get(item.facilityRecordId) || "", `${item.name}${item.variant ? ` · ${item.variant}` : ""}`, item.cnCode,
+      METHODS[item.method] || "实际数据路径", item.country || "", item.method === "EU_DEFAULT" ? "企业声明申报数量" : "合格品产量", num(item.output),
+      num(item.ownDirect), item.method === "EU_DEFAULT" || item.see === null ? "" : Number((item.see - (item.ownDirect || 0)).toFixed(6)), num(item.see), num(item.allocation?.sefa), num(item.certificates),
       (item.issues || []).map((issue) => ISSUE_LABELS[issue.code] || issue.code).join("；")])];
 
   const precursors = [["产品", "前体 CN 编码", "来源", "供应商", "实际生产厂", "原产国", "用量（吨）", "用量口径", "单位嵌入排放（tCO₂e/t）", "数值来源"],
@@ -68,7 +72,7 @@ function deliverableSheets({ tenantName, year, content, cbam }) {
       String(item.rawValue), item.rawUnit, num(item.value), item.unit, item.periodStart, item.periodEnd, BASIS[item.outputBasis] || "", item.documentRef || "", `第 ${item.revision} 版`])];
 
   const scope = [["类别", "名称", "CN 编码 / 地点", "说明"],
-    ...content.products.map((item) => ["产品", `${item.name}${item.variant ? ` · ${item.variant}` : ""}`, item.cnCode, item.origin === "RESALE" ? "外购转售" : `前体 ${item.precursors.length} 项`]),
+    ...content.products.map((item) => ["产品", `${item.name}${item.variant ? ` · ${item.variant}` : ""}`, item.cnCode, item.origin === "RESALE" ? "外购转售" : `${METHODS[item.cbamMethod] || "实际数据路径"}；原产国 ${item.country || "未登记"}；申报数量 ${item.quantityTonnes || "未登记"} 吨；前体 ${item.precursors.length} 项`]),
     ...content.facilities.map((item) => ["设施", item.name, item.location, ""]),
     ...content.links.map((item) => ["生产关系", productName(item.productId), facilities.get(item.facilityId) || "", Array.isArray(item.outsourced) ? `外协 ${item.outsourced.length} 项` : "外协未说明"])];
 

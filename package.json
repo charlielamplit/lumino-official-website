@@ -10,6 +10,7 @@
     "db:deadline-reminder-once": "node scripts/db/deadline-reminder-worker.mjs --once",
     "db:evidence-scan-worker": "node scripts/db/evidence-scan-worker.mjs",
     "db:extraction-worker": "node scripts/db/extraction-worker.mjs",
+    "db:monitoring-plan-agent-worker": "node scripts/db/monitoring-plan-agent-worker.mjs",
     "db:evidence-parse-worker": "node scripts/db/evidence-parse-worker.mjs",
     "db:provision-staff": "node scripts/db/provision-staff.mjs",
     "db:provision-portal-account": "node scripts/db/provision-portal-account.mjs",
@@ -18,6 +19,7 @@
   },
   "dependencies": {
     "cos-nodejs-sdk-v5": "^3.0.0",
+    "docx": "^9.21.0",
     "pg": "^8.16.0"
   },
   "devDependencies": {

@@ -58,14 +58,15 @@ function validateProductionItems(payload, { segments, requestedPeriod, facilityN
     if (!basis) throw review("BASIS_NOT_STATED");
     // Exactly one product made here must be named; otherwise a person picks it.
     const named = products.filter((entry) => [entry.name, entry.variant].filter(Boolean).every((label) => product.quote.includes(label)));
-    if (named.length !== 1) throw review("PRODUCT_UNRESOLVED");
-    const key = `${named[0].id}|${basis}|${resolved.start}|${resolved.end}`;
+    // No single match: the value is kept and the person confirming chooses the product (2026-12-15).
+    const productId = named.length === 1 ? named[0].id : null;
+    const key = `${productId || `?${product.quote}`}|${basis}|${resolved.start}|${resolved.end}`;
     if (seen.has(key)) throw review("DUPLICATE_DOCUMENT_LINE");
     seen.add(key);
     return { rawValue: raw, rawUnit, value: convert(value), unit: "t", periodStart: resolved.start, periodEnd: resolved.end,
-      flags: document.includes(facilityName) ? [] : ["FACILITY_NOT_STATED"],
+      flags: [...(document.includes(facilityName) ? [] : ["FACILITY_NOT_STATED"]), ...(productId ? [] : ["PRODUCT_UNRESOLVED"])],
       sourceLocators: { quantity: quantity.stored, unit: unit.stored, period: period.stored, product: product.stored, metric: basisQuote.stored },
-      outputBasis: basis, documentRef: null, productRecordId: named[0].id };
+      outputBasis: basis, documentRef: null, productRecordId: productId };
   }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
 }
 

@@ -531,6 +531,75 @@ test("a kind of coal is collected on its own and has no gas temperature", async 
   await decide(who, kind, "reject", { note: "数值与原件不符" });
 });
 
+test("the confirmer may correct a value against the original, and a unit not stated as standard must be chosen", async () => {
+  const who = await tenant("edit-confirm");
+  // A bill in m³: the value is kept, flagged, instead of the whole file going to manual entry.
+  const bill = "一厂 天然气用量 单位 m³\n2026-01 100\n2026-02 200\n";
+  const file = await upload(who, bill);
+  const read = (quantity, ref, period) => ({ ...item(quantity, ref, period), unitQuote: "m³" });
+  const result = await processExtractionJob(db, store, extractor(() => ({ items: [read("100", "L2", "2026-01"), read("200", "L3", "2026-02")] }), { tenants: [who.slug] }));
+  assert.equal(result.status, "SUCCEEDED", result.errorCode);
+  const [january, february] = (await db.portalUsage(who.session)).candidates.filter((candidate) => candidate.evidenceId === file.id)
+    .sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  assert.ok(january.flags.includes("UNIT_UNCONFIRMED") && january.rawUnit === "m³");
+  await assert.rejects(decide(who, january, "confirm"), (error) => error.code === "VALIDATION_FAILED" && /单位/.test(error.message), "the unit is chosen, not assumed");
+  await decide(who, january, "confirm", { edit: { value: "100", unit: "Nm3", periodStart: "2026-01-01", periodEnd: "2026-01-31" } });
+  // A wrong reading is corrected while confirming; what was read stays on record.
+  await assert.rejects(decide(who, february, "confirm", { edit: { value: "210", unit: "Nm3", periodStart: "2026-04-01", periodEnd: "2026-04-30" } }), { code: "VALIDATION_FAILED" }, "inside the requested quarter");
+  await decide(who, february, "confirm", { edit: { value: "210", unit: "Nm3", periodStart: "2026-02-01", periodEnd: "2026-02-28" } });
+  const facts = (await db.portalUsage(who.session)).facts.filter((fact) => fact.evidenceId === file.id).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  assert.deepEqual(facts.map((fact) => [fact.value, fact.periodStart]), [["100", "2026-01-01"], ["210", "2026-02-01"]]);
+  assert.deepEqual([facts[1].sourceLocators.edited.before.rawValue, facts[1].sourceLocators.edited.by], ["200", "负责人"]);
+  assert.equal((await query("SELECT raw_value FROM extraction_candidates WHERE id = $1", [february.id]))[0].raw_value, "200", "the read value is kept on the candidate");
+  await assert.rejects(decide(who, { ...january, revision: january.revision }, "reject", { note: "x", edit: { value: "1" } }), { code: "VALIDATION_FAILED" });
+});
+
+test("a file's months are confirmed at once and chosen for the year, read, corrected or entered", async () => {
+  const who = await tenant("file-confirm");
+  const bill = "一厂 天然气用量 单位 Nm?\n2026-01 100\n2026-02 200\n";
+  const file = await upload(who, bill);
+  const read = (quantity, ref, period) => ({ ...item(quantity, ref, period), unitQuote: "Nm?" });
+  assert.equal((await processExtractionJob(db, store, extractor(() => ({ items: [read("100", "L2", "2026-01"), read("200", "L3", "2026-02")] }), { tenants: [who.slug] }))).status, "SUCCEEDED");
+  const [january, february] = (await usage(who)).candidates.filter((c) => c.evidenceId === file.id).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  const projectId = january.projectId;
+  const edit = (candidate, value) => ({ value, unit: "Nm3", periodStart: candidate.periodStart, periodEnd: candidate.periodEnd });
+  const result = await db.submitEvidenceValues(who.session, { evidenceId: file.id, projectId, volumeReference: "C20", rows: [
+    { label: "1 月", candidateId: january.id, revision: january.revision, edit: edit(january, "100") },
+    { label: "2 月", candidateId: february.id, revision: february.revision, edit: edit(february, "205") },
+    { label: "3 月", value: "300", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31" }] });
+  assert.deepEqual([result.confirmed, result.bound, result.failed], [3, 3, 0], JSON.stringify(result.results));
+  const facts = (await usage(who)).facts.filter((fact) => fact.evidenceId === file.id).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  assert.deepEqual(facts.map((fact) => [fact.value, fact.volumeReference]), [["100", "C20"], ["205", "C20"], ["300", "C20"]]);
+  assert.equal(facts[1].sourceLocators.edited.before.rawValue, "200");
+  assert.match(facts[2].sourceLocators.manual.note, /对照原件/);
+  const inputs = (await db.portalCbam(who.session)).find((item) => item.projectId === projectId).bindings;
+  assert.ok(facts.every((fact) => inputs.some((binding) => binding.factId === fact.id)), "confirmed on the CBAM page means used for the year");
+  // A contributor's entries wait for a coordinator; nothing is confirmed in their name.
+  const contributor = await member(who, "customer_contrib");
+  const entered = await db.submitEvidenceValues(contributor.session, { evidenceId: file.id, projectId, confirm: true,
+    rows: [{ label: "3 月", value: "1", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31" }] });
+  assert.equal(entered.confirmed, 0);
+});
+
+test("a file submission cannot confirm another file's candidate or enter into another project", async () => {
+  const who = await tenant("file-provenance");
+  const first = await upload(who, TEXT);
+  const second = await upload(who, TEXT);
+  const read = (quantity, ref, period) => ({ ...item(quantity, ref, period), unitQuote: "Nm3" });
+  assert.equal((await processExtractionJob(db, store, extractor(() => ({ items: [read("100", "L2", "2026-01")] }), { tenants: [who.slug] }))).status, "SUCCEEDED");
+  assert.equal((await processExtractionJob(db, store, extractor(() => ({ items: [read("200", "L3", "2026-02")] }), { tenants: [who.slug] }))).status, "SUCCEEDED");
+  const candidate = (await usage(who)).candidates.find((entry) => entry.evidenceId === second.id);
+  const projectId = candidate.projectId;
+  const wrongFile = await db.submitEvidenceValues(who.session, { evidenceId: first.id, projectId,
+    rows: [{ label: "2 月", candidateId: candidate.id, revision: candidate.revision }] });
+  assert.deepEqual([wrongFile.confirmed, wrongFile.failed, wrongFile.results[0].code], [0, 1, "RESOURCE_NOT_FOUND"]);
+  const otherProjectId = (await db.portalWorkspace(other.session)).projects[0].id;
+  const wrongProject = await db.submitEvidenceValues(who.session, { evidenceId: first.id, projectId: otherProjectId,
+    rows: [{ label: "3 月", value: "300", unit: "Nm3", periodStart: "2026-03-01", periodEnd: "2026-03-31" }] });
+  assert.deepEqual([wrongProject.confirmed, wrongProject.failed, wrongProject.results[0].code], [0, 1, "RESOURCE_NOT_FOUND"]);
+  assert.ok((await usage(who)).candidates.some((entry) => entry.id === candidate.id), "the unrelated candidate remains for its own file");
+});
+
 test("a binding keeps its fact version and a correction must be adopted explicitly", async () => {
   const who = await tenant("bind");
   const fact = await confirmed(who);
@@ -679,6 +748,24 @@ test("the Agent reads a production record into a per-product candidate", async (
   const { fact } = await decide(who, made, "confirm");
   assert.ok((await bind(who, fact)).bindingId);
   assert.equal((await cbam(who)).coverage.find((line) => line.dataItemCode === "PRODUCTION_T" && line.productRecordId === who.steel.id).coveredDays, 90);
+});
+
+test("a production figure whose product name does not match waits for the confirmer to choose the product", async () => {
+  const who = await producer("prodpick");
+  const record = "生产记录 一厂\n期间 2026-01-01 至 2026-03-31\n卷板 合格品产量 280 吨\n";
+  const file = await upload({ ...who, materialRequestId: who.outputRequest }, record, { declared: "PRODUCTION_RECORD" });
+  const answer = () => ({ items: [{ quantity: "280", quantityRef: "L3", quantityQuote: "280 吨", unitRef: "L3", unitQuote: "吨", periodRef: "L2", periodQuote: "期间 2026-01-01 至 2026-03-31",
+    productRef: "L3", productQuote: "卷板", basisRef: "L3", basisQuote: "合格品产量" }] });
+  const result = await processExtractionJob(db, store, extractor(answer, { tenants: [who.slug] }));
+  assert.deepEqual([result.status, result.candidates], ["SUCCEEDED", 1], "kept, not sent wholesale to manual entry");
+  const [kept] = (await usage(who)).candidates.filter((item) => item.evidenceId === file.id);
+  assert.deepEqual([kept.productRecordId, kept.flags.includes("PRODUCT_UNRESOLVED"), kept.value], [null, true, "280"]);
+  await assert.rejects(decide(who, kept, "confirm"), (error) => error.code === "VALIDATION_FAILED" && /产品/.test(error.message));
+  await assert.rejects(decide(who, kept, "confirm", { productRecordId: who.wire.id }), (error) => /不在此设施/.test(error.message), "only a product made here");
+  const { fact } = await decide(who, kept, "confirm", { productRecordId: who.steel.id });
+  assert.equal((await usage(who)).facts.find((item) => item.id === fact.id).productRecordId, who.steel.id);
+  await assert.rejects(query("UPDATE extraction_candidates SET status = 'APPLIED', decided_by = $2, product_record_id = NULL WHERE id = $1", [kept.id, who.session.userId]),
+    /extraction_candidates_product|immutable|violates/, "an applied production figure always names its product");
 });
 
 test("production is recorded per product and keeps the product version", async () => {
@@ -1451,7 +1538,7 @@ test("an assigned expert signs or returns the latest estimate, and nobody else c
   assert.ok(cells("说明").some((row) => row[0] === "企业批准" && row[1] === "尚未经企业批准，仅供审阅，请勿发给进口商"));
   const summary = cells("产品汇总");
   const product = latest.estimate.products[0];
-  assert.equal(Number(summary[1][6]), product.see);
+  assert.equal(Number(book.sheets.find((sheet) => sheet.name === "产品汇总").rows[1].cells.find((cell) => cell.col === "J")?.text), product.see);
   assert.equal(summary[1][2], "72085120");
   assert.equal(cells("计算底稿-输入").length - 1, latest.bindings.length);
   await assert.rejects(db.cbamDeliverable((await member(who, "customer_contrib")).session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
@@ -1488,11 +1575,17 @@ test("expert asks for one material, customer links its original, and default pat
   assert.equal((await db.portalExpertJudgements(contributor.session)).questions[0].id, asked.id);
   assert.deepEqual((await db.portalExpertJudgements(contributor.session)).defaultPaths, []);
   const source = await uploadTo(who, who.outputRequest);
-  await assert.rejects(db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "请见原件", evidenceId: (await uploadTo(who, who.precursorRequest)).id }), { code: "RESOURCE_NOT_FOUND" });
+  const precursorFile = await uploadTo(who, who.precursorRequest);
+  await assert.rejects(db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "请见原件", evidenceId: precursorFile.id }), { code: "RESOURCE_NOT_FOUND" });
   await db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "已补充产量原件，覆盖全年", evidenceId: source.id });
   assert.equal((await db.expertJudgements(expert, who.project.id)).questions[0].status, "ANSWERED");
   assert.equal((await db.listExpertProjects(expert)).find((item) => item.projectId === who.project.id && item.assignmentRole === "EXPERT").attention, "MATERIAL_ANSWER");
   await db.closeMaterialQuestion(expert, { projectId: who.project.id, questionId: asked.id, text: "已核对原件和期间" });
+  const planQuestion = await db.askForMaterial(expert, { projectId: who.project.id, materialRequestId: who.outputRequest,
+    question: "【监测计划·第1版·14章】请确认前体供应商声明与本产品的对应关系。" });
+  await db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: planQuestion.id,
+    text: "该声明对应本产品，已关联此前上传的供应商文件。", evidenceId: precursorFile.id });
+  await db.closeMaterialQuestion(expert, { projectId: who.project.id, questionId: planQuestion.id, text: "已核对供应商文件的对应关系。" });
   assert.equal((await db.portalExpertJudgements(who.session)).questions[0].status, "CLOSED");
   assert.deepEqual((await db.portalExpertJudgements(other.session)).questions, []);
   await assert.rejects(db.answerMaterialQuestion(who.session, { projectId: who.project.id, questionId: asked.id, text: "再次回复" }), { code: "CONFLICT" });
@@ -1838,6 +1931,8 @@ test("verification: invited verifier alone raises and closes findings for the au
   const { parseXlsx } = require("../evidence-xlsx.js");
   const book = parseXlsx((await db.externalVerificationPackage(verifier.token)).bytes);
   const sheet = (name) => book.sheets.find((item) => item.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
+  assert.ok(sheet("监测控制清单")[1].includes("历史计划无结构化控制项"), "legacy signed plans stay exportable");
+  assert.equal(sheet("控制证据索引").length, 1);
   assert.equal(sheet("证据索引").length - 1, signed.bindings.length);
   assert.ok(sheet("证据索引").slice(1).every((row) => /^[0-9a-f]{64}$/.test(row[8])));
   assert.deepEqual(sheet("核查发现").slice(1).map((row) => [row[0], row[3]]), [["F-1", "已关闭"], ["F-2", "已关闭"]]);
@@ -1851,7 +1946,11 @@ test("verification: invited verifier alone raises and closes findings for the au
   await db.approveDeliverable(who.session, { projectId, reviewId: signed.review.id, note: "年度核查通过" });
   await db.recordDispatch(who.session, { projectId, importer: "NordWerk GmbH", sentOn: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) });
   await assert.rejects(db.sealAnnualProject(other.session, { projectId }), { code: "RESOURCE_NOT_FOUND" });
+  // A file uploaded and parsed but not yet read by the Agent: it must not be queued once sealed.
+  await upload(who, "一厂 天然气用量 单位 Nm3\n2026-03 50\n");
   const sealed = await db.sealAnnualProject(who.session, { projectId });
+  // A new reader version queues work everywhere; a sealed year is skipped, not a failed batch.
+  assert.equal(await db.enqueueExtractionJobs({ extractorVersion: `after-seal-${suffix}`, provider: "stub", model: "stub", tenantSlugs: [who.slug] }), 0);
   assert.equal(sealed.revision, 1);
   const archive = await db.portalAnnualArchive(who.session);
   assert.deepEqual(archive.seals.map((item) => item.id), [sealed.id]);
@@ -1867,7 +1966,7 @@ test("verification: invited verifier alone raises and closes findings for the au
   assert.ok(index.slice(1).every((row) => row[0] && row[3] && row[5]), "every value has its item, period and file name");
   const download = await db.annualSealedPackage(who.session, { sealId: sealed.id });
   assert.match(download.asciiName, /^cbam-annual-seal-\d{4}-r1\.xlsx$/);
-  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId, kind: "facility", record: { name: "新厂", location: "上海" } }), { code: "P2370" });
+  await assert.rejects(db.createPortalProjectRecord(who.session, { projectId, kind: "facility", record: { name: "新厂", location: "上海" } }), { code: "FORBIDDEN_ROLE" });
   await assert.rejects(query("UPDATE portal_project_records SET payload = payload WHERE id = $1", [who.site.id]), { code: "P2370" });
   await assert.rejects(db.beginAnnualCorrection(who.session, { projectId, reason: "太短" }), { code: "VALIDATION_FAILED" });
   await db.beginAnnualCorrection(who.session, { projectId, reason: "核查后发现原始单据需要补充与重新测算" });
@@ -1889,6 +1988,8 @@ test("verification: invited verifier alone raises and closes findings for the au
   const before = (name) => again.sheets.find((item) => item.name === name).rows.map((row) => row.cells.map((cell) => cell.text));
   assert.deepEqual(before("产品汇总"), sheet("产品汇总"));
   assert.equal(before("证据索引").length - 1, signed.bindings.length);
+  assert.deepEqual(before("监测控制清单"), sheet("监测控制清单"));
+  assert.deepEqual(before("控制证据索引"), sheet("控制证据索引"));
   // A corrected revision must create and review a genuinely new baseline; the old seal remains downloadable.
   await who.state(true);
   await db.updatePortalProjectRecord(who.session, { recordId: who.steel.id, kind: "product",
@@ -2165,4 +2266,16 @@ test("a returned value comes back with its reason to whoever entered it; an unsu
   await assert.rejects(db.enterManualUsage(contributor.session, issued(file, who, { documentType: "GOODS_RECEIPT" })), { code: "VALIDATION_FAILED" });
   await db.enterManualUsage(contributor.session, issued(file, who, { value: "41" }));
   assert.deepEqual((await usage(who)).returned, []);
+});
+
+test("a contributor is not assigned an administrator's rejected manual value from the same file", async () => {
+  const who = await roller("returned-owner");
+  const file = await precursorFile(who, "MATERIAL_ISSUE");
+  const contributor = await member(who, "customer_contrib");
+  await db.assignPortalMaterialRequest(who.session, { materialRequestId: who.precursorRequest, assigneeUserId: contributor.session.userId });
+  await db.enterManualUsage(who.session, issued(file, who, { value: "999" }));
+  const [wrong] = (await usage(who)).candidates.filter((item) => item.evidenceId === file.id);
+  await decide(who, wrong, "reject", { note: "管理员重复录入，不需要资料员重做" });
+  assert.deepEqual((await db.portalUsage(contributor.session)).returned, [], "only the entrant receives a manual rejection");
+  assert.equal((await usage(who)).returned[0].note, "管理员重复录入，不需要资料员重做");
 });

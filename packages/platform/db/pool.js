@@ -40,6 +40,8 @@ async function withClient(fn, options = {}) {
 }
 
 async function withTransaction(fn, options = {}) {
+  // A compound workflow may reuse its outer transaction. The caller owns commit and rollback.
+  if (options.client) return fn(options.client);
   return withClient(async (client) => {
     await client.query("BEGIN");
     try {

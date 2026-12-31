@@ -2,7 +2,7 @@
 
 // The model only points at places in the source. Every number, unit and period
 // stored on a candidate is derived here from the quoted source text.
-const EXTRACTOR_VERSION = "usage-llm-3";
+const EXTRACTOR_VERSION = "usage-llm-6";
 const MAX_CHARS = 80000;
 const MAX_ITEMS = 31;
 const UNIT = /Nm\s*[³3]|标准立方米|标方/i;
@@ -150,14 +150,25 @@ function validateItems(payload, { segments, requestedPeriod, facilityName, other
     const raw = String(item.quantity ?? "").trim();
     const value = parseNumber(raw);
     if (!containsNumber(quantity.segment.text, raw) || !containsNumber(quantity.quote, raw)) throw review("SOURCE_MISMATCH");
-    const { raw: rawUnit, convert } = spec.unit(unit, quantity);
+    let rawUnit;
+    let convert;
+    let unitFlags = [];
+    try { ({ raw: rawUnit, convert } = spec.unit(unit, quantity)); } catch (error) {
+      // Only a volume not plainly stated as standard (m³, 立方米, or an OCR-garbled Nm³ such
+      // as "Nm?") is kept, flagged: the
+      // person confirming chooses the unit against the bill (2026-12-15). Anything else stays a review.
+      if (error.code !== "UNIT_UNSUPPORTED" || spec !== GAS_SPEC || !/m\s*[³3]|立方米|方|(^|[^a-z])n?m\s*[^a-z0-9\s一-龥]?\s*\)?\s*$/i.test(squash(unit.quote))) throw error;
+      rawUnit = squash(unit.quote).slice(0, 20);
+      convert = (number) => number;
+      unitFlags = ["UNIT_UNCONFIRMED"];
+    }
     if (!spec.metric.test(metric.quote)) throw review("METRIC_NOT_PROVEN");
     // A row that states its own period cannot borrow another row's period.
     if (mentionsPeriod(withoutValue(quantity.segment.text, raw)) && period.segment.ref !== quantity.segment.ref) throw review("PERIOD_ROW_MISMATCH");
     const resolved = resolvePeriod(period.quote);
     if (!resolved) throw review("PERIOD_UNCLEAR");
     if (resolved.start < range.start || resolved.end > range.end) throw review("PERIOD_OUTSIDE_REQUEST");
-    return { rawValue: raw, rawUnit, value: convert(value), unit: spec.base, periodStart: resolved.start, periodEnd: resolved.end, flags,
+    return { rawValue: raw, rawUnit, value: convert(value), unit: spec.base, periodStart: resolved.start, periodEnd: resolved.end, flags: [...flags, ...unitFlags],
       sourceLocators: { quantity: quantity.stored, unit: unit.stored, period: period.stored, metric: metric.stored } };
   }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
   // Months plus their total would count the same gas twice.
@@ -199,12 +210,22 @@ function createModelExtractor(config, fetchImpl = fetch) {
         upstream = await fetchImpl(`${config.base}/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }] }),
+          body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: "user", content: prompt(segments) }],
+            ...(config.maxTokens ? { max_tokens: config.maxTokens, stream: false } : {}) }),
           redirect: "error",
           signal: AbortSignal.timeout(60_000),
         });
       } catch { throw Object.assign(new Error("provider unreachable"), { code: "PROVIDER_UNAVAILABLE", retryable: true }); }
       if (!upstream.ok) {
+        // Aiberm may return 401 with this message when the token's own quota
+        // or the account balance is insufficient. The API key can still be valid.
+        if (upstream.status === 401 || upstream.status === 402) {
+          let providerError = null;
+          try { providerError = await upstream.json(); } catch { /* preserve the generic rejection */ }
+          if (/insufficient\s+balance/i.test(String(providerError?.error?.message || ""))) {
+            throw Object.assign(new Error("provider quota unavailable"), { code: "PROVIDER_QUOTA_REJECTED", retryable: false });
+          }
+        }
         const retryable = upstream.status === 429 || upstream.status >= 500;
         throw Object.assign(new Error("provider error"), { code: retryable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_REJECTED", retryable });
       }

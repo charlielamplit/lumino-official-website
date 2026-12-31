@@ -6,6 +6,8 @@ const identity = require("./identity-repository");
 const portal = require("./portal-repository");
 const evidenceParse = require("./evidence-parse-repository");
 const extraction = require("./extraction-repository");
+const usageFile = require("./usage-file-repository");
+const factCorrection = require("./fact-correction-repository");
 const scope = require("./scope-repository");
 const productScope = require("./product-scope-repository");
 const shipmentEvidenceReview = require("./shipment-evidence-review-repository");
@@ -26,6 +28,9 @@ const deadlines = require("./deadlines-repository");
 const deadlineNotifications = require("./deadline-notifications-repository");
 const verification = require("./verification-repository");
 const monitoringPlan = require("./monitoring-plan-repository");
+const monitoringPlanBilingual = require("./monitoring-plan-bilingual-repository");
+const monitoringPlanAgent = require("./monitoring-plan-agent-repository");
+const monitoringDataEvidence = require("./monitoring-data-evidence-repository");
 const { portalMasters } = require("./enterprise-master-repository");
 const serviceBinding = require("./service-binding-repository");
 const leads = require("./leads-repository");
@@ -56,6 +61,8 @@ module.exports = {
   ...portal,
   ...evidenceParse,
   ...extraction,
+  ...usageFile,
+  ...factCorrection,
   ...scope,
   ...productScope,
   ...shipmentEvidenceReview,
@@ -78,6 +85,9 @@ module.exports = {
   supportSession: admin.supportSession, supportMembers: admin.supportMembers, auditLog: admin.auditLog, systemStatus: admin.systemStatus, retryJob: admin.retryJob,
   ...verification,
   ...monitoringPlan,
+  ...monitoringPlanBilingual,
+  ...monitoringPlanAgent,
+  ...monitoringDataEvidence,
   portalMasters,
   ...serviceBinding,
   ...leads,

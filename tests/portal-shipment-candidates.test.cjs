@@ -175,6 +175,6 @@ test("shipment production year requires a scanned production record and shows st
   const stale = render({ ...data, shipmentProduction: [{ ...data.shipmentProduction[0], reporting: { ...reporting, current: false } }] }, project);
   assert.match(stale, /原决定已失效，需重新确认/);
   const noSource = render({ ...data, evidence: [] }, project);
-  assert.match(noSource, /请先在“当前工作”上传并归类生产记录原件/);
+  assert.match(noSource, /请先在“数据与核算 → 材料与数据”上传并归类生产记录原件/);
   assert.doesNotMatch(noSource, /data-shipment-reporting-period=/);
 });

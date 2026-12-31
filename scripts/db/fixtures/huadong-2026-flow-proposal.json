@@ -1,0 +1,34 @@
+{
+  "projectId": "856ce5ac-ba20-42fc-b657-c407d7a8372c",
+  "jobId": "3724ebde-7f25-4394-a511-57db37993372",
+  "manifestSha256": "cbfb01a15b7c04b0042463fcd4fa3edb4cc963a7548b3cd0824c7acc18fac260",
+  "routes": [
+    {
+      "linkId": "e9039915-814a-48b9-ae6b-3b3176365cb0",
+      "steps": [
+        { "label": "甲钢厂外购热轧卷板", "location": "OUTSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R3" }] },
+        { "label": "一厂自行冷轧", "location": "INSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R3" }] }
+      ],
+      "openQuestions": ["冷轧前后实际检验、储存及转运节点", "设备、用能点、计量点与排放源流"]
+    },
+    {
+      "linkId": "415fffe4-c13f-4003-9fb7-616fcde10e92",
+      "steps": [
+        { "label": "甲钢厂外购热轧卷板", "location": "OUTSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R4" }] },
+        { "label": "一厂冷轧", "location": "INSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R4" }] },
+        { "label": "外发丁镀锌厂热镀锌", "location": "OUTSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R4" }, { "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R8" }] },
+        { "label": "镀锌后回一厂入库", "location": "INSIDE", "citations": [{ "filename": "华东-一厂产量台账-2026Q4.xlsx", "sourceRef": "S1R5" }] }
+      ],
+      "openQuestions": ["外协加工的进出厂交接与批次记录", "丁镀锌厂天然气按加工吨位分摊的原始凭证和排放归属", "一厂实际计量点、用能点与排放源流"]
+    },
+    {
+      "linkId": "77d556ac-fdc7-4a8b-95f1-034fa89f6884",
+      "steps": [
+        { "label": "乙钢厂外购 H 型钢", "location": "OUTSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R5" }] },
+        { "label": "二厂切割", "location": "INSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R5" }] },
+        { "label": "二厂焊接", "location": "INSIDE", "citations": [{ "filename": "华东-物料与外发加工清单.xlsx", "sourceRef": "S1R5" }] }
+      ],
+      "openQuestions": ["切割和焊接设备及实际用能", "计量点和排放源流；清单中的‘不用燃料’须现场核实"]
+    }
+  ]
+}

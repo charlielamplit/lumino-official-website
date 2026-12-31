@@ -26,7 +26,7 @@ test.after(async () => { await db.closePool(); });
 const staff = async (email) => (await db.authenticateStaff({ email, password: staffPassword })).token;
 
 test("customer deadlines are tenant-scoped, audited, and shown in operations SLA", async () => {
-  const today = (await db.withClient((client) => client.query("SELECT current_date::text AS day"))).rows[0].day;
+  const today = (await db.withClient((client) => client.query("SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date::text AS day"))).rows[0].day;
   const year = Number(today.slice(0, 4));
   const account = await db.provisionPortalAccount({ email: `deadline-${suffix}@example.com`, password,
     name: "期限负责人", tenantSlug: `deadline-${suffix}`, tenantName: `期限测试企业${suffix}` });
@@ -72,7 +72,7 @@ test("customer deadlines are tenant-scoped, audited, and shown in operations SLA
   assert.deepEqual((await db.portalDeadlineNotifications(contributor)).map((item) => item.kind), ["material"]);
   assert.ok((await db.portalDeadlineNotifications(actor)).every((item) => item.kind !== "material"), "the prior owner no longer sees the reassigned task");
   assert.equal((await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: today })).changed, false);
-  const yesterday = (await db.withClient((client) => client.query("SELECT (current_date - 1)::text AS day"))).rows[0].day;
+  const yesterday = (await db.withClient((client) => client.query("SELECT ((now() AT TIME ZONE 'Asia/Shanghai')::date - 1)::text AS day"))).rows[0].day;
   if (yesterday.startsWith(`${year}-`)) {
     await db.setPortalDeadline(actor, { projectId: project.id, kind: "material", targetId: request.id, dueDate: yesterday });
     await db.setPortalDeadline(actor, { projectId: project.id, kind: "quarter_pack", targetId: slot.packageId, dueDate: yesterday });

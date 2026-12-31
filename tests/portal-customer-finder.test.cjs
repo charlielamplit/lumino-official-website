@@ -50,6 +50,13 @@ test("a value's detail quotes the original line and the person who confirmed it"
   assert.match(detail.html, /data-customer-detail="evidence:e2"/);
 });
 
+test("a corrected manual value identifies the correcting person", () => {
+  const revised = { ...fact, revision: 2, origin: "MANUAL", enteredBy: "陈静", correctionReason: "复核更正" };
+  const html = finder.factDetail({ ...data, usage: { ...data.usage, facts: [revised] } }, "f1").html;
+  assert.match(html, /人工更正 · 陈静/);
+  assert.doesNotMatch(html, /手工录入 · 陈静/);
+});
+
 test("search finds pages, products, materials and current originals, not replaced ones", () => {
   const items = finder.searchItems(data, project, [["tasks", "我的任务"], ["products", "产品与设施"]]);
   assert.deepEqual(finder.searchFilter(items, "").map((item) => item.label), ["我的任务", "产品与设施"]);

@@ -19,6 +19,15 @@ test("values, units and periods come from the quoted source", () => {
   assert.deepEqual(january.flags, []);
 });
 
+test("a volume not plainly stated as standard is kept for the confirmer to set the unit", () => {
+  // As printed (m³, 立方米) or as a scan reads a superscript (Nm?, Nm’): the value stays, flagged.
+  for (const unit of ["用量(m³)", "用量(立方米)", "Nm?", "Nm’", "Nm;", "Nm}"]) {
+    const rows = [["一厂 天然气用量"], ["月份", unit, "金额"], ["2026-01", "1,234.50", "4000"]];
+    const [kept] = run([{ ...cite("1,234.50", "L3"), unitQuote: unit }], rows);
+    assert.deepEqual([kept.value, kept.flags.includes("UNIT_UNCONFIRMED")], ["1234.50", true], unit);
+  }
+});
+
 test("anything the source does not prove is refused", () => {
   code("SOURCE_MISMATCH", [cite("5000", "L3")]);
   code("SOURCE_MISMATCH", [cite("234.50", "L3")]);
@@ -27,6 +36,7 @@ test("anything the source does not prove is refused", () => {
   code("SOURCE_MISMATCH", [{ ...cite("900", "L4"), metricQuote: "天然气 合计" }]);
   code("METRIC_NOT_PROVEN", [{ ...cite("900", "L4"), metricQuote: "一厂" }]);
   code("UNIT_UNSUPPORTED", [{ ...cite("900", "L4"), unitQuote: "用量" }]);
+  code("UNIT_UNSUPPORTED", [{ ...cite("900", "L4"), unitQuote: "用量(kg)" }], [["一厂 天然气用量"], ["月份", "用量(kg)", "金额"], ["2026-01", "1,234.50", "4000"], ["2026-02", "900", "3000"]]);
   code("PERIOD_UNCLEAR", [{ ...cite("900", "L4"), periodQuote: "900" }]);
   code("PERIOD_ROW_MISMATCH", [{ ...cite("900", "L4"), periodRef: "L3", periodQuote: "2026-01" }]);
   code("NO_USAGE_FOUND", []);
@@ -81,6 +91,8 @@ test("provider failures are classified and the prompt treats the document as dat
   const reply = (value) => createModelExtractor(config, async () => value).locate(csv(MONTHLY));
   await assert.rejects(reply({ ok: false, status: 429 }), { code: "PROVIDER_UNAVAILABLE", retryable: true });
   await assert.rejects(reply({ ok: false, status: 401 }), { code: "PROVIDER_REJECTED", retryable: false });
+  await assert.rejects(reply({ ok: false, status: 401, json: async () => ({ error: { message: "insufficient balance" } }) }),
+    { code: "PROVIDER_QUOTA_REJECTED", retryable: false });
   await assert.rejects(createModelExtractor(config, async () => { throw new Error("net"); }).locate(csv(MONTHLY)), { retryable: true });
   await assert.rejects(reply({ ok: true, json: async () => ({ choices: [{ message: { content: "好的" } }] }) }), { code: "MODEL_OUTPUT_INVALID", manualReview: true });
   const ok = await reply({ ok: true, json: async () => ({ choices: [{ message: { content: '```json\n{"items":[]}\n```' } }], usage: { prompt_tokens: 9, completion_tokens: 2 } }) });

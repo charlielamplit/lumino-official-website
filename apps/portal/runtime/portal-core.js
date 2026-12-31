@@ -35,6 +35,13 @@
     return `<header class="page-head"><div>${metaHtml}<h1>${title}</h1></div>${aside || ""}</header>`;
   }
 
+  // One project progress component for customer, expert and operations projections.
+  // Callers supply only phases and links that the server has authorized for this role.
+  function cbamProjectPhaseRail({ phases, summary, actionAttrs = "", actionLabel = "查看完整流程" }) {
+    const rows = phases.map((phase, index) => `<li><button class="cbam-overview__phase${phase.current ? " is-current" : ""}${phase.selected ? " is-selected" : ""}" type="button" ${phase.actionAttrs || ""} aria-label="查看阶段 ${index + 1}：${safe(phase.title)}，${safe(phase.status)}"${phase.current ? ' aria-current="step"' : ""}${phase.selectable ? ` aria-pressed="${Boolean(phase.selected)}"` : ""}><small>${String(index + 1).padStart(2, "0")}</small><strong>${safe(phase.title)}</strong>${statusChip(phase.status, phase.tone || "")}${phase.detail ? `<span class="cbam-overview__phase-core">${safe(phase.detail)}</span>` : ""}</button></li>`).join("");
+    return `<section class="ds-card cbam-overview__progress" aria-label="全年五阶段进度"><header class="ds-card__head"><div><h2>全年进度</h2><span>${safe(summary)}</span></div>${actionAttrs ? `<button class="text-button" type="button" ${actionAttrs}>${safe(actionLabel)} →</button>` : ""}</header><ol>${rows}</ol></section>`;
+  }
+
   /** Unified in-content system states (framework F): empty / loading / error / forbidden / locked / stale. */
   function systemStatePanel({
     code = "empty",
@@ -151,6 +158,7 @@
 
   // Lumino staff sign-in. Customers sign in through showCustomerWorkspace (portal-events.js).
   function login(role) {
+    resetExpertReviewSession();
     state.role = role;
     state.page = { expert: "cbam-reviews", ops: "customers", sales: "leads" }[role] || "customers";
     state.loggedIn = true;
@@ -164,6 +172,7 @@
   }
 
   function logout() {
+    resetExpertReviewSession();
     state.loggedIn = false;
     state.currentService = null;
     state.page = "services-hub";
@@ -191,12 +200,12 @@
     const short = opts.short || label;
     const badge = opts.badge ? `<span class="rail-badge">${safe(opts.badge)}</span>` : "";
     if (opts.code) {
-      return `<button class="rail-item rail-item--code ${active ? "active" : ""}" type="button" title="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
+      return `<button class="rail-item rail-item--code ${active ? "active" : ""}" type="button" data-portal-tooltip="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
         <span class="rail-code" aria-hidden="true">${safe(opts.code)}</span>
         <span class="rail-label">${safe(short)}</span>
       </button>`;
     }
-    return `<button class="rail-item ${active ? "active" : ""}" type="button" title="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
+    return `<button class="rail-item ${active ? "active" : ""}" type="button" data-portal-tooltip="${safe(label)}" aria-label="${safe(label)}" ${attrs} ${active ? 'aria-current="page"' : ""}>
       ${railIcon(icon)}
       <span class="rail-label">${safe(short)}</span>${badge}
     </button>`;
@@ -215,6 +224,11 @@
     const config = roleConfig[state.role];
     for (const id of ["#cmdkTrigger", "#notifButton", "#projectPeriod"]) if ($(id)) $(id).hidden = true;
     if ($("#agentTopbarSlot")) $("#agentTopbarSlot").innerHTML = "";
+    const expertAgentLayer = $("#agentRuntimeLayer");
+    if (expertAgentLayer?.classList.contains("expert-agent-runtime")) {
+      expertAgentLayer.hidden = true; expertAgentLayer.replaceChildren(); expertAgentLayer.className = "agent-runtime-layer";
+      document.body.classList.remove("expert-agent-open");
+    }
     $("#companyName").textContent = "Lumino";
     if ($("#companyContextLabel")) { $("#companyContextLabel").textContent = "当前工作区"; $("#companyContextLabel").hidden = false; }
     if ($("#companyMark")) $("#companyMark").textContent = "L";
@@ -246,7 +260,7 @@
         return railButton(id, known[icon] || "circle", label, { short: ({ "客户与项目": "客户", "线索收件箱": "线索", "员工账号": "员工", "企业管理": "企业", "操作日志": "日志", "系统状态": "系统", "订单履约": "履约", "状态与责任": "状态", "项目组合": "组合", "交接中心": "交接", "SLA 与阻塞": "SLA", "资源与异常": "资源", "报价与合同": "报价", "客户关系": "客户" })[label] || (label.length > 4 ? label.slice(0, 4) : label) });
       }).join("");
       channel.hidden = false;
-      channel.innerHTML = `<p class="sidebar-channel__eyebrow">${["importer", "verifier", "supplier"].includes(state.role) ? "共享空间" : "工作队列"}</p><strong>${safe(state.role === "ops" && isStaffAdmin() ? "平台管理员" : config.title)}</strong><span>${safe(config.company)}</span>`;
+      channel.innerHTML = `<p class="sidebar-channel__eyebrow">${["importer", "verifier", "supplier"].includes(state.role) ? "共享空间" : "工作队列"}</p><strong>${safe(state.role === "ops" && isStaffAdmin() ? "平台管理员" : reviewerOnly ? "CBAM 复核专家" : config.title)}</strong><span>${safe(config.company)}</span>`;
       $("#roleNav").innerHTML = roleNav(state.role).map(([id, icon, label, badge]) => `
         <button class="nav-item ${state.page === id ? "active" : ""}" type="button" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ""}>
           <span class="nav-icon" aria-hidden="true">${icon}</span><span>${label}</span>${badge ? `<span class="nav-badge">${badge}</span>` : ""}

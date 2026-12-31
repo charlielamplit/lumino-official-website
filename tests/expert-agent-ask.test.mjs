@@ -77,3 +77,13 @@ test("a product without a result is described in Chinese, never by its internal 
   assert.match(draft, /外协工序缺少用气数据/);
   assert.doesNotMatch(draft + expertContext(gap, []), /OUTSOURCED_GAP/);
 });
+
+test("expert Agent distinguishes plan candidates from formal chapters and directs the next action", () => {
+  const project = { ...d, monitoringPlan: { latest: { revision: 2, status: "DRAFT", annexReadiness: { done: 4 } },
+    sourceManifest: { current: true, readableCount: 24 }, agentJobs: [{ topicNumber: 2, status: "SUCCEEDED",
+      candidates: [{ fact: "一厂生产钢板" }], questions: ["确认设备"] }] },
+  questions: [{ question: "【监测计划·第2版·02章】请确认设备。", status: "OPEN" }] };
+  assert.match(expertContext(project, []), /正式章节 4\/22/);
+  assert.match(expertContext(project, []), /1 条带出处线索/);
+  assert.match(rulesAnswer("plan_next", project, []), /先处理 1 项已发送/);
+});

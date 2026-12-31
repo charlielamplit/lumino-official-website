@@ -30,23 +30,27 @@
 
   // One open item: what to do, why, where, and whether this user can do it.
   // Where on the page a task is done, so "去处理" lands there and not just on the page.
-  const FOCUS = [[/关联生产设施/, "#customerProductionLinkForm"], [/外协工序/, "#customerOutsourcedForm"], [/项产品的前体/, ".scope-agent"], [/归类/, "#customerFilingPanel"], [/补录/, "#customerUsageForm"], [/确认 \d+ 条/, ".batch-bar, .customer-usage"], [/上传/, ".customer-evidence"],
+  const FOCUS = [[/关联生产设施/, "#customerProductionLinkForm"], [/外协工序/, "#customerOutsourcedForm"], [/项产品的前体/, "#customerPrecursorForm"], [/报关单或产品清单/, "#customerScopeUploadForm"], [/归类/, "#customerFilingPanel"], [/补录/, "[data-ledger]"], [/确认 \d+ 条/, "[data-ledger]"], [/上传/, ".customer-evidence"],
     [/燃料/, "#customerFuelTitle, .customer-cbam-snapshot"], [/选择|改用|选用/, ".customer-usage"], [/前体与产量/, ".period-mismatch"], [/锁定|测算/, "#customerCbamSnapshotTitle, .customer-cbam-snapshot"],
     [/签收/, ".monitoring-plan, .plan-section"], [/封存/, ".annual-archive"], [/核查/, ".verification-panel"], [/批准/, ".deliverable-approval"], [/候选|采用/, ".scope-agent"], [/确认 \d{4} 年度范围|重新确认/, ".scope-confirmation, [data-scope-confirm]"]];
   const task = (title, detail, view, roles = null) => ({ title, detail, view, focus: (FOCUS.find(([pattern]) => pattern.test(title)) || [null, null])[1], ...(roles ? { roles } : {}) });
 
-  function scopeTasks(records, candidates) {
+  function scopeTasks(records, candidates, canUpload = true) {
     const products = records.filter((record) => record.kind === "product");
     const links = records.filter((record) => record.kind === "production_link");
     const review = candidates.length ? [task(`处理 ${candidates.length} 条 Agent 候选`, "Agent 从上传的资料中读出了产品、前体或外协工序，采用后才写入年度范围。", "products")] : [];
-    if (!products.length) return review.length ? review : [task("上传报关单或产品清单", "Agent 会读出出口欧盟的产品和 CN 编码候选；也可以直接登记。", "products")];
+    if (!products.length) return review.length ? review : canUpload
+      ? [task("上传报关单或产品清单", "Agent 会读出出口欧盟的产品和 CN 编码候选；也可以直接登记。", "products")]
+      : [{ ...task("登记产品 CN 编码", "当前工作区未开启资料上传，先从完整 CN 目录登记产品。", "setup"), setupStep: "product" }];
     // Resold goods are not made here and have no facility.
-    const unlinked = products.filter((product) => product.origin !== "RESALE" && !links.some((link) => link.productId === product.id));
-    const noPrecursors = products.filter((product) => product.origin !== "RESALE" && !(product.precursors || []).length);
-    const undeclared = links.filter((link) => !Array.isArray(link.outsourced));
+    const unlinked = products.filter((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT" && !links.some((link) => link.productId === product.id));
+    const hasFacility = records.some((record) => record.kind === "facility");
+    const noPrecursors = products.filter((product) => product.origin !== "RESALE" && product.cbamMethod !== "EU_DEFAULT" && !(product.precursors || []).length);
+    const undeclared = links.filter((link) => products.some((product) => product.id === link.productId && product.cbamMethod !== "EU_DEFAULT") && !Array.isArray(link.outsourced));
     return [
       ...review,
-      ...(unlinked.length ? [task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "products")] : []),
+      ...(unlinked.length ? [hasFacility ? task(`为 ${unlinked.length} 项产品关联生产设施`, "材料和数据要指向实际生产的设施。", "products")
+        : { ...task("先登记生产设施", "登记实际生产这些产品的设施后，再建立产品与设施的关系。", "setup"), setupStep: "facility" }] : []),
       ...(noPrecursors.length ? [task(`说明 ${noPrecursors.length} 项产品的前体`, "自产产品要列出外购前体；外购转售的产品不列前体。", "products")] : []),
       ...(undeclared.length ? [task(`说明 ${undeclared.length} 条生产关系有无外协工序`, "没有外协也要声明；用天然气的外协工序要收集用气资料。", "products")] : []),
     ];
@@ -55,7 +59,7 @@
   // Answered is not confirmed: a named editor confirms the whole scope, and any later
   // change asks for a new confirmation.
   function scopeStage(data, project, records) {
-    const tasks = scopeTasks(records, (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW"));
+    const tasks = scopeTasks(records, (data.scope?.candidates || []).filter((item) => item.projectId === project.id && item.status === "READY_FOR_REVIEW"), data.capabilities?.evidenceUpload !== false);
     if (tasks.length) return { state: "OPEN", summary: tasks[0].title, tasks };
     const scope = (data.scope?.states || []).find((item) => item.projectId === project.id);
     if (!scope) return { state: "DONE", summary: "产品、设施、前体与外协已说明", tasks: [] };
@@ -68,14 +72,15 @@
   }
 
   function dataTasks(data, project, records) {
+    if (records.some((record) => record.kind === "product" && record.origin !== "RESALE") && records.filter((record) => record.kind === "product" && record.origin !== "RESALE").every((record) => record.cbamMethod === "EU_DEFAULT")) return [];
     // Scope documents belong to 03; unfiled ones wait to be filed, not read.
     const requests = records.filter((record) => record.kind === "material_request" && !["SCOPE_DOCUMENTS", "UNFILED_DOCUMENTS"].includes(record.dataItemCode));
     const inbox = new Set(records.filter((record) => record.kind === "material_request" && record.dataItemCode === "UNFILED_DOCUMENTS").map((record) => record.id));
     const evidence = (data.evidence || []).filter((item) => item.projectId === project.id);
     // A file blocked by the security check is never filed; it can only be voided.
     const unfiled = evidence.filter((item) => inbox.has(item.materialRequestId) && item.scanStatus !== "REJECTED");
-    const filing = unfiled.length ? [task(`归类 ${unfiled.length} 份待归类资料`, "Agent 会判断资料类型、设施和季度；确认归类后才识别用量。", "cbam")] : [];
-    if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "cbam", UPLOADERS)];
+    const filing = unfiled.length ? [task(`归类 ${unfiled.length} 份待归类资料`, "Agent 会判断资料类型、设施和季度；确认归类后才识别用量。", "data-calculation")] : [];
+    if (!requests.length) return filing.length ? filing : [task("上传本年度的用量资料", "可以直接上传，交给 Agent 判断归属；也可以先建立材料计划。", "data-calculation", EDITORS)];
     const facilities = new Set(records.filter((record) => record.kind === "facility").map((record) => record.id));
     const candidates = (data.usage?.candidates || []).filter((item) => item.projectId === project.id);
     const facts = (data.usage?.facts || []).filter((fact) => facilities.has(fact.facilityRecordId));
@@ -105,7 +110,34 @@
     // Values a person returned: entered again from the original, with the reason given.
     const returned = (data.usage?.returned || []).filter((item) => evidence.some((file) => file.id === item.evidenceId));
     const returnedFiles = new Set(returned.map((item) => item.evidenceId));
-    const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN" && !returnedFiles.has(item.id)
+    // Quarterly usage and production are counted month by month against the plan's period
+    // (2026-12-15): a file with one month entered still shows the two months it lacks, and
+    // what waits for confirmation counts as entered, so entering and confirming run side by side.
+    const MONTHLY = new Set(["NATURAL_GAS_NM3", "PRODUCTION_T", ...FUEL_ITEMS]);
+    const monthsOf = (period) => {
+      const match = quarterOf(period);
+      return match ? [0, 1, 2].map((step) => `${match[1]}-${String(match[2] * 3 - 2 + step).padStart(2, "0")}`) : null;
+    };
+    const productsAt = (facilityId) => records.filter((record) => record.kind === "production_link" && record.facilityId === facilityId).map((link) => link.productId);
+    const monthGaps = (request) => {
+      const months = monthsOf(request.period);
+      if (!months || !MONTHLY.has(request.dataItemCode)) return null;
+      const keys = request.dataItemCode === "PRODUCTION_T" ? productsAt(request.facilityId) : [null];
+      const missing = [];
+      for (const key of keys) for (const month of months) {
+        const has = [...candidates, ...facts].some((item) => item.dataItemCode === request.dataItemCode
+          && (item.facilityRecordId || item.facilityId) === request.facilityId && (key === null || item.productRecordId === key)
+          && String(item.periodStart) <= `${month}-31` && String(item.periodEnd) >= `${month}-01`);
+        if (!has) missing.push({ month, productId: key });
+      }
+      return missing;
+    };
+    const stillReading = (request) => evidence.some((item) => item.materialRequestId === request.id && ["QUEUED", "RUNNING"].includes(reading.get(item.id)));
+    const monthly = requests.filter((request) => MONTHLY.has(request.dataItemCode) && monthsOf(request.period)
+      && evidence.some((item) => item.materialRequestId === request.id && !replaced.has(item.id) && item.scanStatus === "CLEAN") && !stillReading(request))
+      .map((request) => ({ request, missing: monthGaps(request) })).filter((entry) => entry.missing.length);
+    const monthlyRequests = new Set(requests.filter((request) => MONTHLY.has(request.dataItemCode) && monthsOf(request.period)).map((request) => request.id));
+    const unreadable = evidence.filter((item) => planned.has(item.materialRequestId) && !monthlyRequests.has(item.materialRequestId) && !replaced.has(item.id) && item.scanStatus === "CLEAN" && !returnedFiles.has(item.id)
       && !support.has(item.id) && item.declaredDocumentType !== "VERIFICATION_REPORT"
       && (item.parseStatus === "NEEDS_MANUAL_REVIEW" || (item.parseStatus === "SUCCEEDED" && !["QUEUED", "RUNNING"].includes(reading.get(item.id))))
       && !candidates.some((candidate) => candidate.evidenceId === item.id) && !facts.some((fact) => fact.evidenceId === item.id));
@@ -121,16 +153,23 @@
     // ongoing and give way to later stages (see cbamProgress).
     return [
       ...filing,
-      ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "assets")] : []),
+      ...(candidates.length ? [task(`确认 ${candidates.length} 条待确认数据`, "读出或补录的数值要由具名人员核对后才算数。", "data-calculation")] : []),
       ...(returned.length ? [{ ...task(`按退回意见重新录入 ${returned.length} 条数据`,
-        `${returned[0].decidedBy} 退回了 ${returned[0].filename}${returned[0].enteredBySelf ? "（你录入的）" : returned[0].enteredBy ? `（${returned[0].enteredBy} 录入）` : ""}：${returned[0].note}`, "assets", UPLOADERS),
+        `${returned[0].decidedBy} 退回了 ${returned[0].filename}${returned[0].enteredBySelf ? "（你录入的）" : returned[0].enteredBy ? `（${returned[0].enteredBy} 录入）` : ""}：${returned[0].note}`, "data-calculation", UPLOADERS),
         focus: "#customerUsageForm", returnedToMe: returned.some((item) => item.enteredBySelf) }] : []),
-      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在数据资产页对照原件补录。", "assets", UPLOADERS)] : []),
+      ...(monthly.length ? [{ ...task(`补录 ${monthly.length} 项资料缺的月份`,
+        `${monthly.slice(0, 3).map((entry) => {
+          const months = [...new Set(entry.missing.map((gap) => Number(gap.month.slice(5))))].sort((x, y) => x - y);
+          const products = new Set(entry.missing.map((gap) => gap.productId).filter(Boolean)).size;
+          return `${entry.request.title || entry.request.period}：缺 ${months.join("、")} 月${products > 1 ? `（${products} 项产品）` : ""}`;
+        }).join("；")}${monthly.length > 3 ? " 等" : ""}。已上传的文件里没读出或还没录入的月份，请对照原件补录；待确认的也算已录入。`, "data-calculation", UPLOADERS),
+        gaps: monthly.map((entry) => ({ requestId: entry.request.id, missing: entry.missing })) }] : []),
+      ...(unreadable.length ? [task(`补录 ${unreadable.length} 份文件的数值`, "Agent 没有从这些文件读出数值（扫描件、图片或原文没写明的），请在“数据与核算”页对照原件补录。", "data-calculation", UPLOADERS)] : []),
       ...(state.blockers?.includes("PERIOD_MISMATCH") ? [task("核对前体与产量的季度", "两者覆盖的季度不一致，单位排放会算错；补齐缺少的季度，或写明原因后锁定。", "data-calculation")] : []),
       ...(corrected.length ? [task(`改用 ${corrected.length} 条数据的更正版本`, "这些数据选用后又被更正；改用新版本后才能重新锁定快照。", "data-calculation")] : []),
       ...(unused.length ? [task(`选择 ${unused.length} 条已确认数据用于本年度`, "已确认的数据要选入本年度 CBAM 才会参与核算。", "data-calculation")] : []),
       ...(fuelUnknown.length ? [task(`说明 ${fuelUnknown.length} 座设施的厂内燃料`, "有燃料就上传用量资料；没有燃料要声明。", "data-calculation")] : []),
-      ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据；清单见“我的任务”。", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, uploads: true }] : []),
+      ...(empty.length ? [{ ...task(`上传 ${empty.length} 项材料计划的文件`, "每项材料计划至少要有一份原始单据；清单见“我的任务”", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, uploads: true }] : []),
       ...(noDeclaration.length ? [{ ...task(`可选：上传 ${noDeclaration.length} 项供应商排放声明`, "没有经核查的供应商声明时，按欧盟默认值（含加价）计算，结果通常偏高。", "tasks", UPLOADERS), focus: ".plan-checklist", ongoing: true, optional: true, uploads: true }] : []),
       ...(gaps.length ? [{ ...task(`补齐 ${gaps.length} 项数据的覆盖期间`, "已选用的数据还没有覆盖全年。", "data-calculation"), ongoing: true }] : []),
     ];
@@ -138,7 +177,7 @@
 
   function calculationTasks(data, project) {
     const state = (data.cbam || []).find((item) => item.projectId === project.id);
-    if (!state?.bindings?.length) return { tasks: [], summary: "等待季度数据" };
+    if (!state?.ready && !state?.bindings?.length && !state?.snapshots?.length) return { tasks: [], summary: "等待季度数据" };
     const snapshot = state.snapshots?.[0];
     if (!snapshot?.current) {
       return state.ready
@@ -258,7 +297,9 @@
     const roles = data?.user?.roles || [];
     const contributorOnly = roles.includes("customer_contrib") && !roles.some((role) => ["customer_admin", "customer_owner", "customer_approver"].includes(role));
     const canEdit = (data?.user?.roles || []).some((role) => EDITORS.includes(role));
-    const facilities = (data?.masters || []).some((item) => item.kind === "facility") || records.some((record) => record.kind === "facility");
+    const defaultsOnly = records.some((record) => record.kind === "product" && record.origin !== "RESALE")
+      && records.filter((record) => record.kind === "product" && record.origin !== "RESALE").every((record) => record.cbamMethod === "EU_DEFAULT");
+    const facilities = defaultsOnly || (data?.masters || []).some((item) => item.kind === "facility") || records.some((record) => record.kind === "facility");
     const offline = (summary) => ({ state: "OFFLINE", summary, tasks: [] });
     // Only optional work left: the stage is done, and the option stays listed.
     const open = (tasks, summary) => (tasks.every((item) => item.optional)
@@ -266,17 +307,19 @@
       : { state: "OPEN", summary: tasks[0].title, tasks });
 
     const byStage = {
-      "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([task("登记生产设施", "法定主体之外，至少要有一个生产设施。", "setup")]),
+      "00": facilities ? { state: "DONE", summary: "企业与生产设施已登记", tasks: [] } : open([{ ...task("登记生产设施", "请登记实际生产设施；如果尚未确定，可先保存年度项目草稿并上传范围资料。", "setup"), setupStep: project ? "facility" : "identity" }]),
       "01": { state: "DONE", summary: "CBAM 服务已开通", tasks: [] },
       "02": project ? { state: "DONE", summary: `${project.year} 年度项目已建立`, tasks: [] } : open([task("建立 CBAM 年度项目", "确认年度、产品和生产设施后开始收集材料。", "setup")]),
       "03": project ? scopeStage(data, project, records) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "04": project ? planStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "05": contributorsStage(data),
-      "06": project ? open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "06": project ? defaultsOnly ? { state: "DONE", summary: "全默认值路径无须设施实际用量；留存报关与数量凭证", tasks: [] }
+        : open(dataTasks(data, project, records), "本年度数据已确认并选用") : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       "07": project ? (() => { const result = calculationTasks(data, project); return { state: result.done ? "DONE" : result.tasks.length ? "OPEN" : "WAITING", summary: result.tasks[0]?.title || result.summary, tasks: result.tasks }; })() : { state: "WAITING", summary: "等待年度项目", tasks: [] },
       // Delivery to the importer and its receipt are not recorded in the system yet.
       "08": project ? deliveryStage(data, project) : offline("专家签字后可下载交付包；发给进口商暂在系统外进行"),
-      "09": project ? verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
+      "09": project ? defaultsOnly ? { state: "OFFLINE", summary: "成品采用欧盟默认值；不生成企业实测排放核查结论，申报凭证须留档", tasks: [] }
+        : verificationStage(data, project) : { state: "WAITING", summary: "等待年度项目", tasks: [] },
     };
     if (contributorOnly) {
       for (const id of ["03", "04", "07", "08", "09"]) byStage[id] = { state: "WAITING", summary: "由项目协调人管理", tasks: [] };
@@ -317,7 +360,7 @@
     { n: "02", title: "监测计划", stages: ["04"], when: (y) => `${y} 年 1–2 月`, who: "Lumino 专家编制 · 你签收",
       desc: "每类数据用什么方法、从哪里来、由谁负责；没有实测数据时怎样使用默认值。签收后系统按计划建立材料清单。",
       outputs: ["监测计划", "材料清单与负责人", "默认值使用规则"], gate: "需要年度范围确认", view: "plan" },
-    { n: "03", title: "季度数据循环", stages: ["05", "06"], when: (y) => `${y} Q1–Q4`, who: "你 · 数据贡献者 · Agent", quarters: true,
+    { n: "03", title: "季度数据循环", stages: ["05", "06"], when: (y) => `${y} Q1–Q4`, who: "上传资料 · Agent 读出 · 管理员或协调人确认", quarters: true,
       desc: "每季度重复：上传资料 → Agent 读出用量并标明原文出处 → 具名确认 → 选用于本年度。缺的资料，Agent 会提醒。",
       outputs: ["每季度已确认的产量、前体与能源数据"], gate: "年度项目启动后即可收资", view: "data-calculation" },
     { n: "04", title: "计算与年度报告", stages: ["07"], when: (y) => `${Number(y) + 1} 年 1–2 月`, who: "你锁定输入 · Lumino 专家复核签字",

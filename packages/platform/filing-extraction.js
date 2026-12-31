@@ -24,6 +24,9 @@ const TARGET_HINTS = {
   NATURAL_GAS_NM3: "天然气用量", ANTHRACITE_T: "无烟煤用量", BITUMINOUS_T: "烟煤用量", COAL_T: "煤用量（煤种不明）", COKE_T: "焦炭用量",
   DIESEL_L: "柴油用量", LPG_T: "液化石油气用量", PRODUCTION_T: "产品产量或出口量", PRECURSOR_T: "钢铁、铝等前体的采购、入库或领用",
   PRECURSOR_SEE: "供应商排放声明及其核查报告", OUTSOURCED_GAS_NM3: "外协厂加工用气", SCOPE_DOCUMENTS: "出口产品、BOM、外发加工等年度范围资料",
+  RAW_RECEIPT: "原材料采购与实际入库原件，不等于本期消耗", RAW_BALANCE: "原料期初期末库存、退料和边角料对账",
+  FINISHED_MOVEMENT: "成品入库、出库、出口和库存的原始流水", OUTSOURCED_MOVEMENT: "外协发出、回厂及损耗原始记录",
+  ELECTRICITY_FLOW: "电力购入、自发自用和外送的原始计量记录",
 };
 const DOCUMENT_HINTS = {
   ENERGY_INVOICE: "能源账单", METER_RECORD: "仪表读数", USAGE_LEDGER: "用量台账", PRODUCTION_RECORD: "生产记录", CUSTOMS_EXPORT: "出口报关单",
