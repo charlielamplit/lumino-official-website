@@ -563,7 +563,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
     : options.assignmentRole === "REVIEWER" ? await reviewerAssignment(client, expert, projectId)
       : await assignedStaffProject(client, expert, projectId);
   const state = await planState(client, found.tenant_id, projectId);
-  const templateSuggestions = found.assignment_role === "EXPERT" && state?.latest?.status === "DRAFT" && state.latest.current
+  const templateSuggestions = ["EXPERT", "REVIEWER"].includes(found.assignment_role) && state?.latest?.status === "DRAFT" && state.latest.current
     && state.latest.content.languageWorkflow === "ZH_FIRST"
     ? planTemplateSuggestions((await scopeContent(client, found.tenant_id, projectId)).content, state.latest.content) : [];
   const agentEnabled = (await client.query("SELECT agent_enabled FROM tenants WHERE id = $1", [found.tenant_id])).rows[0]?.agent_enabled === true;
@@ -590,7 +590,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
      ORDER BY e.created_at DESC LIMIT 100`, [found.tenant_id, projectId],
   )).rows.map((row) => ({ id: row.id, filename: row.filename, sha256: row.sha256 }));
   const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
-  const agentJobs = jobsReady && found.assignment_role === "EXPERT" && state?.latest ? (await client.query(
+  const fetchedJobs = jobsReady && ["EXPERT", "REVIEWER"].includes(found.assignment_role) && state?.latest ? (await client.query(
     `SELECT j.id, j.topic_number, j.status, j.error_code, j.questions, j.source_line_count, j.created_at, j.finished_at,
             s.manifest_sha256,
             j.provider, j.model, j.draft_suggestion, review.payload AS review, review.reviewed_at, review.reviewer,
@@ -613,7 +613,12 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
     review: row.review ? { decision: row.review.decision, note: row.review.note, reviewedAt: row.reviewed_at, reviewer: row.reviewer } : null,
     questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
     candidates: row.candidates })) : [];
-  let flow = inputCurrent && agentJobs.find((job) => job.current && job.topicNumber === 4
+  const agentJobs = found.assignment_role === "EXPERT" ? fetchedJobs : [];
+  const reviewerSuggestions = found.assignment_role === "REVIEWER" && state.latest.status === "DRAFT" ? fetchedJobs.filter((job) => job.status === "SUCCEEDED"
+    && job.current && job.review?.decision !== "DISCARDED" && job.draftSuggestion?.chineseText).map((job) => ({
+    number: job.topicNumber, chineseText: job.draftSuggestion.chineseText, basis: job.draftSuggestion.basis,
+    source: "ASSISTED", current: true, facts: (job.candidates || []).map((candidate) => `${candidate.filename} · ${candidate.sourceRef}`), candidates: [] })) : [];
+  let flow = inputCurrent && fetchedJobs.find((job) => job.current && job.topicNumber === 4
     && job.review?.decision !== "DISCARDED" && Array.isArray(job.draftSuggestion?.flowRoutes));
   if (inputCurrent && !flow && found.assignment_role === "REVIEWER") {
     const row = (await client.query(`SELECT j.draft_suggestion,
@@ -632,7 +637,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
   }
   if (flow) state.latest.processFlowDraft = withFlowProposal(state.latest.processFlowDraft,
     flow.draftSuggestion.flowRoutes, flow.candidates);
-  return { ...state, agentEnabled, agentAvailable, agentJobs, templateSuggestions, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
+  return { ...state, agentEnabled, agentAvailable, agentJobs, reviewerSuggestions, templateSuggestions, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
     sourceManifest: latestInput && { id: latestInput.id, sha256: latestInput.manifest_sha256, preparedAt: latestInput.prepared_at,
       readableCount: latestInput.manifest.evidence?.length || 0, unreadableCount: latestInput.manifest.unreadable?.length || 0,
       current: Boolean(inputCurrent) } };

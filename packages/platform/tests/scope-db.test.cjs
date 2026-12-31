@@ -338,7 +338,11 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   await db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "ACCEPTED", note: "已核对来源" });
   assert.deepEqual((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].review.decision, "ACCEPTED");
   assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, true);
-  assert.equal((await db.expertMonitoringPlan(reviewer, projectId)).agentJobs.length, 0, "candidate remains preparer-only");
+  const reviewerPreview = await db.expertMonitoringPlan(reviewer, projectId);
+  assert.equal(reviewerPreview.agentJobs.length, 0, "reviewer cannot access the preparer's raw Agent jobs");
+  assert.match(reviewerPreview.reviewerSuggestions[0].chineseText, /依据当前原件形成/,
+    "assigned reviewer can read the current draft candidate before formal submission");
+  assert.deepEqual(reviewerPreview.reviewerSuggestions[0].candidates, [], "raw candidate quotes remain preparer-only");
 
   const originalOwner = items.find((item) => item.dataItemCode === "PRODUCTION_T").owner;
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",

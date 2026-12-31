@@ -3,7 +3,12 @@
   // Real Lumino experts: the customer projects assigned to them, with the confirmed
   // scope, the snapshot inputs and the internal estimate, and one decision per estimate.
   const expertReview = { projects: null, detail: null, selected: null, section: "overview", scopeTab: "products", dataSection: "evidence", planTopic: 2,
-    agentOpen: false, agentMode: "ask", agentHistory: [], sourceUploadNotice: "", sourceUploadState: "", error: "", loading: false };
+    agentOpen: false, agentMode: "ask", agentHistory: [], sourceUploadNotice: "", sourceUploadState: "", error: "", loading: false, requestVersion: 0 };
+  function resetExpertReviewSession() {
+    expertReview.requestVersion += 1;
+    Object.assign(expertReview, { projects: null, detail: null, selected: null, section: "overview", scopeTab: "products", dataSection: "evidence",
+      agentOpen: false, agentHistory: [], planTopic: 2, sourceUploadNotice: "", sourceUploadState: "", error: "", loading: false });
+  }
   // States where the next step is the expert's own ("待你处理"); the rest wait on the customer.
   const EXPERT_ACTION = ["FINDINGS", "MATERIAL_ANSWER", "DEFAULT_REVIEW", "DEFAULT_PATH", "FACTORS", "APPROVER_RETURN", "REVIEW", "PLAN_REVIEW", "PLAN", "PLAN_REVISE"];
   async function expertApi(query, init = {}) {
@@ -103,14 +108,20 @@
     } catch (error) { feedback.textContent = error.message; }
   }
   async function loadExpertReview(selection = expertReview.selected) {
+    const requestVersion = ++expertReview.requestVersion;
     expertReview.loading = true;
     try {
-      expertReview.projects = (await expertApi("")).projects;
+      const projects = (await expertApi("")).projects;
+      if (requestVersion !== expertReview.requestVersion) return;
+      expertReview.projects = projects;
       expertReview.selected = expertReview.projects.some((item) => `${item.projectId}:${item.assignmentRole}` === selection) ? selection : null;
       const [projectId, assignmentRole] = (expertReview.selected || "").split(":");
-      expertReview.detail = projectId ? await expertApi(`&projectId=${encodeURIComponent(projectId)}&assignmentRole=${encodeURIComponent(assignmentRole || "EXPERT")}`) : null;
+      const detail = projectId ? await expertApi(`&projectId=${encodeURIComponent(projectId)}&assignmentRole=${encodeURIComponent(assignmentRole || "EXPERT")}`) : null;
+      if (requestVersion !== expertReview.requestVersion) return;
+      expertReview.detail = detail;
       expertReview.error = "";
-    } catch (error) { expertReview.error = error.code === "AUTH_REQUIRED" ? "请用 Lumino 专家账号登录。" : error.message; }
+    } catch (error) { if (requestVersion === expertReview.requestVersion) expertReview.error = error.code === "AUTH_REQUIRED" ? "请用 Lumino 专家账号登录。" : error.message; }
+    if (requestVersion !== expertReview.requestVersion) return;
     expertReview.loading = false;
     if (state.page === "cbam-reviews") renderExpertReviews();
   }
@@ -191,7 +202,7 @@
       facts: job.candidates?.map((candidate) => `${candidate.filename} · ${candidate.sourceRef}`) || [],
       candidates: (job.candidates || []).map((candidate) => ({ ...candidate, current: job.current })),
       basis: job.draftSuggestion.basis, source: "ASSISTED" }));
-    const planSuggestions = [...draftSuggestions, ...(state?.templateSuggestions || [])];
+    const planSuggestions = [...draftSuggestions, ...(state?.reviewerSuggestions || []), ...(state?.templateSuggestions || [])];
     const expandedAgentJobId = agentJobs.find((job) => job.status === "SUCCEEDED" && job.candidates?.length)?.id;
     const agentTopics = [[2, "装置与生产工艺"], [3, "产品、CN 与功能单位"], [4, "生产流程与路线"], [7, "监测方法与计量系统"],
       [9, "排放源流"], [14, "前体来源与消耗"], [22, "质量控制体系"]];
@@ -263,7 +274,7 @@
     const draftButton = canDraft ? `<div class="action-bar"><button class="button button--primary" type="button" data-plan-draft="${safe(d.projectId)}">${latest?.status === "SIGNED" ? "起草监测计划修订版" : latest ? "起草新版本" : "起草监测计划"}</button></div>` : "";
     if (!latest) return `<div class="evidence-box expert-plan"><h3>监测计划 · 待编制</h3><p>${scopeReady ? "点击起草后会建立可编辑的计划草稿，带入客户已确认的产品、设施、前体和生产关系，并提供逐章节模板建议。专家须核对原件、方法、频次及控制做法；Agent 的带出处线索另行审阅，不会自动成为正式内容。" : "客户确认年度范围后才能起草；此前客户仍可维护源资料和上传原件。"}</p>${sourcePanel}${draftButton}<p class="expert-review-feedback" role="status"></p></div>`;
     const editable = canPrepare && latest.status === "DRAFT";
-    const shown = editable || latest.status === "IN_REVIEW" ? latest : state.published || latest;
+    const shown = latest;
     const planControls = shown.content.sections.find((section) => section.id === "controls")?.items || [];
     const actionNames = { draft: "起草版本", "sources.prepared": "固定原件输入清单", "agent.enqueue": "发起 Agent 资料整理", "agent.finish": "Agent 资料整理完成", assisted_import: "Codex 本地辅助起草导入", edit: "修改数据项", "control.edit": "修改质量控制", "annex.edit": "编制正式计划章节", "ledger.edit": "修改台账字段", "unit.confirm": "专家确认明细", "chapter.accept": "专家认可章节", submit_review: "提交复核", "review.approve": "复核通过并发布",
       "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订",
@@ -304,10 +315,10 @@
     const submitPendingQuestions = currentPlanQuestions.filter((row) => row.status !== "CLOSED");
     const canCheckSubmit = Boolean(scopeReady && shown.current);
     const planSubmissionReady = canCheckSubmit && !submitChapterBlockers.length && !submitPendingQuestions.length;
-    const planWorkload = `<section class="plan-workload" aria-label="监测计划工作量"><div><small>可随提交确认 ${planHelpTip("统一确认", "专家通读整份计划后，只需点击一次“提交独立复核”。系统同时确认内容齐备的章节，以及第 07 章的方法与台账和第 22 章的逐设施控制。")}</small><strong>${reviewableChapters}/21</strong><span>${remainingChapters} 章仍有缺项；无需逐章点击认可</span></div><div><small>章节正文已编制 ${planHelpTip("章节已编制", "正文、判断依据与证据达到基本要求；带待核标记或缺少关联明细的章节仍不能随提交确认。")}</small><strong>${authoredChapters}/21</strong><span>候选尚未写入正文的章节需先核对来源</span></div><div><small>企业当前待回复 ${planHelpTip("企业当前待回复", "只统计专家已经发送且企业尚未回答的本版核实问题；Agent 候选不算企业任务。")}</small><strong>${currentPlanQuestions.filter((item) => item.status === "OPEN").length}</strong><span>${planQuestions.length} 条 Agent 候选须先由专家筛选</span></div></section>`;
+    const planWorkload = `<section class="plan-workload" aria-label="监测计划工作量"><div><small>可随提交确认 ${planHelpTip("统一确认", "专家通读整份计划后，只需点击一次“提交独立复核”。系统同时确认内容齐备的章节，以及第 07 章的方法与台账和第 22 章的逐设施控制。")}</small><strong>${reviewableChapters}/21</strong><span>${remainingChapters} 章仍有缺项；无需逐章点击认可</span></div><div><small>章节正文已编制 ${planHelpTip("章节已编制", "正文、判断依据与证据达到基本要求；带待核标记或缺少关联明细的章节仍不能随提交确认。")}</small><strong>${authoredChapters}/21</strong><span>候选尚未写入正文的章节需先核对来源</span></div><div><small>企业当前待回复 ${planHelpTip("企业当前待回复", "只统计专家已经发送且企业尚未回答的本版核实问题；Agent 候选不算企业任务。")}</small><strong>${currentPlanQuestions.filter((item) => item.status === "OPEN").length}</strong><span>${canPrepare ? `${planQuestions.length} 条 Agent 候选须先由专家筛选` : "候选问题由编制专家筛选并发送企业"}</span></div></section>`;
     const planSubmitPanel = editable ? `<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划"><div class="plan-submit-panel__copy"><div class="plan-submit-panel__heading"><h3>通读后提交整份计划</h3>${planHelpTip("提交规则", "专家通读整份计划后提交；系统统一确认完整章节与关联明细。缺项先在下方清单逐项处理，完整后再送独立复核。")}</div><small>${reviewableChapters}/21 章正式正文已保存且可确认 · ${remainingChapters} 章待校验或补齐</small><p class="plan-submit-panel__hint">目录中可见的“中文初稿/中文模板”是待审候选，尚未成为正式正文。打开“核对并采用候选”：内容无误可直接认可，有差异则修改后认可或保存待核稿。</p><p class="plan-submit-panel__feedback" data-plan-submit-feedback role="alert" tabindex="-1"></p></div><button class="button button--primary" type="button" data-plan-publish="${safe(d.projectId)}" data-plan-ready="${planSubmissionReady}" ${canCheckSubmit ? "" : "disabled"}>${planSubmissionReady ? "检查并提交独立复核" : "查看提交缺项"}</button>
       <div class="plan-submit-panel__blockers" data-plan-submit-blockers hidden tabindex="-1"><strong>提交前须完成</strong><p>${submitChapterBlockers.length ? `${submitChapterBlockers.length} 章仍有缺项。点击章号查看本章，再点“核对并采用候选”：` : "章节内容已齐备。"}</p>${submitChapterBlockers.length ? `<ol>${submitChapterBlockers.map((row) => `<li><button class="text-button" type="button" data-plan-submit-chapter="${safe(row.number)}">第 ${safe(String(row.number).padStart(2, "0"))} 章</button><span>${safe(row.blockers.join("、") || "待核对")}</span></li>`).join("")}</ol>` : ""}${submitPendingQuestions.length ? `<p>还有 ${submitPendingQuestions.length} 项已发送的企业核实问题尚未记录处理结论，请到“审核与核实”处理。</p>` : ""}</div></section>` : "";
-    return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>第 ${safe(shown.revision)} 版中文计划</h3><p class="workbench-quiet">${latest.status === "SIGNED" && (shown.annexReadiness?.done || 0) < 22 ? "当前签收版缺少正式章节；请起草修订版，旧版保持只读。" : editable ? "已确认范围已带入；请依据客户原件逐项核对和修改，未获证实的内容保持待补，再提交独立复核。" : "企业确认事实和执行做法；编制专家核定方法，复核人独立批准。"}</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
+    return `<div class="evidence-box expert-plan"><div class="plan-worklist__head"><div><h3>第 ${safe(shown.revision)} 版中文计划</h3><p class="workbench-quiet">${!canPrepare && shown.status === "DRAFT" ? "当前版仍由编制专家起草。下方可提前查看正文与候选；候选尚未成为正式章节，待专家提交独立复核后才能审核通过。" : latest.status === "SIGNED" && (shown.annexReadiness?.done || 0) < 22 ? "当前签收版缺少正式章节；请起草修订版，旧版保持只读。" : editable ? "已确认范围已带入；请依据客户原件逐项核对和修改，未获证实的内容保持待补，再提交独立复核。" : "企业确认事实和执行做法；编制专家核定方法，复核人独立批准。"}</p></div>${statusChip(`第 ${safe(shown.revision)} 版 · ${safe(planStatus[shown.status]?.[0] || shown.status)}`, shown.status === "SIGNED" ? "" : "warn")}</div>
       ${draftButton}
       ${monitoringTabs([["body", "计划正文"], ["review", "审核与核实"], ["sources", "资料与候选"], ["versions", "版本与交付"]])}
       ${monitoringTab("body", "计划正文", `${planWorkload}${planSubmitPanel}${monitoringAnnexHtml(shown, "all", { editable, projectId: d.projectId, diagramFiles: state.diagramFiles, diagramUploadMaterialRequestId: editable && scopeMaterial ? scopeMaterial.id : "", audience: canPrepare ? "expert" : "reviewer", templateSuggestions: planSuggestions })}

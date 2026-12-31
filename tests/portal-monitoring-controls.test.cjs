@@ -558,6 +558,19 @@ test("a new draft is shown as the active monitoring stage even when the old plan
   assert.doesNotMatch(overview, /客户已签收/);
 });
 
+test("reviewer previews the current draft and its candidate instead of an empty older signed version", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const draft = { id: "plan-2", revision: 2, status: "DRAFT", current: true, content, annexReadiness: annexReadiness(content) };
+  const old = { id: "plan-1", revision: 1, status: "SIGNED", current: true, content: draftPlan(scope, { year: 2026 }) };
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "REVIEWER",
+    monitoringPlan: { latest: draft, published: old, reviewerSuggestions: [{ number: 2, source: "ASSISTED",
+      chineseText: "一厂按原件记录冷轧工序，设备边界仍待核定。", basis: "原件待核", facts: [], candidates: [] }], events: [] } });
+  assert.match(html, /第 2 版中文计划/);
+  assert.match(html, /一厂按原件记录冷轧工序/);
+  assert.match(html, /待专家提交独立复核后才能审核通过/);
+  assert.doesNotMatch(html, /data-plan-publish=|class="expert-plan-review"/);
+});
+
 test("expert sees actual source readiness without calling it an Agent draft", () => {
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, content: scope,
     assignmentRole: "EXPERT", monitoringPlan: { latest: null, sourceInventory: [
@@ -701,8 +714,12 @@ test("local assisted plan draft is labelled and remains separate from approved c
   assert.match(focused, /外协工序的边界仍须专家核对/);
   assert.match(focused, /此内容未写入中文确认稿/);
   const reviewer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
-    assignmentRole: "REVIEWER", monitoringPlan });
-  assert.doesNotMatch(reviewer, /外协工序的边界仍须专家核对/);
+    assignmentRole: "REVIEWER", monitoringPlan: { ...monitoringPlan, agentJobs: [], reviewerSuggestions: [{ number: 4,
+      source: "ASSISTED", chineseText: "外协工序的边界仍须专家核对。", basis: "外协清单原件",
+      facts: ["外协清单.xlsx · S1R8"], candidates: [] }] } });
+  assert.match(reviewer, /外协工序的边界仍须专家核对/);
+  assert.match(reviewer, /尚未提交独立复核/);
+  assert.doesNotMatch(reviewer, /Codex 本地辅助起草 · 未调用 Aiberm/);
 });
 
 test("signed plan keeps a separate revision request visible to customer and expert", () => {

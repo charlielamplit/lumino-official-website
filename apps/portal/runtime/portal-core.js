@@ -158,6 +158,7 @@
 
   // Lumino staff sign-in. Customers sign in through showCustomerWorkspace (portal-events.js).
   function login(role) {
+    resetExpertReviewSession();
     state.role = role;
     state.page = { expert: "cbam-reviews", ops: "customers", sales: "leads" }[role] || "customers";
     state.loggedIn = true;
@@ -171,6 +172,7 @@
   }
 
   function logout() {
+    resetExpertReviewSession();
     state.loggedIn = false;
     state.currentService = null;
     state.page = "services-hub";
