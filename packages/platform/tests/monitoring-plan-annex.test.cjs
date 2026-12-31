@@ -27,6 +27,7 @@ test("confirmed scope produces 21 reviewable chapter templates without completin
   assert.equal(suggestions.length, 21);
   assert.match(suggestions.find((item) => item.number === 3).chineseText, /72091690/);
   assert.match(suggestions.find((item) => item.number === 14).facts.join(" "), /Supplier A/);
+  assert.match(suggestions.find((item) => item.number === 20).chineseText, /Plant 1.*Cold rolled steel/);
   const quality = suggestions.find((item) => item.number === 22).chineseText;
   assert.match(quality, /Plant 1/);
   assert.match(quality, /地磅编号|表计编号/);

@@ -1269,6 +1269,28 @@
       <button class="text-button" type="button" data-customer-view="data-calculation">前往材料与数据 →</button></div></details>`;
   }
 
+  function planControlProposal(plan, item) {
+    const data = plan.content.sections.find((section) => section.id === "data")?.items.filter((row) => row.facilityId === item.facilityId) || [];
+    const names = [...new Set(data.map((row) => row.title))].slice(0, 5).join("、") || "本设施数据项";
+    const documents = [...new Set(data.flatMap((row) => row.documents || []))].slice(0, 4).join("、") || "原始记录";
+    const frequencies = { PER_BATCH: "按批次", DAILY: "每日", MONTHLY: "每月", QUARTERLY: "每季度", ANNUAL: "每年", ON_CHANGE: "发生变更时" };
+    const cadence = [...new Set(data.map((row) => frequencies[row.frequency]).filter(Boolean))].slice(0, 3).join("、") || "按实际流程";
+    const owners = [...new Set(data.map((row) => row.owner).filter(Boolean))].slice(0, 2).join("、");
+    const procedure = {
+      MEASUREMENT: `建议建立${item.facilityName}的计量器具清单，对${names}对应的计量点逐一核对编号、读数及校准状态。`,
+      DATA_FLOW: `建议将${names}从原始记录、汇总表到报告数值逐步对应，并核查缺月、重复及设施归属。`,
+      IT_SYSTEM: `建议核对${item.facilityName}用于保存${names}的系统权限、导出、备份与修改记录。`,
+      DUTIES: `建议区分${item.facilityName}的数据录入、来源核对、批准岗位，并核对实际人员能力与授权。`,
+      REVIEW: `建议将${names}与${documents}按期间或批次交叉核对，记录差异及复核结论。`,
+      CORRECTION: `建议对${names}的异常建立问题记录，追溯原件、保留修改前后数值并复核处理结果。`,
+      OUTSOURCED: `建议核对${item.facilityName}是否存在外协；如存在，逐批核对发出、回厂、损耗和外协方单据。`,
+      RECORDS: `建议将${documents}与${names}的计算、复核和修订记录按设施及期间归档并保留版本。`,
+    }[item.code] || item.prompt;
+    return { applicability: "UNDECIDED", procedure: `${procedure} [[实际做法待企业核对]]`,
+      frequency: `计划数据收集周期：${cadence}；控制执行频次待企业核对`, ownerRole: owners ? `${owners}；控制责任岗位待企业核对` : "待企业核对责任岗位",
+      record: `${documents}；[[实际记录及存放位置待企业核对]]`, reason: "" };
+  }
+
   function monitoringPlanHtml(plan, { editable = false, projectId = "", evidenceLinks = [], assets = [], canLink = false, sectionIds = null, showHead = true, workspace = null, project = null } = {}) {
     const when = (value) => (value ? new Date(value).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
     const sections = plan.content.sections.filter((section) => !sectionIds || sectionIds.includes(section.id)).map((section) => {
@@ -1278,6 +1300,8 @@
         const cards = (facilityId, codes) => section.items.filter((item) => item.facilityId === facilityId && codes.includes(item.code)).map((item) => {
           const status = item.confirmed ? "专家已确认" : item.reviewed ? "内容完整 · 待确认" : "待补充与确认";
           const reviewPoints = controlReviewHtml(item.code);
+          const proposal = planControlProposal(plan, item);
+          const proposalHtml = !item.reviewed ? `<details class="plan-control__detail"><summary>按本设施数据链生成的待核建议</summary><p>${safe(proposal.procedure)}</p><small>建议引用 ${safe(proposal.record)}；频次、岗位、执行记录及适用性须由企业核实。此建议不代表企业已执行。</small></details>` : "";
           if (!editable) {
             const links = evidenceLinks.filter((link) => link.planId === plan.id && link.controlKey === item.key);
             const choices = assets.filter((asset) => asset.projectId === projectId && asset.scanStatus === "CLEAN"
@@ -1293,14 +1317,14 @@
               <button class="button button--secondary button--sm" type="submit" ${choices.length ? "" : "disabled"}>保存关联</button><p role="status"></p>
               ${choices.length ? "" : '<p class="muted">先到“数据与核算 → 材料与数据”上传原件并通过安全检查，再回来关联。</p>'}</form></details>` : "";
             return `<article class="plan-control"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.confirmed ? "" : "warn")}</div>
-              <p class="plan-control__preview">${item.applicability === "NOT_APPLICABLE" ? `不适用：${safe(item.reason)}` : item.applicability === "APPLICABLE" ? safe(item.procedure) : "实际程序和适用性待核对"}</p>
+              <p class="plan-control__preview">${item.applicability === "NOT_APPLICABLE" ? `不适用：${safe(item.reason)}` : item.applicability === "APPLICABLE" ? safe(item.procedure) : "实际程序和适用性待核对"}</p>${proposalHtml}
               <details class="plan-control__detail"><summary>查看控制程序与核对点</summary>${item.applicability === "APPLICABLE"
                 ? `<dl><div><dt>程序</dt><dd>${safe(item.procedure)}</dd></div><div><dt>频次或触发条件</dt><dd>${safe(item.frequency)}</dd></div><div><dt>责任岗位</dt><dd>${safe(item.ownerRole)}</dd></div><div><dt>形成的记录</dt><dd>${safe(item.record)}</dd></div></dl>`
                 : item.applicability === "NOT_APPLICABLE" ? `<p>不适用依据：${safe(item.reason)}</p>` : "<p>尚未判断适用性，不能视为已执行。</p>"}${reviewPoints}
                 ${item.applicability === "APPLICABLE" && plan.status === "SIGNED" ? `<div class="plan-control__records"><strong>执行证据索引 ${planHelpTip("执行证据", "企业上传并关联的实际执行记录。关联只建立索引，仍需具名人员核对文件内容与覆盖期间。")}</strong>${index}${form}<small>关联仅表示已归档，文件内容仍须由具名人员复核。</small></div>` : ""}</details></article>`;
           }
-          return `<article class="plan-control" data-plan-control="${safe(item.key)}" data-plan-control-reviewed="${item.reviewed ? "true" : "false"}" data-original="${safe(JSON.stringify({ applicability: item.applicability, procedure: item.procedure, frequency: item.frequency, ownerRole: item.ownerRole, record: item.record, reason: item.reason }))}"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.confirmed ? "" : "warn")}</div>
-            <p>${safe(item.prompt)}</p>${reviewPoints}<div class="plan-control__fields">
+          return `<article class="plan-control" data-plan-control="${safe(item.key)}" data-plan-control-reviewed="${item.reviewed ? "true" : "false"}" data-proposal="${safe(JSON.stringify(proposal))}" data-original="${safe(JSON.stringify({ applicability: item.applicability, procedure: item.procedure, frequency: item.frequency, ownerRole: item.ownerRole, record: item.record, reason: item.reason }))}"><div class="plan-control__head"><strong>${safe(item.title)}</strong>${statusChip(status, item.confirmed ? "" : "warn")}</div>
+            <p>${safe(item.prompt)}</p>${proposalHtml}${reviewPoints}<div class="plan-control__fields">
               <label>适用性<select name="applicability"><option value="UNDECIDED" ${item.applicability === "UNDECIDED" ? "selected" : ""}>待判断</option><option value="APPLICABLE" ${item.applicability === "APPLICABLE" ? "selected" : ""}>适用</option><option value="NOT_APPLICABLE" ${item.applicability === "NOT_APPLICABLE" ? "selected" : ""}>不适用</option></select></label>
               <label class="plan-control__wide">实际执行程序<textarea name="procedure" rows="2" maxlength="800" placeholder="说明企业实际怎样执行，不用模板代替事实">${safe(item.procedure)}</textarea></label>
               <label>频次或触发条件<input name="frequency" maxlength="120" value="${safe(item.frequency)}" placeholder="由企业实际程序确定"></label>
@@ -1311,7 +1335,7 @@
         }).join("");
         return `<section class="plan-section plan-section--controls"><h4>${safe(section.title)} ${planHelpTip("质量控制项", "按设施列出应由专家核定的实际程序、岗位、频次和记录。内容完整后随整份计划提交统一确认。")}</h4><p>以下 8 类是法规控制框架，具体核对点是编制提示，不代表企业已经执行。每座设施分别判断适用性、实际程序、责任岗位与记录。</p>
           ${facilities.map(([id, name]) => { const facilityItems = section.items.filter((item) => item.facilityId === id); const reviewed = facilityItems.filter((item) => item.confirmed).length;
-            return `<section class="plan-control-facility"><div class="plan-control-facility__head"><h5>${safe(name)}</h5><span>${reviewed}/${facilityItems.length} 项专家已确认</span></div>
+            return `<section class="plan-control-facility"><div class="plan-control-facility__head"><h5>${safe(name)}</h5><span>${reviewed}/${facilityItems.length} 项专家已确认</span>${editable ? '<button class="button button--secondary button--sm" type="button" data-plan-control-proposals>带入本设施待核建议</button>' : ""}</div>
               ${controlGroups.map(([label, codes]) => `<div class="plan-control-group"><h6>${label}</h6><div class="plan-control-list">${cards(id, codes)}</div></div>`).join("")}</section>`; }).join("")}</section>`;
       }
       if (["scope", "routes", "suppliers"].includes(section.id)) {

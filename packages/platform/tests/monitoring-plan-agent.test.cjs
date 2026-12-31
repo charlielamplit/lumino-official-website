@@ -37,6 +37,15 @@ test("plan candidate requires an exact quote from the fixed derivative", () => {
   assert.throws(() => agent.validate(2, { ...payload, items: [{ ...payload.items[0], quote: "2026 年产量 9999 吨" }] }, lines), { code: "MODEL_CITATION_INVALID" });
 });
 
+test("all 21 expert chapters accept cited fact extraction and remain review drafts", () => {
+  assert.equal(agent.TOPICS.size, 21);
+  for (const number of agent.TOPICS.keys()) assert.match(agent.prompt(number, []), /只返回 JSON/);
+  const draft = agent.reviewDraft(22, { items: [{ fact: "企业提供了生产记录" }], questions: [] });
+  assert.equal(draft.kind, "REVIEW_DRAFT");
+  assert.match(draft.chineseText, /请专家核对/);
+  assert.equal(agent.reviewDraft(22, { items: [], questions: [] }), null);
+});
+
 test("worker saves only verified candidate facts and never adopts them into plan content", async () => {
   const derivative = { format: "TXT", sourceSha256: "original-sha", lines: [{ line: 1, text: "一厂热镀锌钢板 2026 年产量 4350 吨" }] };
   const bytes = Buffer.from(JSON.stringify(derivative));
@@ -56,6 +65,7 @@ test("worker saves only verified candidate facts and never adopts them into plan
   assert.equal(claimedJobId, "job-1");
   assert.equal(finished.items.length, 1);
   assert.equal(finished.items[0].quote, "2026 年产量 4350 吨");
+  assert.equal(finished.draftSuggestion.kind, "REVIEW_DRAFT");
   const bad = { ...extractor, locate: async () => ({ payload: { items: [{ source: "E1/L1", quote: "虚构的数值", fact: "存在虚构数值" }], questions: [] } }) };
   await processMonitoringPlanAgentJob(db, { get: async () => bytes }, bad);
   assert.equal(finished.status, "FAILED");

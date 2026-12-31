@@ -204,8 +204,8 @@
       basis: job.draftSuggestion.basis, source: "ASSISTED" }));
     const planSuggestions = [...draftSuggestions, ...(state?.reviewerSuggestions || []), ...(state?.templateSuggestions || [])];
     const expandedAgentJobId = agentJobs.find((job) => job.status === "SUCCEEDED" && job.candidates?.length)?.id;
-    const agentTopics = [[2, "装置与生产工艺"], [3, "产品、CN 与功能单位"], [4, "生产流程与路线"], [7, "监测方法与计量系统"],
-      [9, "排放源流"], [14, "前体来源与消耗"], [22, "质量控制体系"]];
+    const agentTopics = (latest?.content?.sections?.find((section) => section.id === "annex")?.items || [])
+      .filter((item) => item.number !== 1).map((item) => [item.number, item.label]);
     const activeAgentTopic = agentTopics.some(([number]) => number === expertReview.planTopic) ? expertReview.planTopic : 2;
     const activeAgentJobs = agentJobs.filter((job) => job.topicNumber === activeAgentTopic);
     const planQuestionPrefix = (number) => `【监测计划·第${latest?.revision}版·${String(number).padStart(2, "0")}章】`;
@@ -266,7 +266,7 @@
         const jobs = agentJobs.filter((job) => job.topicNumber === number);
         const count = jobs.flatMap((job) => job.candidates || []).length;
         return `<button type="button" data-plan-topic="${number}" class="${number === activeAgentTopic ? "is-active" : ""}" aria-current="${number === activeAgentTopic ? "true" : "false"}"><span>${safe(String(number).padStart(2, "0"))} · ${safe(title)}</span><small>${jobs.length ? `${jobs.length} 次任务 · ${count} 条线索` : "待生成"}</small></button>`;
-      }).join("")}</nav><div class="plan-agent-workbench__body"><div class="plan-agent-workbench__head"><div><h4>${safe(String(activeAgentTopic).padStart(2, "0"))} · ${safe(agentTopics.find(([number]) => number === activeAgentTopic)?.[1])}</h4></div>${state?.agentEnabled && state?.agentAvailable && preparedSources?.current ? `<div class="plan-agent-workbench__actions"><button class="button button--primary button--sm" type="button" data-plan-agent-enqueue="${safe(d.projectId)}">生成本章内容</button>${activeAgentJobs.some((job) => ["QUEUED", "RUNNING"].includes(job.status)) ? '<button class="button button--secondary button--sm" type="button" data-plan-agent-refresh>查看最新结果</button>' : ""}</div>` : ""}</div>
+      }).join("")}</nav><div class="plan-agent-workbench__body"><div class="plan-agent-workbench__head"><div><h4>${safe(String(activeAgentTopic).padStart(2, "0"))} · ${safe(agentTopics.find(([number]) => number === activeAgentTopic)?.[1])}</h4></div>${state?.agentEnabled && state?.agentAvailable && preparedSources?.current ? `<div class="plan-agent-workbench__actions"><button class="button button--secondary button--sm" type="button" data-plan-agent-all="${safe(d.projectId)}">生成全部章节候选</button><button class="button button--primary button--sm" type="button" data-plan-agent-enqueue="${safe(d.projectId)}">生成本章内容</button>${activeAgentJobs.some((job) => ["QUEUED", "RUNNING"].includes(job.status)) ? '<button class="button button--secondary button--sm" type="button" data-plan-agent-refresh>查看最新结果</button>' : ""}</div>` : ""}</div>
       ${!state?.agentEnabled ? '<p>企业尚未授权 Agent 处理项目资料。</p>' : !state?.agentAvailable ? '<p>监测计划 Agent 服务端尚未开启；可继续人工编制。</p>' : !preparedSources?.current ? '<p>请先更新原件与已确认范围的输入清单。</p>' : '<p class="workbench-quiet">Agent 按当前固定的原件清单生成中文候选。任务运行中可查看最新结果；新增资料需先重新固定清单再生成，已保存的正式章节不会自动覆盖。</p>'}
       ${activeAgentJobs.length ? `<div class="plan-source-review__coverage"><ul>${renderPlanAgentJob(activeAgentJobs[0])}</ul>${activeAgentJobs.length > 1 ? `<details class="plan-agent-review__history"><summary>查看历史候选 · ${activeAgentJobs.length - 1} 次</summary><ul>${activeAgentJobs.slice(1).map(renderPlanAgentJob).join("")}</ul></details>` : ""}</div>` : '<p class="workbench-quiet">本章尚无候选。可以先查看原件和模板，再决定是否生成。</p>'}</div></div>
       <p class="expert-review-feedback" role="status"></p></section>` : "";
@@ -644,8 +644,8 @@
       const unsigned = (cbam.estimate?.products || []).filter((item) => item.see === null && !item.issues.some((issue) => ["RESALE_PRODUCT", "SECTOR_NOT_SUPPORTED"].includes(issue.code)));
       const history = d.reviews.map((item) => `<li>${safe(new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false }))} · ${safe(item.reviewer)} · ${item.decision === "APPROVED" ? "复核通过并签字" : `退回：${safe(item.comment)}`}</li>`).join("");
       expertReview.checks = checks.map((item) => item.text);
-      const planAgentTopics = [[2, "装置与生产工艺"], [3, "产品、CN 与功能单位"], [4, "生产流程与路线"], [7, "监测方法与计量系统"],
-        [9, "排放源流"], [14, "前体来源与消耗"], [22, "质量控制体系"]];
+      const planAgentTopics = (d.monitoringPlan?.latest?.content?.sections?.find((section) => section.id === "annex")?.items || [])
+        .filter((item) => item.number !== 1).map((item) => [item.number, item.label]);
       const planState = d.monitoringPlan;
       const planJobs = planState?.agentJobs || [];
       const planOpenQuestions = (d.questions || []).filter((item) => item.question?.startsWith("【监测计划·第") && item.status !== "CLOSED");
@@ -1320,6 +1320,23 @@
       } catch (error) { toast(error.message); } finally { formalPlan.disabled = false; }
       return;
     }
+    const proposalButton = event.target.closest("[data-plan-control-proposals]");
+    if (proposalButton) {
+      const facility = proposalButton.closest(".plan-control-facility");
+      let filled = 0;
+      for (const item of facility.querySelectorAll("[data-plan-control]")) {
+        const proposal = JSON.parse(item.dataset.proposal || "{}");
+        const original = JSON.parse(item.dataset.original || "{}");
+        if (original.reviewed || original.procedure || original.applicability !== "UNDECIDED") continue;
+        for (const name of ["procedure", "frequency", "ownerRole", "record"]) {
+          const input = item.querySelector(`[name="${name}"]`);
+          if (input && !input.value.trim()) input.value = proposal[name] || "";
+        }
+        filled += 1;
+      }
+      toast(filled ? `已带入 ${filled} 项待核建议。请核对实际做法和适用性；修改后点击任一“保存本项”可一并保存本设施的改动。` : "本设施没有可带入的空白控制项。");
+      return;
+    }
     const controlButton = event.target.closest("[data-plan-control-save]");
     if (controlButton) {
       const focus = planFocus(controlButton);
@@ -1402,6 +1419,28 @@
       outlineButton?.click();
       outlineButton?.scrollIntoView({ block: "nearest" });
       shell.querySelector(`[data-plan-chapter-row="${chapter}"]`)?.scrollIntoView({ block: "start" });
+      return;
+    }
+    const allTopicsButton = event.target.closest("[data-plan-agent-all]");
+    if (allTopicsButton) {
+      allTopicsButton.disabled = true;
+      const topicNumbers = (expertReview.detail?.monitoringPlan?.latest?.content?.sections?.find((section) => section.id === "annex")?.items || [])
+        .map((item) => item.number).filter((number) => number !== 1);
+      let queued = 0;
+      try {
+        for (const topicNumber of topicNumbers) {
+          await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "generate_plan_agent_topic",
+            projectId: allTopicsButton.dataset.planAgentAll, topicNumber }) });
+          queued += 1;
+          allTopicsButton.textContent = `已排队 ${queued}/${topicNumbers.length} 章`;
+        }
+        await loadExpertReview();
+        toast(`已为 ${queued} 章建立或复用候选任务；请等待结果并核对原件。`);
+      } catch (error) {
+        toast(`已处理 ${queued} 章，其余章节未排队：${error.message}`);
+        allTopicsButton.disabled = false;
+        allTopicsButton.textContent = "继续生成全部章节候选";
+      }
       return;
     }
     const planButton = event.target.closest("[data-plan-draft], [data-plan-sources], [data-plan-agent-enqueue], [data-plan-agent-refresh], [data-plan-publish], [data-plan-save]");

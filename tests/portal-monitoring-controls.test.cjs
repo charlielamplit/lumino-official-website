@@ -868,6 +868,9 @@ test("facility controls start undecided, are explicit, and require fresh review 
   editControl(first, measurement.key, { applicability: "APPLICABLE", procedure: "按仪表台账核对并校准", frequency: "按设备规程及使用前",
     ownerRole: "设备管理员", record: "校准证书与设备台账" });
   assert.equal(measurement.reviewed, true);
+  editControl(first, measurement.key, { procedure: "建议建立计量清单，[[实际做法待企业核对]]" });
+  assert.equal(measurement.reviewed, false, "unverified suggestions must not satisfy the submission gate");
+  editControl(first, measurement.key, { procedure: "按仪表台账核对并校准" });
   const notApplicable = controls[6];
   editControl(first, notApplicable.key, { applicability: "NOT_APPLICABLE", reason: "本厂没有外包生产过程" });
   assert.equal(notApplicable.reviewed, true);
@@ -886,7 +889,11 @@ test("expert and customer see the same control plan with distinct edit permissio
   assert.equal((expert.match(/data-plan-control-save=/g) || []).length, 8);
   assert.match(expert, /计量设备质量保证/);
   assert.match(expert, /责任岗位/);
+  assert.match(expert, /带入本设施待核建议/);
+  assert.match(expert, /按本设施数据链生成的待核建议/);
   assert.match(customer, /尚未判断适用性/);
+  assert.match(customer, /按本设施数据链生成的待核建议/);
+  assert.doesNotMatch(customer, /带入本设施待核建议/);
   assert.doesNotMatch(customer, /data-plan-control-save=/);
 });
 

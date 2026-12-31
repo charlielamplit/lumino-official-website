@@ -930,7 +930,7 @@ async function stageCurrentAgentChapters(client, tenantId, projectId, draft) {
     const basis = String(chapter?.basis || job.draft_suggestion?.basis || "").trim();
     const sources = job.sources || [];
     if (!chapter || chapter.chineseText || chapter.applicability === "UNDECIDED"
-      || job.draft_suggestion?.kind === "TEMPLATE_ONLY" || job.questions?.length
+      || job.draft_suggestion?.kind !== "SOURCE_BACKED_DRAFT" || job.questions?.length
       || body.length < 40 || basis.length < 5 || /\[\[|待核|待专家|待补/.test(`${body} ${basis}`)
       || !sources.length || sources.some((row) => !readable.has(row.evidenceId))) continue;
     const evidence = chapter.evidence || sources.map((row) => `${row.filename} · ${row.sourceRef} · ${row.evidenceId}`).join("；").slice(0, 1000);

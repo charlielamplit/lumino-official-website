@@ -26,9 +26,11 @@ const CONTROL_TYPES = [
 
 const controlText = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 function controlComplete(control) {
-  if (control.applicability === "NOT_APPLICABLE") return control.reason.length >= 5;
+  const unresolved = (value) => /\[\[|待核|待确认|待企业|建议程序/.test(String(value || ""));
+  if (control.applicability === "NOT_APPLICABLE") return control.reason.length >= 5 && !unresolved(control.reason);
   return control.applicability === "APPLICABLE" && control.procedure.length >= 8
-    && control.frequency.length >= 2 && control.ownerRole.length >= 2 && control.record.length >= 2;
+    && control.frequency.length >= 2 && control.ownerRole.length >= 2 && control.record.length >= 2
+    && ![control.procedure, control.frequency, control.ownerRole, control.record].some(unresolved);
 }
 
 function editControl(plan, key, fields = {}) {
