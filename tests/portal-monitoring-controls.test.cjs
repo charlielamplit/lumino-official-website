@@ -445,14 +445,16 @@ test("unfinished Chinese draft explains the future bilingual steps without enabl
   assert.match(html, /<details class="plan-version-history"><summary>本版操作记录/);
   assert.match(html, /正式内容 1\/22 项/);
   assert.match(html, /双人对照复核/);
-  assert.match(html, /data-plan-publish="project-1" data-plan-ready="false"\s*>查看提交缺项/);
+  assert.match(html, /data-plan-publish="project-1"\s*>审核后提交独立复核/);
   assert.match(html, /data-plan-submit-blockers hidden/);
   assert.match(html, /data-plan-submit-chapter="2"/);
-  assert.match(html, /中文初稿\/中文模板.*尚未成为正式正文/);
+  assert.match(html, /模板、缺证或待核候选不会自动成为正文/);
   assert.match(html, /<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划">/);
-  assert.match(html, /提交规则：专家通读整份计划后提交/);
-  assert.match(html, /21 章待校验或补齐/);
+  assert.match(html, /整份提交：通读后只需提交一次/);
+  assert.match(html, /data-plan-submit-details aria-expanded="false">查看待处理章节/);
+  assert.match(html, /21 章待核验/);
   assert.equal((html.match(/data-plan-publish="project-1"/g) || []).length, 1, "one whole-plan submission action");
+  assert.doesNotMatch(expertSource, /dataset\.planReady/, "the UI must not block server-side candidate adoption before submission");
   assert.doesNotMatch(html, /data-plan-bilingual-start=/);
 });
 
@@ -485,7 +487,7 @@ test("whole-plan review leaves chapter editing optional and shows missing work i
     annexReadiness: annexReadiness(content), chapterReview: Object.fromEntries([2, 7, 13, 22].map((number) => [number, chapterReviewStatus(content, number)])) };
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
     monitoringPlan: { latest: plan, templateSuggestions: planTemplateSuggestions(scope, content), events: [] } });
-  assert.match(html, /data-plan-annex-open="02">核对并采用候选<\/button>/);
+  assert.match(html, /data-plan-annex-open="02">查看或修改本章<\/button>/);
   assert.match(html, /待补 3 项 · 保存中文正式正文/);
   assert.match(html, /<ul><li>保存中文正式正文（至少 40 字；候选不计入）<\/li>/);
   assert.match(html, /登记已核对的判断依据/);
@@ -494,7 +496,7 @@ test("whole-plan review leaves chapter editing optional and shows missing work i
   assert.match(html, /关联已上传的受控边界图原件/);
   assert.match(html, /type="submit" value="save">保存待核稿/);
   assert.match(html, /type="submit" value="accept">核对无误，采用并认可本章/);
-  assert.match(html, /查看提交缺项/);
+  assert.match(html, /查看待处理章节/);
   assert.doesNotMatch(html, /保存并认可本章/);
   assert.doesNotMatch(html, /data-plan-confirm-kind="chapter"/);
 });
