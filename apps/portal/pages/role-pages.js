@@ -281,7 +281,7 @@
     const planControls = shown.content.sections.find((section) => section.id === "controls")?.items || [];
     const actionNames = { draft: "起草版本", "sources.prepared": "固定原件输入清单", "agent.enqueue": "发起 Agent 资料整理", "agent.finish": "Agent 资料整理完成", assisted_import: "Codex 本地辅助起草导入", edit: "修改数据项", "control.edit": "修改质量控制", "annex.edit": "编制正式计划章节", "ledger.edit": "修改台账字段", "unit.confirm": "专家确认明细", "chapter.accept": "专家认可章节", submit_review: "提交复核", "review.approve": "复核通过并发布",
       "review.return": "复核退回", comment: "提交批注", sign: "企业签收", request_changes: "企业要求修订",
-      request_revision: "企业签收后申请修订", "translation.start": "建立英文译稿", "translation.suggest": "生成英文候选", "translation.edit": "修改英文译文",
+      request_revision: "企业签收后申请修订", "translation.start": "建立英文译稿", "translation.suggest": "生成英文候选", "translation.assisted_fill": "本地辅助生成整份英文候选", "translation.edit": "修改英文译文",
       "translation.submit": "提交中英对照复核", "translation.return": "中英对照复核退回", "translation.approve": "中英对照复核通过" };
     const revisionRequests = state.revisionRequests || [];
     const requestList = revisionRequests.length ? `<section class="plan-section"><h4>企业修订申请 · ${revisionRequests.length}</h4><ul class="verification-history">${revisionRequests.map((item) => `<li><strong>原第 ${safe(item.revision)} 版 · ${safe(item.author)} · ${safe(item.section)}</strong><small>${safe(new Date(item.at).toLocaleString("zh-CN", { hour12: false }))}</small><br>${safe(item.text)}</li>`).join("")}</ul><p>请核对客户事实与原件，在新草稿逐项处理；原签收版保持不变。</p></section>` : "";
@@ -313,7 +313,7 @@
     const stageableControls = planControls.filter((item) => item.applicability === "UNDECIDED" && !item.reviewed
       && !item.procedure && !item.frequency && !item.ownerRole && !item.record && !item.reason).length;
     const dataWithSources = planDataItems.filter((item) => item.source && item.check).length;
-    const savedControls = planControls.filter((item) => item.procedure).length;
+    const savedControls = planControls.filter((item) => item.procedure || item.reason).length;
     const reviewedControls = planControls.filter((item) => item.confirmed).length;
     const structuredEditor = (kind, title, sectionId) => editable ? `<dialog class="plan-annex-dialog plan-structured-dialog" data-plan-structured-dialog="${kind}" aria-label="${title}"><div class="plan-structured-dialog__layout"><div class="plan-annex-dialog__head"><div><small>第 ${safe(shown.revision)} 版 · 专家编制</small><h3>${title}</h3></div><button class="button button--secondary button--sm" type="button" data-plan-structured-close>关闭</button></div><div class="plan-annex-dialog__body">${monitoringPlanHtml(shown, { editable: true, projectId: d.projectId, sectionIds: [sectionId], showHead: false })}</div></div></dialog>` : "";
     const reviewableChapters = Object.values(shown.chapterReview || {}).filter((row) => row.confirmed || row.canAccept).length;

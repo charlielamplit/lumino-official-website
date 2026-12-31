@@ -992,7 +992,7 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
     if (Number(draft.content.version) >= 2) {
       const controls = draft.content.sections.find((section) => section.id === "controls")?.items || [];
       const facilities = new Set((draft.content.sections.find((section) => section.id === "data")?.items || []).map((item) => item.facilityId).filter(Boolean));
-      const incomplete = controls.filter((control) => !control.reviewed || !controlComplete(control));
+      const incomplete = controls.filter((control) => !controlComplete(control));
       if (controls.length !== facilities.size * 8 || incomplete.length) {
         const saved = incomplete.filter((control) => control.procedure).length;
         throw submissionBlocked(`控制体系 ${incomplete.length} 项待核${saved ? `（其中 ${saved} 项已有待核建议）` : ""}：请在第 22 章核实实际适用性、程序、频次、岗位和留痕，或说明不适用原因`);
@@ -1000,14 +1000,15 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
     }
     if (Number(draft.content.version) >= 3) {
       draft.adoptedAgentChapters = await stageCurrentAgentChapters(client, found.tenant_id, projectId, draft);
+      const review = acceptCompletePlanOnSubmit(draft.content);
       const readiness = annexReadiness(draft.content);
       if (readiness.missing.length) throw submissionBlocked(
         `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
-      const review = acceptCompletePlanOnSubmit(draft.content);
       if (review.blockedChapters.length || review.readiness.done !== review.readiness.total) throw submissionBlocked(
         `仍有 ${review.blockedChapters.length} 章不能随整份计划确认：${review.blockedChapters.slice(0, 3)
           .map((item) => `${String(item.number).padStart(2, "0")} ${item.blockers.join("、")}`).join("；")}`);
       draft.acceptedChapters = review.acceptedChapters;
+      draft.acceptedControls = review.acceptedControls;
     }
     if ((await client.query("SELECT to_regclass('expert_material_questions') IS NOT NULL AS ready")).rows[0].ready) {
       const pending = (await client.query(
@@ -1021,7 +1022,7 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
     await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content = $2::jsonb, content_sha256 = $3, prepared_by = $4, prepared_at = now() WHERE id = $1",
       [draft.id, JSON.stringify(draft.content), sha(draft.content), expert.userId]);
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.submit_review", draft.id,
-      { projectId, revision: draft.revision, acceptedChapters: draft.acceptedChapters || [],
+      { projectId, revision: draft.revision, acceptedChapters: draft.acceptedChapters || [], acceptedControls: draft.acceptedControls || [],
         adoptedAgentChapters: draft.adoptedAgentChapters || [], requestId });
     return { id: draft.id, revision: draft.revision, status: "IN_REVIEW" };
   }, options);

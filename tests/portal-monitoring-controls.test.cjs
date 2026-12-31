@@ -118,7 +118,7 @@ test("assigned preparer can edit yearly products, facilities and routes; reviewe
   }
 });
 
-test("customer plan has four content-first tabs and labels the current file as a summary", () => {
+test("customer plan has four content-first tabs and distinguishes formal content from the summary download", () => {
   const content = draftPlan(scope, { year: 2026 });
   const plan = { id: "plan-1", revision: 1, status: "PUBLISHED", current: true, content, contentSha256: "sha",
     preparedBy: "林专家", reviewedBy: "周复核", comments: [] };
@@ -130,7 +130,8 @@ test("customer plan has four content-first tabs and labels the current file as a
   assert.match(html, /data-plan-panel="review"/);
   assert.match(html, /data-plan-panel="sources"/);
   assert.match(html, /data-plan-chapter="22"/);
-  assert.match(html, /监测计划摘要/);
+  assert.match(html, /当前版本为独立复核通过的中文确认稿/);
+  assert.match(html, /下载计划摘要/);
   assert.match(html, /英文翻译须另行对照复核/);
   assert.match(html, /查看监测方法与备注/);
   assert.match(html, /data-plan-tab="versions"/);
@@ -250,6 +251,8 @@ test("the controlled boundary original is reviewable inside chapter 13 for exper
       assert.match(html, new RegExp(`data-plan-chapter-row="${chapter}"[\\s\\S]*?data-plan-controlled-figure="${diagramId}"`));
       assert.match(html, new RegExp(`alt="第 ${Number(chapter)} 章关联的受控系统边界与工艺流程图"`));
     }
+    assert.match(html, /已关联受控图件；请对照正文核对设施、工序、表计和外协归属/);
+    assert.doesNotMatch(html, /系统边界工作图 · 待核定|工艺关系示意图 · 待核定/);
   }
 });
 
