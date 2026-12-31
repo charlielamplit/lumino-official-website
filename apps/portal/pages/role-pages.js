@@ -680,11 +680,14 @@
             <p class="expert-review-feedback" role="status"></p></form>` : (cbam.review?.current || canPrepareEstimate || cbam.estimatePreparation ? "" : '<p class="workbench-quiet">客户锁定快照并完成测算、制备专家提交后，复核人才能签字或退回。</p>')}</section></div>`;
     }
     const title = d ? `${d.tenantName} · ${d.year} 年度` : "指派给我的项目";
+    const queueRoles = new Set(projects.map((item) => item.assignmentRole));
+    const workbenchRole = d?.assignmentRole || (queueRoles.size === 1 ? [...queueRoles][0] : null);
+    const workbenchLabel = workbenchRole === "REVIEWER" ? "CBAM · 复核专家" : workbenchRole === "EXPERT" ? "CBAM · 制备专家" : "CBAM · 专家工作队列";
     const planTabLabel = d?.monitoringPlan?.latest?.status === "DRAFT" ? "监测计划 · 编制中"
       : d?.monitoringPlan?.latest?.status === "IN_REVIEW" ? "监测计划 · 待复核"
         : d?.monitoringPlan?.latest?.status === "PUBLISHED" ? "监测计划 · 待签收" : "监测计划";
     const projectTabs = [["overview", "项目总览"], ["products", "产品与设施"], ["plan", planTabLabel], ["data", "数据与核算"], ["delivery", "报告与交付"]];
-    $("#main").innerHTML = `<div data-template="T1" class="expert-workbench">${pageHeader(d?.assignmentRole === "REVIEWER" ? "CBAM · 复核专家" : "CBAM · 制备专家", title, d ? '<div class="head-actions"><button class="button button--secondary button--sm agent-page-cta" type="button" data-expert-agent-open><span aria-hidden="true">✦</span> 用 Agent 协助</button><button class="button button--secondary button--sm" type="button" data-expert-back>← 返回项目列表</button></div>' : "")}
+    $("#main").innerHTML = `<div data-template="T1" class="expert-workbench">${pageHeader(workbenchLabel, title, d ? '<div class="head-actions"><button class="button button--secondary button--sm agent-page-cta" type="button" data-expert-agent-open><span aria-hidden="true">✦</span> 用 Agent 协助</button><button class="button button--secondary button--sm" type="button" data-expert-back>← 返回项目列表</button></div>' : "")}
       ${d ? `<p class="expert-note">${safe(d.assignmentRole === "REVIEWER" ? "复核" : "制备")} · 只展示你获指派的项目资料。先选择工作内容，再进入详情；操作与结论会记入客户项目。</p>
         <nav class="cbam-section-tabs expert-section-tabs" aria-label="项目工作内容">${projectTabs.map(([key, label]) => `<button type="button" class="cbam-section-tab${expertReview.section === key ? " is-active" : ""}" data-expert-section="${key}" aria-current="${expertReview.section === key ? "page" : "false"}">${label}</button>`).join("")}</nav>${body}` : `
       <p class="expert-note">${due ? `待你处理 ${due} 个项目。` : "目前没有待你处理的项目。"}这里只显示指派给你的客户项目；选择项目后再查看工作内容。</p>
