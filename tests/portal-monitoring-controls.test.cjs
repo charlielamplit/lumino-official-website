@@ -61,6 +61,37 @@ test("customer formal, English and bilingual download buttons request their matc
     ["CBAM Monitoring Plan.docx", "CBAM Monitoring Plan EN.docx", "CBAM Monitoring Plan ZH-EN.docx"]);
 });
 
+test("controlled diagram preview uses each role's authorized original endpoint", async () => {
+  const start = eventsSource.indexOf("  async function loadControlledPlanFigure(row) {");
+  const end = eventsSource.indexOf('  document.addEventListener("click"', start);
+  assert.ok(start >= 0 && end > start);
+  const requests = [];
+  const hydrate = vm.runInNewContext(`${eventsSource.slice(start, end)}\nloadControlledPlanFigure`, {
+    portalCustomerTokenKey: "customer-token-key",
+    LuminoAuthStore: { getItem: (key) => key === "lumino-staff-session-token" ? "staff-token" : "customer-token" },
+    fetch: async (url, options) => {
+      requests.push({ url, authorization: options.headers.Authorization });
+      return { ok: true, headers: { get: () => "image/png" }, blob: async () => ({ size: 1024 }) };
+    },
+    URL: { createObjectURL: () => "blob:diagram", revokeObjectURL() {} },
+  });
+  for (const expert of [true, false]) {
+    const image = { hidden: true };
+    const status = { textContent: "" };
+    const figure = { dataset: { planControlledFigure: "11111111-1111-4111-8111-111111111111" },
+      closest: () => expert ? {} : null,
+      querySelector: (selector) => selector === "img" ? image : status };
+    await hydrate({ querySelector: () => figure });
+    assert.equal(image.src, "blob:diagram");
+    assert.equal(image.hidden, false);
+    assert.equal(figure.dataset.loaded, "true");
+  }
+  assert.deepEqual(requests.map((request) => [request.url, request.authorization]), [
+    ["/api/portal-evidence?as=expert&evidenceId=11111111-1111-4111-8111-111111111111", "Bearer staff-token"],
+    ["/api/portal-evidence?evidenceId=11111111-1111-4111-8111-111111111111", "Bearer customer-token"],
+  ]);
+});
+
 test("assigned preparer can edit yearly products, facilities and routes; reviewer remains read only", () => {
   const content = { ...scope, links: [{ id: "route-1", ...scope.links[0], processSummary: "冷轧" }] };
   const detail = { projectId: "project-1", content, scope: { confirmation: { current: true } } };
@@ -170,8 +201,33 @@ test("expert and customer share the same ledger-form and process-sketch views", 
     assert.match(html, /计量器具与检定校准台账/);
     assert.match(html, /工艺关系示意图 · 待核定/);
     assert.match(html, /一厂/);
+    assert.match(html, /data-plan-chapter-row="04"[\s\S]*?plan-annex-row__figure[\s\S]*?工艺关系示意图/);
+    assert.match(html, /data-plan-chapter-row="13"[\s\S]*?本版尚未关联受控系统边界图/);
+    assert.match(html, /data-plan-chapter-row="13"[\s\S]*?系统边界工作图 · 待核定/);
+    assert.match(html, /设施边界 · 一厂 · 待现场核定/);
+    assert.match(html, /用能点、排放源流、计量点：待企业提供并由专家核定/);
   }
   assert.match(customer, /空表不代表企业已经执行/);
+});
+
+test("the controlled boundary original is reviewable inside chapter 13 for expert, reviewer and customer", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const diagramId = "11111111-1111-4111-8111-111111111111";
+  editAnnexItem(content, 13, { diagramEvidenceId: diagramId });
+  const plan = { id: "plan-1", revision: 2, status: "IN_REVIEW", current: true, content,
+    ledgerFormDrafts: ledgerFormDrafts(content), processFlowDraft: processFlowDraft(scope), comments: [] };
+  const expertDetail = { projectId: "project-1", scope: { confirmation: { current: true } },
+    monitoringPlan: { latest: plan, published: plan, events: [], diagramFiles: [{ id: diagramId, filename: "边界图.png", sha256: "abc" }] } };
+  const customer = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", preview: plan, published: plan, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  for (const html of [renderExpert({ ...expertDetail, assignmentRole: "EXPERT" }),
+    renderExpert({ ...expertDetail, assignmentRole: "REVIEWER" }), customer]) {
+    for (const chapter of ["04", "13"]) {
+      assert.match(html, new RegExp(`data-plan-chapter-row="${chapter}"[\\s\\S]*?data-plan-controlled-figure="${diagramId}"`));
+      assert.match(html, new RegExp(`alt="第 ${Number(chapter)} 章关联的受控系统边界与工艺流程图"`));
+    }
+  }
 });
 
 test("legacy plan explains the real gap by role; a revised chapter shows authored content", () => {

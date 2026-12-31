@@ -8586,8 +8586,35 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-process-flow__outsourced { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; padding-left: calc(50% + 10px); }
 .plan-process-flow__outsourced strong { color: var(--muted); font-size: .84rem; }
 .plan-process-flow__outsourced span { padding: 5px 9px; border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--white); }
+.plan-annex-row__figure { margin: 18px 0 0 48px; }
+.plan-annex-row__figure > p { color: var(--muted); line-height: 1.55; }
+.plan-annex-row__figure .plan-process-flow { margin: 0; }
+.plan-annex-row__figure .plan-process-flow__list { padding: 16px; }
+.plan-controlled-figure { margin: 0; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.plan-controlled-figure figcaption { margin-bottom: 12px; color: var(--ink); font-weight: 600; }
+.plan-controlled-figure img { display: block; max-width: 100%; height: auto; margin: 0 auto 12px; border: 1px solid var(--line); background: var(--white); }
+.plan-controlled-figure img[hidden] { display: none; }
+.plan-controlled-figure p, .plan-controlled-figure small { color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.plan-boundary-draft { margin: 16px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
+.plan-boundary-draft__head { padding: 16px 18px; border-bottom: 1px solid var(--line); }
+.plan-boundary-draft__head h3 { margin: 0 0 6px; }
+.plan-boundary-draft__head p { margin: 0; color: var(--muted); line-height: 1.55; }
+.plan-boundary-draft__list { display: grid; gap: 16px; padding: 16px; }
+.plan-boundary-draft figure { margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.plan-boundary-draft figcaption { margin-bottom: 12px; font-weight: 600; }
+.plan-boundary-draft__path { display: grid; grid-template-columns: minmax(135px, 1fr) 24px minmax(0, 3fr); align-items: center; gap: 12px; }
+.plan-boundary-draft__input, .plan-boundary-draft__facility { padding: 14px; background: var(--white); overflow-wrap: anywhere; }
+.plan-boundary-draft__input { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.plan-boundary-draft__input small, .plan-boundary-draft__facility small { display: block; margin-bottom: 8px; color: var(--muted); }
+.plan-boundary-draft__arrow { color: var(--green); font-size: 1.35rem; text-align: center; }
+.plan-boundary-draft__facility { border: 2px dashed var(--green); border-radius: var(--radius-sm); }
+.plan-boundary-draft__facility > div { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.plan-boundary-draft__facility > div span { color: var(--green); }
+.plan-boundary-draft__facility p { margin: 10px 0 0; color: var(--muted); font-size: .85rem; }
+.plan-boundary-draft__external { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 10px 12px; border-left: 3px solid var(--muted); color: var(--muted); }
+.plan-boundary-draft__external span { padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
 @media (max-width: 900px) { .plan-process-flow__nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan-process-flow__node:nth-child(2)::after { display: none; } .plan-process-flow__outsourced { padding-left: 0; } }
-@media (max-width: 600px) { .plan-process-flow__list { padding: 16px; } .plan-process-flow__nodes { grid-template-columns: 1fr; gap: 18px; } .plan-process-flow__node:not(:last-child)::after { left: 50%; top: calc(100% + 1px); transform: translateX(-50%) rotate(90deg); } .plan-process-flow__node:nth-child(2)::after { display: block; } }
+@media (max-width: 600px) { .plan-annex-row__figure { margin-left: 0; } .plan-boundary-draft__path { grid-template-columns: 1fr; } .plan-boundary-draft__arrow { transform: rotate(90deg); } .plan-process-flow__list { padding: 16px; } .plan-process-flow__nodes { grid-template-columns: 1fr; gap: 18px; } .plan-process-flow__node:not(:last-child)::after { left: 50%; top: calc(100% + 1px); transform: translateX(-50%) rotate(90deg); } .plan-process-flow__node:nth-child(2)::after { display: block; } }
 
 .plan-data-item__head small, .plan-data-item__summary small { color: var(--muted); }
 .plan-data-item__head strong { font-size: .95rem; line-height: 1.5; }

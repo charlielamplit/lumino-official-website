@@ -12,6 +12,35 @@
     return score;
   }
 
+  async function loadControlledPlanFigure(row) {
+    const figure = row?.querySelector("[data-plan-controlled-figure]");
+    if (!figure || figure.dataset.loaded === "true" || figure.dataset.loaded === "loading") return;
+    const expert = Boolean(figure.closest(".expert-plan"));
+    const token = LuminoAuthStore.getItem(expert ? "lumino-staff-session-token" : portalCustomerTokenKey);
+    const image = figure.querySelector("img");
+    const status = figure.querySelector('[role="status"]');
+    if (!token) { status.textContent = "请重新登录后查看受控图件。"; return; }
+    figure.dataset.loaded = "loading";
+    try {
+      const response = await fetch(`/api/portal-evidence?${expert ? "as=expert&" : ""}evidenceId=${encodeURIComponent(figure.dataset.planControlledFigure)}`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const type = response.headers.get("content-type") || "";
+      if (!response.ok || !/^image\/(?:png|jpeg)(?:;|$)/i.test(type)) throw new Error("受控图件原件暂不可预览，请核对文件状态。");
+      const blob = await response.blob();
+      if (blob.size > 3 * 1024 * 1024) throw new Error("图件超过预览大小限制，请下载原件核对。");
+      const url = URL.createObjectURL(blob);
+      image.onload = () => URL.revokeObjectURL(url);
+      image.onerror = () => { URL.revokeObjectURL(url); image.hidden = true; figure.dataset.loaded = "error"; status.textContent = "图件无法显示，请核对原件。"; };
+      image.src = url;
+      image.hidden = false;
+      status.textContent = "当前计划版本关联的受控图件原件。请对照第 04、09 和 13 章核对边界、源流及生产路线。";
+      figure.dataset.loaded = "true";
+    } catch (error) {
+      figure.dataset.loaded = "error";
+      status.textContent = error.message;
+    }
+  }
+
   document.addEventListener("click", (event) => {
     const expandParagraph = event.target.closest("[data-plan-paragraph-expand]");
     if (expandParagraph) {
@@ -90,6 +119,7 @@
         button.classList.toggle("is-active", active);
         button.setAttribute("aria-current", active ? "true" : "false");
       }
+      if (["04", "13"].includes(chapter.dataset.planChapter)) void loadControlledPlanFigure(documentView.querySelector(`[data-plan-chapter-row="${chapter.dataset.planChapter}"]`));
       return;
     }
     const control = event.target.closest("[data-plan-tab], [data-plan-go]");
