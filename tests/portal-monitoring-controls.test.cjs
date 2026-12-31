@@ -308,6 +308,20 @@ test("expert plan opens in focused reading mode with data and control drawers", 
   assert.match(signed, /起草监测计划修订版/);
 });
 
+test("expert sees all chapter candidates and asynchronous progress without opening each topic", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const agentJobs = Array.from({ length: 21 }, (_, index) => ({ id: `job-${index}`, topicNumber: index + 2,
+    status: index === 20 ? "QUEUED" : "SUCCEEDED", current: true,
+    draftSuggestion: index === 20 ? null : { kind: "REVIEW_DRAFT", chineseText: "待专家核对的客户章节草案", basis: "当前范围" },
+    candidates: [], questions: [] }));
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", current: true, content }, agentJobs,
+      agentEnabled: true, agentAvailable: true, sourceManifest: { current: true, sha256: "example", readableCount: 1 }, events: [] } });
+  assert.match(html, /可审候选 20\/21 章 · 后台处理中 1 章/);
+  assert.match(html, /生成全部章节候选/);
+  assert.match(html, /查看最新结果/);
+});
+
 test("each authored paragraph opens a contextual source drawer without changing tabs", () => {
   const content = draftPlan(scope, { year: 2026 });
   editAnnexItem(content, 2, { applicability: "APPLICABLE", chineseText: "一厂按批次记录合格钢板产量。\n异常数值由生产主管记录并复核。",

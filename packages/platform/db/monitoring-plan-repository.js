@@ -229,7 +229,7 @@ async function portalMonitoringPlan(session, options = {}) {
                  AND j.status IN ('SUCCEEDED','NEEDS_SOURCE_REVIEW')
                  AND j.draft_suggestion->>'chineseText' <> ''
                  AND coalesce(review.payload->>'decision', '') <> 'DISCARDED'
-               ORDER BY j.created_at DESC, j.id DESC LIMIT 30`,
+               ORDER BY j.created_at DESC, j.id DESC LIMIT 100`,
               [session.tenantId, project.id, working.id, latestInput.id],
             )).rows;
             if (working.status === "DRAFT") {
@@ -605,7 +605,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
        AND a.action = 'portal.monitoring_plan.agent.review' ORDER BY a.created_at DESC, a.id DESC LIMIT 1) review ON true
      WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3
        AND NOT (j.provider = 'codex-session' AND j.prompt_version = 'codex-assisted-review-1')
-     GROUP BY j.id, s.manifest_sha256, review.payload, review.reviewed_at, review.reviewer ORDER BY j.created_at DESC, j.id DESC LIMIT 20`,
+     GROUP BY j.id, s.manifest_sha256, review.payload, review.reviewed_at, review.reviewer ORDER BY j.created_at DESC, j.id DESC LIMIT 100`,
     [found.tenant_id, projectId, state.latest.id],
   )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
     provider: row.provider, model: row.model, draftSuggestion: row.draft_suggestion,
