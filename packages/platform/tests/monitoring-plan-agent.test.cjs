@@ -43,6 +43,11 @@ test("all 21 expert chapters accept cited fact extraction and remain review draf
   const draft = agent.reviewDraft(22, { items: [{ fact: "企业提供了生产记录" }], questions: [] });
   assert.equal(draft.kind, "REVIEW_DRAFT");
   assert.match(draft.chineseText, /请专家核对/);
+  const scoped = agent.reviewDraft(22, { items: [{ fact: "一厂有生产记录" }], questions: [] },
+    { chineseText: "本版一厂按实际数据流核对控制程序。[[岗位待核]]" });
+  assert.match(scoped.chineseText, /本版一厂按实际数据流核对控制程序/);
+  assert.match(scoped.chineseText, /一厂有生产记录/);
+  assert.match(scoped.chineseText, /\[\[岗位待核\]\]/);
   assert.equal(agent.reviewDraft(22, { items: [], questions: [] }), null);
 });
 

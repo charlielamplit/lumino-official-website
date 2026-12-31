@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { sourceLines, prompt, validate, reviewDraft } = require("./monitoring-plan-agent.js");
+const { planTemplateSuggestions } = require("./monitoring-plan-template.js");
 
 const digest = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -27,8 +28,11 @@ async function processMonitoringPlanAgentJob(db, store, extractor, options = {})
       throw Object.assign(new Error("Sources changed"), { code: "SOURCE_CHANGED" });
     const answer = await extractor.locate(lines, () => prompt(job.topicNumber, lines));
     const checked = validate(job.topicNumber, answer.payload, lines);
+    const template = job.scopeContent && job.planContent
+      ? planTemplateSuggestions(job.scopeContent, job.planContent).find((item) => item.number === job.topicNumber) : null;
     outcome = { status: checked.items.length ? "SUCCEEDED" : "NEEDS_SOURCE_REVIEW", items: checked.items,
-      questions: checked.questions, draftSuggestion: reviewDraft(job.topicNumber, checked), sourceLineCount: lines.length, usage: answer.usage || null };
+      questions: checked.questions, draftSuggestion: reviewDraft(job.topicNumber, checked, template),
+      sourceLineCount: lines.length, usage: answer.usage || null };
   } catch (error) {
     outcome = { status: error.code === "NO_SOURCE_TEXT" ? "NEEDS_SOURCE_REVIEW" : "FAILED",
       errorCode: /^[A-Z0-9_]{1,64}$/.test(error.code || "") ? error.code : "PLAN_AGENT_ERROR" };

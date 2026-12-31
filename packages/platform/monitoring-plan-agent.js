@@ -60,12 +60,14 @@ function validate(topicNumber, payload, lines) {
   return { items, questions };
 }
 
-function reviewDraft(topicNumber, checked) {
+function reviewDraft(topicNumber, checked, template = null) {
   const title = TOPICS.get(Number(topicNumber));
   if (!title || !checked.items.length) return null;
-  const facts = checked.items.map((item) => item.fact.replace(/[。；\s]+$/u, ""));
-  return { kind: "REVIEW_DRAFT", chineseText: `第 ${String(topicNumber).padStart(2, "0")} 章 · ${title}。\n已在本版企业原件中定位到：${facts.join("；")}。\n[[请专家核对这些记录与当前设施、期间和章节适用性，并补齐尚无原件支持的程序、参数或不适用依据。]]`,
-    basis: "本版固定原件清单中的逐字引文；以下为资料整理候选，尚未形成专业判断。" };
+  const facts = checked.items.slice(0, 8).map((item) => item.fact.replace(/[。；\s]+$/u, "").slice(0, 180));
+  const sourceFacts = `本版企业原件线索：${facts.join("；")}。`;
+  const guidance = String(template?.chineseText || "").trim().slice(0, 4300);
+  return { kind: "REVIEW_DRAFT", chineseText: `${guidance ? `${guidance}\n` : `第 ${String(topicNumber).padStart(2, "0")} 章 · ${title}。\n`}${sourceFacts}\n[[请专家核对上述线索与设施、期间和章节适用性，并补齐尚无原件支持的程序、参数或不适用依据。]]`,
+    basis: "本版已确认的企业范围与固定原件清单中的逐字引文；以下为资料整理候选，尚未形成专业判断。" };
 }
 
 module.exports = { VERSION, TOPICS, config, sourceLines, prompt, validate, reviewDraft };

@@ -143,8 +143,9 @@ async function claimMonitoringPlanAgentJob(model, options = {}) {
          lease_until = now() + interval '5 minutes', updated_at = now()
        WHERE id = $1 RETURNING attempts`, [row.id],
     )).rows[0];
+    const scope = await scopeContent(client, row.tenant_id, row.project_id);
     return { id: row.id, status: "RUNNING", attempt: updated.attempts, topicNumber: row.topic_number,
-      sources, manifestSha256: row.manifest_sha256 };
+      sources, manifestSha256: row.manifest_sha256, scopeContent: scope.content, planContent: row.content };
   }, options);
 }
 
