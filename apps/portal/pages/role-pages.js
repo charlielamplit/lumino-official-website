@@ -185,7 +185,8 @@
     const canPrepare = d.assignmentRole === "EXPERT";
     const preparedSources = state?.sourceManifest;
     const agentJobs = state?.agentJobs || [];
-    const draftSuggestions = agentJobs.filter((job) => job.status === "SUCCEEDED" && job.draftSuggestion?.chineseText).map((job) => ({
+    const draftSuggestions = agentJobs.filter((job) => job.status === "SUCCEEDED" && job.review?.decision !== "DISCARDED"
+      && job.draftSuggestion?.chineseText).map((job) => ({
       number: job.topicNumber, chineseText: job.draftSuggestion.chineseText, current: job.current, jobId: job.id,
       facts: job.candidates?.map((candidate) => `${candidate.filename} · ${candidate.sourceRef}`) || [],
       candidates: (job.candidates || []).map((candidate) => ({ ...candidate, current: job.current })),
@@ -1208,6 +1209,26 @@
     if (resetTemplate) {
       const editor = resetTemplate.closest("form")?.querySelector('[name="chineseText"], [name="englishText"]');
       if (editor?.dataset.planTemplateText) { editor.value = editor.dataset.planTemplateText; editor.focus(); }
+      return;
+    }
+    const discardCandidate = event.target.closest("[data-plan-candidate-discard]");
+    if (discardCandidate) {
+      const form = discardCandidate.closest("[data-plan-annex-form]");
+      const panel = discardCandidate.closest(".plan-candidate-quality");
+      const feedback = panel.querySelector('[role="status"]');
+      const reason = panel.querySelector("[data-plan-quality-reason]").value;
+      const detail = panel.querySelector("[data-plan-quality-detail]").value.trim();
+      if (!reason || detail.length < 10) { feedback.textContent = "请选择偏差类型，并用至少 10 字说明具体差异。"; return; }
+      discardCandidate.disabled = true;
+      const focus = planFocus(form);
+      try {
+        await expertApi("", { method: "PATCH", body: JSON.stringify({ operation: "review_plan_agent_job",
+          projectId: form.dataset.planAnnexForm, jobId: discardCandidate.dataset.planCandidateDiscard,
+          decision: "DISCARDED", note: `${reason}：${detail}` }) });
+        await loadExpertReview();
+        restorePlanFocus(focus);
+        toast("已记录偏差并舍弃该 Agent 候选；可改用范围模板，或先请企业补充事实。");
+      } catch (error) { feedback.textContent = error.message; discardCandidate.disabled = false; }
       return;
     }
     const openStructured = event.target.closest("[data-plan-structured-open]");

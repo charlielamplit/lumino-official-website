@@ -505,12 +505,28 @@ test("source-backed draft stays visible for expert editing without permitting pr
     facts: ["生产台账.xlsx · S1R4"], candidates: [{ id: "candidate-1", fact: "一厂产量", quote: "钢板 | 1000",
       filename: "生产台账.xlsx", sourceRef: "S1R4", evidenceId: "evidence-1" }] };
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
-    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content }, templateSuggestions: [suggestion], events: [] } });
+    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content }, templateSuggestions: [suggestion],
+      agentJobs: [{ id: "11111111-1111-1111-1111-111111111111", topicNumber: 2, status: "SUCCEEDED", current: true,
+        draftSuggestion: { chineseText: suggestion.chineseText, basis: suggestion.basis }, candidates: suggestion.candidates }], events: [] } });
   assert.match(html, /已有中文初稿/);
   assert.match(html, /<p data-plan-paragraph-text lang="zh-CN">一厂记录合格品产量。<\/p>/);
   assert.match(html, /data-plan-draft-paragraph="0"/);
   assert.match(html, /打开原件/);
+  assert.match(html, /data-plan-candidate-discard="11111111-1111-1111-1111-111111111111"/);
+  assert.match(html, /原件引用或理解错误/);
   assert.doesNotMatch(html, /data-plan-candidate-id="candidate-1"/);
+});
+
+test("discarded Agent draft is not offered again for chapter adoption", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", content },
+      agentJobs: [{ id: "11111111-1111-1111-1111-111111111111", topicNumber: 2, status: "SUCCEEDED", current: true,
+        review: { decision: "DISCARDED", note: "原件引用错误" }, draftSuggestion: { chineseText: "错误的候选正文", basis: "错误依据" }, candidates: [] }],
+      templateSuggestions: planTemplateSuggestions(scope, content), events: [] } });
+  const chapterBody = html.split('data-plan-panel="review"')[0];
+  assert.doesNotMatch(chapterBody, /错误的候选正文/);
+  assert.match(chapterBody, /范围中文模板已填入编辑区/);
 });
 
 test("a complete chapter waits for one whole-plan submission without a per-chapter click", () => {
