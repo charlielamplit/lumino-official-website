@@ -464,6 +464,11 @@ test("unfinished Chinese draft explains the future bilingual steps without enabl
   assert.match(html, /data-plan-publish="project-1"\s*>审核后提交独立复核/);
   assert.match(html, /data-plan-submit-blockers hidden/);
   assert.match(html, /data-plan-submit-chapter="2"/);
+  assert.match(html, /核对范围、工艺与边界/);
+  assert.match(html, /核对计量与核算方法/);
+  assert.match(html, /判断条件章节是否适用/);
+  assert.match(html, /核实逐设施控制/);
+  assert.match(html, /其他章节核对/);
   assert.match(html, /候选可一次保存为待核工作稿/);
   assert.match(html, /<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划">/);
   assert.match(html, /整份提交：通读后只需提交一次/);

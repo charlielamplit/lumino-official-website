@@ -361,6 +361,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     .find((section) => section.id === "controls").items;
   assert.ok(workingControls.every((item) => item.applicability === "UNDECIDED" && !item.reviewed
     && item.procedure.includes("[[实际做法待企业核对]]")), "control proposals cannot become reviewed facts");
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }),
+    { code: "VALIDATION_FAILED", message: /控制体系 8 项待核（其中 8 项已有待核建议）/ },
+    "saved suggestions still block a submission that claims actual control procedures");
   const workingFive = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections
     .find((section) => section.id === "annex").items.find((item) => item.number === 5);
   assert.match(workingFive.chineseText, /\[\[待核：请核对是否存在非 CBAM 商品/);

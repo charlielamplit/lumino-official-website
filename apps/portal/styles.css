@@ -8728,6 +8728,10 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-submit-panel__blockers ol { display: grid; gap: var(--space-xs); margin: 0; padding-left: var(--space-lg); }
 .plan-submit-panel__blockers li { padding-left: var(--space-2xs); }
 .plan-submit-panel__blockers li button { margin-right: var(--space-xs); }
+.plan-submit-workstream { border-top: 1px solid var(--line-soft); padding: var(--space-xs) 0; }
+.plan-submit-workstream > summary { display: flex; gap: var(--space-sm); align-items: baseline; cursor: pointer; }
+.plan-submit-workstream > summary span { color: var(--muted); font-size: var(--type-body-sm); }
+.plan-submit-workstream > p { color: var(--muted); }
 .plan-submit-panel__copy { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--space-xs) var(--space-md); }
 .plan-submit-panel__heading { display: flex; align-items: center; gap: var(--space-2xs); }
 .plan-submit-panel h3 { margin: 0; font: 600 var(--type-title-sm)/1.4 var(--font-display); }

@@ -992,8 +992,10 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
     if (Number(draft.content.version) >= 2) {
       const controls = draft.content.sections.find((section) => section.id === "controls")?.items || [];
       const facilities = new Set((draft.content.sections.find((section) => section.id === "data")?.items || []).map((item) => item.facilityId).filter(Boolean));
-      if (controls.length !== facilities.size * 8 || controls.some((control) => !control.reviewed || !controlComplete(control))) {
-        throw submissionBlocked("控制体系仍有内容未补齐：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
+      const incomplete = controls.filter((control) => !control.reviewed || !controlComplete(control));
+      if (controls.length !== facilities.size * 8 || incomplete.length) {
+        const saved = incomplete.filter((control) => control.procedure).length;
+        throw submissionBlocked(`控制体系 ${incomplete.length} 项待核${saved ? `（其中 ${saved} 项已有待核建议）` : ""}：请在第 22 章核实实际适用性、程序、频次、岗位和留痕，或说明不适用原因`);
       }
     }
     if (Number(draft.content.version) >= 3) {
