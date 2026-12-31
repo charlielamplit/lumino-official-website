@@ -362,7 +362,7 @@ test("assigned preparer can add source files in the plan while reviewer cannot",
   assert.match(expert, /重新核对并更新|核对并建立清单/);
   assert.match(expert, /此操作不重新解析文件，也不改动已保存的计划正文/);
   assert.match(expert, /data-plan-diagram-upload="project-1" data-material-request="material-1"/);
-  assert.match(expert, /Agent 自动生成图样候选/);
+  assert.match(expert, /工艺与边界图样候选/);
   assert.match(expert, /data-plan-diagram-confirm hidden/);
   assert.doesNotMatch(expert, /data-plan-diagram-send/);
   const reviewer = renderExpert({ ...detail, assignmentRole: "REVIEWER" });
