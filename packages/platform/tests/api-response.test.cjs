@@ -53,6 +53,13 @@ test("validation errors expose bounded field codes without raw values", () => {
   assert.doesNotMatch(JSON.stringify(result), /private@example|databaseDetail|must not leak/);
 });
 
+test("only explicit public validation detail is included and bounded", () => {
+  const detail = "请补齐第 02 章";
+  assert.equal(buildErrorResponse("VALIDATION_FAILED", { requestId: "REQ-2", publicDetail: detail }).body.error.detail, detail);
+  assert.equal(buildErrorResponse("VALIDATION_FAILED", { requestId: "REQ-2", publicDetail: "x".repeat(1200) }).body.error.detail.length, 1000);
+  assert.equal(buildErrorResponse("AUTH_REQUIRED", { requestId: "REQ-2", publicDetail: detail }).body.error.detail, undefined);
+});
+
 test("unknown internal errors never leak messages or stack details", () => {
   const result = buildErrorResponse("PG_UNIQUE_VIOLATION", {
     requestId: "REQ-3",

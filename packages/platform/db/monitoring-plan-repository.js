@@ -28,6 +28,7 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 function fail(code, httpStatus, message) {
   return Object.assign(new Error(message), { code, httpStatus });
 }
+const submissionBlocked = (message) => Object.assign(fail("VALIDATION_FAILED", 400, message), { publicDetail: message });
 
 const sha = (value) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -936,16 +937,16 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
       const controls = draft.content.sections.find((section) => section.id === "controls")?.items || [];
       const facilities = new Set((draft.content.sections.find((section) => section.id === "data")?.items || []).map((item) => item.facilityId).filter(Boolean));
       if (controls.length !== facilities.size * 8 || controls.some((control) => !control.reviewed || !controlComplete(control))) {
-        throw fail("VALIDATION_FAILED", 400, "控制体系仍有内容未补齐：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
+        throw submissionBlocked("控制体系仍有内容未补齐：请填写适用程序、频次、岗位和留痕，或说明不适用原因");
       }
     }
     if (Number(draft.content.version) >= 3) {
       draft.adoptedAgentChapters = await stageCurrentAgentChapters(client, found.tenant_id, projectId, draft);
       const readiness = annexReadiness(draft.content);
-      if (readiness.missing.length) throw fail("VALIDATION_FAILED", 400,
+      if (readiness.missing.length) throw submissionBlocked(
         `正式计划尚有 ${readiness.missing.length} 项待编制：${readiness.missing.slice(0, 3).map((item) => item.label).join("、")}`);
       const review = acceptCompletePlanOnSubmit(draft.content);
-      if (review.blockedChapters.length || review.readiness.done !== review.readiness.total) throw fail("VALIDATION_FAILED", 400,
+      if (review.blockedChapters.length || review.readiness.done !== review.readiness.total) throw submissionBlocked(
         `仍有 ${review.blockedChapters.length} 章不能随整份计划确认：${review.blockedChapters.slice(0, 3)
           .map((item) => `${String(item.number).padStart(2, "0")} ${item.blockers.join("、")}`).join("；")}`);
       draft.acceptedChapters = review.acceptedChapters;
@@ -957,7 +958,7 @@ async function publishMonitoringPlan(expert, { projectId, requestId = null } = {
            AND NOT EXISTS (SELECT 1 FROM expert_material_events e WHERE e.question_id = q.id AND e.kind = 'CLOSED')`,
         [found.tenant_id, projectId, `【监测计划·第${draft.revision}版·%`],
       )).rows[0].count;
-      if (pending) throw fail("VALIDATION_FAILED", 400, `监测计划还有 ${pending} 项已发送的企业核实问题未记录处理结论`);
+      if (pending) throw submissionBlocked(`监测计划还有 ${pending} 项已发送的企业核实问题未记录处理结论`);
     }
     await client.query("UPDATE monitoring_plans SET status = 'IN_REVIEW', content = $2::jsonb, content_sha256 = $3, prepared_by = $4, prepared_at = now() WHERE id = $1",
       [draft.id, JSON.stringify(draft.content), sha(draft.content), expert.userId]);

@@ -46,8 +46,8 @@ export function sendSuccess(response, data, { requestId, revision, httpStatus = 
   sendJson(response, httpStatus, body);
 }
 
-export function sendError(response, code, { requestId, fieldErrors, retryAfterSeconds } = {}) {
-  const built = contract.buildErrorResponse(code, { requestId, fieldErrors, retryAfterSeconds });
+export function sendError(response, code, { requestId, fieldErrors, retryAfterSeconds, publicDetail } = {}) {
+  const built = contract.buildErrorResponse(code, { requestId, fieldErrors, retryAfterSeconds, publicDetail });
   if (retryAfterSeconds && built.body.error.retryable) {
     response.setHeader("Retry-After", String(retryAfterSeconds));
   }
@@ -60,11 +60,16 @@ export function sendDomainError(response, error, { requestId, fieldErrors } = {}
     return sendError(response, mapped, {
       requestId,
       fieldErrors: fieldErrors || error.fieldErrors,
+      publicDetail: error.publicDetail,
       retryAfterSeconds: error.retryAfterSeconds,
     });
   }
   if (error?.httpStatus === 400) {
-    return sendError(response, "VALIDATION_FAILED", { requestId, fieldErrors: fieldErrors || error.fieldErrors });
+    return sendError(response, "VALIDATION_FAILED", {
+      requestId,
+      fieldErrors: fieldErrors || error.fieldErrors,
+      publicDetail: error.publicDetail,
+    });
   }
   if (error?.httpStatus === 401) {
     return sendError(response, "AUTH_REQUIRED", { requestId });

@@ -19,3 +19,15 @@ test("a repository field error reaches the API response by code, without its int
   assert.deepEqual(res.body.error.fieldErrors, [{ field: "confirmCnMapping", code: "CN_MAPPING_CONFIRMATION_REQUIRED", messageKey: "portal.shipment.cnMappingConfirmationRequired" }]);
   assert.doesNotMatch(JSON.stringify(res.body), /7308909000/);
 });
+
+test("a monitoring plan submission gate exposes its explicit Chinese correction", () => {
+  const error = Object.assign(new Error("internal context"), {
+    code: "VALIDATION_FAILED", httpStatus: 400,
+    publicDetail: "正式计划尚有 20 项待编制：装置与生产工艺",
+  });
+  const res = capture();
+  sendDomainError(res, error, { requestId: "REQ-PLAN" });
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.error.detail, error.publicDetail);
+  assert.doesNotMatch(JSON.stringify(res.body), /internal context/);
+});

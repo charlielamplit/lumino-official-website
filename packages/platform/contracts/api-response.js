@@ -139,6 +139,8 @@ function buildErrorResponse(code, options = {}) {
   if (safeCode === "VALIDATION_FAILED") {
     const fieldErrors = normalizeFieldErrors(options.fieldErrors);
     if (fieldErrors.length) error.fieldErrors = fieldErrors;
+    const detail = String(options.publicDetail || "").trim();
+    if (detail) error.detail = detail.slice(0, 1000);
   }
   if (options.retryAfterSeconds != null) {
     if (!definition.retryable
