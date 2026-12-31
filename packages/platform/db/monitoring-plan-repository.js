@@ -614,7 +614,7 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
     questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
     candidates: row.candidates })) : [];
   const agentJobs = found.assignment_role === "EXPERT" ? fetchedJobs : [];
-  const reviewerSuggestions = found.assignment_role === "REVIEWER" && state.latest.status === "DRAFT" ? fetchedJobs.filter((job) => job.status === "SUCCEEDED"
+  const reviewerSuggestions = found.assignment_role === "REVIEWER" && state.latest?.status === "DRAFT" ? fetchedJobs.filter((job) => job.status === "SUCCEEDED"
     && job.current && job.review?.decision !== "DISCARDED" && job.draftSuggestion?.chineseText).map((job) => ({
     number: job.topicNumber, chineseText: job.draftSuggestion.chineseText, basis: job.draftSuggestion.basis,
     source: "ASSISTED", current: true, facts: (job.candidates || []).map((candidate) => `${candidate.filename} · ${candidate.sourceRef}`), candidates: [] })) : [];

@@ -284,6 +284,9 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   };
   // No plan before the scope is confirmed.
   await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED" });
+  const reviewerWithoutPlan = await db.expertMonitoringPlan(reviewer, projectId);
+  assert.equal(reviewerWithoutPlan.latest, null);
+  assert.deepEqual(reviewerWithoutPlan.reviewerSuggestions, []);
   await db.confirmScope(who.session, { projectId, expectedSha256: (await scopeNow()).sha256 });
   assert.equal((await db.draftMonitoringPlan(expert, { projectId })).created, true);
   assert.equal((await db.draftMonitoringPlan(expert, { projectId })).created, false);
