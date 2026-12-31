@@ -23,9 +23,11 @@
   }
   function planDiagramCandidate(routes, revision, confirmed = false) {
     if (!routes?.length) return null;
+    if (confirmed && routes.some((route) => route.proposal || !route.steps?.length))
+      throw new Error("仍有候选或缺少已确认工序，不能生成已确认图件。");
     const canvas = document.createElement("canvas");
     canvas.width = 1440;
-    canvas.height = 230 + routes.length * 190;
+    canvas.height = 230 + routes.length * 350;
     if (canvas.height > 8192) throw new Error("生产路线过多，请先按设施拆分范围后再生成图样。");
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("浏览器无法绘制图样，请更换浏览器重试。");
@@ -35,38 +37,49 @@
     ctx.fillText(confirmed ? "工艺关系与设施边界示意图 · 专家已确认" : "工艺关系与设施边界示意图 · 专家待确认", 60, 68);
     ctx.fillStyle = "#52645b"; ctx.font = "22px Arial, sans-serif";
     ctx.fillText(`依据已确认年度范围 · 第 ${revision} 版 · ${routes.length} 条产品路线`, 60, 108);
-    ctx.fillText("图中仅陈述已记录的关系；空缺事项保留待核实标记。", 60, 143);
-    const columns = [60, 405, 750, 1095];
-    const titles = ["投入 / 前体", "设施边界", "工序 / 外协", "产出产品"];
+    ctx.fillText("逐步路线来自年度范围或带原件定位的 Agent 候选；空缺事项保留待核实标记。", 60, 143);
     const lines = (value, max = 19) => {
       const chars = [...String(value || "待核实")]; const rows = []; let line = "";
       for (const char of chars) {
-        if (ctx.measureText(line + char).width > 270 && line) { rows.push(line); line = char; }
+        if (ctx.measureText(line + char).width > 205 && line) { rows.push(line); line = char; }
         else line += char;
       }
       if (line) rows.push(line);
       return rows.slice(0, 3).map((part, i) => i === 2 && rows.length > 3 ? `${part.slice(0, max)}…` : part);
     };
     routes.forEach((route, index) => {
-      const y = 170 + index * 190;
-      ctx.fillStyle = "#f1f5f2"; ctx.fillRect(48, y, 1344, 166);
-      const values = [route.precursors?.length ? route.precursors.map((item) => `CN ${item.cnCode || "待核实"}`).join("、") : "投入待核实",
-        `${route.facility || "设施待核实"}${route.location ? ` · ${route.location}` : " · 地点待核实"}`,
-        `${route.process || "工序待核实"}${route.outsourced?.length ? `；外协 ${route.outsourced.map((step) => step.step || "工序待核实").join("、")}` : ""}`,
-        `${route.product || "产品待核实"} · CN ${route.cnCode || "待核实"}`];
-      columns.forEach((x, col) => {
-        ctx.fillStyle = col === 1 ? "#e2f0e8" : "#ffffff"; ctx.fillRect(x, y + 14, 295, 138);
-        ctx.strokeStyle = col === 1 ? "#08764f" : "#c5d1ca"; ctx.lineWidth = 2; ctx.strokeRect(x, y + 14, 295, 138);
-        ctx.fillStyle = "#08764f"; ctx.font = "bold 20px Arial, sans-serif"; ctx.fillText(titles[col], x + 14, y + 43);
-        ctx.fillStyle = ink; ctx.font = "21px Arial, sans-serif";
-        lines(values[col]).forEach((line, row) => ctx.fillText(line, x + 14, y + 78 + row * 28));
-        if (col < 3) { ctx.fillStyle = "#08764f"; ctx.font = "bold 28px Arial, sans-serif"; ctx.fillText("→", x + 304, y + 92); }
+      const y = 170 + index * 350;
+      ctx.fillStyle = "#f1f5f2"; ctx.fillRect(48, y, 1344, 326);
+      ctx.fillStyle = ink; ctx.font = "bold 22px Arial, sans-serif";
+      ctx.fillText(`${route.facility || "设施待核实"} → ${route.product || "产品待核实"}${route.proposal ? " · Agent 候选待双方核对" : ""}`, 65, y + 32);
+      const nodes = [{ title: "投入 / 前体", value: route.precursors?.length
+        ? route.precursors.map((item) => `CN ${item.cnCode || "待核实"}`).join("、") : "投入待核实" },
+      ...(route.steps?.length ? route.steps.map((step, stepIndex) => ({
+        title: `${stepIndex + 1}. ${step.location === "OUTSIDE" ? "设施外节点" : route.facility || "设施内"}`,
+        value: step.label })) : [{ title: "工序待核对", value: route.process }]),
+      { title: "产出产品", value: `${route.product || "产品待核实"} · CN ${route.cnCode || "待核实"}` }];
+      nodes.forEach((node, col) => {
+        const x = 64 + (col % 5) * 264;
+        const rowY = y + 52 + Math.floor(col / 5) * 120;
+        ctx.fillStyle = node.title.includes("设施外") ? "#fff9ed" : "#ffffff";
+        ctx.fillRect(x, rowY, 240, 100);
+        ctx.strokeStyle = node.title.includes("设施外") ? "#bd873e" : "#c5d1ca";
+        ctx.lineWidth = 2; ctx.strokeRect(x, rowY, 240, 100);
+        ctx.fillStyle = "#08764f"; ctx.font = "bold 18px Arial, sans-serif"; ctx.fillText(node.title, x + 10, rowY + 28);
+        ctx.fillStyle = ink; ctx.font = "19px Arial, sans-serif";
+        lines(node.value).slice(0, 2).forEach((line, lineIndex) => ctx.fillText(line, x + 10, rowY + 60 + lineIndex * 24));
+        if (col < nodes.length - 1 && col % 5 !== 4) {
+          ctx.fillStyle = "#08764f"; ctx.font = "bold 24px Arial, sans-serif";
+          ctx.fillText("→", x + 244, rowY + 60);
+        }
       });
+      ctx.fillStyle = "#6b5940"; ctx.font = "17px Arial, sans-serif";
+      ctx.fillText("设施边界、外协排放归属、计量点与源流须由企业和专家依据现场资料核定。", 65, y + 304);
     });
     ctx.fillStyle = "#995500"; ctx.font = "20px Arial, sans-serif";
     ctx.fillText(confirmed
       ? "图示仅覆盖已确认的结构化关系；计量点、排放点及详细边界以监测计划正文核定内容为准。"
-      : "待专家核实：计量点、排放点、工序先后与实际边界归属；本图尚非受控正式图件。", 60, canvas.height - 28);
+      : "待企业与专家核实：工序先后、计量点、排放点与实际边界；本图尚非受控正式图件。", 60, canvas.height - 28);
     const image = canvas.toDataURL("image/png");
     return image.length <= 4_194_304 ? image : canvas.toDataURL("image/jpeg", 0.86);
   }
@@ -80,8 +93,11 @@
       const plan = expertReview.detail?.monitoringPlan?.latest;
       const image = planDiagramCandidate(plan?.processFlowDraft, plan?.revision);
       if (!image) return;
-      preview.src = image; preview.hidden = false; confirm.hidden = false;
-      feedback.textContent = "请对照原件核对图样。确认后进入安全检查；检查通过后还须将图件关联本章并认可正文。";
+      preview.src = image; preview.hidden = false;
+      confirm.hidden = Boolean(plan.processFlowDraft?.some((route) => route.proposal || !route.steps?.length));
+      feedback.textContent = confirm.hidden
+        ? "图中仍有 Agent 候选或缺少已确认工序。请先向企业逐项核实，再由专家更新并确认年度工序；当前图仅供双方审核，不能作为受控图件保存。"
+        : "请对照原件核对图样。确认后进入安全检查；检查通过后还须将图件关联本章并认可正文。";
     } catch (error) { feedback.textContent = error.message; }
   }
   async function loadExpertReview(selection = expertReview.selected) {
@@ -1102,6 +1118,10 @@
       const preview = box.querySelector("[data-plan-diagram-preview]");
       const feedback = box.querySelector("[data-plan-diagram-feedback]");
       const plan = expertReview.detail?.monitoringPlan?.latest;
+      if (plan?.processFlowDraft?.some((route) => route.proposal || !route.steps?.length)) {
+        feedback.textContent = "请先完成企业与专家对候选工序的核实，并更新已确认年度范围。";
+        return;
+      }
       let confirmedImage;
       try { confirmedImage = planDiagramCandidate(plan?.processFlowDraft, plan?.revision, true); }
       catch (error) { feedback.textContent = error.message; return; }

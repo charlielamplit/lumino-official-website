@@ -14,7 +14,7 @@ const { monitoringPlanWorkbook } = require("../monitoring-plan-file.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
 const { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, acceptCompletePlanOnSubmit, editLedgerForm } = require("../monitoring-plan-review.js");
-const { processFlowDraft } = require("../monitoring-plan-flow.js");
+const { processFlowDraft, withFlowProposal } = require("../monitoring-plan-flow.js");
 const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
 const { translationProgress, translationSha, appendixDeliveryProgress } = require("../monitoring-plan-bilingual.js");
 const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
@@ -198,9 +198,9 @@ async function portalMonitoringPlan(session, options = {}) {
         ledgerFormDrafts: working.ledgerFormDrafts, processFlowDraft: working.processFlowDraft,
         preparedBy: working.preparedBy, reviewedBy: working.reviewedBy, comments: [] };
       let candidatePreviews = [];
-      if (preview && working.current && working.status === "DRAFT" && working.content.languageWorkflow === "ZH_FIRST") {
+      if (preview && working.current && working.content.languageWorkflow === "ZH_FIRST") {
         const scope = await scopeContent(client, session.tenantId, project.id);
-        candidatePreviews = planTemplateSuggestions(scope.content, working.content)
+        if (working.status === "DRAFT") candidatePreviews = planTemplateSuggestions(scope.content, working.content)
           .map(({ number, chineseText }) => ({ number, chineseText, source: "TEMPLATE", facts: [] }));
         const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
         if (jobsReady) {
@@ -214,9 +214,10 @@ async function portalMonitoringPlan(session, options = {}) {
             planContentSha256: sha(working.content), rows: await monitoringPlanSourceRows(client, session.tenantId, project.id) }).sha256 === latestInput.manifest_sha256;
           if (currentInput) {
             const jobs = (await client.query(
-              `SELECT j.topic_number, j.draft_suggestion, sources.facts
+              `SELECT j.topic_number, j.draft_suggestion, sources.facts, sources.candidates
                FROM monitoring_plan_agent_jobs j
-               LEFT JOIN LATERAL (SELECT array_agg(DISTINCT concat_ws(' · ', e.filename, c.source_ref)) AS facts
+               LEFT JOIN LATERAL (SELECT array_agg(DISTINCT concat_ws(' · ', e.filename, c.source_ref)) AS facts,
+                   jsonb_agg(jsonb_build_object('id', c.id, 'filename', e.filename, 'sourceRef', c.source_ref)) AS candidates
                  FROM monitoring_plan_agent_candidates c JOIN portal_evidence e ON e.id = c.evidence_id
                  WHERE c.job_id = j.id) sources ON true
                LEFT JOIN LATERAL (SELECT a.payload FROM audit_events a
@@ -230,13 +231,18 @@ async function portalMonitoringPlan(session, options = {}) {
                ORDER BY j.created_at DESC, j.id DESC LIMIT 30`,
               [session.tenantId, project.id, working.id, latestInput.id],
             )).rows;
-            const seen = new Set();
-            const generated = jobs.filter((job) => !seen.has(job.topic_number) && seen.add(job.topic_number))
-              .map((job) => ({ number: job.topic_number, chineseText: job.draft_suggestion.chineseText,
-                source: job.draft_suggestion.kind === "TEMPLATE_ONLY" ? "TEMPLATE" : "ASSISTED",
-                basis: job.draft_suggestion.basis || "", facts: job.facts || [] }));
-            const generatedNumbers = new Set(generated.map((item) => item.number));
-            candidatePreviews = [...generated, ...candidatePreviews.filter((item) => !generatedNumbers.has(item.number))];
+            if (working.status === "DRAFT") {
+              const seen = new Set();
+              const generated = jobs.filter((job) => !seen.has(job.topic_number) && seen.add(job.topic_number))
+                .map((job) => ({ number: job.topic_number, chineseText: job.draft_suggestion.chineseText,
+                  source: job.draft_suggestion.kind === "TEMPLATE_ONLY" ? "TEMPLATE" : "ASSISTED",
+                  basis: job.draft_suggestion.basis || "", facts: job.facts || [] }));
+              const generatedNumbers = new Set(generated.map((item) => item.number));
+              candidatePreviews = [...generated, ...candidatePreviews.filter((item) => !generatedNumbers.has(item.number))];
+            }
+            const flow = jobs.find((job) => job.topic_number === 4 && Array.isArray(job.draft_suggestion?.flowRoutes));
+            if (flow) preview.processFlowDraft = withFlowProposal(preview.processFlowDraft,
+              flow.draft_suggestion.flowRoutes, flow.candidates || []);
           }
         }
       }
@@ -602,10 +608,29 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
     [found.tenant_id, projectId, state.latest.id],
   )).rows.map((row) => ({ id: row.id, topicNumber: row.topic_number, status: row.status, errorCode: row.error_code,
     provider: row.provider, model: row.model, draftSuggestion: row.draft_suggestion,
-    current: Boolean(inputCurrent && state.latest.status === "DRAFT" && row.manifest_sha256 === latestInput.manifest_sha256),
+    current: Boolean(inputCurrent && row.manifest_sha256 === latestInput.manifest_sha256),
     review: row.review ? { decision: row.review.decision, note: row.review.note, reviewedAt: row.reviewed_at, reviewer: row.reviewer } : null,
     questions: row.questions, sourceLineCount: row.source_line_count, createdAt: row.created_at, finishedAt: row.finished_at,
     candidates: row.candidates })) : [];
+  let flow = inputCurrent && agentJobs.find((job) => job.current && job.topicNumber === 4
+    && job.review?.decision !== "DISCARDED" && Array.isArray(job.draftSuggestion?.flowRoutes));
+  if (inputCurrent && !flow && found.assignment_role === "REVIEWER") {
+    const row = (await client.query(`SELECT j.draft_suggestion,
+        coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'filename', e.filename, 'sourceRef', c.source_ref))
+          FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS candidates
+      FROM monitoring_plan_agent_jobs j
+      LEFT JOIN monitoring_plan_agent_candidates c ON c.job_id = j.id
+      LEFT JOIN portal_evidence e ON e.id = c.evidence_id
+      LEFT JOIN LATERAL (SELECT a.payload FROM audit_events a WHERE a.entity_type = 'monitoring_plan_agent_job'
+        AND a.entity_id = j.id::text AND a.action = 'portal.monitoring_plan.agent.review'
+        ORDER BY a.created_at DESC, a.id DESC LIMIT 1) review ON true
+      WHERE j.source_manifest_id = $1 AND j.topic_number = 4 AND j.status = 'SUCCEEDED'
+        AND j.draft_suggestion ? 'flowRoutes' AND coalesce(review.payload->>'decision', '') <> 'DISCARDED'
+      GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC LIMIT 1`, [latestInput.id])).rows[0];
+    if (row) flow = { draftSuggestion: row.draft_suggestion, candidates: row.candidates };
+  }
+  if (flow) state.latest.processFlowDraft = withFlowProposal(state.latest.processFlowDraft,
+    flow.draftSuggestion.flowRoutes, flow.candidates);
   return { ...state, agentEnabled, agentAvailable, agentJobs, templateSuggestions, diagramFiles: diagrams, sourceInventory: sourceInventory(sourceRows.slice(0, 200)), sourceInventoryTruncated: sourceRows.length > 200,
     sourceManifest: latestInput && { id: latestInput.id, sha256: latestInput.manifest_sha256, preparedAt: latestInput.prepared_at,
       readableCount: latestInput.manifest.evidence?.length || 0, unreadableCount: latestInput.manifest.unreadable?.length || 0,

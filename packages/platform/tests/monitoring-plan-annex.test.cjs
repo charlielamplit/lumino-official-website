@@ -6,7 +6,7 @@ const { draftPlan, editControl } = require("../monitoring-plan.js");
 const { TOPICS, editAnnexItem, annexReadiness } = require("../monitoring-plan-annex.js");
 const { planTemplateSuggestions } = require("../monitoring-plan-template.js");
 const { ledgerFormDrafts } = require("../monitoring-plan-ledger-forms.js");
-const { processFlowDraft } = require("../monitoring-plan-flow.js");
+const { processFlowDraft, withFlowProposal } = require("../monitoring-plan-flow.js");
 const { monitoringPlanDocument } = require("../monitoring-plan-document.js");
 
 const diagramId = "12345678-1234-1234-1234-123456789abc";
@@ -62,6 +62,21 @@ test("process sketch follows the confirmed facility-product links without adding
   assert.equal(routes[0].process, "冷轧、检验");
   assert.equal(routes[0].precursors[0].cnCode, "72083900");
   assert.ok(!Object.hasOwn(routes[0], "meters"));
+});
+
+test("a cited Agent route becomes visible only for its matching scope link", () => {
+  const routes = processFlowDraft({ products: [{ id: "p1", name: "镀锌板", precursors: [] }],
+    facilities: [{ id: "f1", name: "一厂" }], links: [{ id: "l1", facilityId: "f1", productId: "p1", outsourced: [] }] });
+  const candidates = [{ id: "c1", filename: "物料清单.xlsx", sourceRef: "S1R4" }];
+  const proposal = [{ linkId: "l1", steps: [
+    { label: "一厂冷轧", location: "INSIDE", candidateIds: ["c1"] },
+    { label: "外发热镀锌", location: "OUTSIDE", candidateIds: ["c1"] }] }];
+  const shown = withFlowProposal(routes, proposal, candidates);
+  assert.deepEqual(shown[0].steps.map((step) => step.label), ["一厂冷轧", "外发热镀锌"]);
+  assert.equal(shown[0].steps[1].sources[0], "物料清单.xlsx · S1R4");
+  assert.equal(shown[0].proposal, true);
+  assert.deepEqual(withFlowProposal(routes, [{ ...proposal[0], linkId: "another" }], candidates), routes);
+  assert.deepEqual(withFlowProposal(routes, proposal, []), routes, "uncited steps cannot be displayed as sourced facts");
 });
 
 test("22 plan sections require a project decision and a controlled boundary diagram", () => {

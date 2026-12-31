@@ -210,6 +210,28 @@ test("expert and customer share the same ledger-form and process-sketch views", 
   assert.match(customer, /空表不代表企业已经执行/);
 });
 
+test("expert, reviewer and customer see cited ordered process candidates before approval", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const proposed = processFlowDraft(scope).map((route, index) => index === 0 ? { ...route, proposal: true,
+    steps: [{ label: "一厂冷轧", location: "INSIDE", sources: ["物料清单.xlsx · S1R4"] },
+      { label: "外发热镀锌", location: "OUTSIDE", sources: ["物料清单.xlsx · S1R8"] }],
+    openQuestions: ["外协天然气分摊依据"] } : route);
+  const plan = { id: "plan-1", revision: 2, status: "DRAFT", current: true, content,
+    ledgerFormDrafts: ledgerFormDrafts(content), processFlowDraft: proposed, comments: [] };
+  const detail = { projectId: "project-1", scope: { confirmation: { current: true } },
+    monitoringPlan: { latest: plan, published: null, events: [] } };
+  const customer = renderCustomer({ user: { roles: ["customer_admin"] }, monitoringPlan: [
+    { projectId: "project-1", preview: plan, revisions: [] }], assets: [] },
+  { id: "project-1", year: 2026, sealedAt: null });
+  for (const html of [renderExpert({ ...detail, assignmentRole: "EXPERT" }),
+    renderExpert({ ...detail, assignmentRole: "REVIEWER" }), customer]) {
+    assert.match(html, /一厂冷轧[\s\S]*外发热镀锌/);
+    assert.match(html, /物料清单.xlsx · S1R4/);
+    assert.match(html, /外协天然气分摊依据/);
+    assert.match(html, /Agent 候选 · 待双方核对/);
+  }
+});
+
 test("the controlled boundary original is reviewable inside chapter 13 for expert, reviewer and customer", () => {
   const content = draftPlan(scope, { year: 2026 });
   const diagramId = "11111111-1111-4111-8111-111111111111";
@@ -361,6 +383,9 @@ test("Agent workflow draws a source-based diagram candidate and marks unknown mo
   assert.ok(labels.some((value) => value.includes("钢板")));
   assert.ok(labels.some((value) => value.includes("投入待核实")));
   assert.ok(labels.some((value) => value.includes("计量点、排放点")));
+  assert.throws(() => draw(processFlowDraft(scope), 2, true), /缺少已确认工序/);
+  assert.throws(() => draw([{ ...processFlowDraft(scope)[0], proposal: true,
+    steps: [{ label: "外发镀锌", location: "OUTSIDE" }] }], 2, true), /仍有候选/);
 });
 
 test("chapter translation stays private and cannot be offered as a complete bilingual deliverable", () => {
