@@ -347,6 +347,30 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "assigned reviewer can read the current draft candidate before formal submission");
   assert.deepEqual(reviewerPreview.reviewerSuggestions[0].candidates, [], "raw candidate quotes remain preparer-only");
 
+  await query(`INSERT INTO monitoring_plan_agent_jobs
+    (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model,
+      status, questions, draft_suggestion, created_by)
+    VALUES ($1,$2,$3,$4,5,'test-working-draft-1','stub','stub','NEEDS_SOURCE_REVIEW',$5::jsonb,$6::jsonb,$7)`,
+  [who.session.tenantId, projectId, plan.id, manifest.id,
+    JSON.stringify(["请核对是否存在非 CBAM 商品。"]),
+    JSON.stringify({ kind: "TEMPLATE_ONLY", chineseText: "本项目当前登记了两条钢铁商品路线。企业仍需确认是否存在其他装置产出、采购转售及非 CBAM 商品，并提供完整清单和排除依据。", basis: "当前已确认商品范围；完整商品台账待核。" }), expert.userId]);
+  const staged = await db.stageMonitoringPlanCandidates(expert, { projectId });
+  assert.deepEqual(staged.staged.map((row) => row.number), [5]);
+  assert.equal(staged.stagedControls.length, 8, "all blank facility controls are saved as proposals in one operation");
+  const workingControls = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections
+    .find((section) => section.id === "controls").items;
+  assert.ok(workingControls.every((item) => item.applicability === "UNDECIDED" && !item.reviewed
+    && item.procedure.includes("[[实际做法待企业核对]]")), "control proposals cannot become reviewed facts");
+  const workingFive = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections
+    .find((section) => section.id === "annex").items.find((item) => item.number === 5);
+  assert.match(workingFive.chineseText, /\[\[待核：请核对是否存在非 CBAM 商品/);
+  assert.equal(workingFive.evidence, "", "a template cannot invent source evidence");
+  assert.match((await db.expertMonitoringPlan(expert, projectId)).latest.chapterReview[5].blockers.join("；"), /请核对是否存在非 CBAM 商品/);
+  assert.equal((await db.stageMonitoringPlanCandidates(expert, { projectId })).staged.length, 0,
+    "batch staging leaves an existing working draft untouched");
+  assert.equal((await db.stageMonitoringPlanCandidates(expert, { projectId })).stagedControls.length, 0,
+    "batch staging leaves existing control proposals untouched");
+
   const originalOwner = items.find((item) => item.dataItemCode === "PRODUCTION_T").owner;
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",
     source: "生产系统逐批合格品记录", check: "与成品入库、出库及库存变化核对" });
@@ -842,7 +866,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.unit.confirm", "portal.monitoring_plan.chapter.accept"].includes(action)
     && !action.startsWith("portal.monitoring_plan.translation."));
-  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.candidates.stage", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign", "portal.monitoring_plan.request_revision",

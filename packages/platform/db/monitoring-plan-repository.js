@@ -5,7 +5,7 @@ const { withClient, withTransaction } = require("./pool");
 const { scopeContent, scopeState } = require("./scope-repository");
 const { assignment, reviewerAssignment, assignedStaffProject } = require("./review-repository");
 const { materialRequestWith } = require("./portal-repository");
-const { draftPlan, editItem, editControl, controlComplete } = require("../monitoring-plan.js");
+const { draftPlan, editItem, editControl, controlComplete, controlProposal } = require("../monitoring-plan.js");
 const { editAnnexItem, setAnnexParagraphCandidates, annexReadiness } = require("../monitoring-plan-annex.js");
 const { dataItem } = require("../data-items.js");
 const { precursorKey } = require("../product-variants.js");
@@ -891,7 +891,7 @@ async function confirmMonitoringPlanUnit(expert, { projectId, kind, key, request
   }, options);
 }
 
-async function stageCurrentAgentChapters(client, tenantId, projectId, draft) {
+async function stageCurrentAgentChapters(client, tenantId, projectId, draft, { includeUnresolved = false } = {}) {
   if (draft.content.languageWorkflow !== "ZH_FIRST") return [];
   const ready = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
   if (!ready) return [];
@@ -916,7 +916,7 @@ async function stageCurrentAgentChapters(client, tenantId, projectId, draft) {
          AND a.action = 'portal.monitoring_plan.agent.review'
        ORDER BY a.created_at DESC, a.id DESC LIMIT 1) review ON true
      WHERE j.tenant_id = $1 AND j.project_id = $2 AND j.plan_id = $3 AND j.source_manifest_id = $4
-       AND j.status = 'SUCCEEDED' AND coalesce(review.payload->>'decision', '') <> 'DISCARDED'
+       AND j.status IN ('SUCCEEDED','NEEDS_SOURCE_REVIEW') AND coalesce(review.payload->>'decision', '') <> 'DISCARDED'
      GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC`,
     [tenantId, projectId, draft.id, latest.id],
   )).rows;
@@ -929,15 +929,57 @@ async function stageCurrentAgentChapters(client, tenantId, projectId, draft) {
     const body = String(job.draft_suggestion?.chineseText || "").trim();
     const basis = String(chapter?.basis || job.draft_suggestion?.basis || "").trim();
     const sources = job.sources || [];
-    if (!chapter || chapter.chineseText || chapter.applicability === "UNDECIDED"
-      || job.draft_suggestion?.kind !== "SOURCE_BACKED_DRAFT" || job.questions?.length
-      || body.length < 40 || basis.length < 5 || /\[\[|待核|待专家|待补/.test(`${body} ${basis}`)
-      || !sources.length || sources.some((row) => !readable.has(row.evidenceId))) continue;
-    const evidence = chapter.evidence || sources.map((row) => `${row.filename} · ${row.sourceRef} · ${row.evidenceId}`).join("；").slice(0, 1000);
-    editAnnexItem(draft.content, chapter.number, { chineseText: body, basis, evidence });
+    const kind = job.draft_suggestion?.kind;
+    const sourced = ["SOURCE_BACKED_DRAFT", "REVIEW_DRAFT"].includes(kind);
+    if (!chapter || chapter.chineseText || chapter.confirmed || body.length < 40 || basis.length < 5
+      || (sourced && (!sources.length || sources.some((row) => !readable.has(row.evidenceId))))) continue;
+    if (!includeUnresolved && (chapter.applicability === "UNDECIDED" || kind !== "SOURCE_BACKED_DRAFT"
+      || job.questions?.length || /\[\[|待核|待专家|待补/.test(`${body} ${basis}`))) continue;
+    if (includeUnresolved && !sourced && kind !== "TEMPLATE_ONLY") continue;
+    const questions = Array.isArray(job.questions) ? job.questions.filter(Boolean) : [];
+    const pending = includeUnresolved && (kind === "TEMPLATE_ONLY" || questions.length || /\[\[|待核|待专家|待补/.test(`${body} ${basis}`));
+    const notes = questions.length ? questions.map((question) => `[[待核：${String(question).slice(0, 250)}]]`).join("\n")
+      : "[[待核：请核对本章适用性、实际做法和原件，再决定是否可用于正式计划。]]";
+    const chineseText = pending && !body.includes("[[") ? `${notes}\n${body}` : body;
+    const evidence = chapter.evidence || (sourced ? sources.map((row) => `${row.filename} · ${row.sourceRef} · ${row.evidenceId}`).join("；").slice(0, 1000) : "");
+    editAnnexItem(draft.content, chapter.number, { applicability: includeUnresolved && !chapter.conditional ? "APPLICABLE" : chapter.applicability,
+      chineseText, basis, evidence });
     adopted.push({ number: chapter.number, jobId: job.id });
   }
   return adopted;
+}
+
+async function stageMonitoringPlanCandidates(expert, { projectId, requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const draft = (await client.query("SELECT id, revision, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status = 'DRAFT' FOR UPDATE", [projectId])).rows[0];
+    if (!draft) throw fail("VALIDATION_FAILED", 400, "没有正在起草的监测计划");
+    if ((await scopeContent(client, found.tenant_id, projectId)).sha256 !== draft.scope_sha256)
+      throw fail("CONFLICT", 409, "年度范围已有改动，请重新起草");
+    const staged = await stageCurrentAgentChapters(client, found.tenant_id, projectId, draft, { includeUnresolved: true });
+    const normalized = [];
+    for (const chapter of draft.content.sections.find((section) => section.id === "annex")?.items || []) {
+      if (chapter.number === 1 || chapter.conditional || chapter.applicability !== "UNDECIDED"
+        || !String(chapter.chineseText || "").startsWith("[[待核：")) continue;
+      editAnnexItem(draft.content, chapter.number, { applicability: "APPLICABLE" });
+      normalized.push(chapter.number);
+    }
+    const controls = draft.content.sections.find((section) => section.id === "controls")?.items || [];
+    const stagedControls = [];
+    for (const control of controls) {
+      if (control.reviewed || control.confirmed || control.applicability !== "UNDECIDED"
+        || control.procedure || control.frequency || control.ownerRole || control.record || control.reason) continue;
+      editControl(draft.content, control.key, controlProposal(draft.content, control));
+      stagedControls.push(control.key);
+    }
+    if (staged.length || stagedControls.length || normalized.length) {
+      await client.query("UPDATE monitoring_plans SET content = $2::jsonb WHERE id = $1", [draft.id, JSON.stringify(draft.content)]);
+      await audit(client, found.tenant_id, expert, "portal.monitoring_plan.candidates.stage", draft.id,
+        { projectId, revision: draft.revision, staged, stagedControls, normalized, requestId });
+    }
+    return { id: draft.id, staged, stagedControls, normalized, readiness: annexReadiness(draft.content) };
+  }, options);
 }
 
 async function publishMonitoringPlan(expert, { projectId, requestId = null } = {}, options = {}) {
@@ -1080,4 +1122,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, linkMonitoringPlanParagraph, updateMonitoringPlanLedger, confirmMonitoringPlanUnit, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, linkMonitoringPlanParagraph, updateMonitoringPlanLedger, confirmMonitoringPlanUnit, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, stageMonitoringPlanCandidates, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };

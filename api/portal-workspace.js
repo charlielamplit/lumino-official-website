@@ -187,6 +187,7 @@ export default async function handler(request, response) {
                     decision: body.decision, note: body.note, requestId })
                   : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
                   : body.operation === "prepare_plan_sources" ? await platformDb.prepareMonitoringPlanSourceManifest(staff, { projectId, requestId })
+                  : body.operation === "stage_plan_candidates" ? await platformDb.stageMonitoringPlanCandidates(staff, { projectId, requestId })
                   : body.operation === "start_plan_bilingual" ? await platformDb.startMonitoringPlanBilingual(staff, { projectId, requestId })
                   : body.operation === "suggest_plan_translation" ? await platformDb.suggestMonitoringPlanTranslation(staff, {
                     projectId, number: body.number, requestId })

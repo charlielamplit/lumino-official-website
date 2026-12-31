@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { draftPlan, editItem, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
+const { draftPlan, editItem, editControl, controlComplete, controlProposal } = require("../packages/platform/monitoring-plan.js");
 const lineage = require("../packages/platform/monitoring-lineage.js");
 const { editAnnexItem, annexReadiness } = require("../packages/platform/monitoring-plan-annex.js");
 const { chapterReviewStatus } = require("../packages/platform/monitoring-plan-review.js");
@@ -19,6 +19,7 @@ const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120"
 const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const source = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/customer-pages.js"), "utf8");
 const render = vm.runInNewContext(`${source}\nmonitoringPlanHtml`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
+const browserControlProposal = vm.runInNewContext(`${source}\nplanControlProposal`, { safe });
 const renderCustomer = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
 const renderWithLineage = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, window: { LuminoMonitoringLineage: lineage } });
@@ -183,7 +184,7 @@ test("customer reads saved working chapters before publication without seeing an
   { id: "project-1", year: 2026, sealedAt: null });
   assert.match(withCandidates, /生产流程中文初稿，工艺边界仍待核实/);
   assert.match(withCandidates, /04 · 生产流程与路线[\s\S]*中文初稿 · 待专家审核/);
-  assert.match(withCandidates, /0\/21 章专家正文已编制/);
+  assert.match(withCandidates, /0\/21 章工作稿已保存/);
   assert.doesNotMatch(withCandidates, /data-plan-annex-open="4"|data-plan-decision="sign"|下载已确认中文计划/);
 });
 
@@ -318,6 +319,7 @@ test("expert sees all chapter candidates and asynchronous progress without openi
     monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", current: true, content }, agentJobs,
       agentEnabled: true, agentAvailable: true, sourceManifest: { current: true, sha256: "example", readableCount: 1 }, events: [] } });
   assert.match(html, /可审候选 20\/21 章 · 后台处理中 1 章/);
+  assert.match(html, /将 20 章候选和 8 项控制建议保存为待核稿/);
   assert.match(html, /生成全部章节候选/);
   assert.match(html, /查看最新结果/);
 });
@@ -462,7 +464,7 @@ test("unfinished Chinese draft explains the future bilingual steps without enabl
   assert.match(html, /data-plan-publish="project-1"\s*>审核后提交独立复核/);
   assert.match(html, /data-plan-submit-blockers hidden/);
   assert.match(html, /data-plan-submit-chapter="2"/);
-  assert.match(html, /模板、缺证或待核候选不会自动成为正文/);
+  assert.match(html, /候选可一次保存为待核工作稿/);
   assert.match(html, /<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划">/);
   assert.match(html, /整份提交：通读后只需提交一次/);
   assert.match(html, /data-plan-submit-details aria-expanded="false">查看待处理章节/);
@@ -897,6 +899,10 @@ test("facility controls start undecided, are explicit, and require fresh review 
 
 test("expert and customer see the same control plan with distinct edit permissions", () => {
   const content = draftPlan(scope, { year: 2026 });
+  const control = content.sections.find((section) => section.id === "controls").items[0];
+  assert.deepEqual(JSON.parse(JSON.stringify(browserControlProposal({ content }, control))), controlProposal(content, control),
+    "browser preview and persisted proposal use identical content");
+  editControl(content, control.key, controlProposal(content, control));
   const plan = { revision: 1, status: "DRAFT", content, preparedBy: "林专家" };
   const expert = render(plan, { editable: true, projectId: "project-1" });
   const customer = render({ ...plan, status: "PUBLISHED" });
@@ -907,6 +913,9 @@ test("expert and customer see the same control plan with distinct edit permissio
   assert.match(expert, /按本设施数据链生成的待核建议/);
   assert.match(customer, /尚未判断适用性/);
   assert.match(customer, /按本设施数据链生成的待核建议/);
+  assert.match(customer, /待核工作稿/);
+  assert.match(customer, /建议程序/);
+  assert.match(customer, /建议建立一厂的计量器具清单/);
   assert.doesNotMatch(customer, /带入本设施待核建议/);
   assert.doesNotMatch(customer, /data-plan-control-save=/);
 });

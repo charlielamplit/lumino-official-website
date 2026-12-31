@@ -75,8 +75,11 @@ function annexItemBlockers(plan, item) {
   const body = String(plan?.languageWorkflow === "ZH_FIRST" ? item.chineseText || "" : item.englishText || "");
   const blockers = [];
   if (item.applicability === "UNDECIDED") blockers.push("选择适用性，并写明判断依据");
-  if ([body, item.basis, item.evidence].some((value) => String(value || "").includes("[[")))
-    blockers.push("核实并删除正文、依据或证据中的待核标记");
+  const pending = [body, item.basis, item.evidence].flatMap((value) => [...String(value || "").matchAll(/\[\[([^\]]+)\]\]/g)]);
+  const pendingQuestions = pending.flatMap((match) => match[1].split("；").filter(Boolean));
+  if (pendingQuestions.length) blockers.push(`核实 ${pendingQuestions.length} 项待核问题：${pendingQuestions[0].replace(/^待核：/, "").slice(0, 90)}${pendingQuestions.length > 1 ? "等" : ""}`);
+  else if ([body, item.basis, item.evidence].some((value) => String(value || "").includes("[[")))
+    blockers.push("核实正文、依据或证据中的待核标记");
   if (item.applicability === "NOT_APPLICABLE") {
     if (!item.conditional) blockers.push("本章须按适用内容编制");
     if (body.length < 20) blockers.push("保存具体的不适用说明（至少 20 字）");
