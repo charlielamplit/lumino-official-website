@@ -582,7 +582,7 @@ test("preparer sees the saved source manifest and reviewer cannot prepare one", 
     agentEnabled: true, sourceManifest: { sha256: "a".repeat(64), readableCount: 24, unreadableCount: 1, current: false } };
   const preparer = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan });
-  assert.match(preparer, /Agent 原件清单：资料或草稿已变化/);
+  assert.match(preparer, /Agent 原件清单：原件或范围已变化/);
   assert.match(preparer, /24 份可读 · 1 份待处理/);
   assert.match(preparer, /重新核对并更新/);
   assert.match(preparer, /data-plan-sources="project-1"/);
@@ -626,7 +626,7 @@ test("only the assigned preparer sees source-cited Agent candidates before adopt
   const stale = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } },
     assignmentRole: "EXPERT", monitoringPlan: { ...monitoringPlan, agentJobs: [
       { ...monitoringPlan.agentJobs[0], current: false }] } });
-  assert.match(stale, /历史记录 · 来源或计划已变化/);
+  assert.match(stale, /历史记录 · 原件或范围已变化/);
   assert.doesNotMatch(stale, /data-plan-agent-review=/);
   assert.doesNotMatch(stale, /选入企业核实单/);
 });

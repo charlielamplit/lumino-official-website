@@ -343,11 +343,10 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const originalOwner = items.find((item) => item.dataItemCode === "PRODUCTION_T").owner;
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",
     source: "生产系统逐批合格品记录", check: "与成品入库、出库及库存变化核对" });
-  await assert.rejects(db.reviewMonitoringPlanAgentJob(expert, { projectId, jobId: agentJob.id, decision: "ACCEPTED" }),
-    { code: "REVISION_CONFLICT" }, "a changed plan cannot adopt the old candidate");
-  assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, false);
-  assert.equal((await customerView()).candidatePreviews.find((item) => item.number === 2).source, "TEMPLATE",
-    "a changed input manifest removes stale Agent text from customer view");
+  assert.equal((await db.expertMonitoringPlan(expert, projectId)).agentJobs[0].current, true,
+    "editing an unrelated method does not invalidate fixed source evidence");
+  assert.equal((await customerView()).candidatePreviews.find((item) => item.number === 2).source, "ASSISTED",
+    "the source-backed candidate remains available after an unrelated plan edit");
   await confirmControls();
   await assert.rejects(db.publishMonitoringPlan(expert, { projectId }), { code: "VALIDATION_FAILED", message: /正式计划尚有/ });
   const diagramEvidenceId = await uploadBoundaryDiagram(who);

@@ -32,4 +32,15 @@ function sourceManifest({ tenantId, projectId, planId, revision, scopeSha256, pl
   return { manifest, sha256: crypto.createHash("sha256").update(JSON.stringify(manifest)).digest("hex") };
 }
 
-module.exports = { sourceStatus, sourceInventory, sourceManifest };
+// The content hash records the plan at preparation time, but these Agent jobs
+// read the fixed evidence derivatives. Editing another plan chapter does not
+// change their input. Recompute against the recorded hash so old manifests
+// keep their original audit digest while source and scope changes still expire.
+function sourceManifestMatches(saved, { tenantId, projectId, planId, revision, scopeSha256, rows }) {
+  const recordedContentHash = saved?.manifest?.planContentSha256;
+  if (typeof recordedContentHash !== "string" || !recordedContentHash || !saved?.manifest_sha256) return false;
+  return sourceManifest({ tenantId, projectId, planId, revision, scopeSha256,
+    planContentSha256: recordedContentHash, rows }).sha256 === saved.manifest_sha256;
+}
+
+module.exports = { sourceStatus, sourceInventory, sourceManifest, sourceManifestMatches };

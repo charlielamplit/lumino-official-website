@@ -1,14 +1,12 @@
 "use strict";
 
-const crypto = require("node:crypto");
 const { withClient, withTransaction } = require("./pool.js");
 const { assignment } = require("./review-repository.js");
 const { scopeContent } = require("./scope-repository.js");
 const { monitoringPlanSourceRows } = require("./monitoring-plan-repository.js");
-const { sourceManifest } = require("../monitoring-plan-source-inventory.js");
+const { sourceManifestMatches } = require("../monitoring-plan-source-inventory.js");
 const agent = require("../monitoring-plan-agent.js");
 
-const sha = (value) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const fail = (code, httpStatus, message) => Object.assign(new Error(message), { code, httpStatus });
 
 async function currentInput(client, plan, saved) {
@@ -16,8 +14,8 @@ async function currentInput(client, plan, saved) {
   const scope = await scopeContent(client, plan.tenant_id, plan.project_id);
   if (scope.sha256 !== plan.scope_sha256) return false;
   const rows = await monitoringPlanSourceRows(client, plan.tenant_id, plan.project_id);
-  return sourceManifest({ tenantId: plan.tenant_id, projectId: plan.project_id, planId: plan.id,
-    revision: plan.revision, scopeSha256: plan.scope_sha256, planContentSha256: sha(plan.content), rows }).sha256 === saved.manifest_sha256;
+  return sourceManifestMatches(saved, { tenantId: plan.tenant_id, projectId: plan.project_id, planId: plan.id,
+    revision: plan.revision, scopeSha256: plan.scope_sha256, rows });
 }
 
 async function enqueueMonitoringPlanAgentTopic(expert, { projectId, topicNumber, requestId = null } = {}, options = {}) {
@@ -76,7 +74,7 @@ async function reviewMonitoringPlanAgentJob(expert, { projectId, jobId, decision
     const found = await assignment(client, expert, projectId);
     const row = (await client.query(
       `SELECT j.id, j.status, m.status AS plan_status, m.id AS plan_id, m.tenant_id, m.project_id, m.revision,
-              m.scope_sha256, m.content, s.manifest_sha256
+              m.scope_sha256, m.content, s.manifest_sha256, s.manifest
        FROM monitoring_plan_agent_jobs j JOIN monitoring_plans m ON m.id = j.plan_id
        JOIN monitoring_plan_source_manifests s ON s.id = j.source_manifest_id
        WHERE j.id = $1 AND j.project_id = $2 AND j.tenant_id = $3 FOR UPDATE OF j`, [jobId, projectId, found.tenant_id],
@@ -153,7 +151,7 @@ async function claimMonitoringPlanAgentJob(model, options = {}) {
 async function monitoringPlanAgentJobCurrent(jobId, attempt, options = {}) {
   const check = async (client) => {
     const row = (await client.query(
-      `SELECT j.*, m.revision, m.scope_sha256, m.content, m.status AS plan_status, s.manifest_sha256
+      `SELECT j.*, m.revision, m.scope_sha256, m.content, m.status AS plan_status, s.manifest_sha256, s.manifest
        FROM monitoring_plan_agent_jobs j JOIN monitoring_plans m ON m.id = j.plan_id
        JOIN monitoring_plan_source_manifests s ON s.id = j.source_manifest_id
        JOIN portal_annual_projects p ON p.id = j.project_id AND p.sealed_at IS NULL

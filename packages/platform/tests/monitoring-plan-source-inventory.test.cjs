@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { sourceStatus, sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
+const { sourceStatus, sourceInventory, sourceManifest, sourceManifestMatches } = require("../monitoring-plan-source-inventory.js");
 
 const base = { id: "evidence", filename: "ledger.pdf", declared_document_type: "USAGE_LEDGER", sha256: "a".repeat(64),
   scan_status: "CLEAN", scan_sha256: "a".repeat(64), derivative_id: "derivative", derivative_source_sha256: "a".repeat(64) };
@@ -33,4 +33,10 @@ test("source manifest is stable, includes only current matching derivatives, and
   assert.equal(first.manifest.evidence[0].derivativeSha256, "d".repeat(64));
   assert.deepEqual(first.manifest.unreadable, [{ evidenceId: "not-ready", status: "UNSAFE_OR_PENDING" }]);
   assert.notEqual(sourceManifest({ ...input, planContentSha256: "q".repeat(64), rows: [readable] }).sha256, first.sha256);
+  const saved = { manifest_sha256: first.sha256, manifest: first.manifest };
+  assert.equal(sourceManifestMatches(saved, { ...input, rows: [readable, unreadable] }), true,
+    "editing plan text leaves fixed evidence and confirmed scope current");
+  assert.equal(sourceManifestMatches(saved, { ...input, scopeSha256: "q".repeat(64), rows: [readable, unreadable] }), false);
+  assert.equal(sourceManifestMatches(saved, { ...input, rows: [{ ...readable, sha256: "q".repeat(64) }, unreadable] }), false);
+  assert.equal(sourceManifestMatches({ ...saved, manifest_sha256: "0".repeat(64) }, { ...input, rows: [readable, unreadable] }), false);
 });

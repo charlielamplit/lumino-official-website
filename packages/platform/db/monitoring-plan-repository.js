@@ -17,7 +17,7 @@ const { expertReviewReadiness, chapterReviewStatus, confirmPlanUnit, acceptCompl
 const { processFlowDraft, withFlowProposal } = require("../monitoring-plan-flow.js");
 const { bilingualState } = require("./monitoring-plan-bilingual-repository.js");
 const { translationProgress, translationSha, appendixDeliveryProgress } = require("../monitoring-plan-bilingual.js");
-const { sourceInventory, sourceManifest } = require("../monitoring-plan-source-inventory.js");
+const { sourceInventory, sourceManifest, sourceManifestMatches } = require("../monitoring-plan-source-inventory.js");
 const planAgent = require("../monitoring-plan-agent.js");
 const { planTemplateSuggestions } = require("../monitoring-plan-template.js");
 
@@ -206,13 +206,13 @@ async function portalMonitoringPlan(session, options = {}) {
         const jobsReady = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
         if (jobsReady) {
           const latestInput = (await client.query(
-            `SELECT id, manifest_sha256 FROM monitoring_plan_source_manifests
+            `SELECT id, manifest_sha256, manifest FROM monitoring_plan_source_manifests
              WHERE tenant_id = $1 AND project_id = $2 AND plan_id = $3 ORDER BY prepared_at DESC, id DESC LIMIT 1`,
             [session.tenantId, project.id, working.id],
           )).rows[0];
-          const currentInput = latestInput && sourceManifest({ tenantId: session.tenantId, projectId: project.id,
+          const currentInput = latestInput && sourceManifestMatches(latestInput, { tenantId: session.tenantId, projectId: project.id,
             planId: working.id, revision: working.revision, scopeSha256: state.scopeSha256,
-            planContentSha256: sha(working.content), rows: await monitoringPlanSourceRows(client, session.tenantId, project.id) }).sha256 === latestInput.manifest_sha256;
+            rows: await monitoringPlanSourceRows(client, session.tenantId, project.id) });
           if (currentInput) {
             const jobs = (await client.query(
               `SELECT j.topic_number, j.draft_suggestion, sources.facts, sources.candidates
@@ -577,9 +577,9 @@ const expertMonitoringPlan = (expert, projectId, options = {}) => withClient(asy
     [found.tenant_id, projectId, state.latest.id],
   )).rows[0] : null;
   const inputCurrent = latestInput && state.latest.current &&
-    latestInput.manifest_sha256 === sourceManifest({ tenantId: found.tenant_id, projectId, planId: state.latest.id,
+    sourceManifestMatches(latestInput, { tenantId: found.tenant_id, projectId, planId: state.latest.id,
       revision: state.latest.revision, scopeSha256: state.scopeSha256,
-      planContentSha256: sha(state.latest.content), rows: await monitoringPlanSourceRows(client, found.tenant_id, projectId) }).sha256;
+      rows: await monitoringPlanSourceRows(client, found.tenant_id, projectId) });
   const diagrams = (await client.query(
     `SELECT e.id, e.filename, e.sha256 FROM portal_evidence e
      JOIN evidence_processing_jobs scan ON scan.evidence_id = e.id AND scan.tenant_id = e.tenant_id AND scan.stage = 'SCAN' AND scan.status = 'CLEAN' AND scan.source_sha256 = e.sha256
@@ -726,6 +726,17 @@ async function prepareMonitoringPlanSourceManifest(expert, { projectId, requestI
     const { manifest, sha256 } = sourceManifest({ tenantId: found.tenant_id, projectId, planId: plan.id,
       revision: plan.revision, scopeSha256: plan.scope_sha256, planContentSha256: sha(plan.content), rows });
     if (!manifest.evidence.length) throw fail("VALIDATION_FAILED", 400, "暂无通过安全检查且与原件版本一致的解析件，请先核对原件处理状态");
+    const previous = (await client.query(
+      `SELECT id, manifest_sha256, manifest FROM monitoring_plan_source_manifests
+       WHERE tenant_id = $1 AND project_id = $2 AND plan_id = $3 ORDER BY prepared_at DESC, id DESC LIMIT 1`,
+      [found.tenant_id, projectId, plan.id],
+    )).rows[0];
+    if (sourceManifestMatches(previous, { tenantId: found.tenant_id, projectId, planId: plan.id,
+      revision: plan.revision, scopeSha256: plan.scope_sha256, rows })) {
+      return { id: previous.id, sha256: previous.manifest_sha256,
+        readableCount: previous.manifest.evidence.length, unreadableCount: previous.manifest.unreadable.length,
+        created: false, agentRunStarted: false };
+    }
     const inserted = (await client.query(
       `INSERT INTO monitoring_plan_source_manifests
        (tenant_id, project_id, plan_id, manifest_sha256, manifest, prepared_by)
@@ -880,16 +891,14 @@ async function stageCurrentAgentChapters(client, tenantId, projectId, draft) {
   const ready = (await client.query("SELECT to_regclass('monitoring_plan_agent_jobs') IS NOT NULL AS ready")).rows[0].ready;
   if (!ready) return [];
   const latest = (await client.query(
-    `SELECT id, manifest_sha256 FROM monitoring_plan_source_manifests
+    `SELECT id, manifest_sha256, manifest FROM monitoring_plan_source_manifests
      WHERE tenant_id = $1 AND project_id = $2 AND plan_id = $3 ORDER BY prepared_at DESC, id DESC LIMIT 1`,
     [tenantId, projectId, draft.id],
   )).rows[0];
   if (!latest) return [];
-  const snapshot = sourceManifest({ tenantId, projectId, planId: draft.id, revision: draft.revision,
-    scopeSha256: draft.scope_sha256, planContentSha256: sha(draft.content),
-    rows: await monitoringPlanSourceRows(client, tenantId, projectId) });
-  if (snapshot.sha256 !== latest.manifest_sha256) return [];
-  const readable = new Set(snapshot.manifest.evidence.map((row) => row.evidenceId));
+  if (!sourceManifestMatches(latest, { tenantId, projectId, planId: draft.id, revision: draft.revision,
+    scopeSha256: draft.scope_sha256, rows: await monitoringPlanSourceRows(client, tenantId, projectId) })) return [];
+  const readable = new Set(latest.manifest.evidence.map((row) => row.evidenceId));
   const jobs = (await client.query(
     `SELECT j.id, j.topic_number, j.draft_suggestion, j.questions,
        coalesce(jsonb_agg(DISTINCT jsonb_build_object('evidenceId', c.evidence_id,
