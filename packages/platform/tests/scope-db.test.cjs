@@ -885,6 +885,41 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm"]);
+
+  await db.confirmScope(who.session, { projectId, expectedSha256: (await scopeNow()).sha256 });
+  await db.draftMonitoringPlan(expert, { projectId });
+  await confirmControls();
+  await confirmDataMethods();
+  await confirmAnnex(diagramEvidenceId);
+  await db.publishMonitoringPlan(expert, { projectId });
+  const submitted = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  assert.equal(submitted.status, "IN_REVIEW");
+  await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "CONFLICT" });
+  await assert.rejects(db.withdrawMonitoringPlan(reviewer, { projectId, planId: submitted.id,
+    expectedSha256: submitted.contentSha256 }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.withdrawMonitoringPlan(expert, { projectId, planId: submitted.id,
+    expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
+  const withdrawn = await db.withdrawMonitoringPlan(expert, { projectId, planId: submitted.id,
+    expectedSha256: submitted.contentSha256 });
+  const next = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  assert.deepEqual([withdrawn.revision, next.status, next.id], [submitted.revision + 1, "DRAFT", withdrawn.id]);
+  assert.equal((await query("SELECT status, content_sha256 FROM monitoring_plans WHERE id = $1", [submitted.id]))[0].content_sha256,
+    submitted.contentSha256);
+  assert.equal((await query("SELECT status FROM monitoring_plans WHERE id = $1", [submitted.id]))[0].status, "WITHDRAWN");
+  assert.equal(next.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).chineseText,
+    submitted.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).chineseText);
+  assert.equal(next.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).confirmed, false);
+  await assert.rejects(db.reviewMonitoringPlan(reviewer, { projectId, planId: submitted.id,
+    expectedSha256: submitted.contentSha256, decision: "APPROVED" }), { code: "CONFLICT" });
+  await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [submitted.id]), /immutable/);
+  const correction = next.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2);
+  await db.updateMonitoringPlanAnnex(expert, { projectId, number: 2, applicability: correction.applicability,
+    chineseText: `${correction.chineseText}已校正文字。`, basis: correction.basis, evidence: correction.evidence });
+  await db.publishMonitoringPlan(expert, { projectId });
+  const correctedSubmission = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  assert.deepEqual([correctedSubmission.revision, correctedSubmission.status], [submitted.revision + 1, "IN_REVIEW"]);
+  assert.match(correctedSubmission.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).chineseText,
+    /已校正文字/);
 });
 
 test("assigned preparer can revise yearly scope with audit and stale-version protection, reviewer cannot", async () => {

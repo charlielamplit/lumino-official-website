@@ -186,6 +186,8 @@ export default async function handler(request, response) {
                     projectId, balanceKey: body.balanceKey, sourceHash: body.sourceHash, explanationId: body.explanationId,
                     decision: body.decision, note: body.note, requestId })
                   : body.operation === "draft_plan" ? await platformDb.draftMonitoringPlan(staff, { projectId, requestId })
+                  : body.operation === "withdraw_plan" ? await platformDb.withdrawMonitoringPlan(staff, {
+                    projectId, planId: body.planId, expectedSha256: body.expectedSha256, requestId })
                   : body.operation === "prepare_plan_sources" ? await platformDb.prepareMonitoringPlanSourceManifest(staff, { projectId, requestId })
                   : body.operation === "stage_plan_candidates" ? await platformDb.stageMonitoringPlanCandidates(staff, { projectId, requestId })
                   : body.operation === "start_plan_bilingual" ? await platformDb.startMonitoringPlanBilingual(staff, { projectId, requestId })

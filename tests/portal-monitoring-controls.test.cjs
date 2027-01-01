@@ -615,6 +615,20 @@ test("reviewer previews the current draft and its candidate instead of an empty 
   assert.doesNotMatch(html, /data-plan-publish=|class="expert-plan-review"/);
 });
 
+test("submitted plan offers its preparer a revision entry while reviewer stays read only", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const latest = { id: "plan-3", revision: 3, status: "IN_REVIEW", current: true, content,
+    contentSha256: "a".repeat(64) };
+  const detail = { projectId: "project-1", scope: { confirmation: { current: true } },
+    monitoringPlan: { latest, events: [] } };
+  const expert = renderExpert({ ...detail, assignmentRole: "EXPERT" });
+  assert.match(expert, /data-plan-withdraw="project-1" data-plan-id="plan-3"/);
+  assert.match(expert, /撤回并修订/);
+  assert.doesNotMatch(expert, /data-plan-publish="project-1"/);
+  const reviewer = renderExpert({ ...detail, assignmentRole: "REVIEWER" });
+  assert.doesNotMatch(reviewer, /data-plan-withdraw=/);
+});
+
 test("expert sees actual source readiness without calling it an Agent draft", () => {
   const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, content: scope,
     assignmentRole: "EXPERT", monitoringPlan: { latest: null, sourceInventory: [

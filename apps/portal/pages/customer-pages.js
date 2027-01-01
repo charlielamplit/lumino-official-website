@@ -1153,7 +1153,7 @@
   }
 
   // 04: the monitoring plan. Shared by the customer's delivery page and the expert page.
-  const planStatus = { DRAFT: ["起草中", "warn"], IN_REVIEW: ["待复核", "warn"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
+  const planStatus = { DRAFT: ["起草中", "warn"], IN_REVIEW: ["待复核", "warn"], WITHDRAWN: ["已撤回", "locked"], PUBLISHED: ["待签收", "warn"], CHANGES_REQUESTED: ["已要求修改", "warn"], SIGNED: ["已签收", ""] };
   const planFrequency = { PER_BATCH: "每批", DAILY: "每日", MONTHLY: "每月", QUARTERLY: "每季度", ANNUAL: "每年", ON_CHANGE: "变更时" };
   const controlRecordTypes = { CALIBRATION_CERTIFICATE: "仪表校准证书", INTERNAL_REVIEW: "内部核对表", OUTSOURCED_CONTROL: "外协方控制记录",
     IT_CONTROL: "信息系统控制记录", CORRECTION_RECORD: "异常与纠正记录", OTHER: "其他控制记录" };

@@ -702,7 +702,8 @@ async function draftMonitoringPlan(expert, { projectId, requestId = null } = {},
     const fuels = new Map((await client.query(
       "SELECT id, payload->>'noFuelYear' AS no_fuel FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'facility'", [found.tenant_id, projectId],
     )).rows.map((row) => [row.id, row.no_fuel]));
-    const previous = (await client.query("SELECT revision, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
+    const previous = (await client.query("SELECT revision, status, content, scope_sha256 FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1", [projectId])).rows[0];
+    if (previous?.status === "IN_REVIEW") throw fail("CONFLICT", 409, "当前计划正在独立复核，请先撤回再修订");
     const plan = draftPlan({ ...content, facilities: content.facilities.map((item) => ({ ...item, noFuelYear: fuels.get(item.id) || null })) },
       { year: found.service_year, previous: previous?.content || null, scopeChanged: previous && previous.scope_sha256 !== scope.sha256 });
     const row = (await client.query(
@@ -711,6 +712,38 @@ async function draftMonitoringPlan(expert, { projectId, requestId = null } = {},
     )).rows[0];
     await audit(client, found.tenant_id, expert, "portal.monitoring_plan.draft", row.id, { projectId, revision: row.revision, requestId });
     return { id: row.id, revision: row.revision, created: true };
+  }, options);
+}
+
+async function withdrawMonitoringPlan(expert, { projectId, planId, expectedSha256, requestId = null } = {}, options = {}) {
+  return withTransaction(async (client) => {
+    const found = await assignment(client, expert, projectId);
+    await client.query("SELECT 1 FROM portal_annual_projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const previous = (await client.query(
+      "SELECT id, revision, status, content, content_sha256, scope_sha256, prepared_by FROM monitoring_plans WHERE project_id = $1 ORDER BY revision DESC LIMIT 1 FOR UPDATE", [projectId],
+    )).rows[0];
+    if (!previous || previous.id !== planId || previous.status !== "IN_REVIEW" || previous.content_sha256 !== expectedSha256)
+      throw fail("CONFLICT", 409, "当前待复核计划已变化，请刷新后重试");
+    if (previous.prepared_by !== expert.userId) throw fail("CAPABILITY_FORBIDDEN", 403, "只有本版提交专家可以撤回并修订");
+    const scope = await scopeState(client, found.tenant_id, projectId);
+    if (!scope.confirmation?.current) throw fail("VALIDATION_FAILED", 400, "请先确认年度范围，再修订监测计划");
+    const { content } = await scopeContent(client, found.tenant_id, projectId);
+    const fuels = new Map((await client.query(
+      "SELECT id, payload->>'noFuelYear' AS no_fuel FROM portal_project_records WHERE tenant_id = $1 AND project_id = $2 AND kind = 'facility'", [found.tenant_id, projectId],
+    )).rows.map((row) => [row.id, row.no_fuel]));
+    const plan = draftPlan({ ...content, facilities: content.facilities.map((item) => ({ ...item, noFuelYear: fuels.get(item.id) || null })) },
+      { year: found.service_year, previous: previous.content, scopeChanged: previous.scope_sha256 !== scope.sha256 });
+    await client.query("UPDATE monitoring_plans SET status = 'WITHDRAWN' WHERE id = $1", [previous.id]);
+    const draft = (await client.query(
+      `INSERT INTO monitoring_plans (tenant_id, project_id, revision, scope_sha256, content, prepared_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING id, revision`,
+      [found.tenant_id, projectId, previous.revision + 1, scope.sha256, JSON.stringify(plan), expert.userId],
+    )).rows[0];
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.withdraw_review", previous.id,
+      { projectId, revision: previous.revision, sha256: previous.content_sha256, nextRevision: draft.revision, requestId });
+    await audit(client, found.tenant_id, expert, "portal.monitoring_plan.draft", draft.id,
+      { projectId, revision: draft.revision, fromRevision: previous.revision, requestId });
+    return { id: draft.id, revision: draft.revision, withdrawnPlanId: previous.id, status: "DRAFT" };
   }, options);
 }
 
@@ -1069,7 +1102,7 @@ async function commentMonitoringPlan(actor, { projectId, section, text, asExpert
     const found = asExpert ? await assignment(client, actor, projectId)
       : await customerAccess(client, actor, projectId, revisionRequest ? EDIT_ROLES : VIEW_ROLES);
     if (revisionRequest && (asExpert || found.sealed_at)) throw fail("VALIDATION_FAILED", 400, "已封存项目不能申请修订监测计划");
-    const plan = (await client.query("SELECT id, status, content_sha256 FROM monitoring_plans WHERE project_id = $1 AND status <> 'DRAFT' ORDER BY revision DESC LIMIT 1 FOR UPDATE", [projectId])).rows[0];
+    const plan = (await client.query("SELECT id, status, content_sha256 FROM monitoring_plans WHERE project_id = $1 AND status NOT IN ('DRAFT', 'WITHDRAWN') ORDER BY revision DESC LIMIT 1 FOR UPDATE", [projectId])).rows[0];
     if (!plan || plan.status !== (revisionRequest ? "SIGNED" : "PUBLISHED")) throw fail("VALIDATION_FAILED", 400,
       revisionRequest ? "当前没有可申请修订的已签收计划" : "只能对待签收的监测计划批注");
     if (revisionRequest && plan.content_sha256 !== expectedSha256) throw fail("CONFLICT", 409, "计划版本已变化，请刷新后重新申请");
@@ -1100,7 +1133,7 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   return withTransaction(async (client) => {
     const found = await customerAccess(client, session, projectId, EDIT_ROLES);
     const plan = (await client.query(
-      "SELECT id, revision, status, content, content_sha256, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status <> 'DRAFT' ORDER BY revision DESC LIMIT 1 FOR UPDATE", [projectId],
+      "SELECT id, revision, status, content, content_sha256, scope_sha256 FROM monitoring_plans WHERE project_id = $1 AND status NOT IN ('DRAFT', 'WITHDRAWN') ORDER BY revision DESC LIMIT 1 FOR UPDATE", [projectId],
     )).rows[0];
     if (!plan || plan.status !== "PUBLISHED") throw fail("VALIDATION_FAILED", 400, "没有待签收的监测计划");
     if (plan.content_sha256 !== expectedSha256) throw fail("CONFLICT", 409, "监测计划已更新，请刷新后重新审阅");
@@ -1125,4 +1158,4 @@ async function decideMonitoringPlan(session, { projectId, decision, expectedSha2
   }, options);
 }
 
-module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, linkMonitoringPlanParagraph, updateMonitoringPlanLedger, confirmMonitoringPlanUnit, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, stageMonitoringPlanCandidates, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
+module.exports = { portalMonitoringPlan, expertMonitoringPlan, monitoringPlanFile, draftMonitoringPlan, withdrawMonitoringPlan, prepareMonitoringPlanSourceManifest, monitoringPlanSourceRows, updateMonitoringPlanItem, updateMonitoringPlanControl, updateMonitoringPlanAnnex, linkMonitoringPlanParagraph, updateMonitoringPlanLedger, confirmMonitoringPlanUnit, registerMonitoringControlEvidence, registerMonitoringControlFinding, resolveMonitoringControlFinding, stageMonitoringPlanCandidates, publishMonitoringPlan, reviewMonitoringPlan, commentMonitoringPlan, decideMonitoringPlan, quartersSoFar };
