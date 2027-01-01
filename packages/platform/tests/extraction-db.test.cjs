@@ -1668,7 +1668,7 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   await assert.rejects(db.confirmShipmentEmission(other.session, { shipmentId: shipment.id,
     applicabilityNote: note, expectedRevision: 0 }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
-    applicabilityNote: note, expectedRevision: 0 }), { code: "VALIDATION_FAILED" });
+    applicabilityNote: note, expectedRevision: 0 }, { asOf: "2026-12-30" }), { code: "VALIDATION_FAILED" });
   const first = await db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
     applicabilityNote: note, expectedRevision: 0 }, future);
   assert.equal(first.revision, 1);
