@@ -31,6 +31,35 @@ test("chapter review explains the same blockers that prevent approval", () => {
   assert.match(chapterReviewStatus(content, 22).blockers.join("；"), /逐设施质量控制/);
 });
 
+test("whole-plan submission accepts complete control proposals without per-control clicks", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 22, { chineseText: "逐设施执行计量、数据流、权限、职责、内部复核、纠正、外包和记录版本控制，并保存责任岗位、执行频次及原始留痕。",
+    basis: "已核对设施控制程序", evidence: "受控记录 E-22" });
+  const controls = content.sections.find((section) => section.id === "controls").items;
+  controls.forEach((row) => Object.assign(row, { applicability: "APPLICABLE", procedure: "每月核对实际原始记录并登记差异", frequency: "每月",
+    ownerRole: "计量主管", record: "受控台账", reviewed: false, confirmed: false }));
+  const status = chapterReviewStatus(content, 22);
+  assert.equal(status.canAccept, true);
+  const accepted = acceptCompletePlanOnSubmit(content);
+  assert.equal(accepted.acceptedControls.length, controls.length);
+  assert.ok(accepted.acceptedChapters.includes(22));
+  assert.ok(controls.every((row) => row.reviewed && row.confirmed));
+});
+
+test("chapter 22 preflight identifies the one incomplete control before submission", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 22, { chineseText: "逐设施执行计量、数据流、权限、职责、内部复核、纠正、外包和记录版本控制，并保存责任岗位、执行频次及原始留痕。",
+    basis: "已核对设施控制程序", evidence: "受控记录 E-22" });
+  const controls = content.sections.find((section) => section.id === "controls").items;
+  controls.forEach((row) => Object.assign(row, { applicability: "APPLICABLE", procedure: "每月核对实际原始记录并登记差异", frequency: "每月",
+    ownerRole: "计量主管", record: "受控台账", reviewed: false, confirmed: false }));
+  controls[0].record = "";
+  const status = chapterReviewStatus(content, 22);
+  assert.equal(status.canAccept, false);
+  assert.match(status.blockers.join("；"), new RegExp(`逐设施质量控制（1/${controls.length} 项待审核或补齐）`));
+  assert.ok(acceptCompletePlanOnSubmit(content).blockedChapters.some((row) => row.number === 22));
+});
+
 test("whole-plan submission accepts complete chapters without individual approval clicks", () => {
   const content = draftPlan(scope, { year: 2026 });
   editAnnexItem(content, 2, { chineseText: "一厂按批次记录钢板产量，并将生产记录与成品入库单核对，异常由生产主管调查并在月度对账表中记录处理结论。",

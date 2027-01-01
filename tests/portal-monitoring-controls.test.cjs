@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { draftPlan, editItem, editControl, controlComplete } = require("../packages/platform/monitoring-plan.js");
+const { draftPlan, editItem, editControl, controlComplete, controlProposal } = require("../packages/platform/monitoring-plan.js");
 const lineage = require("../packages/platform/monitoring-lineage.js");
 const { editAnnexItem, annexReadiness } = require("../packages/platform/monitoring-plan-annex.js");
 const { chapterReviewStatus } = require("../packages/platform/monitoring-plan-review.js");
@@ -19,6 +19,7 @@ const scope = { products: [{ id: "product-1", name: "钢板", cnCode: "72085120"
 const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const source = fs.readFileSync(path.join(__dirname, "../apps/portal/pages/customer-pages.js"), "utf8");
 const render = vm.runInNewContext(`${source}\nmonitoringPlanHtml`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
+const browserControlProposal = vm.runInNewContext(`${source}\nplanControlProposal`, { safe });
 const renderCustomer = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`, { safe, statusChip: (value) => `<chip>${value}</chip>` });
 const renderWithLineage = vm.runInNewContext(`${source}\ncustomerMonitoringPlanSection`,
   { safe, statusChip: (value) => `<chip>${value}</chip>`, window: { LuminoMonitoringLineage: lineage } });
@@ -117,7 +118,7 @@ test("assigned preparer can edit yearly products, facilities and routes; reviewe
   }
 });
 
-test("customer plan has four content-first tabs and labels the current file as a summary", () => {
+test("customer plan has four content-first tabs and distinguishes formal content from the summary download", () => {
   const content = draftPlan(scope, { year: 2026 });
   const plan = { id: "plan-1", revision: 1, status: "PUBLISHED", current: true, content, contentSha256: "sha",
     preparedBy: "林专家", reviewedBy: "周复核", comments: [] };
@@ -129,7 +130,8 @@ test("customer plan has four content-first tabs and labels the current file as a
   assert.match(html, /data-plan-panel="review"/);
   assert.match(html, /data-plan-panel="sources"/);
   assert.match(html, /data-plan-chapter="22"/);
-  assert.match(html, /监测计划摘要/);
+  assert.match(html, /当前版本为独立复核通过的中文确认稿/);
+  assert.match(html, /下载计划摘要/);
   assert.match(html, /英文翻译须另行对照复核/);
   assert.match(html, /查看监测方法与备注/);
   assert.match(html, /data-plan-tab="versions"/);
@@ -183,7 +185,7 @@ test("customer reads saved working chapters before publication without seeing an
   { id: "project-1", year: 2026, sealedAt: null });
   assert.match(withCandidates, /生产流程中文初稿，工艺边界仍待核实/);
   assert.match(withCandidates, /04 · 生产流程与路线[\s\S]*中文初稿 · 待专家审核/);
-  assert.match(withCandidates, /0\/21 章专家正文已编制/);
+  assert.match(withCandidates, /0\/21 章工作稿已保存/);
   assert.doesNotMatch(withCandidates, /data-plan-annex-open="4"|data-plan-decision="sign"|下载已确认中文计划/);
 });
 
@@ -249,7 +251,27 @@ test("the controlled boundary original is reviewable inside chapter 13 for exper
       assert.match(html, new RegExp(`data-plan-chapter-row="${chapter}"[\\s\\S]*?data-plan-controlled-figure="${diagramId}"`));
       assert.match(html, new RegExp(`alt="第 ${Number(chapter)} 章关联的受控系统边界与工艺流程图"`));
     }
+    assert.match(html, /已关联受控图件；请对照正文核对设施、工序、表计和外协归属/);
+    assert.doesNotMatch(html, /系统边界工作图 · 待核定|工艺关系示意图 · 待核定/);
   }
+});
+
+test("complete unreviewed controls show chapter 22 as ready for whole-plan submission", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 22, { chineseText: "一厂按月核对计量、原始记录、录入权限、内部复核、异常纠正及版本留痕，并由指定岗位保存受控记录。",
+    basis: "已核对设施控制程序", evidence: "模拟记录 E-22" });
+  for (const control of content.sections.find((section) => section.id === "controls").items) {
+    Object.assign(control, { applicability: "APPLICABLE", procedure: "每月核对原始记录并登记差异", frequency: "每月",
+      ownerRole: "计量主管", record: "受控台账", reviewed: false, confirmed: false });
+  }
+  assert.equal(chapterReviewStatus(content, 22).canAccept, true);
+  assert.ok(annexReadiness(content).missing.some((row) => row.number === 22));
+  const plan = { id: "plan-1", revision: 3, status: "DRAFT", current: true, content,
+    annexReadiness: annexReadiness(content), chapterReview: { 22: chapterReviewStatus(content, 22) },
+    ledgerFormDrafts: ledgerFormDrafts(content), comments: [] };
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: plan, events: [] } });
+  assert.match(html, /data-plan-chapter="22"[^>]*>[\s\S]*?<small>已编制 · 随提交确认<\/small>/);
 });
 
 test("legacy plan explains the real gap by role; a revised chapter shows authored content", () => {
@@ -306,6 +328,21 @@ test("expert plan opens in focused reading mode with data and control drawers", 
     monitoringPlan: { latest: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content },
       published: { id: "plan-1", revision: 1, status: "SIGNED", current: true, content }, events: [] } });
   assert.match(signed, /起草监测计划修订版/);
+});
+
+test("expert sees all chapter candidates and asynchronous progress without opening each topic", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const agentJobs = Array.from({ length: 21 }, (_, index) => ({ id: `job-${index}`, topicNumber: index + 2,
+    status: index === 20 ? "QUEUED" : "SUCCEEDED", current: true,
+    draftSuggestion: index === 20 ? null : { kind: "REVIEW_DRAFT", chineseText: "待专家核对的客户章节草案", basis: "当前范围" },
+    candidates: [], questions: [] }));
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: { id: "plan-1", revision: 2, status: "DRAFT", current: true, content }, agentJobs,
+      agentEnabled: true, agentAvailable: true, sourceManifest: { current: true, sha256: "example", readableCount: 1 }, events: [] } });
+  assert.match(html, /可审候选 20\/21 章 · 后台处理中 1 章/);
+  assert.match(html, /将 20 章候选和 8 项控制建议保存为待核稿/);
+  assert.match(html, /生成全部章节候选/);
+  assert.match(html, /查看最新结果/);
 });
 
 test("each authored paragraph opens a contextual source drawer without changing tabs", () => {
@@ -448,7 +485,12 @@ test("unfinished Chinese draft explains the future bilingual steps without enabl
   assert.match(html, /data-plan-publish="project-1"\s*>审核后提交独立复核/);
   assert.match(html, /data-plan-submit-blockers hidden/);
   assert.match(html, /data-plan-submit-chapter="2"/);
-  assert.match(html, /模板、缺证或待核候选不会自动成为正文/);
+  assert.match(html, /核对范围、工艺与边界/);
+  assert.match(html, /核对计量与核算方法/);
+  assert.match(html, /判断条件章节是否适用/);
+  assert.match(html, /核实逐设施控制/);
+  assert.match(html, /其他章节核对/);
+  assert.match(html, /候选可一次保存为待核工作稿/);
   assert.match(html, /<section class="plan-worklist plan-submit-panel" aria-label="提交监测计划">/);
   assert.match(html, /整份提交：通读后只需提交一次/);
   assert.match(html, /data-plan-submit-details aria-expanded="false">查看待处理章节/);
@@ -571,6 +613,20 @@ test("reviewer previews the current draft and its candidate instead of an empty 
   assert.match(html, /一厂按原件记录冷轧工序/);
   assert.match(html, /待专家提交独立复核后才能审核通过/);
   assert.doesNotMatch(html, /data-plan-publish=|class="expert-plan-review"/);
+});
+
+test("submitted plan offers its preparer a revision entry while reviewer stays read only", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  const latest = { id: "plan-3", revision: 3, status: "IN_REVIEW", current: true, content,
+    contentSha256: "a".repeat(64) };
+  const detail = { projectId: "project-1", scope: { confirmation: { current: true } },
+    monitoringPlan: { latest, events: [] } };
+  const expert = renderExpert({ ...detail, assignmentRole: "EXPERT" });
+  assert.match(expert, /data-plan-withdraw="project-1" data-plan-id="plan-3"/);
+  assert.match(expert, /撤回并修订/);
+  assert.doesNotMatch(expert, /data-plan-publish="project-1"/);
+  const reviewer = renderExpert({ ...detail, assignmentRole: "REVIEWER" });
+  assert.doesNotMatch(reviewer, /data-plan-withdraw=/);
 });
 
 test("expert sees actual source readiness without calling it an Agent draft", () => {
@@ -868,6 +924,9 @@ test("facility controls start undecided, are explicit, and require fresh review 
   editControl(first, measurement.key, { applicability: "APPLICABLE", procedure: "按仪表台账核对并校准", frequency: "按设备规程及使用前",
     ownerRole: "设备管理员", record: "校准证书与设备台账" });
   assert.equal(measurement.reviewed, true);
+  editControl(first, measurement.key, { procedure: "建议建立计量清单，[[实际做法待企业核对]]" });
+  assert.equal(measurement.reviewed, false, "unverified suggestions must not satisfy the submission gate");
+  editControl(first, measurement.key, { procedure: "按仪表台账核对并校准" });
   const notApplicable = controls[6];
   editControl(first, notApplicable.key, { applicability: "NOT_APPLICABLE", reason: "本厂没有外包生产过程" });
   assert.equal(notApplicable.reviewed, true);
@@ -880,13 +939,24 @@ test("facility controls start undecided, are explicit, and require fresh review 
 
 test("expert and customer see the same control plan with distinct edit permissions", () => {
   const content = draftPlan(scope, { year: 2026 });
+  const control = content.sections.find((section) => section.id === "controls").items[0];
+  assert.deepEqual(JSON.parse(JSON.stringify(browserControlProposal({ content }, control))), controlProposal(content, control),
+    "browser preview and persisted proposal use identical content");
+  editControl(content, control.key, controlProposal(content, control));
   const plan = { revision: 1, status: "DRAFT", content, preparedBy: "林专家" };
   const expert = render(plan, { editable: true, projectId: "project-1" });
   const customer = render({ ...plan, status: "PUBLISHED" });
   assert.equal((expert.match(/data-plan-control-save=/g) || []).length, 8);
   assert.match(expert, /计量设备质量保证/);
   assert.match(expert, /责任岗位/);
+  assert.match(expert, /带入本设施待核建议/);
+  assert.match(expert, /按本设施数据链生成的待核建议/);
   assert.match(customer, /尚未判断适用性/);
+  assert.match(customer, /按本设施数据链生成的待核建议/);
+  assert.match(customer, /待核工作稿/);
+  assert.match(customer, /建议程序/);
+  assert.match(customer, /建议建立一厂的计量器具清单/);
+  assert.doesNotMatch(customer, /带入本设施待核建议/);
   assert.doesNotMatch(customer, /data-plan-control-save=/);
 });
 

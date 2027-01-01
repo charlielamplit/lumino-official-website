@@ -40,6 +40,7 @@ function planTemplateSuggestions(scope, plan) {
   const precursorFacts = precursors.map((item) => `CN ${short(item.cnCode)} · ${short(item.supplier) || "供应商待补"}${item.producer ? ` · 生产厂 ${short(item.producer)}` : ""}`);
   const dataFacts = data.map((item) => `${short(item.facilityName)} · ${short(item.title)} · ${short(item.frequency)}`);
   const controlFacts = controls.map((item) => `${short(item.facilityName)} · ${short(item.title)}`);
+  const projectContext = `本版已确认的 ${year} 年范围涉及设施 ${joined(facilities.map((item) => short(item.name)))}，产品 ${joined(products.map((item) => short(item.name)))}。以下适用性、参数与实际做法仍须依据本企业原件核对。`;
   const templates = {
     2: [`已确认的 ${year} 年度范围包含 ${facilities.length} 座生产设施，应逐设施说明装置与生产活动。[[请对照现场记录核对地址、设备、工序、能源投入和计量点。]]`, facilityFacts],
     3: [`已确认的 ${year} 年度产品清单包含 ${products.length} 条产品路线，涉及 CN 编码 ${joined(cnCodes)}。同一 CN 编码下的不同生产和前体路线应分别追踪。[[请核对各路线的功能单位、产品规格和合格产量。]]`, productFacts],
@@ -64,7 +65,8 @@ function planTemplateSuggestions(scope, plan) {
     22: [qualityControlDraft(facilities, data, controls), controlFacts],
   };
   return TOPICS.filter(([number]) => number !== 1).map(([number]) => ({ number,
-    chineseText: templates[number][0], facts: list(templates[number][1]) }));
+    chineseText: [2, 3, 4, 7, 14, 22].includes(number) ? templates[number][0] : `${projectContext}\n${templates[number][0]}`,
+    facts: list(templates[number][1]) }));
 }
 
 module.exports = { planTemplateSuggestions };

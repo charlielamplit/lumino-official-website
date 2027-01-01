@@ -38,7 +38,7 @@ function chapterReviewStatus(content, number) {
     const generic = blockers.indexOf("完成逐设施质量控制项的审核");
     if (generic !== -1) blockers.splice(generic, 1);
     if (!controls.length) blockers.push("建立逐设施质量控制项");
-    else if (incomplete.length) blockers.push(`补齐逐设施质量控制（${incomplete.length}/${controls.length} 项未完成）`);
+    else if (incomplete.length) blockers.push(`核定逐设施质量控制（${incomplete.length}/${controls.length} 项待审核或补齐）`);
   }
   return { number: chapter.number, confirmed: chapter.confirmed === true, canAccept: !blockers.length && chapter.confirmed !== true, blockers };
 }
@@ -87,11 +87,18 @@ function confirmPlanUnit(content, kind, key) {
 
 function acceptCompletePlanOnSubmit(content) {
   const acceptedChapters = [];
+  const acceptedControls = [];
+  for (const control of items(content, "controls")) {
+    if (!control.reviewed && controlComplete(control)) {
+      control.reviewed = true;
+      acceptedControls.push(control.key);
+    }
+  }
   for (const chapter of items(content, "annex").filter((row) => row.number !== 1)) {
     const wasConfirmed = chapter.confirmed === true;
     if (confirmPlanUnit(content, "chapter", String(chapter.number)) && !wasConfirmed) acceptedChapters.push(chapter.number);
   }
-  return { acceptedChapters, readiness: expertReviewReadiness(content),
+  return { acceptedChapters, acceptedControls, readiness: expertReviewReadiness(content),
     blockedChapters: items(content, "annex").filter((row) => row.number !== 1 && (!row.confirmed || chapterReviewStatus(content, row.number).blockers.length))
       .map((row) => chapterReviewStatus(content, row.number)) };
 }

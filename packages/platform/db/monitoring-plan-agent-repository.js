@@ -143,8 +143,9 @@ async function claimMonitoringPlanAgentJob(model, options = {}) {
          lease_until = now() + interval '5 minutes', updated_at = now()
        WHERE id = $1 RETURNING attempts`, [row.id],
     )).rows[0];
+    const scope = await scopeContent(client, row.tenant_id, row.project_id);
     return { id: row.id, status: "RUNNING", attempt: updated.attempts, topicNumber: row.topic_number,
-      sources, manifestSha256: row.manifest_sha256 };
+      sources, manifestSha256: row.manifest_sha256, scopeContent: scope.content, planContent: row.content };
   }, options);
 }
 
@@ -165,7 +166,7 @@ async function monitoringPlanAgentJobCurrent(jobId, attempt, options = {}) {
   return options.client ? check(options.client) : withClient(check, options);
 }
 
-async function finishMonitoringPlanAgentJob({ jobId, attempt, status, errorCode = null, items = [], questions = [], sourceLineCount = 0, usage = null }, options = {}) {
+async function finishMonitoringPlanAgentJob({ jobId, attempt, status, errorCode = null, items = [], questions = [], draftSuggestion = null, sourceLineCount = 0, usage = null }, options = {}) {
   return withTransaction(async (client) => {
     const row = (await client.query("SELECT * FROM monitoring_plan_agent_jobs WHERE id = $1 FOR UPDATE", [jobId])).rows[0];
     if (!row || row.status !== "RUNNING" || row.attempts !== attempt || !row.lease_until || row.lease_until < new Date()) return false;
@@ -174,6 +175,7 @@ async function finishMonitoringPlanAgentJob({ jobId, attempt, status, errorCode 
     const finalStatus = current ? status : "STALE";
     const finalError = current ? errorCode : "SOURCE_CHANGED";
     if (!current && items.length) items = [];
+    if (!current) draftSuggestion = null;
     if (!["SUCCEEDED", "NEEDS_SOURCE_REVIEW", "FAILED", "STALE"].includes(finalStatus)) throw fail("VALIDATION_FAILED", 400, "任务结果状态不正确");
     const manifest = (await client.query("SELECT manifest FROM monitoring_plan_source_manifests WHERE id = $1", [row.source_manifest_id])).rows[0].manifest;
     const allowed = new Set(manifest.evidence.map((ref) => `${ref.evidenceId}:${ref.derivativeId}`));
@@ -187,9 +189,10 @@ async function finishMonitoringPlanAgentJob({ jobId, attempt, status, errorCode 
     );
     await client.query(
       `UPDATE monitoring_plan_agent_jobs SET status = $2, error_code = $3, questions = $4::jsonb,
-         source_line_count = $5, usage = $6::jsonb, lease_until = NULL, finished_at = now(), updated_at = now()
+         source_line_count = $5, usage = $6::jsonb, draft_suggestion = $7::jsonb, lease_until = NULL, finished_at = now(), updated_at = now()
        WHERE id = $1`,
-      [jobId, finalStatus, finalError, JSON.stringify(questions), sourceLineCount, usage ? JSON.stringify(usage) : null],
+      [jobId, finalStatus, finalError, JSON.stringify(questions), sourceLineCount, usage ? JSON.stringify(usage) : null,
+        draftSuggestion ? JSON.stringify(draftSuggestion) : null],
     );
     await client.query(
       `INSERT INTO audit_events (tenant_id, action, entity_type, entity_id, payload)

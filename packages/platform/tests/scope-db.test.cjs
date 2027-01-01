@@ -347,6 +347,33 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "assigned reviewer can read the current draft candidate before formal submission");
   assert.deepEqual(reviewerPreview.reviewerSuggestions[0].candidates, [], "raw candidate quotes remain preparer-only");
 
+  await query(`INSERT INTO monitoring_plan_agent_jobs
+    (tenant_id, project_id, plan_id, source_manifest_id, topic_number, prompt_version, provider, model,
+      status, questions, draft_suggestion, created_by)
+    VALUES ($1,$2,$3,$4,5,'test-working-draft-1','stub','stub','NEEDS_SOURCE_REVIEW',$5::jsonb,$6::jsonb,$7)`,
+  [who.session.tenantId, projectId, plan.id, manifest.id,
+    JSON.stringify(["请核对是否存在非 CBAM 商品。"]),
+    JSON.stringify({ kind: "TEMPLATE_ONLY", chineseText: "本项目当前登记了两条钢铁商品路线。企业仍需确认是否存在其他装置产出、采购转售及非 CBAM 商品，并提供完整清单和排除依据。", basis: "当前已确认商品范围；完整商品台账待核。" }), expert.userId]);
+  const staged = await db.stageMonitoringPlanCandidates(expert, { projectId });
+  assert.deepEqual(staged.staged.map((row) => row.number), [5]);
+  assert.equal(staged.stagedControls.length, 8, "all blank facility controls are saved as proposals in one operation");
+  const workingControls = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections
+    .find((section) => section.id === "controls").items;
+  assert.ok(workingControls.every((item) => item.applicability === "UNDECIDED" && !item.reviewed
+    && item.procedure.includes("[[实际做法待企业核对]]")), "control proposals cannot become reviewed facts");
+  await assert.rejects(db.publishMonitoringPlan(expert, { projectId }),
+    { code: "VALIDATION_FAILED", message: /控制体系 8 项待核（其中 8 项已有待核建议）/ },
+    "saved suggestions still block a submission that claims actual control procedures");
+  const workingFive = (await db.expertMonitoringPlan(expert, projectId)).latest.content.sections
+    .find((section) => section.id === "annex").items.find((item) => item.number === 5);
+  assert.match(workingFive.chineseText, /\[\[待核：请核对是否存在非 CBAM 商品/);
+  assert.equal(workingFive.evidence, "", "a template cannot invent source evidence");
+  assert.match((await db.expertMonitoringPlan(expert, projectId)).latest.chapterReview[5].blockers.join("；"), /请核对是否存在非 CBAM 商品/);
+  assert.equal((await db.stageMonitoringPlanCandidates(expert, { projectId })).staged.length, 0,
+    "batch staging leaves an existing working draft untouched");
+  assert.equal((await db.stageMonitoringPlanCandidates(expert, { projectId })).stagedControls.length, 0,
+    "batch staging leaves existing control proposals untouched");
+
   const originalOwner = items.find((item) => item.dataItemCode === "PRODUCTION_T").owner;
   await db.updateMonitoringPlanItem(expert, { projectId, key: `${who.facility.id}|PRODUCTION_T`, owner: "生产部 · 李工", frequency: "ANNUAL",
     source: "生产系统逐批合格品记录", check: "与成品入库、出库及库存变化核对" });
@@ -842,7 +869,7 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
   const actions = allActions.filter((action) => !["portal.monitoring_plan.control.edit", "portal.monitoring_plan.control.evidence", "portal.monitoring_plan.annex.edit",
     "portal.monitoring_plan.edit", "portal.monitoring_plan.unit.confirm", "portal.monitoring_plan.chapter.accept"].includes(action)
     && !action.startsWith("portal.monitoring_plan.translation."));
-  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
+  assert.deepEqual(actions, ["portal.monitoring_plan.draft", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.agent.review", "portal.monitoring_plan.candidates.stage", "portal.monitoring_plan.sources.prepared", "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.return",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve",
     "portal.monitoring_plan.comment", "portal.monitoring_plan.comment", "portal.monitoring_plan.request_changes", "portal.monitoring_plan.draft",
     "portal.monitoring_plan.submit_review", "portal.monitoring_plan.review.approve", "portal.monitoring_plan.sign", "portal.monitoring_plan.request_revision",
@@ -858,6 +885,41 @@ test("monitoring plan: drafted from the confirmed scope, published, signed by th
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.control.finding", "portal.monitoring_plan.control.finding.resolve",
     "portal.monitoring_plan.data.evidence", "portal.monitoring_plan.business_value.confirm"]);
+
+  await db.confirmScope(who.session, { projectId, expectedSha256: (await scopeNow()).sha256 });
+  await db.draftMonitoringPlan(expert, { projectId });
+  await confirmControls();
+  await confirmDataMethods();
+  await confirmAnnex(diagramEvidenceId);
+  await db.publishMonitoringPlan(expert, { projectId });
+  const submitted = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  assert.equal(submitted.status, "IN_REVIEW");
+  await assert.rejects(db.draftMonitoringPlan(expert, { projectId }), { code: "CONFLICT" });
+  await assert.rejects(db.withdrawMonitoringPlan(reviewer, { projectId, planId: submitted.id,
+    expectedSha256: submitted.contentSha256 }), { code: "CAPABILITY_FORBIDDEN" });
+  await assert.rejects(db.withdrawMonitoringPlan(expert, { projectId, planId: submitted.id,
+    expectedSha256: "0".repeat(64) }), { code: "CONFLICT" });
+  const withdrawn = await db.withdrawMonitoringPlan(expert, { projectId, planId: submitted.id,
+    expectedSha256: submitted.contentSha256 });
+  const next = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  assert.deepEqual([withdrawn.revision, next.status, next.id], [submitted.revision + 1, "DRAFT", withdrawn.id]);
+  assert.equal((await query("SELECT status, content_sha256 FROM monitoring_plans WHERE id = $1", [submitted.id]))[0].content_sha256,
+    submitted.contentSha256);
+  assert.equal((await query("SELECT status FROM monitoring_plans WHERE id = $1", [submitted.id]))[0].status, "WITHDRAWN");
+  assert.equal(next.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).chineseText,
+    submitted.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).chineseText);
+  assert.equal(next.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).confirmed, false);
+  await assert.rejects(db.reviewMonitoringPlan(reviewer, { projectId, planId: submitted.id,
+    expectedSha256: submitted.contentSha256, decision: "APPROVED" }), { code: "CONFLICT" });
+  await assert.rejects(query("UPDATE monitoring_plans SET content = '{}' WHERE id = $1", [submitted.id]), /immutable/);
+  const correction = next.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2);
+  await db.updateMonitoringPlanAnnex(expert, { projectId, number: 2, applicability: correction.applicability,
+    chineseText: `${correction.chineseText}已校正文字。`, basis: correction.basis, evidence: correction.evidence });
+  await db.publishMonitoringPlan(expert, { projectId });
+  const correctedSubmission = (await db.expertMonitoringPlan(expert, projectId)).latest;
+  assert.deepEqual([correctedSubmission.revision, correctedSubmission.status], [submitted.revision + 1, "IN_REVIEW"]);
+  assert.match(correctedSubmission.content.sections.find((section) => section.id === "annex").items.find((item) => item.number === 2).chineseText,
+    /已校正文字/);
 });
 
 test("assigned preparer can revise yearly scope with audit and stale-version protection, reviewer cannot", async () => {

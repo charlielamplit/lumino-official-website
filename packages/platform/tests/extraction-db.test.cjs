@@ -1657,7 +1657,8 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   await db.assignShipmentReportingPeriod(who.session, { shipmentId: shipment.id, evidenceId: source.id,
     productionOn: "2026-05-20", sourceLocator: "第 1 行", sourceQuote: "批次 B-204 于 2026-05-20 生产",
     batchRef: "B-204", traceabilityNote: "批次 B-204 对应发运单 SHIP-001", expectedRevision: 0 });
-  const duringYear = (await db.listShipmentEmissions(who.session)).find((item) => item.shipmentId === shipment.id);
+  const duringYear = (await db.listShipmentEmissions(who.session, { asOf: "2026-12-30" }))
+    .find((item) => item.shipmentId === shipment.id);
   assert.match(duringYear.candidate.reason, /生产年度尚未结束/);
   const future = { asOf: "2027-03-02" };
   const pending = (await db.listShipmentEmissions(who.session, future)).find((item) => item.shipmentId === shipment.id);
@@ -1667,7 +1668,7 @@ test("a shipment pins a reviewed full-year intensity only after named batch appl
   await assert.rejects(db.confirmShipmentEmission(other.session, { shipmentId: shipment.id,
     applicabilityNote: note, expectedRevision: 0 }), { code: "RESOURCE_NOT_FOUND" });
   await assert.rejects(db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
-    applicabilityNote: note, expectedRevision: 0 }), { code: "VALIDATION_FAILED" });
+    applicabilityNote: note, expectedRevision: 0 }, { asOf: "2026-12-30" }), { code: "VALIDATION_FAILED" });
   const first = await db.confirmShipmentEmission(who.session, { shipmentId: shipment.id,
     applicabilityNote: note, expectedRevision: 0 }, future);
   assert.equal(first.revision, 1);

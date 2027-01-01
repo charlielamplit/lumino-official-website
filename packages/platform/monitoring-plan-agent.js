@@ -1,10 +1,10 @@
 "use strict";
 
 const { modelConfig, toSegments } = require("./energy-extraction.js");
+const { TOPICS: ANNEX_TOPICS } = require("./monitoring-plan-annex.js");
 
-const VERSION = "plan-source-facts-1";
-const TOPICS = new Map([[2, "装置与生产工艺"], [3, "产品、CN 与功能单位"], [4, "生产流程与路线"],
-  [7, "监测方法与计量系统"], [9, "排放源流"], [14, "前体来源与消耗"], [22, "质量控制体系"]]);
+const VERSION = "plan-source-review-draft-2";
+const TOPICS = new Map(ANNEX_TOPICS.filter(([number]) => number !== 1).map(([number, , title]) => [number, title]));
 const RELEVANT = /生产|工序|设施|产品|CN|原料|前体|供应商|领用|入库|出库|发运|外协|能源|天然气|电力|计量|仪表|校准|复核|质量|批次|吨|Nm|kWh|process|production|precursor|supplier|meter|invoice/i;
 
 function config(env = process.env) {
@@ -60,4 +60,14 @@ function validate(topicNumber, payload, lines) {
   return { items, questions };
 }
 
-module.exports = { VERSION, TOPICS, config, sourceLines, prompt, validate };
+function reviewDraft(topicNumber, checked, template = null) {
+  const title = TOPICS.get(Number(topicNumber));
+  if (!title || !checked.items.length) return null;
+  const facts = checked.items.slice(0, 8).map((item) => item.fact.replace(/[。；\s]+$/u, "").slice(0, 180));
+  const sourceFacts = `本版企业原件线索：${facts.join("；")}。`;
+  const guidance = String(template?.chineseText || "").trim().slice(0, 4300);
+  return { kind: "REVIEW_DRAFT", chineseText: `${guidance ? `${guidance}\n` : `第 ${String(topicNumber).padStart(2, "0")} 章 · ${title}。\n`}${sourceFacts}\n[[请专家核对上述线索与设施、期间和章节适用性，并补齐尚无原件支持的程序、参数或不适用依据。]]`,
+    basis: "本版已确认的企业范围与固定原件清单中的逐字引文；以下为资料整理候选，尚未形成专业判断。" };
+}
+
+module.exports = { VERSION, TOPICS, config, sourceLines, prompt, validate, reviewDraft };

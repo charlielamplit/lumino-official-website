@@ -26,9 +26,34 @@ const CONTROL_TYPES = [
 
 const controlText = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 function controlComplete(control) {
-  if (control.applicability === "NOT_APPLICABLE") return control.reason.length >= 5;
+  const unresolved = (value) => /\[\[|待核|待确认|待企业|建议程序/.test(String(value || ""));
+  if (control.applicability === "NOT_APPLICABLE") return control.reason.length >= 5 && !unresolved(control.reason);
   return control.applicability === "APPLICABLE" && control.procedure.length >= 8
-    && control.frequency.length >= 2 && control.ownerRole.length >= 2 && control.record.length >= 2;
+    && control.frequency.length >= 2 && control.ownerRole.length >= 2 && control.record.length >= 2
+    && ![control.procedure, control.frequency, control.ownerRole, control.record].some(unresolved);
+}
+
+function controlProposal(plan, item) {
+  const data = plan.sections.find((section) => section.id === "data")?.items.filter((row) => row.facilityId === item.facilityId) || [];
+  const names = [...new Set(data.map((row) => row.title))].slice(0, 5).join("、") || "本设施数据项";
+  const documents = [...new Set(data.flatMap((row) => row.documents || []))].slice(0, 4).join("、") || "原始记录";
+  const frequencies = { PER_BATCH: "按批次", DAILY: "每日", MONTHLY: "每月", QUARTERLY: "每季度", ANNUAL: "每年", ON_CHANGE: "发生变更时" };
+  const cadence = [...new Set(data.map((row) => frequencies[row.frequency]).filter(Boolean))].slice(0, 3).join("、") || "按实际流程";
+  const owners = [...new Set(data.map((row) => row.owner).filter(Boolean))].slice(0, 2).join("、");
+  const procedure = {
+    MEASUREMENT: `建议建立${item.facilityName}的计量器具清单，对${names}对应的计量点逐一核对编号、读数及校准状态。`,
+    DATA_FLOW: `建议将${names}从原始记录、汇总表到报告数值逐步对应，并核查缺月、重复及设施归属。`,
+    IT_SYSTEM: `建议核对${item.facilityName}用于保存${names}的系统权限、导出、备份与修改记录。`,
+    DUTIES: `建议区分${item.facilityName}的数据录入、来源核对、批准岗位，并核对实际人员能力与授权。`,
+    REVIEW: `建议将${names}与${documents}按期间或批次交叉核对，记录差异及复核结论。`,
+    CORRECTION: `建议对${names}的异常建立问题记录，追溯原件、保留修改前后数值并复核处理结果。`,
+    OUTSOURCED: `建议核对${item.facilityName}是否存在外协；如存在，逐批核对发出、回厂、损耗和外协方单据。`,
+    RECORDS: `建议将${documents}与${names}的计算、复核和修订记录按设施及期间归档并保留版本。`,
+  }[item.code] || item.prompt;
+  return { applicability: "UNDECIDED", procedure: `${procedure} [[实际做法待企业核对]]`,
+    frequency: `计划数据收集周期：${cadence}；控制执行频次待企业核对`,
+    ownerRole: owners ? `${owners}；控制责任岗位待企业核对` : "待企业核对责任岗位",
+    record: `${documents}；[[实际记录及存放位置待企业核对]]`, reason: "" };
 }
 
 function editControl(plan, key, fields = {}) {
@@ -175,4 +200,4 @@ function editItem(plan, key, { method, owner, frequency, note, source, check }) 
   return plan;
 }
 
-module.exports = { draftPlan, editItem, editControl, controlComplete, CONTROL_TYPES, FREQUENCIES };
+module.exports = { draftPlan, editItem, editControl, controlComplete, controlProposal, CONTROL_TYPES, FREQUENCIES };

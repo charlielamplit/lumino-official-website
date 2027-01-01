@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const { Client } = require("pg");
 const { scopeContent } = require("../../packages/platform/db/scope-repository.js");
 const { monitoringPlanSourceRows } = require("../../packages/platform/db/monitoring-plan-repository.js");
-const { sourceManifest } = require("../../packages/platform/monitoring-plan-source-inventory.js");
+const { sourceManifestMatches } = require("../../packages/platform/monitoring-plan-source-inventory.js");
 const { compileAssistedReview } = require("../../packages/platform/monitoring-plan-assisted-review.js");
 
 const digest = (kind, value) => crypto.createHash(kind).update(value).digest("hex");
@@ -48,10 +48,9 @@ try {
   if (!saved) throw fail("SOURCE_MANIFEST_MISMATCH");
   const scope = await scopeContent(client, project.tenant_id, projectId);
   const rows = await monitoringPlanSourceRows(client, project.tenant_id, projectId);
-  const current = sourceManifest({ tenantId: project.tenant_id, projectId, planId: plan.id,
-    revision: plan.revision, scopeSha256: scope.sha256,
-    planContentSha256: digest("sha256", JSON.stringify(plan.content)), rows });
-  if (scope.sha256 !== plan.scope_sha256 || current.sha256 !== saved.manifest_sha256)
+  const current = sourceManifestMatches(saved, { tenantId: project.tenant_id, projectId, planId: plan.id,
+    revision: plan.revision, scopeSha256: scope.sha256, rows });
+  if (scope.sha256 !== plan.scope_sha256 || !current)
     throw fail("SOURCE_MANIFEST_STALE");
 
   const files = [];
