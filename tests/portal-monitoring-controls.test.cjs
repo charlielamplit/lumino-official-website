@@ -256,6 +256,24 @@ test("the controlled boundary original is reviewable inside chapter 13 for exper
   }
 });
 
+test("complete unreviewed controls show chapter 22 as ready for whole-plan submission", () => {
+  const content = draftPlan(scope, { year: 2026 });
+  editAnnexItem(content, 22, { chineseText: "一厂按月核对计量、原始记录、录入权限、内部复核、异常纠正及版本留痕，并由指定岗位保存受控记录。",
+    basis: "已核对设施控制程序", evidence: "模拟记录 E-22" });
+  for (const control of content.sections.find((section) => section.id === "controls").items) {
+    Object.assign(control, { applicability: "APPLICABLE", procedure: "每月核对原始记录并登记差异", frequency: "每月",
+      ownerRole: "计量主管", record: "受控台账", reviewed: false, confirmed: false });
+  }
+  assert.equal(chapterReviewStatus(content, 22).canAccept, true);
+  assert.ok(annexReadiness(content).missing.some((row) => row.number === 22));
+  const plan = { id: "plan-1", revision: 3, status: "DRAFT", current: true, content,
+    annexReadiness: annexReadiness(content), chapterReview: { 22: chapterReviewStatus(content, 22) },
+    ledgerFormDrafts: ledgerFormDrafts(content), comments: [] };
+  const html = renderExpert({ projectId: "project-1", scope: { confirmation: { current: true } }, assignmentRole: "EXPERT",
+    monitoringPlan: { latest: plan, events: [] } });
+  assert.match(html, /data-plan-chapter="22"[^>]*>[\s\S]*?<small>已编制 · 随提交确认<\/small>/);
+});
+
 test("legacy plan explains the real gap by role; a revised chapter shows authored content", () => {
   const oldContent = draftPlan(scope, { year: 2026 });
   oldContent.sections = oldContent.sections.filter((section) => section.id !== "annex");

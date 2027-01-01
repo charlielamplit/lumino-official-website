@@ -8703,6 +8703,8 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-history small { display: block; color: var(--muted); }
 .plan-history ul { margin: 8px 0 0; padding-left: 20px; }
 .plan-annex { margin: 24px 0 0; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.plan-annex.plan-document { overflow: visible; }
+.plan-annex.plan-document > .plan-annex__head { border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
 .plan-annex__head { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; padding: 16px 18px; background: var(--surface-subtle); }
 .plan-annex__head h4 { margin: 0; }
 .plan-annex__head span, .plan-annex-row small { color: var(--muted); }
@@ -8741,7 +8743,7 @@ p[role="status"]:empty { position: absolute; width: 1px; height: 1px; margin: 0;
 .plan-submit-panel .plan-submit-panel__feedback { flex-basis: 100%; max-height: 5.2em; margin: 0; overflow-y: auto; color: var(--danger); font-size: var(--type-body-sm); line-height: 1.4; }
 .plan-submit-panel__feedback:empty { display: none; }
 .plan-submit-panel .button { flex: none; min-height: var(--control-md); }
-.expert-plan .plan-document__outline { top: calc(var(--topbar-h) + 88px); max-height: calc(100vh - var(--topbar-h) - 104px); }
+.expert-plan .plan-document__outline { top: calc(var(--topbar-h) + 56px); max-height: calc(100vh - var(--topbar-h) - 104px); }
 @media (max-width: 1200px) { .expert-plan .plan-document__outline { top: auto; max-height: none; } }
 @media (max-width: 640px) { .plan-submit-panel { align-items: stretch; flex-direction: column; gap: var(--space-xs); } .plan-submit-panel .button { width: 100%; } }
 .plan-document__appendices { display: grid; gap: var(--space-sm); margin-top: var(--space-lg); }
